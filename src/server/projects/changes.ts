@@ -7,7 +7,6 @@ import type { DefaultTreeAdapterTypes } from "parse5";
 import { HttpError } from "../../shared/errors";
 import { TimelineError } from "../../shared/timeline/apply";
 import type { Project } from "../../shared/project";
-import type { TimelineSettings } from "../../shared/timeline/schema";
 import { fileFingerprint, localMediaPath } from "../../shared/media";
 import { imageDeclarationUrls } from "../../shared/variables";
 import { CAPTIONS_TRACK_KIND } from "../captions/project";
@@ -28,7 +27,7 @@ import { freezeExportSource } from "../hyperframes/freezeSources";
 
 export type ClipVersions = Map<string | null, string>;
 export const missingSignature = "v3:missing";
-const signature = (content: string) =>
+export const signature = (content: string) =>
   `v3:${createHash("sha256").update(content).digest("hex")}`;
 
 const MAX_SIGNATURE_CACHE = 8_192;
@@ -536,7 +535,7 @@ export function sourceClipVersions(
   return sourceVersions(source, composition, cacheKey).versions;
 }
 
-async function readCompositionContent(
+export async function readCompositionContent(
   project: Pick<Project, "path">,
   path: string,
 ) {
@@ -914,35 +913,4 @@ export async function compositionVersions(
 /** A null id covers every authored byte outside addressable clip elements. */
 export async function clipVersions(project: Project, composition: string) {
   return (await compositionVersions(project, composition)).versions;
-}
-
-/**
- * `page` is `clipVersions`. `saved` also covers what a timeline keeps outside its page: each
- * captions clip's file, and the timeline's `settings` under the null id.
- */
-export async function savedVersions(
-  project: Project,
-  composition: string,
-  settings: TimelineSettings | undefined,
-) {
-  const { versions: page, captions } = await compositionVersions(
-    project,
-    composition,
-  );
-  const saved = new Map(page);
-  const include = (id: string | null, content: string) =>
-    saved.set(id, signature(`${page.get(id)}\0${content}`));
-  for (const [id, src] of captions) {
-    const file = localMediaPath(composition, src);
-    const content =
-      file &&
-      (await readCompositionContent(project, file).catch((error: unknown) => {
-        if (unavailableProjectFile(error) || error instanceof HttpError)
-          return null;
-        throw error;
-      }));
-    if (content) include(id, content);
-  }
-  if (settings) include(null, JSON.stringify(settings));
-  return { page, saved };
 }

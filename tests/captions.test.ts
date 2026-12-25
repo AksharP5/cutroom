@@ -216,6 +216,28 @@ test("an agent's caption words, line breaks, markers and track settings wait in 
       await json("/history/undo", "POST", { entryId: change!.historyId });
       expect(await waiting()).toEqual([]);
     }
+
+    // Put back by hand, a change leaves Review whatever else the owner has changed since.
+    const own = async (command: unknown) =>
+      json("/commands", "POST", {
+        expectedRevision: await revision(),
+        commands: [command],
+      });
+    await agent("/commands", {
+      expectedRevision: await revision(),
+      commands: [{ type: "setMarker", id: "beat", frame: 60, name: "Beat" }],
+    });
+    await agent("/captions", { ...word, wordId: "w4", text: "Then" });
+    expect(await waiting()).toHaveLength(2);
+    await own({ type: "setRange", in: 10, out: 60 });
+    await own({ type: "removeMarker", id: "beat" });
+    await json("/captions", "POST", { ...word, wordId: "w5", text: "Mine" });
+    await json("/captions", "POST", {
+      ...word,
+      wordId: "w4",
+      text: words[3]!.text,
+    });
+    expect(await waiting()).toEqual([]);
   } finally {
     await fixture.close();
   }
