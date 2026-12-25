@@ -25,9 +25,15 @@ export interface MovedAnimation {
   edits: { start: number; end: number; text: string }[];
   /** Moved clips with animation that all plays in step with them. */
   followed: ReadonlySet<string>;
+  /** Clips with animation that doesn't keep in step, or null when Cutroom can't follow the page. */
+  behind: ReadonlySet<string> | null;
 }
 
-const NOTHING: MovedAnimation = { edits: [], followed: new Set() };
+const NOTHING: MovedAnimation = {
+  edits: [],
+  followed: new Set(),
+  behind: null,
+};
 
 function visit(
   elements: readonly SourceElement[],
@@ -485,5 +491,6 @@ export function moveAnimation(
         (id) => shifts.get(id) && inStep.has(id) && !behind.has(id),
       ),
     ),
+    behind,
   };
 }

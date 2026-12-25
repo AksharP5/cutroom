@@ -2280,7 +2280,7 @@ function attributeEdits(
   return edits;
 }
 
-function applyEdits(source: string, edits: Edit[]): string {
+export function applyEdits(source: string, edits: Edit[]): string {
   let output = "";
   let cursor = 0;
   for (const edit of edits.toSorted(
@@ -6154,7 +6154,8 @@ export function splitPieces(
 
 /**
  * Reverses independent changes to named clips directly in their authored source. A piece cut from
- * one of them since takes back what it still has from the edit.
+ * one of them since takes back what it still has from the edit. With `animation`,
+ * what stands outside the clips stays too, apart from those starts.
  */
 export function reverseComposition(
   before: HistoryComposition,
@@ -6162,6 +6163,7 @@ export function reverseComposition(
   current: HistoryComposition,
   slid: (id: string) => boolean,
   pieces: Pieces = new Map(),
+  animation?: MovedAnimation["edits"],
 ) {
   // An author can edit freeform markup too. Keep it byte for byte unless its full
   // outside-clip unit may be restored without moving clips.
@@ -6170,7 +6172,7 @@ export function reverseComposition(
   const currentOutside = current.outside;
   if (outside === null || afterOutside === null || currentOutside === null)
     return null;
-  const restoreOutside = outside !== afterOutside;
+  const restoreOutside = !animation && outside !== afterOutside;
   const order = (parsed: HistoryComposition) =>
     parsed.clips.map((element) => element.attrs.id);
   if (
@@ -6184,8 +6186,8 @@ export function reverseComposition(
   const b = before.elements;
   const a = after.elements;
   const c = current.elements;
-  const edits: Edit[] = [];
-  let structural = restoreOutside;
+  const edits: Edit[] = [...(animation ?? [])];
+  let structural = restoreOutside || edits.length > 0;
   const restoreAttributes = (
     element: SourceElement,
     changes: AttributeChange[],

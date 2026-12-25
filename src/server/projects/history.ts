@@ -41,6 +41,7 @@ import {
   setAgain,
   timelineReplayCache,
 } from "./historyTimeline";
+import { sceneElements } from "./sceneSources";
 import { mediaRemoveLabel } from "./mediaTrash";
 import { projectPath, projectWritePath } from "./path";
 import { readHistorySkips, recordHistorySkips } from "./historySkips";
@@ -446,7 +447,7 @@ type ReplayStep = {
   files: HistoryFileChange[];
 };
 
-function replayCache(history: ProjectHistory) {
+function replayCache(project: Project, history: ProjectHistory) {
   const sources = new Map<string, Promise<string>>();
   const text = (hash: string, bytes?: Buffer) => {
     let source = sources.get(hash);
@@ -492,6 +493,8 @@ function replayCache(history: ProjectHistory) {
     document,
     timeline: timelineReplayCache(),
     reversals,
+    scenes: (path: string) => (sources: string[]) =>
+      sceneElements(project.path, path, sources),
   };
 }
 
@@ -677,12 +680,13 @@ function replayPlan(
           ]);
           let merged = cache.reversals.get(key);
           if (merged === undefined) {
-            merged = reverseTimeline(
+            merged = await reverseTimeline(
               cache.timeline,
               file.path,
               { before: old, after: written, current: now },
               { before, after, current, restored: result },
               pieces,
+              cache.scenes(file.path),
             );
             cache.reversals.set(key, merged);
           }
@@ -931,7 +935,7 @@ export async function replayHistory(
               );
             label = original.label;
             originalId = original.id;
-            const cache = replayCache(history);
+            const cache = replayCache(project, history);
             const plan = replayPlan(cache, currentHash);
             const replay =
               !input.entryId || next?.id === target.id
