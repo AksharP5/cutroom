@@ -829,7 +829,7 @@ export function ProjectTimeline({
           title={`${openFx.name ?? "Track"} effects`}
           onClose={() => setFxTrack(null)}
         >
-          <div className="clip-inspector">
+          <div className="track-fx">
             <FxRack
               fx={openFx.fx}
               onChange={(label, fx) =>
