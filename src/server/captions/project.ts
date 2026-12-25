@@ -43,9 +43,16 @@ import type { ParsedComposition } from "../timeline/composition";
 import { transcriptView } from "../transcript/cuts";
 import type { PlayedTranscript } from "../transcript/cuts";
 import { playedTranscript } from "../transcript/played";
-import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
+import {
+  mixHides,
+  mixSilences,
+  newTrack,
+  nextTrackIndex,
+  trackMix,
+} from "../../shared/timeline/tracks";
 import { readTimeline } from "../timeline/read";
 import {
+  HOLD,
   captionLayout,
   carryChange,
   groupWords,
@@ -55,6 +62,7 @@ import {
   writtenByCutroom,
 } from "./captions";
 import type { CaptionsFrame, TimedWord } from "./captions";
+import { cueOf } from "./subtitles";
 
 /** The track kind HyperFrames Studio and lint read on a captions host. */
 export const CAPTIONS_TRACK_KIND = "captions";
@@ -339,6 +347,94 @@ export function layoutCaptions(
   };
 }
 
+/** The frames captions clips cover on the timeline. */
+type CaptionsSpan = Pick<Clip, "start" | "duration">;
+
+/**
+ * The frame a transcript's captions end on. Their last line stays up a moment after its last word,
+ * and makes way when another transcript's captions start in that moment.
+ */
+export function endOfCaptions(
+  { start, duration }: CaptionsSpan,
+  { captions }: Pick<PlacedCaptions, "captions">,
+  others: readonly CaptionsSpan[],
+  fps: Fps,
+) {
+  const end = start + duration;
+  const last = captions.groups.at(-1)?.words.at(-1);
+  if (!last || cueOf(last.id)) return end;
+  // The next captions start on the frame their first word begins in, which this word can end in.
+  const spoken = end - toFrames(HOLD, fps) - 1;
+  return Math.min(
+    end,
+    ...others
+      .map((other) => other.start)
+      .filter((next) => next > start && next >= spoken),
+  );
+}
+
+/**
+ * The timeline with each transcript's captions off screen when the next one's start, and those
+ * that play over another's on a track of their own, since clips on one track cannot overlap.
+ */
+function separateCaptions(
+  timeline: Timeline,
+  placed: readonly PlacedCaptions[],
+) {
+  const items = new Map(placed.map((item) => [item.clipId, item]));
+  const captions = timeline.clips
+    .flatMap((clip) => {
+      const item = items.get(clip.id);
+      const locked = timeline.tracks.some(
+        (track) => track.index === clip.track && track.locked,
+      );
+      return item && !locked ? [{ clip, item }] : [];
+    })
+    .toSorted((a, b) => a.clip.start - b.clip.start);
+  const changed = new Map<string, Clip>();
+  let { tracks } = timeline;
+  const settled: { clip: Clip; transcriptId: string }[] = [];
+  for (const { clip, item } of captions) {
+    const { transcriptId } = item.captions;
+    const others = captions.filter(
+      (other) => other.item.captions.transcriptId !== transcriptId,
+    );
+    const end = endOfCaptions(
+      clip,
+      item,
+      others.map((other) => other.clip),
+      timeline.fps,
+    );
+    const taken = settled.filter(
+      (other) =>
+        other.transcriptId !== transcriptId &&
+        clip.start < other.clip.start + other.clip.duration,
+    );
+    let { track } = clip;
+    if (taken.some((other) => other.clip.track === track)) {
+      track = nextTrackIndex(tracks);
+      tracks = [
+        ...tracks,
+        { ...newTrack(track, "video"), name: "Captions", autoSelect: false },
+      ];
+    }
+    const next =
+      track === clip.track && end === clip.start + clip.duration
+        ? clip
+        : { ...clip, track, duration: end - clip.start };
+    settled.push({ clip: next, transcriptId });
+    if (next !== clip) changed.set(clip.id, next);
+  }
+  if (!changed.size) return timeline;
+  const clips = timeline.clips.map((clip) => changed.get(clip.id) ?? clip);
+  return {
+    ...timeline,
+    tracks,
+    clips,
+    duration: durationAfter(timeline, clips),
+  };
+}
+
 type Size = Pick<CaptionsFrame, "width" | "height">;
 
 const sameSize = (a: Size, b: Size) =>
@@ -528,7 +624,7 @@ function showsWords(
         )
           return false;
         if (
-          word.end > ends[index]! + near &&
+          word.end > ends[index]! + 2 * near &&
           !pieces.some((next) => Math.abs(next.start - ends[index]!) < near)
         )
           return false;
@@ -921,19 +1017,21 @@ export async function followCaptions(
   return {
     // The root keeps its tail after the last clip, as it does when a timeline edit moves the end.
     timeline: { ...timeline, clips, duration: durationAfter(timeline, clips) },
-    files: await Promise.all(
-      [placed, ...others].map((file) =>
-        captionsWrite(
-          project,
-          file,
-          { ...layout.captions, font: file.captions.font },
-          page,
-          duration,
-          frame,
-          transcript.words,
+    files: (
+      await Promise.all(
+        [placed, ...others].map((file) =>
+          captionsWrite(
+            project,
+            file,
+            { ...layout.captions, font: file.captions.font },
+            page,
+            duration,
+            frame,
+            transcript.words,
+          ),
         ),
-      ),
-    ),
+      )
+    ).filter((file) => file.before !== file.after),
     resized: kept.flatMap((piece) =>
       sameSize(piece.frame, frame) ? [] : [piece.clipId],
     ),
@@ -986,13 +1084,14 @@ export async function followTranscript(
     { ...options, rewrite: edited.length > 0 || !!options.layout },
   );
   if (!followed) return null;
+  const timeline = separateCaptions(followed.timeline, placed);
   return {
     /** What was replaced that someone had changed by hand. */
     handEdits: edited,
     html: resizeHosts(
-      followed.timeline === parsed.timeline
+      timeline === parsed.timeline
         ? html
-        : patchComposition(parsed, followed.timeline, new Map()),
+        : patchComposition(parsed, timeline, new Map()),
       followed.resized,
       compositionSize(parsed.root),
     ),
@@ -1177,6 +1276,7 @@ export async function followEdit(
     files.push(...followed.files);
     resized.push(...followed.resized);
   }
+  result.timeline = separateCaptions(result.timeline, placed);
   if (!size) return result;
   const written = new Set(files.map(({ sourceFile }) => sourceFile));
   for (const item of byFile.values()) {

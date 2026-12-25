@@ -48,6 +48,7 @@ import {
   layoutCaptions,
   placedCaptions,
   createCaptionsFile,
+  endOfCaptions,
   transcriptCues,
 } from "./project";
 import type { PlacedCaptions } from "./project";
@@ -153,7 +154,7 @@ export function createCaptionRoutes(
     );
   };
 
-  /** New captions: a file, and a clip on a new Captions track above every other. */
+  /** New captions: a file, and a clip on the Captions track, or a new one above every other. */
   const add = async (
     project: Project,
     transcript: Transcript,
@@ -163,7 +164,9 @@ export function createCaptionRoutes(
   ) => {
     const { sourceFile } = transcript;
     const composition = compositionFrame(html);
-    const { timeline } = await played(project, sourceFile, html);
+    const parsed = await played(project, sourceFile, html);
+    const { timeline } = parsed;
+    const captioned = await placedCaptions(project, sourceFile, parsed);
     const layout = layoutCaptions(
       transcriptView(
         await playedTranscript(project, transcript, timeline.clips),
@@ -197,6 +200,65 @@ export function createCaptionRoutes(
       project,
       sourceFile,
       (timeline) => {
+        const insert = (track: number, end: number) =>
+          ({
+            type: "insert",
+            track,
+            at: placement.startFrame,
+            clip: {
+              kind: "composition",
+              src,
+              duration: end - placement.startFrame,
+              label: "Captions",
+            },
+          }) as const;
+        const span = { start: placement.startFrame, duration };
+        const others = captioned.flatMap((item) => {
+          const clip = timeline.clips.find(({ id }) => id === item.clipId);
+          return clip
+            ? [{ clip, end: endOfCaptions(clip, item, [span], timeline.fps) }]
+            : [];
+        });
+        const end = endOfCaptions(
+          span,
+          layout,
+          others.map(({ clip }) => clip),
+          timeline.fps,
+        );
+        const open = timeline.tracks.filter(
+          (track) =>
+            !track.locked &&
+            timeline.clips.every(
+              (clip) =>
+                clip.track !== track.index ||
+                clip.start >= end ||
+                (others.find((other) => other.clip === clip)?.end ??
+                  clip.start + clip.duration) <= span.start,
+            ),
+        );
+        const shared =
+          open.find(({ index }) =>
+            others.some(({ clip }) => clip.track === index),
+          ) ??
+          open.find(
+            ({ index, name }) =>
+              name === "Captions" &&
+              timeline.clips.every((clip) => clip.track !== index),
+          );
+        const trims = others.flatMap(({ clip, end }) =>
+          end < clip.start + clip.duration &&
+          !timeline.tracks.find(({ index }) => index === clip.track)?.locked
+            ? [
+                {
+                  type: "trim",
+                  clipId: clip.id,
+                  edge: "end",
+                  to: end,
+                } as const,
+              ]
+            : [],
+        );
+        if (shared) return [...trims, insert(shared.index, end)];
         const track =
           Math.max(
             -1,
@@ -204,6 +266,7 @@ export function createCaptionRoutes(
             ...timeline.clips.map((clip) => clip.track),
           ) + 1;
         return [
+          ...trims,
           {
             type: "setTrack",
             index: track,
@@ -211,12 +274,7 @@ export function createCaptionRoutes(
             name: "Captions",
             autoSelect: false,
           },
-          {
-            type: "insert",
-            track,
-            at: placement.startFrame,
-            clip: { kind: "composition", src, duration, label: "Captions" },
-          },
+          insert(track, end),
         ];
       },
       agent,
