@@ -52,6 +52,7 @@ export async function prepareRampExport(options: {
       });
   }
   if (!wanted.size) return null;
+  signal.throwIfAborted();
   const pins = media.rampPins();
   const runs: Record<string, string> = {};
   let ready = 0;
