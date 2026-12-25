@@ -314,71 +314,6 @@ test("a synced scene updates in place while paused and hands off while playing w
   await expect(play).toHaveAttribute("aria-pressed", "true");
 });
 
-test("a crossfaded sound that is replaced keeps the page, and plays as in a fresh one", async ({
-  page,
-  request,
-}) => {
-  const { project, edit } = await fixture(request, page);
-  const cross = (kind: "v" | "a", duration: number) => ({
-    type: "setTransition" as const,
-    from: `${kind}1`,
-    to: `${kind}2`,
-    transition: { duration, alignment: "center" as const },
-  });
-  await edit([
-    { type: "unlink", clipIds: ["v1", "a1", "v2", "a2"] },
-    cross("v", 30),
-    cross("a", 30),
-  ]);
-  await page.reload();
-  await waitForPreview(page, { timing: true });
-  const original = await live(page);
-  // New markup for both sounds, as when the preview's copy of their file is made.
-  const previous = await token(page);
-  await edit([cross("a", 20)]);
-  await waitForPreview(page, { after: previous });
-  expect(await live(page)).toBe(original);
-  const control = await page.context().newPage();
-  try {
-    await control.goto(`/#project/${project.id}`);
-    await waitForPreview(control);
-    const sounds = (tab: Page) =>
-      tab.frameLocator("iframe[data-live]").locator("audio");
-    const written = (tab: Page) =>
-      sounds(tab).evaluateAll((sounds) =>
-        sounds.map((sound) =>
-          sound
-            .getAttributeNames()
-            .filter((name) => name.startsWith("data-") || name === "id")
-            .sort()
-            .map((name) => [name, sound.getAttribute(name)]),
-        ),
-      );
-    expect(await written(page)).toEqual(await written(control));
-    // From before the cut, the second sound joins while the first still plays.
-    for (const tab of [page, control]) {
-      await seek(tab, 60);
-      const joined = sounds(tab).evaluateAll(
-        (sounds) =>
-          new Promise<boolean>((resolve) => {
-            const [first, second] = sounds as HTMLAudioElement[];
-            second!.addEventListener(
-              "playing",
-              () => resolve(!first!.paused && first!.currentTime < 2.9),
-              { once: true },
-            );
-          }),
-      );
-      const play = tab.getByRole("button", { name: "Play", exact: true });
-      await play.click();
-      expect(await joined).toBe(true);
-      await play.click();
-    }
-  } finally {
-    await control.close();
-  }
-});
-
 /** The preview's structure string as it was built before it walked the page: a copy's markup. */
 function copiedStructure(
   root: Element,
@@ -2181,6 +2116,71 @@ test("a video the footage pipeline takes while its frame grid loads, and gives b
   await seek(page, 0);
   expect(await corrections(page), "given back").toBe(0);
   await matchesFresh(page, project.id, [0, 15], "given back");
+});
+
+test("a crossfaded sound that is replaced keeps the page, and plays as in a fresh one", async ({
+  page,
+  request,
+}) => {
+  const { project, edit } = await fixture(request, page);
+  const cross = (kind: "v" | "a", duration: number) => ({
+    type: "setTransition" as const,
+    from: `${kind}1`,
+    to: `${kind}2`,
+    transition: { duration, alignment: "center" as const },
+  });
+  await edit([
+    { type: "unlink", clipIds: ["v1", "a1", "v2", "a2"] },
+    cross("v", 30),
+    cross("a", 30),
+  ]);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  const original = await live(page);
+  // New markup for both sounds, as when the preview's copy of their file is made.
+  const previous = await token(page);
+  await edit([cross("a", 20)]);
+  await waitForPreview(page, { after: previous });
+  expect(await live(page)).toBe(original);
+  const control = await page.context().newPage();
+  try {
+    await control.goto(`/#project/${project.id}`);
+    await waitForPreview(control);
+    const sounds = (tab: Page) =>
+      tab.frameLocator("iframe[data-live]").locator("audio");
+    const written = (tab: Page) =>
+      sounds(tab).evaluateAll((sounds) =>
+        sounds.map((sound) =>
+          sound
+            .getAttributeNames()
+            .filter((name) => name.startsWith("data-") || name === "id")
+            .sort()
+            .map((name) => [name, sound.getAttribute(name)]),
+        ),
+      );
+    expect(await written(page)).toEqual(await written(control));
+    // From before the cut, the second sound joins while the first still plays.
+    for (const tab of [page, control]) {
+      await seek(tab, 60);
+      const joined = sounds(tab).evaluateAll(
+        (sounds) =>
+          new Promise<boolean>((resolve) => {
+            const [first, second] = sounds as HTMLAudioElement[];
+            second!.addEventListener(
+              "playing",
+              () => resolve(!first!.paused && first!.currentTime < 2.9),
+              { once: true },
+            );
+          }),
+      );
+      const play = tab.getByRole("button", { name: "Play", exact: true });
+      await play.click();
+      expect(await joined).toBe(true);
+      await play.click();
+    }
+  } finally {
+    await control.close();
+  }
 });
 
 test("lifting a clip matches fresh pictures through a dissolve, a transform and track gain", async ({
