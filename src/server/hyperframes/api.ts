@@ -603,8 +603,10 @@ export function createHyperframesApi(
   const signatures = new Map<string, Promise<string>>();
   const thumbnails = createThumbnailRenderer();
   const renderIndex = createRenderIndex();
+  let openWindows = 0;
   const renders = createRenderWorkers({
     ...renderCacheConfig(),
+    releaseMemory: () => thumbnails.release(),
     prepareMattes: async ({ projectId, ...input }) =>
       mattes
         ? prepareMatteExport({
@@ -1426,6 +1428,7 @@ export function createHyperframesApi(
                   : retimeFrames(frames, timeline.fps, fps).end,
               }),
         size: { width: size.width, height: size.height },
+        closableWindow: openWindows > 0 && !!c.req.header(AGENT_HEADER),
         retimed: fps.num * timeline.fps.den !== timeline.fps.num * fps.den,
       },
       next,
@@ -3382,6 +3385,7 @@ export function createHyperframesApi(
         listener(snapshot(job));
       };
       const stop = renders.subscribe(notify);
+      openWindows++;
       if (current) notify(current);
       // Share progress with the project connection rather than consuming another HTTP slot per tab.
       const timer = setInterval(() => {
@@ -3389,6 +3393,7 @@ export function createHyperframesApi(
         listener(snapshot(current));
       }, 500);
       return () => {
+        openWindows--;
         clearInterval(timer);
         stop();
       };

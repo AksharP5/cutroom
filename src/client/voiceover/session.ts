@@ -27,8 +27,9 @@ type Take = {
 type State =
   | { kind: "idle" }
   | { kind: "arming" | "armed" | "saving"; track: Track }
+  /** Playback was asked for; nothing is kept until the playhead moves. */
   | {
-      kind: "recording";
+      kind: "starting" | "recording";
       composition: string;
       track: Track;
       start: number;
@@ -48,11 +49,12 @@ const transitions = {
   },
   armed: {
     arm: ["arming"],
-    record: ["recording"],
+    start: ["starting"],
     trackRemoved: ["idle"],
     release: ["idle"],
     dispose: ["idle"],
   },
+  starting: { record: ["recording"], cancel: ["armed"], dispose: ["idle"] },
   recording: { stop: ["saving"], dispose: ["idle"] },
   saving: {
     save: ["saving"],
@@ -161,7 +163,11 @@ export function createVoiceoverSession(projectId: string) {
   };
 
   async function arm(track: Track, device = get().device) {
-    if (["recording", "saving", "save-failed"].includes(get().state.kind))
+    if (
+      ["starting", "recording", "saving", "save-failed"].includes(
+        get().state.kind,
+      )
+    )
       return;
     releaseMicrophone();
     const attempt = generation;
@@ -176,7 +182,7 @@ export function createVoiceoverSession(projectId: string) {
       const opened = await openMicrophone(device, level, () => {
         void (async () => {
           if (disposed || attempt !== generation) return;
-          if (get().state.kind === "recording") await stop();
+          await stop();
           if (disposed || attempt !== generation) return;
           releaseMicrophone();
           if (["arming", "armed"].includes(get().state.kind))
@@ -224,7 +230,7 @@ export function createVoiceoverSession(projectId: string) {
     clearMessage();
   }
 
-  async function start() {
+  async function start(onRecording = () => {}) {
     const armed = get().state;
     if (armed.kind !== "armed" || !microphone) return;
     try {
@@ -245,15 +251,9 @@ export function createVoiceoverSession(projectId: string) {
         useTransport.setState({ loop: false });
         transport.dispatch({ type: "shuttle", dir: "forward", fast: false });
         maxLength = duration - frame;
-        transition("record", {
-          kind: "recording",
-          composition,
-          track: armed.track,
-          start: frame,
-          loop,
-        });
+        const take = { composition, track: armed.track, start: frame, loop };
+        transition("start", { kind: "starting", ...take });
         clearMessage();
-        let aligned = false;
         stopTransport = useTransport.subscribe((next, previous) => {
           if (next.state.kind !== "playing") {
             const reachedEnd =
@@ -261,16 +261,15 @@ export function createVoiceoverSession(projectId: string) {
             void stop(false, reachedEnd ? duration : previous.frame);
             return;
           }
-          if (!aligned && next.frame > frame) {
-            const clock = transport.clock();
-            if (clock && clock.time > frameTime(frame, fps)) {
-              microphone?.alignToPlayback(
-                clock.time - frameTime(frame, fps),
-                clock.at,
-              );
-              aligned = true;
-            }
-          }
+          if (get().state.kind !== "starting" || next.frame <= frame) return;
+          const clock = transport.clock();
+          if (!clock || clock.time <= frameTime(frame, fps)) return;
+          microphone?.alignToPlayback(
+            clock.time - frameTime(frame, fps),
+            clock.at,
+          );
+          transition("record", { kind: "recording", ...take });
+          onRecording();
         });
         // Bound memory and upload size even on very long timelines: at most 173 MB of mono PCM.
         limit = window.setTimeout(() => void stop(), 1800 * 1000);
@@ -342,8 +341,20 @@ export function createVoiceoverSession(projectId: string) {
 
   async function stop(discard = false, playedThrough?: number) {
     const recording = get().state;
-    if (recording.kind !== "recording" || !microphone) return;
+    if (
+      (recording.kind !== "starting" && recording.kind !== "recording") ||
+      !microphone
+    )
+      return;
     clearRecording();
+    if (recording.kind === "starting") {
+      transition("cancel", { kind: "armed", track: recording.track });
+      microphone.cancel();
+      transport.dispatch({ type: "stop" });
+      useTransport.setState({ loop: recording.loop });
+      notify("Stopped before playback started. Nothing was recorded.");
+      return;
+    }
     transition("stop", { kind: "saving", track: recording.track });
     transport.dispatch({ type: "stop" });
     const { frame, fps } = useTransport.getState();
@@ -388,16 +399,16 @@ export function createVoiceoverSession(projectId: string) {
         (track) => track.kind === "audio" && !track.locked,
       ) ?? newTrack(nextTrackIndex(timeline.tracks), "audio");
     const track = voiceoverTrack(timeline, first, frame, 1);
-    await arm(track);
-    await start();
-    if (get().state.kind !== "recording") return;
     const audio = timeline.tracks.filter((track) => track.kind === "audio");
     const index = audio.findIndex((current) => current.index === track.index);
-    notify(
-      index < 0
-        ? "Recording on a new audio track."
-        : `Recording on A${index + 1}.`,
-      "info",
+    await arm(track);
+    await start(() =>
+      notify(
+        index < 0
+          ? "Recording on a new audio track."
+          : `Recording on A${index + 1}.`,
+        "info",
+      ),
     );
   }
 
@@ -451,7 +462,7 @@ export function createVoiceoverSession(projectId: string) {
       else void arm(track);
     },
     toggleRecord() {
-      if (get().state.kind === "recording") void stop();
+      if (["starting", "recording"].includes(get().state.kind)) void stop();
       else if (get().state.kind === "idle") void recordUnarmed();
       else if (get().state.kind === "save-failed")
         notify(
@@ -504,7 +515,7 @@ export function createVoiceoverSession(projectId: string) {
       dismissToast();
       closing.abort();
       const state = get().state;
-      if (state.kind === "recording") {
+      if (state.kind === "starting" || state.kind === "recording") {
         clearRecording();
         transport.dispatch({ type: "stop" });
         useTransport.setState({ loop: state.loop });

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseSourceDocument } from "@hyperframes/studio-server";
@@ -6,6 +7,7 @@ import { z } from "zod";
 import { CaptionsViewSchema } from "../src/shared/captions";
 import {
   TranscriptImportedSchema,
+  TranscriptListSchema,
   TranscriptSchema,
   TranscriptViewSchema,
 } from "../src/shared/project";
@@ -1178,6 +1180,134 @@ test("captions follow a ripple delete on the timeline in the same undo step, unl
     });
   } finally {
     await fixture.close();
+  }
+});
+
+/** One take of a camera, a screen and a separate microphone, linked, in three pieces of 4 s. */
+async function recordedTake(mediaPath: "cam.mp4" | "mic.wav") {
+  const { fixture, project, json } = await captionsFixture();
+  const sources = ["color=gray:s=64x36:r=30:d=12", "sine=frequency=440:d=12"];
+  execFileSync("ffmpeg", [
+    ...["-v", "error"],
+    ...sources.flatMap((source) => ["-f", "lavfi", "-i", source]),
+    join(project.path, "cam.mp4"),
+    ...["-map", "1:a", join(project.path, "mic.wav")],
+  ]);
+  await Bun.write(
+    join(project.path, "scr.mp4"),
+    Bun.file(join(project.path, "cam.mp4")),
+  );
+  const timing = 'data-start="0" data-duration="12" data-link="take"';
+  await writeFile(
+    join(project.path, "index.html"),
+    source.replace(
+      /<video.*<\/video>/,
+      `<video id="scr" src="scr.mp4" muted ${timing} data-track-index="0"></video><video id="cam" src="cam.mp4" muted ${timing} data-track-index="1"></video><audio id="cam-sound" src="cam.mp4" ${timing} data-track-index="2"></audio><audio id="mic" src="mic.wav" ${timing} data-track-index="3"></audio>`,
+    ),
+  );
+  const { id: transcriptId } = TranscriptSchema.parse(
+    await json("/transcripts/import", "POST", { mediaPath, words }),
+  );
+  const timeline = async () =>
+    TimelineViewSchema.parse(await json("/timeline"));
+  const edit = async (...commands: unknown[]) =>
+    json("/commands", "POST", {
+      expectedRevision: (await timeline()).revision,
+      commands,
+    });
+  const on = async (track: number) =>
+    (await timeline()).timeline.clips
+      .filter((clip) => clip.track === track)
+      .toSorted((a, b) => a.start - b.start);
+  const enable = async (track: number, ...enabled: boolean[]) =>
+    edit(
+      ...(await on(track)).map(({ id }, at) => ({
+        type: "setClip",
+        clipId: id,
+        enabled: enabled[at],
+      })),
+    );
+  await edit(
+    { type: "setSource", src: "cam.mp4", role: "camera" },
+    { type: "setSource", src: "scr.mp4", role: "screen" },
+    { type: "split", at: 100 },
+    { type: "split", at: 190 },
+  );
+  await json("/captions", "POST", { action: "generate", transcriptId });
+  const heard = async () => {
+    const { transcripts } = TranscriptListSchema.parse(
+      await json("/transcripts"),
+    );
+    const { captions } = z
+      .object({ captions: z.array(CaptionsViewSchema) })
+      .parse(await json("/captions"));
+    const { text } = z
+      .object({ text: z.string() })
+      .parse(await json(`/captions/${transcriptId}/export?format=srt`));
+    const words = transcripts[0]!.words.filter(({ cut }) => !cut);
+    const lines = captions[0]?.cues.map((cue) => cue.text) ?? [];
+    expect(captions[0]?.stale ?? false).toBe(false);
+    expect(lines.join(" ")).toBe(words.map(({ text }) => text).join(" "));
+    expect(text.split("\n").filter((line) => /^[A-Z]/.test(line))).toEqual(
+      lines,
+    );
+    return lines;
+  };
+  const cut = (action: "cut" | "restore", ...wordIds: string[]) =>
+    json(`/transcripts/${transcriptId}/cuts`, "POST", { action, wordIds });
+  return { fixture, edit, enable, on, heard, cut };
+}
+
+const ALL = ["Make room now.", "Cut this", "Keep going"];
+
+test("a separate microphone keeps the camera's words heard, whichever picture a scene shows", async () => {
+  const take = await recordedTake("cam.mp4");
+  const { edit, enable, heard } = take;
+  try {
+    expect(await heard()).toEqual(ALL);
+    for (const soundOff of [
+      () => enable(2, false, false, false),
+      () => edit({ type: "setTrack", index: 2, muted: true }),
+    ]) {
+      await soundOff();
+      await edit({ type: "setScene", from: 100, to: 190, scene: "screen" });
+      expect((await take.on(1)).map(({ enabled }) => enabled)).toEqual([
+        true,
+        false,
+        true,
+      ]);
+      expect(await heard()).toEqual(ALL);
+      await enable(2, true, true, true);
+      await edit({ type: "setTrack", index: 2, muted: false });
+      await edit({ type: "setScene", from: 100, to: 190, scene: "camera" });
+    }
+
+    // Each piece is judged alone: one camera sound left on, then its microphone off too.
+    await edit({ type: "setScene", from: 100, to: 190, scene: "screen" });
+    await enable(2, true, false, false);
+    expect(await heard()).toEqual(ALL);
+    await enable(3, true, false, true);
+    expect(await heard()).toEqual(["Make room now.", "Keep going"]);
+    await enable(3, true, true, true);
+    expect(await heard()).toEqual(ALL);
+
+    // Script cuts words under the hidden picture from every recording, and gives them back.
+    const end = (await take.on(3)).at(-1);
+    await take.cut("cut", "w4", "w5");
+    expect(await heard()).toEqual(["Make room now.", "Keep going"]);
+    const spans = async (track: number) =>
+      (await take.on(track)).map(({ start, duration }) => [start, duration]);
+    expect(await spans(3)).toEqual(await spans(1));
+    await take.cut("restore", "w4", "w5");
+    expect(await heard()).toEqual(ALL);
+    expect((await take.on(3)).at(-1)).toEqual(end);
+
+    // With no sound left anywhere, a scene still takes no words.
+    await enable(2, false, false, false);
+    await edit({ type: "setTrack", index: 3, muted: true });
+    expect(await heard()).toEqual(ALL);
+  } finally {
+    await take.fixture.close();
   }
 });
 
