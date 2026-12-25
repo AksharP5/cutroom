@@ -4014,6 +4014,7 @@ function withClipSettings(
     crop: null,
     keyframes: null,
     region: null,
+    style: {},
     volume: null,
     fadeIn: 0,
     fadeOut: 0,
@@ -4029,7 +4030,7 @@ function withClipSettings(
     element,
     clip.id,
     clipChanges(unset, after, element, fps, normalizeTracks, mix).filter(
-      ([name]) => element.attrs[name] === undefined,
+      ([name]) => name === "style" || element.attrs[name] === undefined,
     ),
   );
 }
