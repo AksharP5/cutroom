@@ -16,8 +16,8 @@ const edge = z.number().nonnegative();
 /**
  * How Cutroom's inspector placed a clip that is not a plain full-frame copy: its Position offset,
  * Scale and Rotation about the frame's centre, an inset Crop of its box in CSS pixels, and
- * Opacity, which the browser applies in that order, with the box's rounded corners and the shadow
- * it casts.
+ * Opacity, which the browser applies in that order, with the box's rounded corners, the shadow it
+ * casts and its blur.
  */
 const PlacementSchema = z.object({
   x: z.number(),
@@ -31,6 +31,8 @@ const PlacementSchema = z.object({
   /** The radius of the box's corners, in CSS pixels. */
   radius: z.number().positive().optional(),
   shadow: ElementStyleSchema.shape.shadow,
+  /** The Gaussian blur of the box with its shadow, in CSS pixels. */
+  blur: z.number().positive().optional(),
   /**
    * The page colour drawn where the lowest picture leaves the frame uncovered or shows through, as
    * `#rrggbb`. Null when an unknown background lies beneath, so the lowest picture must cover the

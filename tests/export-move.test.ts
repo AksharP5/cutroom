@@ -170,17 +170,24 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "moving, turning and fading pictures export from the sources as frame capture draws them",
   () =>
     compare(130, [
-      // A shrinking shot slides away over the page colour, with an ease that overshoots.
-      clip("alone", "a.mp4", 0, [0, 30], {
-        position: [
-          { frame: 0, value: { x: 0, y: 0 }, ease: [0.3, -0.4, 0.6, 1.4] },
-          { frame: 26, value: { x: 180, y: -70 }, ease: "linear" },
-        ],
-        scale: [
-          { frame: 4, value: { x: 1, y: 1 }, ease: "ease-in-out" },
-          { frame: 26, value: { x: 0.4, y: 0.4 }, ease: "linear" },
-        ],
-      }),
+      // A shrinking shot, faded throughout, slides away over the page colour, with an ease that overshoots.
+      clip(
+        "alone",
+        "a.mp4",
+        0,
+        [0, 30],
+        {
+          position: [
+            { frame: 0, value: { x: 0, y: 0 }, ease: [0.3, -0.4, 0.6, 1.4] },
+            { frame: 26, value: { x: 180, y: -70 }, ease: "linear" },
+          ],
+          scale: [
+            { frame: 4, value: { x: 1, y: 1 }, ease: "ease-in-out" },
+            { frame: 26, value: { x: 0.4, y: 0.4 }, ease: "linear" },
+          ],
+        },
+        ";opacity:0.7",
+      ),
       clip("under", "a.mp4", 0, [30, 130]),
       // An inset pops in turning over another clip, rests, then fades out.
       clip("inset", "b.mp4", 1, [34, 74], {
@@ -547,6 +554,54 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       ),
       look(2, 20, 90),
     ]),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a clip's own blur exports from the source as frame capture draws it",
+  () =>
+    compare(
+      100,
+      [
+        // Alone, its edges fade into the page colour.
+        clip("alone", "a.mp4", 0, [0, 15], null, ";filter:blur(14px)"),
+        // Enlarged behind a sharp copy.
+        clip(
+          "behind",
+          "a.mp4",
+          0,
+          [15, 60],
+          null,
+          ";scale:1.3;filter:blur(40px)",
+        ),
+        clip("front", "a.mp4", 1, [15, 40], null, ";scale:0.5"),
+        clip(
+          "card",
+          "photo.png",
+          1,
+          [40, 60],
+          null,
+          ";scale:0.5;rotate:8deg;border-radius:60px;filter:drop-shadow(20px 30px 10px #000000cc) blur(5px)",
+        ),
+        clip("under", "b.mp4", 0, [60, 100]),
+        clip("logo", "logo.png", 1, [60, 75], null, ";filter:blur(9px)"),
+        clip(
+          "moving",
+          "b.mp4",
+          1,
+          [75, 100],
+          {
+            position: [
+              { frame: 0, value: { x: -300, y: 60 }, ease: "ease-out" },
+              { frame: 20, value: { x: 90.5, y: 30 }, ease: "linear" },
+            ],
+          },
+          ";scale:0.6;opacity:0.8;filter:blur(12px)",
+        ),
+        look(2, 60, 90),
+      ],
+      { limit: 4 },
+    ),
   300_000,
 );
 

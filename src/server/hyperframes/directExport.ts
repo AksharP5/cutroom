@@ -723,6 +723,10 @@ const deliveryTags =
   "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
 const delivered = [deliveryMatrix, deliveryFormat, deliveryTags];
 
+/** How many times smaller a picture can be before a Gaussian this wide shows it. */
+const shrinkFor = (sigma: number) =>
+  2 ** Math.max(0, Math.floor(Math.log2(sigma / 2)));
+
 /**
  * The finished picture labelled `from` with blur and highlight boxes drawn on it and the grades above
  * them, in order, labelled `to`: each box's part of the picture, blurred then darkened, merged by its
@@ -756,8 +760,7 @@ function finishChains(
       `crop=${width}:${height}:${x}:${y}`;
     const part = area.width !== width || area.height !== height;
     const light = 1 - box.dim;
-    // A wide blur has no detail to keep, so it runs on a smaller picture.
-    const shrink = 2 ** Math.max(0, Math.floor(Math.log2(box.blur / 2)));
+    const shrink = shrinkFor(box.blur);
     const small = {
       width: Math.ceil(reads.width / shrink),
       height: Math.ceil(reads.height / shrink),
@@ -919,16 +922,18 @@ function placed({
   const { radius } = placement;
   const shadow =
     placement.shadow && castShadow(index, placement.shadow, drawn, visible);
-  // From here on, the picture is the sheet it lies on with its shadow.
-  const { size, shown } = shadow ?? { size: drawn, shown: visible };
-  const target =
-    landing && shadow
-      ? {
-          ...size,
-          left: landing.left - shadow.left,
-          top: landing.top - shadow.top,
-        }
-      : landing;
+  const cast = shadow ?? { size: drawn, shown: visible };
+  const laid = landing && {
+    ...cast.size,
+    left: landing.left - (shadow?.left ?? 0),
+    top: landing.top - (shadow?.top ?? 0),
+  };
+  const soft =
+    placement.blur &&
+    softened(placement.blur, cast.size, cast.shown, laid, frame);
+  // From here on, the picture is the sheet it lies on with its shadow and the reach of its blur.
+  const { size, shown } = soft || cast;
+  const target = soft ? soft.target : laid;
   const canvas = {
     width: Math.max(size.width, frame.width) + 2 * MARGIN,
     height: Math.max(size.height, frame.height) + 2 * MARGIN,
@@ -971,6 +976,7 @@ function placed({
     opaque &&
     !radius &&
     !shadow &&
+    !soft &&
     !inside.left &&
     !inside.top &&
     inside.right === frame.width &&
@@ -1013,7 +1019,14 @@ function placed({
       ? [
           ...weigh("unpremultiply"),
           shadow.filter,
-          ...(target ? [] : weigh("premultiply", true)),
+          ...(target && !soft ? [] : weigh("premultiply", true)),
+        ]
+      : []),
+    ...(soft
+      ? [
+          // A blurred edge fades out with its colour, weighed by its alpha.
+          ...(shadow ? [] : weigh("premultiply", !!radius && !translucent)),
+          ...soft.filters,
         ]
       : []),
     ...(target
@@ -1025,13 +1038,13 @@ function placed({
           warp(corners),
           `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
         ]),
-    ...weigh("unpremultiply", shadow ? !target : translucent),
+    ...weigh("unpremultiply", !!soft || (shadow ? !target : translucent)),
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
     ...adjustments,
     ...toFrame,
     // The lookup fades a picture that fills the frame.
-    ...(placement.opacity < 1 && !(blended && fills)
+    ...(!moves && placement.opacity < 1 && !(blended && fills)
       ? [`colorchannelmixer=aa=${placement.opacity}`]
       : []),
     ...(opacities?.some((opacity) => opacity < 1)
@@ -1124,6 +1137,76 @@ function castShadow(
   };
 }
 
+/**
+ * A premultiplied picture blurred on a larger sheet that holds the blur's reach, as `castShadow` lays
+ * one out. A picture laid unwarped at `laid` keeps only the part of the sheet inside the frame.
+ */
+function softened(
+  blur: number,
+  size: { width: number; height: number },
+  rect: { left: number; top: number; right: number; bottom: number },
+  laid: { left: number; top: number } | null,
+  frame: { width: number; height: number },
+) {
+  const across = size.width / (rect.right - rect.left);
+  const down = size.height / (rect.bottom - rect.top);
+  // The sheet is a whole number of the smaller picture's pixels, so enlarging it moves nothing.
+  const shrink = shrinkFor(blur * Math.min(across, down));
+  const whole = (length: number) => shrink * Math.ceil(length / shrink);
+  const left = whole(3 * blur * across);
+  const top = whole(3 * blur * down);
+  const sheet = {
+    width: whole(2 * left + size.width),
+    height: whole(2 * top + size.height),
+  };
+  const small = { width: sheet.width / shrink, height: sheet.height / shrink };
+  const filters = [
+    `pad=${sheet.width}:${sheet.height}:${left}:${top}:color=black@0`,
+    ...(shrink > 1 ? [`scale=${small.width}:${small.height}:flags=area`] : []),
+    `gblur=sigma=${(blur * across) / shrink}:sigmaV=${(blur * down) / shrink}:steps=3`,
+  ];
+  if (!laid)
+    return {
+      size: small,
+      shown: {
+        left: rect.left - left / across,
+        top: rect.top - top / down,
+        right: rect.left + (sheet.width - left) / across,
+        bottom: rect.top + (sheet.height - top) / down,
+      },
+      target: null,
+      filters,
+    };
+  // A pixel more on each side, which the enlarged edge reads.
+  const within = (start: number, length: number, limit: number) => {
+    const from = Math.min(
+      length - 1,
+      Math.max(0, Math.floor(-start / shrink) - 1),
+    );
+    const to = Math.min(length, Math.ceil((limit - start) / shrink) + 1);
+    return { from, length: Math.max(1, to - from) };
+  };
+  const x = within(laid.left - left, small.width, frame.width);
+  const y = within(laid.top - top, small.height, frame.height);
+  const kept = { width: x.length * shrink, height: y.length * shrink };
+  return {
+    size: kept,
+    shown: rect,
+    target: {
+      ...kept,
+      left: laid.left - left + x.from * shrink,
+      top: laid.top - top + y.from * shrink,
+    },
+    filters: [
+      ...filters,
+      `crop=${x.length}:${y.length}:${x.from}:${y.from}`,
+      ...(shrink > 1
+        ? [`scale=${kept.width}:${kept.height}:flags=bicubic`]
+        : []),
+    ],
+  };
+}
+
 const secondsOf = (frames: number, fps: Fps) =>
   Number(((frames * fps.den) / fps.num).toFixed(6));
 
@@ -1185,6 +1268,7 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.moves ||
     placement.radius ||
     placement.shadow ||
+    placement.blur ||
     placement.opacity < 1
   )
     return null;
