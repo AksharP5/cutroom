@@ -1214,6 +1214,40 @@ test("Export holds its place from settings to finished and reopens with its fold
   expect(errors).toEqual([]);
 });
 
+test("a finished export focuses Open unless focus has moved on", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const open = dialog.getByRole("link", { name: "Open", exact: true });
+  const close = dialog.getByRole("button", { name: "Close dialog" });
+  const start = async () => {
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const submit = dialog.getByRole("button", { name: "Export MP4" });
+    await expect(submit).toBeEnabled();
+    await submit.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Hide" })).toBeVisible();
+  };
+  await start();
+  await expect(open).toBeFocused({ timeout: 45_000 });
+  await page.keyboard.press("Escape");
+
+  await start();
+  await dialog.getByRole("button", { name: "Hide" }).click();
+  await page.getByRole("button", { name: /^Export(ing| complete)/ }).click();
+  await expect(open).toBeFocused({ timeout: 45_000 });
+  await page.keyboard.press("Escape");
+
+  await start();
+  await close.focus();
+  await expect(open).toBeVisible({ timeout: 45_000 });
+  await expect(close).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 test("Export explains a range it can't render instead of blanking the editor", async ({
   page,
   request,
