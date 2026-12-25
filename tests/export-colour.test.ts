@@ -256,6 +256,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         for (let i = 0; i < frame.length; i++)
           if (Math.abs(frame[i]! - reference[i]!) > 35) errors++;
         expect(errors / frame.length, jobId).toBeLessThan(0.001);
+        // Newer FFmpeg and other players place the colour by this label.
+        const label = await command([
+          ...["ffprobe", "-v", "error", "-select_streams", "v:0"],
+          ...["-show_entries", "stream=chroma_location", "-of", "csv=p=0"],
+          outputPath,
+        ]);
+        expect(label.toString().trim(), jobId).toBe("left");
       }
     } finally {
       await workers.cancelAll();
