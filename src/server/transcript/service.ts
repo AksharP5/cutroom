@@ -538,12 +538,10 @@ export function createTranscriptService(
           const kept = (notes[transcript.id] ?? []).filter(
             ({ words }) => !words.some((id) => wordIds.has(id)),
           );
-          const added = cutEdges(
-            timeline,
-            edited.timeline,
-            cut.removed,
-            captionIds,
-          );
+          const added = [
+            ...cut.silences,
+            ...cutEdges(timeline, edited.timeline, cut.removed, captionIds),
+          ];
           if (
             added.length ||
             kept.length !== (notes[transcript.id]?.length ?? 0)
