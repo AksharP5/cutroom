@@ -1676,7 +1676,7 @@ export function connectPreview(
           `${frame.src}&cutroom-timing=1${shown}${revision}${time === null ? "&cutroom-playing=1" : ""}`,
           { signal },
         );
-        if (!response.ok)
+        if (!response.ok || response.status === 204)
           throw new Error("The saved preview timing is unavailable.");
         return z
           .object({

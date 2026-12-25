@@ -384,7 +384,7 @@ export function createHyperframesApi(
     footage?: { mix: TrackGainPreview; rest: string };
     projectId: string;
     allowed: boolean;
-    ramp?: Pick<
+    ramp?: { sources: ReadonlySet<string> } & Pick<
       NonNullable<Awaited<ReturnType<typeof prepareRampPreview>>>,
       "assets" | "pending"
     >;
@@ -2415,7 +2415,7 @@ export function createHyperframesApi(
       : undefined;
     // A playing page takes an edit's picture and sound together, so both answer in one reply.
     const soundRead =
-      timingOnly && playing && prior && !loaded?.ramp
+      timingOnly && playing && prior
         ? playedSounds(project, prior).catch(() => null)
         : null;
     const soundsOf = async (version: string) => {
@@ -2466,6 +2466,14 @@ export function createHyperframesApi(
             : null,
         sourceTimingRequest || observe ? readDocument() : null,
       ]);
+    // Without these a playing page would refuse the edit, so its fresh page needn't wait for a compile.
+    // This is an ordinary answer, and browsers log an error status in the console.
+    if (
+      timingOnly &&
+      playing &&
+      (dependenciesBefore !== prior?.dependencies || !(await soundRead))
+    )
+      return c.body(null, 204);
     const mixStampBefore = documentBefore && trackMixStamp(documentBefore);
     if (
       timingOnly &&
@@ -2777,19 +2785,27 @@ export function createHyperframesApi(
       response.ok &&
       !audition &&
       !entry &&
-      eligiblePreview &&
-      !timingOnly &&
+      (timingOnly ? loaded?.ramp : eligiblePreview) &&
       !url.searchParams.has("cutroom-native-ramp") &&
       !url.searchParams.has("hf-capture") &&
       page
         ? await prepareRampPreview(html, url, prefix, project, media)
         : null;
+    // The page keeps the sounds it opened with. A piece they don't cover needs a fresh page.
+    if (ramp && timingOnly) {
+      ramp.pins.release();
+      if (
+        ramp.pending.length ||
+        ramp.pieces.some(([src]) => !loaded?.ramp?.sources.has(src))
+      )
+        return c.json({ error: "This speed change needs new sound." }, 409);
+    }
     if (ramp) {
       headers.delete("ETag");
       headers.set("Cache-Control", "no-store");
     }
     // A document that may become the open preview keeps what it names.
-    const pins = ramp?.pins ?? (timingOnly ? undefined : media?.rampPins());
+    const pins = timingOnly ? undefined : (ramp?.pins ?? media?.rampPins());
     const unsounded = ramp?.html ?? html;
     // After the ramps, whose prepared runs replace the sound of the clips they play.
     const originals: OriginalSounds | undefined = navigation
@@ -2901,7 +2917,7 @@ export function createHyperframesApi(
         : null;
     const [dependencies, after, doc] = await Promise.all([
       eligible &&
-      !ramp &&
+      !ramp?.pending.length &&
       (compare || url.searchParams.get("cutroom-mix") !== "1")
         ? previewDependencies(project.path, activeCompositionPath)
         : null,
@@ -3163,7 +3179,11 @@ export function createHyperframesApi(
           projectId,
           allowed: compiled !== null,
           ramp: ramp
-            ? { assets: ramp.assets, pending: ramp.pending }
+            ? {
+                assets: ramp.assets,
+                pending: ramp.pending,
+                sources: new Set(ramp.pieces.map(([src]) => src)),
+              }
             : undefined,
           pins,
           shown:
