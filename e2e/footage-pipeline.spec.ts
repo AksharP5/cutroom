@@ -337,6 +337,24 @@ for (const rate of [
     );
   });
 
+test("the footage pipeline draws the frames HyperFrames draws at a changed speed and along a ramp", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const rate = { num: 30, den: 1 };
+  const ramp = `data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":2.5,"ease":"in-out"},{"t":1,"v":0.4}]}]}'`;
+  const created = await project(request, rate, (seconds) =>
+    [
+      `<video id="slow" src="a.mp4" muted data-start="0" data-duration="${seconds(30)}" data-media-start="${seconds(7)}" data-playback-rate="0.4" data-track-index="0" style="${fill}"></video>`,
+      `<video id="fast" src="a.mp4" muted data-start="${seconds(30)}" data-duration="${seconds(30)}" data-media-start="${seconds(10)}" data-playback-rate="3" data-track-index="0" style="${fill}"></video>`,
+      `<video id="ramp" src="a.mp4" muted data-start="${seconds(60)}" data-duration="${seconds(50)}" data-media-start="${seconds(13)}" ${ramp} data-track-index="0" style="${fill};scale:0.5"></video>`,
+    ].join("\n"),
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await parity(browser, created, 30, [0, 14, 29, 30, 41, 59, 60, 71, 83, 109]);
+});
+
 /** Two cuts on V1 with media offsets, the second of a different file and size. */
 async function cutsProject(
   request: APIRequestContext,
