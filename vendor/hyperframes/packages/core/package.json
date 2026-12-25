@@ -1,7 +1,7 @@
 {
   "name": "@hyperframes/core",
   "x-cutroom-modified": "Cutroom removes test and font-generation development dependencies and exports the colour grading bake.",
-  "version": "0.10.70",
+  "version": "0.10.71",
   "description": "",
   "repository": {
     "type": "git",

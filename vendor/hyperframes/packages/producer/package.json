@@ -1,7 +1,7 @@
 {
   "name": "@hyperframes/producer",
   "x-cutroom-modified": "Cutroom removes the AWS Lambda development dependency.",
-  "version": "0.10.70",
+  "version": "0.10.71",
   "description": "HTML-to-video rendering engine using Chrome's BeginFrame API",
   "repository": {
     "type": "git",
