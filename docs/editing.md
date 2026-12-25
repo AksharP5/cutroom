@@ -608,7 +608,7 @@ A page's styles and scripts often name a clip by its ID. When a razor, a range d
 
 - The second piece's ID joins each style rule that names the clip, as in `#talk, #talk-k7q2xa { … }`.
 - GSAP calls that name it, such as `tl.to("#talk", { x: 100 }, 2)`, get a copy for the second piece. If the cut moves that piece, its copies move with it. Animation that has to begin partway through goes in a small timeline of its own inside yours, which stays in Source in the Motion section.
-- A CSS animation carries on through the cut with an `animation-delay`.
+- A CSS animation carries on through the cut with an `animation-delay`. The animation can come from the page's own styles, a project stylesheet loaded with a link or `@import`, or rules a script adds.
 - IDs inside the clip are renamed in the second piece, along with what points at them.
 - If the page animates the clip, the second piece gets a `data-cutroom-cut-from` attribute with the first one's ID, so Script knows they belong together.
 
@@ -630,7 +630,7 @@ These are refused:
 - a stylesheet or script file in your project that names the clip
 - a clip in a scene file, when a page that plays the scene names the clip in its own styles or scripts, or in a file it links to
 - a clip that holds video, sound, a scene file or an element with a `data-start` of its own. A scene written in the page may hold video, sound and timed elements
-- a CSS animation set by several rules, marked `!important` or conditional on `@media`, `@supports` or `@container`, or one that moves the same property as a tween
+- a CSS animation set by several rules, with a delay or length a script works out, marked `!important` or conditional on `@media`, `@supports` or `@container`, or one that moves the same property as a tween
 - a clip that Cutroom animates too, with a zoom, keyframes or a transition, when a style rule sets its CSS animation, even to `none`
 - inline event handlers inside the clip
 - a scene written in the page whose script reaches outside it

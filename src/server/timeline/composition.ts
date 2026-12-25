@@ -3508,7 +3508,7 @@ function cutAndTextRestrictions(
     };
   }
   const css = cssCheck(parsed.page, element);
-  if (!css.animated) return text ? { text } : undefined;
+  if (!css.animated && !css.refusal) return text ? { text } : undefined;
   const refusal =
     css.refusal ??
     (css.itself &&

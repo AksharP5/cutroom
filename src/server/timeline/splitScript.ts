@@ -11,6 +11,7 @@ import type {
   Program,
   Statement,
 } from "acorn";
+import { fullAncestor } from "acorn-walk";
 
 /**
  * The scripts Cutroom can follow whole. Every statement is one of a few plain shapes, so nothing the
@@ -643,6 +644,53 @@ export interface PieceTweens {
   tweens: readonly { tween: ScriptTween; selector: string }[];
   /** Seconds the piece plays later than the content it was cut from. */
   shift: number;
+}
+
+const ADDS_STYLES =
+  /\b(?:insertRule|adoptedStyleSheets|replaceSync|createElement|innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment)\b/;
+const ANIMATES =
+  /@(?:-webkit-)?keyframes\b|(?:^|[{;\s])animation(?:-name)?\s*:/i;
+
+/** A string as the script writes it, with `workedOut` for each part only running it would tell. */
+function writtenText(node: AnyNode, workedOut: string): string {
+  if (node.type === "Literal") return String(node.value);
+  if (node.type === "BinaryExpression" && node.operator === "+")
+    return (
+      writtenText(node.left, workedOut) + writtenText(node.right, workedOut)
+    );
+  return node.type === "TemplateLiteral"
+    ? node.quasis.map(({ value }) => value.cooked ?? "").join(workedOut)
+    : workedOut;
+}
+
+/**
+ * The CSS a script adds to animate the page, with `workedOut` for each part it works out:
+ * undefined for none, null when Cutroom can't tell which rules there are.
+ */
+export function scriptAnimationCss(
+  code: string,
+  workedOut: string,
+): string | null | undefined {
+  if (!ADDS_STYLES.test(code) || !ANIMATES.test(code)) return;
+  const tree = parseGsapScriptAcornForWrite(code);
+  if (!tree) return null;
+  const sheets: string[] = [];
+  let whole = true;
+  fullAncestor(tree.ast, (node, _, ancestors) => {
+    const joins = (item: AnyNode | undefined) =>
+      item?.type === "TemplateLiteral" ||
+      (item?.type === "BinaryExpression" && item.operator === "+");
+    if (joins(ancestors.at(-2)) || !(joins(node) || node.type === "Literal"))
+      return;
+    const text = writtenText(node, workedOut);
+    if (!ANIMATES.test(text)) return;
+    const css = /<style\b[^>]*>([^]*?)<\/style/i.exec(text)?.[1] ?? text;
+    if (css.includes("{") && css.split("{").length === css.split("}").length)
+      sheets.push(css);
+    else whole = false;
+  });
+  if (!whole) return null;
+  return sheets.length ? sheets.join("\n") : undefined;
 }
 
 const quote = (text: string) => JSON.stringify(text).replaceAll("</", "<\\/");
