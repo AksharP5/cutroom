@@ -1377,7 +1377,8 @@ export function connectPreview(
       return timingAllowed;
     },
     async updateTiming(
-      time: number,
+      /** The playhead, read as the page starts the update: it can move while that is prepared. */
+      time: () => number,
       signal: AbortSignal,
       latest: () => boolean,
       /** Waits for edits on their way; true when there were any. */
@@ -1445,7 +1446,7 @@ export function connectPreview(
             caption,
             keepCaptionDraft: savedDraft !== captionDraft,
             expectedRevision: timingRevision,
-            time,
+            time: time(),
           },
           signal,
           started,
@@ -1474,7 +1475,7 @@ export function connectPreview(
           mixSignature: snapshot.mix.signature,
           gains: snapshot.mix.gains,
           expectedRevision: timingRevision,
-          time,
+          time: time(),
         },
         signal,
         started,
