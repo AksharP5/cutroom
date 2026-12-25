@@ -143,8 +143,13 @@ jobs:
           ./ffmpeg -version | head -1
           echo "$PWD" >> "$GITHUB_PATH"
       # The runner image already ships Chromium's system libraries, so skip --with-deps and its apt-get.
-      - run: bunx playwright install chromium
+      # The download barely uses the processor, so jobs that open the app build it meanwhile.
+      - name: Install Chromium and build the app
         timeout-minutes: 5
+        run: |
+          bunx playwright install chromium &
+          if ${{ matrix.browser != null || matrix.perf != null }}; then bun run build; fi
+          wait $!
       - name: Set browser paths
         run: |
           browser=$(bun -e 'import { chromium } from "@playwright/test"; process.stdout.write(chromium.executablePath())')
@@ -164,8 +169,6 @@ jobs:
           SHARD: ${{ matrix.unit }}
         run: bun test --parallel --timeout=20000 --shard="$SHARD" --timings=tests/timings.json --path-ignore-patterns='**/*.timed.test.ts'
       # e2e/slow-tests.json balances the browser and performance shards.
-      - if: matrix.browser || matrix.perf
-        run: bun run build
       - name: Run browser shard
         if: matrix.browser
         env:
