@@ -25,6 +25,7 @@ import { connectLocalServer, requestStop } from "../src/local/server";
 import type { LocalServer } from "../src/local/server";
 import { createLifetime } from "../src/server/lifetime";
 import { STREAM_GONE } from "../src/shared/eventStream";
+import { reservePort } from "./reserve-port";
 
 const repository = resolve(import.meta.dir, "..");
 const idle = {
@@ -65,13 +66,7 @@ function openTab(
 async function workspace() {
   const home = await mkdtemp(join(tmpdir(), "cutroom-shared-"));
   cleanups.push(() => rm(home, { recursive: true, force: true }));
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const baseUrl = probe.url.origin;
-  await probe.stop(true);
+  const baseUrl = `http://127.0.0.1:${await reservePort()}`;
   const dataDir = join(home, "data");
   const socket = importSocketPath(baseUrl, dataDir);
   cleanups.push(async () => {
@@ -144,7 +139,7 @@ test("a second server never opens the same projects, on this port or another", a
     code: 3,
     message: expect.stringContaining("already in use"),
   });
-  expect(await started("0" + String(Number(env.CUTROOM_PORT) + 1))).toEqual({
+  expect(await started(`0${await reservePort()}`)).toEqual({
     code: 1,
     message: expect.stringContaining(`already open at ${baseUrl}`),
   });
