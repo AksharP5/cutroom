@@ -1,6 +1,10 @@
+import { styleDeclarations } from "./elementStyle";
 import type { Clip, Command } from "./schema";
 
 type SetClip = Extract<Command, { type: "setClip" }>;
+
+type Crop = NonNullable<Clip["crop"]>;
+const UNPLACED = { scaleX: null, scaleY: null, rotation: null };
 
 export type ClipTransform = Pick<
   Clip,
@@ -30,6 +34,49 @@ export const transformStyle = ({
       ? null
       : `inset(${crop.top}px ${crop.right}px ${crop.bottom}px ${crop.left}px)`,
 });
+
+/** The filter that `cropFilter` writes, percent-encoded so it needs no quotes in CSS or HTML. */
+const cropSvg = (right: string, bottom: string, left: string, top: string) =>
+  "<svg xmlns='http://www.w3.org/2000/svg'>" +
+  "<filter id='crop' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'>" +
+  `<feFlood result='box'/><feOffset dx='${right}' dy='${bottom}'/>` +
+  "<feComposite in='SourceGraphic' operator='in' result='cut'/>" +
+  `<feOffset in='box' dx='${left}' dy='${top}'/>` +
+  "<feComposite in='cut' operator='in'/></filter></svg>";
+export const cropFilterOf = (...edges: Parameters<typeof cropSvg>) =>
+  `url(data:image/svg+xml,${cropSvg(...edges).replace(
+    /[<>#' ]/g,
+    (character) =>
+      `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
+  )}#crop)`;
+/** A crop as the first of a clip's filters: the box, less what each edge trims. */
+export const cropFilter = ({ top, right, bottom, left }: Crop) =>
+  cropFilterOf(
+    String(0 - right),
+    String(0 - bottom),
+    String(left),
+    String(top),
+  );
+
+/**
+ * The crop, shadow and blur a clip draws. CSS clips an element after filtering it, which would cut
+ * its shadow off with the crop, so a clip with both is cropped by a filter ahead of the shadow.
+ */
+export function cropAndFilter({
+  crop,
+  style,
+}: Pick<Clip, "crop" | "style">): Record<
+  "clip-path" | "filter",
+  string | null
+> {
+  const { filter } = styleDeclarations(style);
+  return crop && style.shadow
+    ? { "clip-path": null, filter: `${cropFilter(crop)} ${filter}` }
+    : {
+        "clip-path": transformStyle({ ...UNPLACED, crop })["clip-path"],
+        filter,
+      };
+}
 
 /**
  * Applies a `setClip` transform change. The identity is stored as null, so a clip at 100%,

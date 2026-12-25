@@ -12,7 +12,8 @@ import type {
   Keyframes,
   NamedEase,
 } from "./schema";
-import { transformStyle } from "./transform";
+import { styleDeclarations } from "./elementStyle";
+import { cropFilter, transformStyle } from "./transform";
 
 export type KeyframeValues = {
   [P in KeyframeProperty]: z.output<(typeof KeyframeValueSchemas)[P]>;
@@ -617,7 +618,10 @@ export function retimeKeyframes(
 }
 
 const CSS: {
-  [P in KeyframeProperty]: (value: KeyframeValues[P]) => [string, string];
+  [P in KeyframeProperty]: (
+    value: KeyframeValues[P],
+    filter?: string,
+  ) => [string, string];
 } = {
   position: ({ x, y }) => ["translate", `${x}px ${y}px`],
   scale: ({ x, y }) => [
@@ -625,19 +629,29 @@ const CSS: {
     transformStyle({ scaleX: x, scaleY: y, rotation: null, crop: null }).scale!,
   ],
   rotation: (degrees) => ["rotate", `${degrees}deg`],
-  crop: (crop) => [
-    "clip-path",
-    transformStyle({ scaleX: null, scaleY: null, rotation: null, crop })[
-      "clip-path"
-    ]!,
-  ],
+  crop: (crop, filter) =>
+    filter
+      ? ["filter", `${cropFilter(crop)} ${filter}`]
+      : [
+          "clip-path",
+          transformStyle({ scaleX: null, scaleY: null, rotation: null, crop })[
+            "clip-path"
+          ]!,
+        ],
   opacity: (opacity) => ["opacity", String(opacity)],
 };
-/** The CSS longhand and value that draw a property's value, for the stylesheet and drafts. */
+/**
+ * The CSS longhand and value that draw a property's value, for the stylesheet and drafts. A crop
+ * goes ahead of the clip's shadow when `filter` has one.
+ */
 export const keyframeCss = <P extends KeyframeProperty>(
   property: P,
   value: KeyframeValues[P],
-) => CSS[property](value);
+  filter?: string,
+) => CSS[property](value, filter);
+/** The shadow and blur of a clip with a shadow, which its keyframed crop is drawn ahead of. */
+export const shadowFilter = ({ style }: Pick<Clip, "style">) =>
+  (style.shadow && styleDeclarations(style).filter) ?? undefined;
 
 /**
  * A clip's length in seconds. The runtime takes `data-duration` off a nested composition as it

@@ -4,7 +4,11 @@ import type {
   KeyframeProperty,
   Timeline,
 } from "../../../shared/timeline/schema";
-import { keyframeCss, tracksOf } from "../../../shared/timeline/keyframes";
+import {
+  keyframeCss,
+  shadowFilter,
+  tracksOf,
+} from "../../../shared/timeline/keyframes";
 import type { KeyframeValues } from "../../../shared/timeline/keyframes";
 import { editTimeline } from "../timeline";
 import {
@@ -54,7 +58,7 @@ export const draftKeyframe = <P extends KeyframeProperty>(
   property: P,
   value: KeyframeValues[P],
 ) => {
-  const [name, css] = keyframeCss(property, value);
+  const [name, css] = keyframeCss(property, value, shadowFilter(clip));
   previewKeyframe(clip.id, { [name]: css });
 };
 
@@ -69,7 +73,7 @@ export function draftPlacement(clip: Clip, to: Placement) {
     value: KeyframeValues[P],
   ) => {
     if (!isKeyed(clip, property)) return;
-    const [name, css] = keyframeCss(property, value);
+    const [name, css] = keyframeCss(property, value, shadowFilter(clip));
     keyed[name] = css;
   };
   key("position", to.position);

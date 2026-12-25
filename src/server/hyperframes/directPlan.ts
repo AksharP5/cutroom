@@ -60,6 +60,7 @@ import {
 import {
   KEYFRAMES_ATTRIBUTE,
   KEYFRAME_STYLE_ATTRIBUTE,
+  croppedShadows,
   keyframeStyle,
   keyframesAttribute,
   readKeyframes,
@@ -2139,13 +2140,17 @@ export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
     .map((node) => node.value)
     .join("")
     .trim();
+  const clips = elements(root);
   return (
     `<style ${marker.name}="${marker.value}">\n${css}\n</style>` ===
     keyframeStyle(
-      elements(root).flatMap(
-        (element) => attribute(element, KEYFRAMES_ATTRIBUTE) ?? [],
-      ),
+      clips.flatMap((element) => attribute(element, KEYFRAMES_ATTRIBUTE) ?? []),
       fps,
+      croppedShadows(
+        clips.map(({ attrs }) =>
+          Object.fromEntries(attrs.map(({ name, value }) => [name, value])),
+        ),
+      ),
     )
   );
 }
@@ -2613,7 +2618,14 @@ export function placedClip(
     attrs[`data-hf-edit-base-${axis}`] !== undefined;
   if (!based("x") || !based("y"))
     return { reason: `${id} has a position without its baseline` };
-  const crop = style.crop ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  // A cropped shadow keeps its crop in the filter, which the style above leaves out.
+  const crop = (decorated && shadow ? readClipStyle(attrs["style"]) : style)
+    .crop ?? {
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  };
   const placement: Placement = {
     x: readPosition(attrs, "x") ?? 0,
     y: readPosition(attrs, "y") ?? 0,
@@ -2626,10 +2638,9 @@ export function placedClip(
     ...filtered,
     beneath: frame.beneath,
   };
-  // The browser crops the shadow and the blur's reach along with the picture.
-  const reaches = placement.shadow ? "shadow" : placement.blur && "blur";
-  if (reaches && Object.values(crop).some((edge) => edge > 0))
-    return { reason: `${id} has a cropped ${reaches}` };
+  // The browser crops the blur's reach along with the picture.
+  if (placement.blur && Object.values(crop).some((edge) => edge > 0))
+    return { reason: `${id} has a cropped blur` };
   const box = {
     left: 0,
     top: 0,
