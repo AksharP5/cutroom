@@ -1,4 +1,10 @@
-import { clipEnd, TimelineError } from "../../shared/timeline/apply";
+import {
+  animationOrigin,
+  canonicalSeconds,
+  clipEnd,
+  TimelineError,
+} from "../../shared/timeline/apply";
+import { frameTime } from "../../shared/timeline/time";
 import type {
   Clip,
   Timeline,
@@ -9,7 +15,11 @@ import {
   tailShift,
   tailShifts,
 } from "../../shared/timeline/tailShift";
+import { moveAnimation } from "../timeline/moveAnimation";
+import type { ParsedComposition } from "../timeline/composition";
+import type { SceneElement } from "./sceneSources";
 import {
+  applyEdits,
   compositionMarkup,
   compositionScope,
   historyComposition,
@@ -144,7 +154,42 @@ export function timelineReplayCache() {
   };
 }
 
-export function reverseTimeline(
+type Scenes = ReadonlyMap<string, readonly SceneElement[]>;
+
+/** Moves the page's animation along with clips that go to their places in `to`. */
+function followClips(from: ParsedComposition, to: Timeline, scenes: Scenes) {
+  const standing = new Map(from.timeline.clips.map((clip) => [clip.id, clip]));
+  const shifts = new Map<string, number>();
+  for (const clip of to.clips) {
+    const old = standing.get(clip.id);
+    if (!old) continue;
+    const by = canonicalSeconds(
+      animationOrigin(clip, to.fps) - animationOrigin(old, from.timeline.fps),
+    );
+    if (!by) continue;
+    // Both ends are rounded to a millionth, so their distance can be one off.
+    const slid =
+      Math.abs(by - frameTime(clip.start - old.start, to.fps)) < 1e-5;
+    if (old.duration !== clip.duration || !slid) return null;
+    shifts.set(clip.id, by);
+  }
+  const animation = moveAnimation(from, to, {
+    shifts,
+    moved: new Set(shifts.keys()),
+    split: new Set(),
+    pasted: [],
+    scenes,
+  });
+  return animation.behind && { ...animation, behind: animation.behind, shifts };
+}
+
+/** A page's text without how a number is written, or the space the first edit takes out around a new head. */
+const plain = (text: string | null | undefined) =>
+  text
+    ?.replace(/\d*\.?\d+/g, (number) => String(Number(number)))
+    .replace(/(<html\b[^>]*>)\s+(?=<body\b)/i, "$1");
+
+export async function reverseTimeline(
   cache: ReturnType<typeof timelineReplayCache>,
   path: string,
   sources: { before: string; after: string; current: string },
@@ -154,6 +199,7 @@ export function reverseTimeline(
     current: TimelineSettings;
     restored: TimelineSettings;
   },
+  scenesOf: (sources: string[]) => Promise<Scenes>,
 ) {
   try {
     const project = (state: "before" | "after" | "current") =>
@@ -192,10 +238,52 @@ export function reverseTimeline(
     const after = cache.structure(path, sources.after);
     const current = cache.structure(path, sources.current);
     if (!before || !after || !current) return null;
+    /**
+     * A move writes its clips' new animation starts into the page's script, so a later one changes
+     * the same script. The move is still undone by moving its clips and their animation back, when
+     * that is all the edit changed there.
+     */
+    const moveBack = async () => {
+      const kept = reverseComposition(before, after, current, slid, []);
+      if (!kept) return null;
+      const written = project("after");
+      const standing = project("current");
+      const scenes = await scenesOf([
+        ...new Set(
+          standing.page.elements.flatMap(
+            ({ attrs }) => attrs["data-composition-src"] ?? [],
+          ),
+        ),
+      ]);
+      const own = followClips(written, project("before").timeline, scenes);
+      const undone = own && applyEdits(written.html, own.edits);
+      if (
+        !undone ||
+        plain(cache.structure(path, undone)?.outside) !== plain(before.outside)
+      )
+        return null;
+      const back = followClips(
+        standing,
+        cache.project(path, kept.source, settings.restored).timeline,
+        scenes,
+      );
+      if (
+        !back ||
+        [...back.shifts.keys()].some(
+          (id) => back.behind.has(id) && !own.behind.has(id),
+        )
+      )
+        return null;
+      return reverseComposition(before, after, current, slid, back.edits);
+    };
+    const scriptsDiffer =
+      before.outside !== after.outside && after.outside !== current.outside;
     const merged =
       sources.after === sources.current
         ? { source: sources.before, structural: true }
-        : reverseComposition(before, after, current, slid);
+        : scriptsDiffer
+          ? await moveBack()
+          : reverseComposition(before, after, current, slid);
     if (!merged || !merged.structural) return merged;
     const standing = project("current").timeline;
     if (
