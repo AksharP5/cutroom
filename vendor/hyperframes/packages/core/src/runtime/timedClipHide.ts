@@ -1,7 +1,9 @@
+// Modified by Cutroom to paint the next video out of sight before its cut.
 import { CLIP_HIDDEN_ATTR, olderShaderBuildOnPage, revealClip } from "./clipReveal";
 import {
   capturePageIn,
   defersMediaIn,
+  PAINTS_EARLY_ATTR,
   RUNTIME_STAMPED_ATTR,
   STUDIO_PREVIEW_MARK_META,
   STUDIO_PREVIEW_UPCOMING_ATTR,
@@ -16,6 +18,7 @@ const HIDE_UNTIL_FIRST_PASS =
 const PREVIEW_HIDE_UNTIL_FIRST_PASS = 'img[loading="lazy"] { display: none !important; }';
 const SKIP_ATTR = "data-hf-skip-hidden-images";
 export { CLIP_HIDDEN_ATTR };
+const MASK_VIDEO_BEFORE_ITS_CUT = `video[${PAINTS_EARLY_ATTR}] { mask-image: linear-gradient(transparent, transparent) !important; clip-path: inset(0 calc(100% - 1px) calc(100% - 1px) 0) !important; }`;
 const SKIPPABLE_CLIP = `[data-start]:not(video, audio, img, [${STUDIO_PREVIEW_UPCOMING_ATTR}], [${RUNTIME_STAMPED_ATTR}])`;
 export const SKIPPED_CLIP = `${SKIPPABLE_CLIP}[${CLIP_HIDDEN_ATTR}]`;
 const STUDIO_PREVIEW_MARK = `meta[name="${STUDIO_PREVIEW_MARK_META}"]`;
@@ -106,6 +109,8 @@ export function hideTimedClipsUntilFirstPass(options?: { deferFirstPass?: boolea
     appendStyle(parent, SKIP_ATTR, skipHiddenImages(HIDDEN_CLIP_DOUBLED_FOR_WEIGHT));
   if (!document.querySelector(`style[${CONTENTS_ATTR}]`))
     appendStyle(parent, CONTENTS_ATTR, hideHiddenClipContents(HIDDEN_CLIP_DOUBLED_FOR_WEIGHT));
+  if (!document.querySelector(`style[${PAINTS_EARLY_ATTR}]`))
+    appendStyle(parent, PAINTS_EARLY_ATTR, MASK_VIDEO_BEFORE_ITS_CUT);
   if (options?.deferFirstPass === false) return;
   const win = window as FirstPassWindow;
   // A runtime that already initialised may never run another pass to lift a new rule.
