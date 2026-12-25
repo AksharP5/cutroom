@@ -21,6 +21,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { localMediaPath } from "../src/shared/media";
+import { AGENT_HEADER } from "../src/shared/review";
 import { projectFixture } from "./project-fixture";
 import { projectViews } from "../src/server/projects/view";
 
@@ -337,6 +338,65 @@ test("remove moves an unused file to the project trash and undo brings it back",
   ).toMatchObject({ trash: "trash/unused 2.mp3" });
   expect(await readFile(at("trash/unused.mp3"))).toEqual(audio);
   expect(await readFile(at("trash/unused 2.mp3"), "utf8")).toBe("second");
+});
+
+test("emptying the trash frees its files, and Undo goes on to the edits before it", async () => {
+  const trash = async (method = "GET") =>
+    (
+      await fixture.request(`/projects/${project.id}/media/trash`, method)
+    ).json();
+  expect(await trash()).toEqual({ files: 0, bytes: 0 });
+  const logo = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  await writeFile(at("assets/logo.svg"), logo);
+  await (await fixture.store.history(project)).checkpoint();
+  for (const path of ["assets/unused.mp3", "assets/logo.svg"])
+    expect((await post("remove", { path })).status).toBe(200);
+  expect(
+    (await post("rename", { path: "assets/my clip.mp4", name: "talk.mp4" }))
+      .status,
+  ).toBe(200);
+  await writeFile(at("trash/.DS_Store"), "finder");
+  expect(await trash()).toEqual({ files: 3, bytes: 2048 + logo.length + 6 });
+
+  const agent = await fixture.app.request(
+    `/api/cutroom/projects/${project.id}/media/trash`,
+    { method: "DELETE", headers: { [AGENT_HEADER]: "external" } },
+  );
+  expect(agent.status).toBe(403);
+  expect(await present("trash/unused.mp3")).toBe(true);
+
+  expect(await trash("DELETE")).toEqual({ files: 0, bytes: 0 });
+  expect(await present("trash")).toBe(false);
+  expect((await entries()).at(-1)?.label).toBe("Empty trash");
+
+  expect((await step("undo")).status).toBe(200);
+  expect(await present("assets/my clip.mp4")).toBe(true);
+  const history = z
+    .object({ canUndo: z.boolean() })
+    .parse(
+      await (await fixture.request(`/projects/${project.id}/history`)).json(),
+    );
+  expect(history.canUndo).toBe(false);
+
+  expect(
+    (await post("remove", { path: "assets/my clip.mp4", confirmUsed: true }))
+      .status,
+  ).toBe(200);
+  expect((await step("undo")).status).toBe(200);
+  expect(await present("assets/my clip.mp4")).toBe(true);
+});
+
+test("a trash folder that is a link is neither counted nor emptied", async () => {
+  await mkdir(at("elsewhere"));
+  await writeFile(at("elsewhere/keep.mp3"), "kept");
+  await symlink(at("elsewhere"), at("trash"));
+  const url = `/projects/${project.id}/media/trash`;
+  expect(await (await fixture.request(url)).json()).toEqual({
+    files: 0,
+    bytes: 0,
+  });
+  await fixture.request(url, "DELETE");
+  expect(await present("elsewhere/keep.mp3")).toBe(true);
 });
 
 test("remove asks before taking a file the timeline still uses", async () => {
