@@ -1446,7 +1446,9 @@ export function App() {
                                 desktopUpdate.availableVersion
                               ? `${desktopUpdate.availableVersion} ready`
                               : desktopUpdate.status === "error"
-                                ? "Couldn't check for updates"
+                                ? desktopUpdate.availableVersion
+                                  ? `Couldn't download ${desktopUpdate.availableVersion}`
+                                  : "Couldn't check for updates"
                                 : desktopUpdate.checked
                                   ? "Up to date"
                                   : null;

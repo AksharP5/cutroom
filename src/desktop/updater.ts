@@ -44,6 +44,7 @@ export interface DesktopUpdateState {
   currentVersion: string;
   status: "idle" | "checking" | "downloading" | "ready" | "error";
   checked: boolean;
+  /** With the status "error", the version whose download failed; null when the check itself did. */
   availableVersion: string | null;
   error: string | null;
   lastRolledBackVersion: string | null;
@@ -157,6 +158,17 @@ function isLoopbackUrl(rawUrl: string) {
   }
 }
 
+const connectionLost = (what: string) => (cause: unknown) => {
+  throw new Error(
+    `${what} Check your connection, then choose Check now to try again.`,
+    { cause },
+  );
+};
+
+const downloadStopped = connectionLost(
+  "The download stopped before it finished.",
+);
+
 async function writeJsonAtomically(path: string, value: unknown) {
   await mkdir(dirname(path), { recursive: true });
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -248,7 +260,7 @@ async function downloadAndVerifyArchive(options: {
     headers: { "User-Agent": options.userAgent },
     redirect: "follow",
     signal: options.signal,
-  });
+  }).catch(downloadStopped);
   if (!response.ok || !response.body)
     throw new Error(`Update download failed (${response.status}).`);
   assertAllowedDownloadUrl(response.url, options.allowLoopbackHttp);
@@ -256,9 +268,13 @@ async function downloadAndVerifyArchive(options: {
   await pipeline(
     response.body,
     async function* (chunks) {
-      for await (const chunk of chunks) {
-        hash.update(chunk);
-        yield chunk;
+      try {
+        for await (const chunk of chunks) {
+          hash.update(chunk);
+          yield chunk;
+        }
+      } catch (error) {
+        downloadStopped(error);
       }
     },
     createWriteStream(options.destination, { mode: 0o600 }),
@@ -428,6 +444,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       resolveRun = done;
     });
     status = "checking";
+    availableVersion = persisted.pending?.version ?? null;
     errorMessage = null;
     let stagingDir: string | undefined;
     try {
@@ -446,7 +463,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
           controller.signal,
           AbortSignal.timeout(15_000),
         ]),
-      });
+      }).catch(connectionLost("Cutroom could not reach the update server."));
       if (!releaseResponse.ok)
         throw new Error(
           `Release check failed with status ${releaseResponse.status}.`,
@@ -505,14 +522,14 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
           controller.signal,
           AbortSignal.timeout(15_000),
         ]),
-      });
+      }).catch(downloadStopped);
       if (!checksumResponse.ok)
         throw new Error(
           `Checksum download failed with status ${checksumResponse.status}.`,
         );
       assertAllowedDownloadUrl(checksumResponse.url, allowLoopbackHttp);
       const expectedDigest = parseSha256Checksum(
-        await checksumResponse.text(),
+        await checksumResponse.text().catch(downloadStopped),
         archiveName,
       );
 
@@ -582,7 +599,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         availableVersion = persisted.pending?.version ?? null;
       } else {
         status = persisted.pending ? "ready" : "error";
-        availableVersion = persisted.pending?.version ?? null;
+        availableVersion = persisted.pending?.version ?? availableVersion;
         errorMessage = error instanceof Error ? error.message : String(error);
       }
       emit();
