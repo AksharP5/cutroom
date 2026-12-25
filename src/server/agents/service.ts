@@ -23,7 +23,7 @@ import { environmentVersion } from "./environment";
 import { createNativeRuntimeFactory } from "./factory";
 import { isCutroomEdit } from "./tool-permissions";
 import { projectNames } from "./tool-subject";
-import { completeMessage } from "./runtime";
+import { completeMessage, describeFailure } from "./runtime";
 import type { AgentRuntime, ModelSelection, RuntimeFactory } from "./runtime";
 import {
   projectAttachments,
@@ -651,7 +651,7 @@ export class AgentService {
       if (!this.disposed && this.requireSession(id).status === "running")
         this.apply(id, {
           type: "error",
-          message: error instanceof Error ? error.message : String(error),
+          ...describeFailure(error),
           ...(error instanceof NativeSessionConflict
             ? { code: error.code }
             : {}),
@@ -894,7 +894,7 @@ export class AgentService {
         if (session.status !== "error")
           this.apply(id, {
             type: "error",
-            message: error instanceof Error ? error.message : String(error),
+            ...describeFailure(error),
           });
         void this.persist().catch((failure) => this.storageFailed(failure));
       });
@@ -1150,7 +1150,10 @@ export class AgentService {
     }
     if (event.type === "error") {
       session.status = "error";
-      const message = completeMessage(event.message, "system");
+      const message = {
+        ...completeMessage(event.message, "system"),
+        ...(event.detail && { detail: event.detail }),
+      };
       session.messages.push(message);
       this.emit(id, { type: "message", message });
       this.emit(id, { type: "status", status: "error" });

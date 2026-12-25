@@ -22,6 +22,7 @@ import {
   agentInstructions,
   agentPrompt,
   completeMessage,
+  describeFailure,
   toolCalls,
 } from "./runtime";
 import type { AgentRuntime, ModelSelection, RuntimeOptions } from "./runtime";
@@ -365,13 +366,12 @@ export class CodexRuntime implements AgentRuntime {
   private receive(message: RpcMessage) {
     const params = message.params ?? {};
     if (message.method === "cutroom/disconnected") {
-      const error = new Error(
-        typeof params.message === "string"
-          ? params.message
-          : "The Codex connection closed.",
-      );
+      const error =
+        params.error instanceof Error
+          ? params.error
+          : new Error("The Codex connection closed.");
       if (this.active) this.active.reject(error);
-      else this.options.emit({ type: "error", message: error.message });
+      else this.options.emit({ type: "error", ...describeFailure(error) });
       return;
     }
     if (!this.threadId || params.threadId !== this.threadId) return;

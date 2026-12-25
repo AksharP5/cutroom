@@ -10,6 +10,7 @@ import type { HfAudioFxChain } from "@hyperframes/core/audio-fx";
 import { runFfmpeg, windowPrerollSeconds } from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
 import { renderHost } from "@hyperframes/engine/render-host";
+import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import type {
   AudioProgress,
   RenderProgress,
@@ -291,7 +292,7 @@ export async function alignRangeAudio(input: {
         ? ["-c:a", "libopus", "-b:a", "128k"]
         : [
             "-c:a",
-            "aac",
+            ...AAC_ENCODER,
             "-b:a",
             renderHost().aacBitrate ?? "192k",
             // The edit list uses the movie clock, which defaults to milliseconds.

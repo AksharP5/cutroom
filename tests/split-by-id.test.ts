@@ -507,8 +507,10 @@ test("Tighten keeps the pauses under a clip the page animates, shortens the rest
     });
     expect(first.value.notices).toEqual([
       "Left 1 pause as it was, because Card can't be cut there.",
-      "Card's animation stayed behind.",
     ]);
+    expect(await f.source()).toContain(
+      'tl.to("#card", { x: 200, duration: 4, ease: "none" }, 1.5);',
+    );
     expect(await clips()).toContainEqual({
       id: "card",
       start: 45,

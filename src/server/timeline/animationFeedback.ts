@@ -24,6 +24,8 @@ export async function animationFeedback(
   origins: ReadonlyMap<string, ClipOrigin>,
   snapshots: ReadonlyMap<string, ParsedComposition>,
   readExternal: (src: string) => Promise<string | null>,
+  /** Moved clips whose animation went with them. */
+  followed: ReadonlySet<string> = new Set(),
 ): Promise<AnimationLeftBehind[]> {
   const previous = new Map(
     before.timeline.clips.map((clip) => [clip.id, clip]),
@@ -49,7 +51,11 @@ export async function animationFeedback(
     )
       continue;
     const old = previous.get(clip.id);
-    if (old && !canonicalSeconds(shifts.get(clip.id) ?? 0)) continue;
+    if (
+      old &&
+      (!canonicalSeconds(shifts.get(clip.id) ?? 0) || followed.has(clip.id))
+    )
+      continue;
     const origin = origins.get(clip.id);
     const cut = !old && !!origin && "copyOf" in origin;
     if (old) add(before, { clip, sourceId: old.id, cut });

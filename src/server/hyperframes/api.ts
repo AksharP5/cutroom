@@ -1,5 +1,6 @@
 import { prepareMatteExport } from "../matte/export";
 import type { MatteService } from "../matte/service";
+import { clipBackground, cutoutWait } from "../../shared/matte";
 import {
   fileFingerprint,
   inMediaTrash,
@@ -185,7 +186,7 @@ import {
   emptyTimelineSettings,
   isAudioKind,
 } from "../../shared/timeline/schema";
-import type { Clip } from "../../shared/timeline/schema";
+import type { Clip, TimelineSettings } from "../../shared/timeline/schema";
 import { trackGainPreview } from "./trackGainPreview";
 import { sceneLayoutUpdate, sceneLayouts } from "./sceneLayouts";
 import { linkedBoxes } from "./linkedFootage";
@@ -365,6 +366,7 @@ export function createHyperframesApi(
     ids: ReadonlySet<string>;
     dependencies: string;
     mixStamp: string;
+    settings: TimelineSettings;
     authored: SourceTimingRead;
     compiled: PreviewTiming;
     mix: TrackGainPreview;
@@ -418,9 +420,14 @@ export function createHyperframesApi(
     const saved = await read();
     if (!saved) return null;
     const [source, dependencies, document] = saved;
+    const mixStamp = trackMixStamp(document);
+    const scenesMix = trackMixStamp({
+      ...document,
+      timelines: { ...document.timelines, "index.html": page.settings },
+    });
     if (
       dependencies === null ||
-      trackMixStamp(document) !== page.mixStamp ||
+      scenesMix !== page.mixStamp ||
       !(await onlyCaptionsChanged(
         project,
         source.content,
@@ -429,10 +436,10 @@ export function createHyperframesApi(
       ))
     )
       return null;
-    const sounding = async (content: string) =>
+    const sounding = async (content: string, settings: TimelineSettings) =>
       readSounds(
         content,
-        document.timelines["index.html"] ?? emptyTimelineSettings(),
+        settings,
         (
           await mediaFacts(
             project,
@@ -445,9 +452,14 @@ export function createHyperframesApi(
         ),
       );
     // Nothing it was read from has changed since, so one read of the loaded page serves every edit.
-    page.sounds ??= sounding(page.source).catch(() => null);
+    page.sounds ??= sounding(page.source, page.settings).catch(() => null);
     const before = await page.sounds;
-    const after = before && (await sounding(source.content));
+    const after =
+      before &&
+      (await sounding(
+        source.content,
+        document.timelines["index.html"] ?? emptyTimelineSettings(),
+      ));
     const sounds = after && savedSounds(before, after, page.compiled.clips);
     if (!sounds) return null;
     const now = await read();
@@ -455,15 +467,19 @@ export function createHyperframesApi(
       !now ||
       now[0].version !== source.version ||
       now[1] !== dependencies ||
-      trackMixStamp(now[2]) !== page.mixStamp
+      trackMixStamp(now[2]) !== mixStamp
     )
       return again ? playedSounds(project, page, false) : null;
+    const signature = sameSounds(before, after)
+      ? page.mix.signature
+      : `sound:${createHash("sha256").update(source.version).update(mixStamp).digest("hex")}`;
     return {
       version: source.version,
-      signature:
-        source.version === page.version || sameSounds(before, after)
-          ? page.mix.signature
-          : `sound:${source.version}`,
+      signature,
+      mix:
+        before.page === after.page && dependencies === page.dependencies
+          ? { ...page.mix, signature }
+          : null,
       sounds,
     };
   };
@@ -1017,13 +1033,12 @@ export function createHyperframesApi(
     } else {
       ({ time, timecode } = input);
     }
-    // The capture leaves such a clip out of the picture; a saved frame never does.
-    const { missing, web } = await undrawn(
-      picturesAt(
-        timeline.clips,
-        Math.floor((time * timeline.fps.num) / timeline.fps.den + 1e-6),
-      ),
+    const shown = picturesAt(
+      timeline.clips,
+      Math.floor((time * timeline.fps.num) / timeline.fps.den + 1e-6),
     );
+    // The capture leaves such a clip out of the picture; a saved frame never does.
+    const { missing, web } = await undrawn(shown);
     if (missing.length)
       throw new HttpError(
         422,
@@ -1034,6 +1049,24 @@ export function createHyperframesApi(
         422,
         `Download these web files before saving this frame: ${web.join(", ")}.`,
       );
+    if (mattes && shown.some((clip) => clip.background)) {
+      const status = await mattes.status(project);
+      const waits = shown.flatMap((clip) => {
+        const background = clipBackground(
+          status,
+          composition,
+          clip,
+          timeline.fps,
+        );
+        const wait = background && cutoutWait(background);
+        return wait ? [`${clip.src}: ${wait}`] : [];
+      });
+      if (waits.length)
+        throw new HttpError(
+          409,
+          `This frame cannot show the cutout yet (${waits.join("; ")}). Save it once the background is removed.`,
+        );
+    }
     const frame = await api.request(
       new URL(
         `/projects/${encodeURIComponent(project.id)}/thumbnail/${encodeURIComponent(composition)}?${new URLSearchParams({ t: String(time), format: "png", output: "source" })}`,
@@ -1943,6 +1976,7 @@ export function createHyperframesApi(
         await store.get(projectId),
         c.req.query(),
         c.req.raw.signal,
+        mattes,
       ).catch(
         (error: unknown) =>
           new Response(error instanceof Error ? error.message : String(error), {
@@ -2780,6 +2814,8 @@ export function createHyperframesApi(
         ids,
         dependencies,
         mixStamp: mixStampBefore,
+        settings:
+          documentBefore?.timelines["index.html"] ?? emptyTimelineSettings(),
         authored,
         compiled,
         mix,

@@ -1,5 +1,5 @@
-// Modified by Cutroom to declare its live preview's adapter discovery hook, parked media, audition
-// gains, and continuous audio runs.
+// Modified by Cutroom to declare its live preview's adapter discovery hook, parked media, captured
+// source pictures, audition gains, and continuous audio runs.
 import type {
   RuntimeTimelineChildLike,
   RuntimeTimelineMessage,
@@ -107,6 +107,8 @@ declare global {
     __hfApplyPositionEdit?: (element: HTMLVideoElement) => void;
     /** Media Cutroom's footage pipeline draws itself: the runtime neither proxies nor releases it. */
     __cutroomParkedMedia?: ReadonlyMap<Element, unknown>;
+    /** On a frame capture, the source pictures of graded videos the browser may not decode. */
+    __cutroomCapturedPictures?: ReadonlyMap<Element, HTMLCanvasElement>;
     /** Far videos Cutroom is temporarily loading to show trim/roll/slip/slide edge frames. */
     __cutroomEditMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
     /** Gates of Cutroom's auditioned media versions, after their effects. */

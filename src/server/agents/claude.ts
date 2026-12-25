@@ -274,7 +274,7 @@ export class ClaudeRuntime implements AgentRuntime {
     const problem =
       server === CUTROOM_SERVER &&
       inputProblem(name, cutroomToolRegistry.get(name)?.inputSchema, input);
-    if (problem) return { behavior: "deny", message: problem };
+    if (problem) return { behavior: "deny", message: problem.join("\n\n") };
     // "Write index.html?" rather than the tool's internal name.
     const approval = await toolApproval(
       tool,

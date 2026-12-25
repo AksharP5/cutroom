@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { createPreviewFontFetch } from "../src/server/hyperframes/previewFonts";
 
 test("a font server that never answers holds the preview once, and is asked again later", async () => {
@@ -50,5 +54,44 @@ test("a font file that takes longer than the wait still arrives once the server 
     expect(await response.text()).toBe("first last");
   } finally {
     await server.stop(true);
+  }
+});
+
+test("a page keeps its fonts when its words change but not its characters", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "cutroom-fonts-"));
+  const { HYPERFRAMES_FONT_CACHE_DIR } = process.env;
+  process.env.HYPERFRAMES_FONT_CACHE_DIR = cache;
+  // Google can answer the same characters with a different file each time it is asked.
+  let answers = 0;
+  const fetchImpl = Object.assign(
+    async (input: string | URL | Request) => {
+      if (String(input).includes("fonts.googleapis.com"))
+        return new Response(
+          `@font-face{font-family:'Inter';font-style:italic;font-weight:400;src:url(https://fonts.gstatic.com/${answers++}) format('woff2')}`,
+        );
+      const font = Buffer.alloc(48);
+      font.write("wOF2");
+      font.writeUInt32BE(font.length, 8);
+      font.writeUInt32BE(answers, 44);
+      return new Response(font);
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const fonts = async (words: string) =>
+    /<style data-hyperframes-deterministic-fonts[^>]*>[^<]*/.exec(
+      await injectDeterministicFontFaces(
+        `<html><head><style>p{font-family:Inter}</style></head><body><p>${words}</p></body></html>`,
+        { fetchImpl },
+      ),
+    )?.[0];
+  try {
+    const first = await fonts("Quick wax");
+    expect(first).toContain("font-style: italic");
+    expect(await fonts("Wax quick")).toBe(first);
+  } finally {
+    if (HYPERFRAMES_FONT_CACHE_DIR === undefined)
+      delete process.env.HYPERFRAMES_FONT_CACHE_DIR;
+    else process.env.HYPERFRAMES_FONT_CACHE_DIR = HYPERFRAMES_FONT_CACHE_DIR;
+    await rm(cache, { recursive: true });
   }
 });
