@@ -4,7 +4,7 @@ import { syncOffsets } from "../../shared/timeline/sync";
 import { setRowHeight, useTrackResize } from "./heights";
 import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
-import { useWorkspace } from "../workspace";
+import { showToast, useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
 import { isWebAddress } from "../../shared/media";
 import { clipVideoPath, usePreparation } from "../edit/preparation";
@@ -123,7 +123,7 @@ import { useLaneGestures } from "./lanes";
 import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
 import { syncMotion } from "./motion";
 import type { LaneGestureOptions } from "./lanes";
-import { selectedEditEdges } from "./selection";
+import { selectedEditEdges, selectedSpan } from "./selection";
 import type { Selection } from "./selection";
 import { createViewport } from "./view";
 import { endSeams, useSeams } from "./seams";
@@ -2104,6 +2104,15 @@ export function Timeline({
     viewZoomSubZoomIn: () => stepZoom(ZOOM_STEP),
     viewZoomSubZoomOut: () => stepZoom(1 / ZOOM_STEP),
     viewZoomSubZoomToFit: () => viewport.current?.toggleFit(clock.frame()),
+    cutroomZoomToSelection: () => {
+      const span = selectedSpan(timeline, selection);
+      if (span) viewport.current?.zoomToRange(span);
+      else
+        showToast("Select clips to zoom to.", null, {
+          tone: "info",
+          transient: true,
+        });
+    },
   });
   function zoomKey(event: KeyboardEvent) {
     const view = viewport.current;

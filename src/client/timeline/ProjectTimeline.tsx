@@ -71,6 +71,7 @@ import {
   nearestEditPoint,
   pruneSelection,
   selectAll,
+  selectedSpan,
   selectionAtPlayhead,
   selectionFromPlayhead,
 } from "./selection";
@@ -1053,6 +1054,10 @@ export function ProjectTimeline({
                     label: "Fit timeline",
                     keys: keymap.viewZoomSubZoomToFit.keys[0],
                     run: () => runAction("viewZoomSubZoomToFit"),
+                  },
+                  {
+                    action: "cutroomZoomToSelection",
+                    disabled: !selectedSpan(view.timeline, selection),
                   },
                 ],
             anchor,
