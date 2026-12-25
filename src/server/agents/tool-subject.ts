@@ -81,35 +81,22 @@ export function projectNames(
   };
 }
 
-const clipsOf = (command: Command) => {
-  switch (command.type) {
-    case "move":
-    case "remove":
-    case "link":
-    case "unlink":
-    case "slide":
-    case "trimPlayhead":
-      return command.clipIds;
-    case "split":
-      return command.clipIds ?? [];
-    case "roll":
-    case "swap":
-    case "join":
-      return [command.from, command.to];
-    case "trim":
-    case "freeze":
-    case "slip":
-    case "setClip":
-    case "setTiming":
-    case "addVersion":
-    case "renameVersion":
-    case "setVersions":
-    case "setVersion":
-    case "keepVersion":
-      return [command.clipId];
-    default:
-      return [];
-  }
+const clipsOf = (command: Command): string[] => {
+  if (command.type === "setTransitions")
+    return [
+      ...command.cuts.flatMap(({ from, to }) => [from, to]),
+      ...command.fades.map(({ clipId }) => clipId),
+    ];
+  if ("clipIds" in command) return command.clipIds ?? [];
+  if ("clipId" in command) return command.clipId ? [command.clipId] : [];
+  if (
+    command.type === "roll" ||
+    command.type === "swap" ||
+    command.type === "join" ||
+    command.type === "setTransition"
+  )
+    return [command.from, command.to];
+  return [];
 };
 
 /** "Lower third", "Lower third and Kicker", or "Lower third and 3 more clips". */
