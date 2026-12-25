@@ -42,6 +42,8 @@ When you edit during playback with GPU playback off, the playing page takes cuts
 
 For other edits during playback, a fresh page loads in the background while the old one plays on. Once the GPU pipeline draws the saved edit, the playing page takes its new sound timing and levels too. An edit that changes only levels, mute or solo needs no fresh page. Sounds the edit adds load first, so playback never stops to wait for them. When an edit behind the playhead moves what you hear now, the page plays the moved sounds unheard beside the old ones and switches once they are in step. Undo works the same way. Effects, speed ramps and sound inside scenes wait for the fresh page. When it is ready it starts unheard, falls into step with the old page, and the two swap sound in one short fade. The fresh page asks the browser for its own process with a `Document-Isolation-Policy` header, so its startup does not hold up the page that plays. Browsers without that header load it as before.
 
+At a cut, the next sound starts a little before its clip, unheard, and a short delay puts it in step with the playhead. Both sides of the cut then change over on the audio clock, so the cut stays on time while the page is busy.
+
 ### Scrub proxies
 
 The preview can draw scrub proxy frames while the playhead moves, then seek the source for the exact picture when it stops. A small `timeline_view` reads its frames from the same proxies ([when](mcp.md)).

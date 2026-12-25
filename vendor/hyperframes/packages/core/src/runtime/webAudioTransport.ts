@@ -2,6 +2,8 @@
 // move faders and mute buses live, meter what each track sends into a bus, route clips before playback and take a
 // saved edit of clips still to come without restarting the mix. It mixes at the export's rate
 // whatever the speakers run at, because an effect such as Reverb sounds different at another rate.
+// A routed clip opens and closes on the audio clock, and can be held back into step, so it can start
+// before it is heard.
 import { setRuntimeVolume } from "./runtimeVolume.js";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import {
@@ -200,9 +202,12 @@ type ScheduledSourceBase = {
   fades?: BookedFades | null;
   /** Stops re-aiming the lane and fades at a routed element's own position. */
   unfollow?: () => void;
+  retime?: () => void;
   /** A routed element's first stage: unity except while `seekUnderDip` hides a seek. */
   dipNode?: GainNode;
   dipping?: boolean;
+  /** Opens and closes a routed element's sound at its clip's edges, in context time. */
+  gate?: { node: GainNode; opensAt: number | null; closesAt: number | null };
   compositionStart: number;
   mediaStart: number;
   scheduledAt: number;
@@ -240,6 +245,12 @@ const decodeKey = (el: HTMLMediaElement): string | null => {
 };
 
 const DIP_SECONDS = 0.015;
+const MAX_HOLD_BACK_SECONDS = 1;
+const GATE_RAMP_SECONDS = 0.003;
+/** An edge this close stays where it was booked: what reads its time again is no more exact. */
+const GATE_SETTLED_SECONDS = 0.03;
+/** What a stopped element still had to play is over by then. */
+const SHUT_REST_MS = 100;
 /** A dipped seek comes back up when the element lands, or when it can no longer land. */
 const DIP_END_EVENTS = ["seeked", "error", "emptied", "abort"] as const;
 
@@ -267,6 +278,8 @@ export class WebAudioTransport {
   private _failedSrcs = new Set<string>();
   private _mediaElementSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
   private _handedOver = new Set<HTMLMediaElement>();
+  /** After its source for as long as the element lives, so a rebuilt graph loses nothing on its way. */
+  private _holdBacks = new WeakMap<HTMLMediaElement, { node: DelayNode; seconds: number }>();
   /** Where each element ever captured sends its sound now; capture takes its native output for good. */
   private _captureOut = new WeakMap<HTMLMediaElement, "graph" | "direct" | "none">();
   private _activeSources: ScheduledSource[] = [];
@@ -593,6 +606,7 @@ export class WebAudioTransport {
         }
         this._captureOut.set(el, "none");
         this._mediaElementSources.delete(el);
+        this._holdBacks.delete(el);
         reportWebAudioMediaRoute(el, route);
         return null;
       }
@@ -661,7 +675,8 @@ export class WebAudioTransport {
 
       const sourceNode = this.acquireMediaElementSource(el);
       if (!sourceNode) return null;
-      sourceNode.disconnect();
+      const output = this.outputOf(el, sourceNode);
+      output.disconnect();
       this._captureOut.set(el, "none");
 
       const safeRate = normalizeRate(rate);
@@ -691,7 +706,12 @@ export class WebAudioTransport {
         auditionGains.set(el, auditionGain);
       } else gainNode.connect(destination);
       const dipNode = this._ctx.createGain();
-      sourceNode.connect(dipNode);
+      const gateNode = this._ctx.createGain();
+      // Already playing ahead of its start: an earlier schedule started it, unheard.
+      const shut = elapsed < 0 && !el.paused;
+      if (shut) gateNode.gain.value = 0;
+      output.connect(gateNode);
+      gateNode.connect(dipNode);
       const { fx, laneNode, clipGainNode, fades } = attachClipStages(
         this._ctx,
         el,
@@ -705,11 +725,16 @@ export class WebAudioTransport {
       this._rateAnchorCtx = scheduledAt;
       this._rateAnchorComp = compositionTime;
 
-      const unfollow = this.followElement(el, compositionStart, mediaStart, fx, fades);
+      const { unfollow, retime } = this.followElement(el, compositionStart, mediaStart, fx, fades);
       const scheduled: ScheduledSource = {
         fx,
         fades,
         dipNode,
+        gate: {
+          node: gateNode,
+          opensAt: shut ? scheduledAt - elapsed / safeRate : null,
+          closesAt: null,
+        },
         el,
         sourceNode,
         sourceKind: "media-element",
@@ -723,6 +748,7 @@ export class WebAudioTransport {
         priorVolume: el.volume,
         mediaPlaybackRate: readElementPlaybackRate(el),
         bounded: false,
+        retime,
         unfollow: auditionGain
           ? () => {
               unfollow();
@@ -748,7 +774,8 @@ export class WebAudioTransport {
   /**
    * A routed element keeps its own time: it starts late, is seeked and is steered by rate. Its lane and fades were
    * booked against the context clock, so each time it starts or moves they are re-aimed at where it actually is.
-   * Its bus's lanes were booked with them, and follow it where it starts or lands from a seek.
+   * Its bus's lanes were booked with them, and follow it where it starts or lands from a seek. An element that starts
+   * before it is heard runs ahead of its bus until it is held back into step.
    */
   private followElement(
     el: HTMLMediaElement,
@@ -756,11 +783,11 @@ export class WebAudioTransport {
     mediaStart: number,
     fx: ElementFxHandle | null,
     fades: BookedFades | null,
-  ): () => void {
-    const retime = ({ type }: Event) => {
+  ): { unfollow: () => void; retime: () => void } {
+    const retime = (event?: Event) => {
       if (el.paused || !this._ctx) return;
       const spec = readElementRateSpec(el);
-      let source = el.currentTime - mediaStart;
+      let source = el.currentTime - mediaStart - this.heldBack(el) * el.playbackRate;
       const loopLength = el.duration - mediaStart;
       // A looping element's position wraps: it is on the pass nearest where the transport expects it.
       if (el.loop && loopLength > 0) {
@@ -774,13 +801,92 @@ export class WebAudioTransport {
       const timing: AutomationTiming = { scheduledAt: this._ctx.currentTime, elapsed, rate };
       fx?.retime(timing);
       fades?.rebook(timing);
-      const bus = type === "ratechange" ? undefined : this._groups.get(audioGroupOf(el) ?? "");
-      bus?.retime({ ...timing, elapsed: compositionStart + elapsed, rate: this._rate });
+      const opensAt = this._activeSources.find((s) => s.el === el)?.gate?.opensAt ?? 0;
+      if (event && (event.type === "ratechange" || opensAt > this._ctx.currentTime)) return;
+      this._groups.get(audioGroupOf(el) ?? "")?.retime({ ...timing, elapsed: compositionStart + elapsed, rate: this._rate });
     };
     for (const type of FOLLOWED_EVENTS) el.addEventListener(type, retime);
-    return () => {
+    const unfollow = () => {
       for (const type of FOLLOWED_EVENTS) el.removeEventListener(type, retime);
     };
+    return { unfollow, retime };
+  }
+
+  heldBack(el: HTMLMediaElement): number {
+    return this._holdBacks.get(el)?.seconds ?? 0;
+  }
+
+  /** Lets an element's sound straight through again; whether it was held back, and so plays ahead. */
+  releaseHoldBack(el: HTMLMediaElement): boolean {
+    const held = this._holdBacks.get(el);
+    if (!held?.seconds) return false;
+    held.seconds = 0;
+    held.node.delayTime.value = 0;
+    return true;
+  }
+
+  /** Delays a routed element that plays ahead, until it next stops. Set while its gate is shut: a change clicks. */
+  holdBack(el: HTMLMediaElement, seconds: number): void {
+    const source = this._activeSources.find((s) => s.el === el);
+    if (!this._ctx || !source?.gate) return;
+    let held = this._holdBacks.get(el);
+    if (!held) {
+      const added = { node: this._ctx.createDelay(MAX_HOLD_BACK_SECONDS), seconds: 0 };
+      held = added;
+      this._holdBacks.set(el, added);
+      source.sourceNode.disconnect();
+      source.sourceNode.connect(added.node);
+      added.node.connect(source.gate.node);
+      const release = () => this.releaseHoldBack(el);
+      // Playing again already, it goes on as it was. What it holds of a source that ran out is yet to be heard.
+      el.addEventListener("pause", () => {
+        if (el.paused && !el.ended) release();
+      });
+      el.addEventListener("ended", () => el.addEventListener("play", release, { once: true }));
+    }
+    if (Math.abs(held.seconds - seconds) < 0.002) return;
+    held.seconds = Math.min(MAX_HOLD_BACK_SECONDS, seconds);
+    held.node.delayTime.value = held.seconds;
+    source.retime?.();
+  }
+
+  /** The last node an element's sound passes before the graph of its clip. */
+  private outputOf(el: HTMLMediaElement, sourceNode: AudioNode): AudioNode {
+    return this._holdBacks.get(el)?.node ?? sourceNode;
+  }
+
+  /**
+   * Books when a routed element starts and stops being heard, in seconds from now; null for an edge that is past or
+   * far off. Booked on the audio clock, both sides of a cut change over together, however late the page is.
+   */
+  gateElement(el: HTMLMediaElement, opensIn: number | null, closesIn: number | null): void {
+    const gate = this._activeSources.find((s) => s.el === el)?.gate;
+    if (!this._ctx || !gate) return;
+    const now = this._ctx.currentTime;
+    const book = (booked: number | null, seconds: number | null) =>
+      booked !== null && Math.abs(booked - now) < GATE_SETTLED_SECONDS
+        ? booked
+        : seconds === null
+          ? null
+          : now + seconds;
+    const opensAt = book(gate.opensAt, opensIn);
+    const closesAt = book(gate.closesAt, closesIn);
+    const moved = (from: number | null, to: number | null) =>
+      from === null || to === null ? from !== to : Math.abs(from - to) > 0.001;
+    if (!moved(gate.opensAt, opensAt) && !moved(gate.closesAt, closesAt)) return;
+    gate.opensAt = opensAt;
+    gate.closesAt = closesAt;
+    const { gain } = gate.node;
+    gain.cancelScheduledValues(0);
+    const ramp = (level: number, at: number) => {
+      gain.setValueAtTime(1 - level, at);
+      gain.linearRampToValueAtTime(level, at + GATE_RAMP_SECONDS);
+    };
+    if (opensAt !== null && opensAt > now) {
+      gain.setValueAtTime(0, now);
+      ramp(1, opensAt);
+    } else gain.setValueAtTime(1, now);
+    if (closesAt !== null) ramp(0, Math.max(now, closesAt));
   }
 
   /**
@@ -1355,7 +1461,7 @@ export class WebAudioTransport {
       try {
         const node = this._mediaElementSources.get(el);
         if (this._pageGain && node) {
-          node.connect(this._pageGain);
+          this.outputOf(el, node).connect(this._pageGain);
           this._captureOut.set(el, "direct");
         }
       } catch (err) {
@@ -1408,12 +1514,16 @@ export class WebAudioTransport {
 
   private dispose(source: ScheduledSource, keepsSounding = true): void {
     source.unfollow?.();
+    const output = isBufferSource(source)
+      ? source.sourceNode
+      : this.outputOf(source.el, source.sourceNode);
     try {
       if (isBufferSource(source)) source.sourceNode.stop();
-      source.sourceNode.disconnect();
+      output.disconnect();
       source.fx?.dispose();
       source.fades?.node.disconnect();
       source.dipNode?.disconnect();
+      source.gate?.node.disconnect();
       source.clipGainNode.disconnect();
       source.laneNode.disconnect();
       source.gainNode.disconnect();
@@ -1425,10 +1535,24 @@ export class WebAudioTransport {
       setRuntimeVolume(source.el, source.priorVolume);
       this._captureOut.set(source.el, "none");
       // Captured, it has no native output; outside a play it sounds past the mix.
-      if (this._pageGain && keepsSounding) {
-        source.sourceNode.connect(this._pageGain);
+      const ctx = this._ctx;
+      const pageGain = this._pageGain;
+      if (!ctx || !pageGain || !keepsSounding) return;
+      const connect = () => {
+        output.connect(pageGain);
         this._captureOut.set(source.el, "direct");
-      }
+      };
+      // One playing ahead, or past its end, still has sound on its way that is not to be heard.
+      const { opensAt = null, closesAt = null } = source.gate ?? {};
+      const rests =
+        this.heldBack(source.el) > 0 ||
+        (opensAt ?? 0) > ctx.currentTime ||
+        (closesAt ?? Infinity) <= ctx.currentTime;
+      if (!rests) return connect();
+      wallSetTimeout(() => {
+        const plays = this._activeSources.some(({ el }) => el === source.el);
+        if (this._ctx === ctx && !plays) connect();
+      }, SHUT_REST_MS);
     }
   }
 
@@ -1552,6 +1676,7 @@ export class WebAudioTransport {
     this._bufferCache.clear();
     this._failedSrcs.clear();
     this._mediaElementSources = new WeakMap();
+    this._holdBacks = new WeakMap();
     this._captureOut = new WeakMap();
     this._playingCaptured.clear();
     this._suspendPending = false;
