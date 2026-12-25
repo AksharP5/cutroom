@@ -19,6 +19,7 @@ import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
 import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
 import type { TitleLayer, VideoEncoder } from "./directExport.ts";
+import { FIRST_DECODE_THREADS } from "./exportMemory.ts";
 import { NVENC, NvencError, nvencReason, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
@@ -86,8 +87,10 @@ const Input = z.object({
         })
         .optional(),
       captureBrowsers: z.int().positive().optional(),
-      /** Source encoders beside the capture browsers. */
+      /** Source encoders at once. */
       captureEncoders: z.int().positive().optional(),
+      /** Memory is too short for both at once: the source parts encode before the browsers start. */
+      encodeFirst: z.boolean().default(false),
       /** Why frame capture would not fit in memory; a fallback fails with it instead of starting. */
       captureRefusal: z.string().optional(),
     })
@@ -1157,18 +1160,30 @@ try {
               0,
             )
           : 0;
+      const encodeFirst = sourceFrames > 0 && !!input.direct?.encodeFirst;
+      const sourceShare = sourceFrames / totalFrames;
       let sourceEncoded = 0;
+      let capturing = !encodeFirst;
       let span: RenderProgress = {
         progress: 0,
         currentStage: "Preparing selected frames",
       };
       const report = () => {
+        if (!capturing)
+          return progress({
+            progress: (90 * sourceEncoded) / totalFrames,
+            currentStage: "Encoding video",
+            stageProgress: {
+              code: "encode",
+              done: sourceEncoded,
+              total: sourceFrames,
+            },
+          });
         const stage = span.stageProgress;
         if (!sourceFrames || stage?.code === "assemble") return progress(span);
-        const percent = Math.min(
-          span.progress,
-          5 + (85 * sourceEncoded) / sourceFrames,
-        );
+        const percent = encodeFirst
+          ? 90 * sourceShare + (1 - sourceShare) * span.progress
+          : Math.min(span.progress, 5 + (85 * sourceEncoded) / sourceFrames);
         if (stage?.code !== "encode" || stage.done === undefined)
           return progress({ ...span, progress: percent });
         progress({
@@ -1195,11 +1210,13 @@ try {
           gpu: nvenc !== undefined,
           nvencOnly: true,
           encoders: input.direct?.captureEncoders,
+          decodeThreads: encodeFirst ? FIRST_DECODE_THREADS : undefined,
           signal: AbortSignal.any([encoding.signal, attempt.signal]),
           onFrames: (frames) => {
             const previous = 5 + (85 * sourceEncoded) / sourceFrames;
             sourceEncoded += frames;
             if (
+              !capturing ||
               span.stageProgress?.code === "encode" ||
               previous < span.progress
             )
@@ -1213,9 +1230,19 @@ try {
             throw failed;
           },
         );
-      if (parts && capture) spliceSourceParts(capture, parts, nvenc);
+      if (parts && capture)
+        spliceSourceParts(
+          capture,
+          parts,
+          nvenc,
+          encodeFirst ? input.direct?.captureEncoders : undefined,
+        );
       report();
       try {
+        if (encodeFirst) {
+          await parts;
+          capturing = true;
+        }
         await renderSpan(
           request.projectDir,
           {

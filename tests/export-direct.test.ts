@@ -1043,6 +1043,15 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     const root = await mkdtemp(join(tmpdir(), "export-mixed-progress-"));
     const scratchDir = root + "-scratch";
     const workers = createRenderWorkers({ scratchDir });
+    // Room for the browser or the footage's encoder, not both.
+    const short = createRenderWorkers({
+      scratchDir,
+      freeMemory: 3 * 1024 ** 3,
+      workload: async () => ({
+        durationFrames: 90,
+        fps: { num: 30, den: 1 },
+      }),
+    });
     try {
       await source(join(root, "shot.mp4"), "640x360", "30", BT709, true);
       await writeFile(
@@ -1091,8 +1100,38 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       expect(new Set(labels.toString().match(/[a-z]+/g))).toEqual(
         new Set(["left"]),
       );
+      const slower = short.start(
+        {
+          project: { id: "mixed-short", dir: root },
+          outputPath: join(root, "short.mp4"),
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "mixed-short",
+        },
+        { filename: "short.mp4", directory: root, range: null },
+      );
+      const order: string[] = [];
+      while (slower.status === "rendering") {
+        const code = slower.stageProgress?.code;
+        if (code && code !== order.at(-1)) order.push(code);
+        await Bun.sleep(5);
+      }
+      expect(slower.error).toBeUndefined();
+      expect(slower.renderer).toBe("mixed");
+      expect(order.indexOf("encode")).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("encode")).toBeLessThan(order.indexOf("capture"));
+      const pictures = (path: string) =>
+        command([
+          ...["ffmpeg", "-v", "error", "-i", path, "-map", "0:v"],
+          ...["-f", "framemd5", "-"],
+        ]);
+      expect((await pictures(slower.outputPath)).toString()).toBe(
+        (await pictures(state.outputPath)).toString(),
+      );
     } finally {
       await workers.cancelAll();
+      await short.cancelAll();
       await rm(root, { recursive: true, force: true });
       await rm(scratchDir, { recursive: true, force: true });
     }

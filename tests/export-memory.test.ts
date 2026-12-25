@@ -150,7 +150,7 @@ test("an agent's refused export is told to close the window only when that frees
     });
 });
 
-test("short memory runs fewer source encoders beside the browser before it refuses", () => {
+test("short memory runs fewer source encoders, then encodes before it captures, before it refuses", () => {
   // Review 7's 112 captured frames of a 1080p export, once refused whenever four encoders didn't fit.
   const plan = {
     frames: 112,
@@ -162,27 +162,69 @@ test("short memory runs fewer source encoders beside the browser before it refus
       ...plan,
       available: available * GiB,
     });
-    return "encoders" in planned ? planned.encoders : planned.refusal;
+    return planned;
   };
-  expect(encoders(7.6)).toBe(Math.min(PARALLEL_ENCODES, 4));
-  expect(encoders(6.7)).toBe(Math.min(PARALLEL_ENCODES, 2));
-  expect(encoders(3.7)).toBe(1);
-  expect(encoders(3.6)).toBe(
-    "This export needs about 3.7 GB of free memory and 3.6 GB is free. Close other apps and try again.",
-  );
+  expect(encoders(7.6)).toMatchObject({
+    encoders: Math.min(PARALLEL_ENCODES, 4),
+    overlap: true,
+  });
+  expect(encoders(6.7)).toMatchObject({
+    encoders: Math.min(PARALLEL_ENCODES, 2),
+    overlap: true,
+  });
+  expect(encoders(3.7)).toMatchObject({ encoders: 1, overlap: true });
+  expect(encoders(3.6)).toEqual({ browsers: 1, encoders: 1, overlap: false });
+  expect(encoders(2.8)).toEqual({
+    refusal:
+      "This export needs about 2.9 GB of free memory and 2.8 GB is free. Close other apps and try again.",
+  });
 });
 
-test("a 1080p export starts on an 8 GB machine with the editor open, and one at 4K is still refused", () => {
+test("1080p and 4K exports start on an 8 GB machine with the editor open", () => {
   // Refused as needing 5.4 GB with 5.3 GB free, where the same export took 1.6 GB.
   const plan = { available: 5.3 * GiB, frames: 1620 };
   const hd = 1920 * 1080;
   const uhd = 3840 * 2160;
   expect(
     planCaptureBrowsers({ ...plan, sourcePixels: hd, outputPixels: hd }),
-  ).toEqual({ browsers: 1, encoders: 1 });
-  expect(planCaptureBrowsers({ ...plan, outputPixels: uhd })).toHaveProperty(
-    "refusal",
-  );
+  ).toEqual({ browsers: 1, encoders: 1, overlap: true });
+  // Refused as needing 8.5 GB. Its encoder holds frames for each of its threads.
+  const large = { ...plan, sourcePixels: uhd, outputPixels: uhd };
+  for (const [threads, available] of [
+    [2, 3.8],
+    [8, 4.6],
+  ] as const)
+    expect(
+      planCaptureBrowsers({ ...large, available: available * GiB, threads }),
+    ).toEqual({ browsers: 1, encoders: 1, overlap: false });
+  expect(
+    planCaptureBrowsers({ ...large, available: 4.4 * GiB, threads: 8 }),
+  ).toHaveProperty("refusal");
+});
+
+test("an export this computer can never fit says so, and offers 1080p where that fits", () => {
+  const refusal = (plan: { total: number; fitsHd: boolean }) =>
+    planCaptureBrowsers({
+      available: 3 * GiB,
+      frames: 1620,
+      outputPixels: 3840 * 2160,
+      codec: "prores",
+      threads: 8,
+      ...plan,
+      total: plan.total * GiB,
+    });
+  const never =
+    "This export needs about 4.8 GB of free memory and this computer has 3.8 GB in all.";
+  expect(refusal({ total: 3.8, fitsHd: true })).toEqual({
+    refusal: `${never} Export it at 1080p instead.`,
+  });
+  expect(refusal({ total: 3.8, fitsHd: false })).toEqual({
+    refusal: `${never} Export it on a computer with more memory.`,
+  });
+  expect(refusal({ total: 7.8, fitsHd: true })).toEqual({
+    refusal:
+      "This export needs about 4.8 GB of free memory and 3.0 GB is free. Close other apps and try again.",
+  });
 });
 
 test("a short range uses two browsers, a long one more", () => {
@@ -203,7 +245,7 @@ test("browsers capturing beside FFmpeg's source encoders leave room for them", (
   expect(planCaptureBrowsers(plan)).toMatchObject({ browsers: 1 });
   expect(
     planCaptureBrowsers({ ...plan, sourcePixels: 1920 * 1080 }),
-  ).toHaveProperty("refusal");
+  ).toMatchObject({ overlap: false });
 });
 
 test("a 4K export leaves room for its encoder, which ProRes needs most of", () => {
@@ -228,7 +270,7 @@ test("a 4K export leaves room for its encoder, which ProRes needs most of", () =
       ...plan,
       available: 9.3 * GiB,
       outputPixels: uhd,
-      prores: true,
+      codec: "prores",
     }),
   ).toMatchObject({ browsers: 1 });
 });

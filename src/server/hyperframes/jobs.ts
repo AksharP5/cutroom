@@ -11,11 +11,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { freemem, tmpdir } from "node:os";
+import { freemem, tmpdir, totalmem } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
-import { runFfmpeg, usableCpuCount } from "@hyperframes/engine";
+import { cpuBudget, runFfmpeg, usableCpuCount } from "@hyperframes/engine";
 import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
@@ -71,6 +71,7 @@ import {
   ExportDeliveryGainSchema,
   ExportStageSchema,
   compositionExportName,
+  exportSize,
 } from "../../shared/export";
 import {
   estimateExportStage,
@@ -524,6 +525,8 @@ export function createRenderWorkers(configuration: {
   freeBytes?: number;
   /** The free memory capture browsers are budgeted against, in place of the machine's. */
   freeMemory?: number;
+  /** The memory the computer has, in place of the machine's. */
+  totalMemory?: number;
   /** Gives back memory Cutroom holds but isn't using, before the free memory is read. */
   releaseMemory?: () => Promise<void>;
   /** The CPUs capture browsers are sized for, in place of the ones this process may use. */
@@ -992,7 +995,15 @@ export function createRenderWorkers(configuration: {
             );
         await configuration.releaseMemory?.();
         const available = configuration.freeMemory ?? freemem();
-        const { closableWindow } = output ?? {};
+        const outputSize = output?.size;
+        const machine = {
+          available,
+          total: configuration.totalMemory ?? totalmem(),
+          threads: configuration.cpus ?? cpuBudget(),
+          closableWindow: output?.closableWindow,
+          fitsHd:
+            !!outputSize && !("problem" in exportSize("1080p", outputSize)),
+        };
         const browserPlan = (
           ranges?: readonly NonNullable<ExportOptions["range"]>[],
           sourcePixels?: number,
@@ -1010,13 +1021,16 @@ export function createRenderWorkers(configuration: {
                   den,
               );
           return planCaptureBrowsers({
-            available,
+            ...machine,
             frames,
             sourcePixels,
-            outputPixels:
-              output?.size && output.size.width * output.size.height,
-            prores: options.format === "mov" || options.format === "gif",
-            closableWindow,
+            outputPixels: outputSize && outputSize.width * outputSize.height,
+            codec:
+              options.format === "mov" || options.format === "gif"
+                ? "prores"
+                : options.format === "webm"
+                  ? "vp9"
+                  : "h264",
           });
         };
         const fallback = browserPlan(
@@ -1033,12 +1047,11 @@ export function createRenderWorkers(configuration: {
         const layerPlan =
           direct && overlayRuns.length
             ? planTitleCapture({
-                available,
+                ...machine,
                 frames: Math.max(
                   ...overlayRuns.map(({ start, end }) => end - start),
                 ),
                 pixels: direct.plan.width * direct.plan.height,
-                closableWindow,
               })
             : undefined;
         const overlap =
@@ -1203,6 +1216,7 @@ export function createRenderWorkers(configuration: {
                     "browsers" in plan && {
                       captureBrowsers: plan.browsers,
                       captureEncoders: plan.encoders,
+                      encodeFirst: !plan.overlap,
                     }),
                   captureRefusal:
                     fallback && "refusal" in fallback
