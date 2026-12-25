@@ -199,7 +199,7 @@ async function pictures(
 }
 
 /**
- * The export parity test's tolerances (tests/export-direct.test.ts): the same frame number, mean
+ * The export parity test's tolerances (tests/export-fixture.ts): the same frame number, mean
  * difference under 4/255 and each channel's bias under 1.5/255. A wrong frame, matrix, range,
  * placement or opacity moves the picture far more.
  */
@@ -465,6 +465,83 @@ test("a click on GPU footage selects the clip the viewer draws", async ({
     "data-outlined",
     "picture",
   );
+});
+
+test("GPU footage follows a drag and a corner handle before release, and Escape puts it back", async ({
+  page,
+  request,
+}) => {
+  const created = await project(request, { num: 30, den: 1 }, () =>
+    [
+      `<video id="under" src="red.mp4" muted data-start="0" data-duration="3" data-track-index="0" style="${fill}"></video>`,
+      `<video id="over" src="blue.mp4" muted data-start="0" data-duration="3" data-track-index="1" style="${fill};scale:0.5"></video>`,
+    ].join("\n"),
+  );
+  for (const colour of ["red", "blue"])
+    await promisify(execFile)("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i"],
+      `color=c=${colour}:s=${WIDTH}x${HEIGHT}:r=30:d=3`,
+      ...["-pix_fmt", "yuv420p", join(created.path, `${colour}.mp4`)],
+    ]);
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  const at = (x: number, y: number) =>
+    [
+      picture.x + (x * picture.width) / WIDTH,
+      picture.y + (y * picture.height) / HEIGHT,
+    ] as const;
+  const colours = () =>
+    page
+      .locator(".edit-pipeline")
+      .evaluate((canvas: HTMLCanvasElement, width) => {
+        const copy = document.createElement("canvas");
+        copy.width = canvas.width;
+        copy.height = canvas.height;
+        const context = copy.getContext("2d")!;
+        context.drawImage(canvas, 0, 0);
+        return [100, 200, 440, 560].map((x) => {
+          const [red, , blue] = context.getImageData(
+            (x * canvas.width) / width,
+            canvas.height / 2,
+            1,
+            1,
+          ).data;
+          return red! > blue! ? "red" : "blue";
+        });
+      }, WIDTH);
+  // Half size, the clip on top spans 160 to 480 across.
+  const placed = ["red", "blue", "blue", "red"];
+  await expect.poll(colours).toEqual(placed);
+
+  await page.mouse.move(...at(320, 180));
+  await page.mouse.down();
+  await page.mouse.move(...at(440, 180), { steps: 4 });
+  await expect.poll(colours).toEqual(["red", "red", "blue", "blue"]);
+  await page.keyboard.press("Escape");
+  await expect.poll(colours).toEqual(placed);
+  await page.mouse.up();
+
+  const corner = page.locator('.edit-select-outline b[data-corner="se"]');
+  await expect(corner).toBeVisible();
+  await page.mouse.move(...at(480, 270));
+  await page.mouse.down();
+  await page.mouse.move(...at(608, 342), { steps: 4 });
+  await expect.poll(colours).toEqual(["blue", "blue", "blue", "blue"]);
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        TimelineViewSchema.parse(
+          await (
+            await request.get(`/api/cutroom/projects/${created.id}/timeline`)
+          ).json(),
+        ).timeline.clips.find(({ id }) => id === "over")?.scaleX,
+    )
+    .toBeCloseTo(0.9, 1);
+  expect(await colours()).toEqual(["blue", "blue", "blue", "blue"]);
 });
 
 test("a duplicated timeline plays its footage through the pipeline, as the original does", async ({
@@ -1129,11 +1206,8 @@ test("after an edit the viewer stops waiting once the canvas draws the saved edi
   await expect(stage).toHaveAttribute("data-preview-ready");
 });
 
-test("an edit away from the playhead keeps the picture at rest without drawing it again", async ({
-  page,
-  request,
-}) => {
-  test.setTimeout(120_000);
+/** Three shots of one file, ending at frame 150, and how often the viewer's canvas draws. */
+async function threeShots(page: Page, request: APIRequestContext) {
   const created = await project(
     request,
     { num: 30, den: 1 },
@@ -1166,6 +1240,15 @@ test("an edit away from the playhead keeps the picture at rest without drawing i
         (window as unknown as { viewerDraws: { draws: number } }).viewerDraws
           .draws,
     );
+  return { created, draws };
+}
+
+test("an edit away from the playhead keeps the picture at rest without drawing it again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const { created, draws } = await threeShots(page, request);
   await page.goto(`/#project/${created.id}`);
   const stage = page.locator(".edit-stage");
   await expect(stage).toHaveAttribute("data-pipeline", "on");
@@ -1220,6 +1303,38 @@ test("an edit away from the playhead keeps the picture at rest without drawing i
   await page.keyboard.press("Delete");
   await expect.poll(shown).toBe(80);
   expect(await draws()).toBeGreaterThan(before);
+});
+
+test("the first edit after opening a project keeps the picture without drawing it again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const { created, draws } = await threeShots(page, request);
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "0");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const last = (await readTimeline(request, created.id)).clips.find(
+    ({ id }) => id === "v2",
+  )!;
+  const { x, y } = await timelinePick(page, last);
+  await page.mouse.click(x, y);
+  await expect(page.locator('[data-clip-outline="v2"]')).toBeVisible();
+  const before = await draws();
+  expect(before).toBeGreaterThan(0);
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith("/pipeline") && response.ok(),
+  );
+  await page.keyboard.press("Delete");
+  await saved;
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await page.waitForTimeout(300);
+  expect(await draws()).toBe(before);
 });
 
 test("a cutout without its matte stays on screen when the title under it is lifted and restored at rest", async ({
@@ -2293,4 +2408,67 @@ test("a picture still decoding for the opening playhead never covers a later jum
   await expect(stage).toHaveAttribute("data-pipeline", "on");
   expect(new Set(drawn)).toEqual(new Set([100]));
   expect(await shown()).toBe(100);
+});
+
+test("the footage pipeline blends footage as HyperFrames does: faded, turned, cropped, dissolving and graded", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    () =>
+      `<video id="a" src="a.mp4" muted data-start="0" data-duration="4" data-track-index="0" style="${fill}"></video>
+${[0, 1, 2, 3]
+  .map(
+    (start) =>
+      `<video id="over${start}" src="b.mp4" muted data-start="${start}" data-duration="1" data-media-start="${start}" data-track-index="1" style="${fill}"></video>`,
+  )
+  .join("\n")}`,
+    "",
+    120,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-y", "-f", "lavfi", "-i"],
+    `gradients=s=${WIDTH}x${HEIGHT}:r=30:d=5:c0=black:c1=0xff7a20:c2=0x40c0ff:nb_colors=3:x0=0:y0=0:x1=${WIDTH}:y1=${HEIGHT}:speed=0.02`,
+    ...["-vf", `drawbox=w=${WIDTH}:h=${BAND}:color=black:t=fill`],
+    ...["-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "8"],
+    join(created.path, "b.mp4"),
+  ]);
+  await edit(request, created, [
+    { type: "setClip", clipId: "over0", style: { blend: "screen" } },
+    {
+      type: "setClip",
+      clipId: "over1",
+      style: { blend: "soft-light" },
+      opacity: 0.6,
+      scale: 0.6,
+      rotation: 12,
+      y: 60,
+    },
+    {
+      type: "setClip",
+      clipId: "over2",
+      style: { blend: "add" },
+      crop: { top: 60, right: 100, bottom: 0, left: 0 },
+    },
+    {
+      type: "setClip",
+      clipId: "over3",
+      style: { blend: "lighten" },
+      grade: {
+        adjust: { saturation: -1 },
+        details: { vignette: 0.8, vignetteMidpoint: 0.3 },
+      },
+    },
+    {
+      type: "setTransition",
+      from: "over2",
+      to: "over3",
+      transition: { duration: 10 },
+    },
+  ]);
+  await parity(browser, created, 30, [10, 40, 70, 88, 92, 110]);
 });

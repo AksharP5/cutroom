@@ -49,6 +49,7 @@ import {
   TimelineError,
   applyAll,
   animationOrigin,
+  frameTime,
   canonicalSeconds,
   canonicalTimeline,
   clipEnd,
@@ -138,7 +139,12 @@ import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
-import { mediaFacts, offlineClipFiles, picturesAt } from "./media";
+import {
+  mediaFacts,
+  missingMediaPaths,
+  picturesAt,
+  undrawnClipFiles,
+} from "./media";
 import { readTimeline, revisionOf } from "./read";
 import { prepareFrozenFrames, saveFrozenFrames } from "./freeze";
 import { freezeCompanion } from "../projects/freezeAssets";
@@ -719,16 +725,26 @@ export function createTimelineRoutes(
         },
       });
     }
+    const inserted = batch.commands.flatMap((command) =>
+      command.type === "insert" &&
+      command.clip.kind !== "title" &&
+      command.clip.kind !== "composition" &&
+      command.clip.kind !== "adjustment"
+        ? [command.clip.src]
+        : [],
+    );
+    const missing = await missingMediaPaths(project, composition, inserted);
+    if (missing.length) {
+      const named = missing.slice(0, 5).join(", ");
+      const rest = missing.length > 5 ? ` and ${missing.length - 5} more` : "";
+      throw new TimelineError(
+        "not_found",
+        `Not in this project: ${named}${rest}. Add the ${missing.length === 1 ? "file" : "files"} to Media, or correct the path.`,
+      );
+    }
     // Copy-time facts can be stale. Check the rebased takes with the other new media in this batch.
     const addedMedia = await mediaFacts(project, composition, [
-      ...batch.commands.flatMap((command) =>
-        command.type === "insert" &&
-        command.clip.kind !== "title" &&
-        command.clip.kind !== "composition" &&
-        command.clip.kind !== "adjustment"
-          ? [command.clip.src]
-          : [],
-      ),
+      ...inserted,
       ...versionSources.filter((src) => !isCompositionFile(src)),
       ...[...snapshots.values()].flatMap(({ timeline }) =>
         timeline.clips.flatMap(({ kind, versions }) =>
@@ -766,6 +782,7 @@ export function createTimelineRoutes(
     const ripples: Ripple[] = [];
     const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
+    let last = current.parsed.timeline;
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
       : [];
@@ -840,6 +857,7 @@ export function createTimelineRoutes(
                 })
             : undefined,
           onApply: (before, after, command) => {
+            last = after;
             if (command.type === "join" && before === after) return;
             // A title or text clip given versions is lifted and replaced by a scene clip that
             // plays them. That reads as one change: the versions, not the lift and the insert.
@@ -918,6 +936,33 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
+    // How far each new piece's content moved, so its own animation can move with it.
+    const pieceShifts = new Map<string, number>();
+    const splitClipIds = new Set<string>();
+    if (origins.size) {
+      const sources = new Map(
+        timelineBefore.clips.map((clip) => [clip.id, clip]),
+      );
+      for (const clip of last.clips) {
+        const origin = origins.get(clip.id);
+        const source =
+          origin && "copyOf" in origin && sources.get(origin.copyOf);
+        if (!source) continue;
+        splitClipIds.add(source.id);
+        pieceShifts.set(
+          clip.id,
+          frameTime(
+            Math.round(
+              ((animationOrigin(clip, last.fps) -
+                animationOrigin(source, timelineBefore.fps)) *
+                last.fps.num) /
+                last.fps.den,
+            ),
+            last.fps,
+          ),
+        );
+      }
+    }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
     // Captions follow where their words play now, in the same undo step. A Script edit names
@@ -1020,6 +1065,7 @@ export function createTimelineRoutes(
         freezeExports,
         format,
         readBack,
+        pieceShifts,
       ),
       resized,
       size ?? frame,
@@ -1215,6 +1261,8 @@ export function createTimelineRoutes(
     return {
       label,
       before: current.parsed,
+      shifts,
+      splitClipIds,
       history: {
         category: markers
           ? ("marker" as const)
@@ -1375,6 +1423,16 @@ export function createTimelineRoutes(
     ripples: boolean,
     /** Clips a ripple range may take whole from a track that only follows through sync lock. */
     rippleTakes?: ReadonlySet<string>,
+    /** Throws to stop the edit. */
+    check?: (
+      before: ParsedComposition,
+      edit: {
+        /** The seconds each clip's content moves. */
+        shifts: ReadonlyMap<string, number>;
+        /** The clips it cuts in two. */
+        splitClipIds: ReadonlySet<string>;
+      },
+    ) => void,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1389,6 +1447,7 @@ export function createTimelineRoutes(
       current,
       rippleTakes,
     );
+    check?.(current.parsed, prepared);
     return {
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,
@@ -1442,7 +1501,7 @@ export function createTimelineRoutes(
     );
     return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
   });
-  // The picture clips at a frame whose file is missing. The frame itself draws without them.
+  // The picture clips at a frame whose file is missing or on the web. The frame itself draws without them.
   api.get("/projects/:id/timeline/offline", async (c) => {
     const project = await store.get(c.req.param("id"));
     const composition = canonicalProjectPath(
@@ -1459,7 +1518,7 @@ export function createTimelineRoutes(
     const clips = await Promise.all(
       picturesAt(timeline.clips, frame).map(async (clip) => ({
         track: trackLabel(timeline, clip.track),
-        files: await offlineClipFiles(
+        files: await undrawnClipFiles(
           project,
           composition,
           [clip],
@@ -1468,9 +1527,10 @@ export function createTimelineRoutes(
       })),
     );
     return c.json(
-      clips.flatMap(({ track, files }) =>
-        files.map((path) => ({ track, path })),
-      ) satisfies OfflinePictures,
+      clips.flatMap(({ track, files: { missing, web } }) => [
+        ...missing.map((path) => ({ track, path, web: false })),
+        ...web.map((path) => ({ track, path, web: true })),
+      ]) satisfies OfflinePictures,
     );
   });
   api.post("/projects/:id/timeline/changes", async (c) => {

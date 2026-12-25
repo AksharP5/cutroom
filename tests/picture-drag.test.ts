@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test";
-import { dragOffset, pickHit, snapLines } from "../src/client/edit/pictureDrag";
+import {
+  contains,
+  cornerAt,
+  dragCorner,
+  dragOffset,
+  holdOpposite,
+  pickHit,
+  snapLines,
+  snapTurn,
+  turnBetween,
+} from "../src/client/edit/pictureDrag";
 
 const box = { x: 0, y: 0, width: 10, height: 10 };
 const hit = (clipId: string, painted: boolean) => ({ clipId, painted, box });
@@ -113,4 +123,103 @@ test("a dragged box snaps to the nearest line of any kind", () => {
   });
   // Its right edge lands three pixels short of the badge's left edge.
   expect(dragOffset({ x: 897, y: 300 }, options).guides.x).toBe(1400);
+});
+
+/** 1080 x 1920 footage fitted in a landscape frame: 607.5 px wide, with bars either side. */
+const portrait = {
+  x: 960,
+  y: 540,
+  matrix: [1, 0, 0, 1] as [number, number, number, number],
+  width: 1920,
+  height: 1080,
+  bars: [656.25, 0] as [number, number],
+};
+const turned = (degrees: number, scale = 1) => {
+  const cos = Math.cos((degrees * Math.PI) / 180) * scale;
+  const sin = Math.sin((degrees * Math.PI) / 180) * scale;
+  return {
+    ...portrait,
+    matrix: [cos, sin, -sin, cos] as [number, number, number, number],
+  };
+};
+const still = { free: false, opposite: false, lines, reach: 0 };
+
+test("a corner is the picture's, not its bars', and turns with the clip", () => {
+  expect(cornerAt(portrait, "se")).toEqual({ x: 1263.75, y: 1080 });
+  const corner = cornerAt(turned(90, 0.5), "ne");
+  expect(corner.x).toBeCloseTo(960 + 270);
+  expect(corner.y).toBeCloseTo(540 + 151.875);
+  const plane = turned(90);
+  const box = { x: 420, y: 236.25, width: 1080, height: 607.5, plane };
+  expect(contains(box, { x: 1490, y: 540 })).toBe(true);
+  expect(contains(box, { x: 960, y: 1000 })).toBe(false);
+});
+
+test("a corner scales about the centre, and with Alt about the corner across from it", () => {
+  // Doubling the distance from the centre.
+  expect(dragCorner(portrait, "se", { x: 303.75, y: 540 }, still).by).toEqual({
+    x: 2,
+    y: 2,
+  });
+  // The same travel is half the diagonal from the corner across.
+  const { by } = dragCorner(
+    portrait,
+    "se",
+    { x: 303.75, y: 540 },
+    { ...still, opposite: true },
+  );
+  expect(by.x).toBeCloseTo(1.5);
+  for (const plane of [portrait, turned(30, 0.6)]) {
+    const moved = holdOpposite(plane, "se", { x: 1.5, y: 1.2 });
+    const [a, b, c, d] = plane.matrix;
+    const after = {
+      ...plane,
+      x: plane.x + moved.x,
+      y: plane.y + moved.y,
+      matrix: [a * 1.5, b * 1.5, c * 1.2, d * 1.2] as typeof plane.matrix,
+    };
+    expect(cornerAt(after, "nw").x).toBeCloseTo(cornerAt(plane, "nw").x);
+    expect(cornerAt(after, "nw").y).toBeCloseTo(cornerAt(plane, "nw").y);
+  }
+});
+
+test("Shift scales a turned clip along its own sides", () => {
+  // Turned a quarter, the clip's width runs down the picture.
+  const { by } = dragCorner(
+    turned(90),
+    "ne",
+    { x: 0, y: 303.75 },
+    { ...still, free: true },
+  );
+  expect(by.x).toBeCloseTo(2);
+  expect(by.y).toBeCloseTo(1);
+});
+
+test("either moving edge of an upright clip snaps to a line, and a turned clip's does not", () => {
+  // 1920 / 607.5 fills the frame; the pointer stops 5 px short of it.
+  const almost = { x: 960 - 303.75 - 5, y: (960 / 303.75 - 1) * 540 - 9 };
+  const filled = dragCorner(portrait, "se", almost, { ...still, reach: 8 });
+  expect(filled.by.x * 303.75).toBeCloseTo(960);
+  expect(filled.guides).toEqual({ x: 1920, y: null });
+  // A line on the far side holds the edge that moves away from the pointer.
+  const far = dragCorner(
+    portrait,
+    "se",
+    { x: 97, y: 172 },
+    { ...still, lines: { x: [560], y: [] }, reach: 8 },
+  );
+  expect(960 - far.by.x * 303.75).toBeCloseTo(560);
+  expect(
+    dragCorner(turned(10), "se", almost, { ...still, reach: 8 }).guides,
+  ).toEqual({ x: null, y: null });
+});
+
+test("a turn counts past half a circle, steps with Shift and holds near 45°", () => {
+  expect(turnBetween({ x: -1, y: -0.1 }, { x: -1, y: 0.1 })).toBeCloseTo(
+    -11.42,
+  );
+  expect(snapTurn(98.7, true, true)).toBe(105);
+  expect(snapTurn(88.4, false, true)).toBe(90);
+  expect(snapTurn(88.4, false, false)).toBe(88.4);
+  expect(snapTurn(87.93, false, true)).toBe(87.9);
 });

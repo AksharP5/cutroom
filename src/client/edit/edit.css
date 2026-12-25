@@ -333,7 +333,7 @@
   inset: 0;
   pointer-events: none;
 }
-:is(.edit-select-outline, .edit-select-hover, .edit-select-guides) :is(i, b) {
+:is(.edit-select-outline, .edit-select-hover, .edit-select-guides) i {
   position: absolute;
   top: 0;
   left: 0;
@@ -349,26 +349,60 @@
 .edit-select-hover i:nth-child(n + 5) {
   background: var(--selection-hover);
 }
-/* Corner handles mean the arrow keys move this clip. */
-.edit-select-outline b {
+/* Corner handles scale the selected clip. Filled, the arrow keys move it too. */
+.edit-select-outline :is(u, b) {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: none;
-  width: calc(var(--space-1) + var(--stroke-selection));
-  height: calc(var(--space-1) + var(--stroke-selection));
+  pointer-events: auto;
+}
+.edit-select-outline[data-shapeable] :is(u, b) {
+  display: block;
+}
+.edit-select-outline b {
+  width: 9px;
+  height: 9px;
+  margin: -4px;
+  transform-origin: 4px 4px;
+  border: var(--stroke-selection) solid var(--selection);
+  background: var(--pencil-casing);
   box-shadow: 0 0 0 var(--stroke-hair) var(--pencil-casing);
 }
-.edit-select[data-active][data-grabbed]:focus .edit-select-outline b {
-  display: block;
-  pointer-events: auto;
-  cursor: nwse-resize;
-}
-.edit-select-outline b:is([data-corner="ne"], [data-corner="sw"]) {
-  cursor: nesw-resize;
+.edit-select[data-grabbed]:focus .edit-select-outline b {
+  background: var(--selection);
 }
 /* A larger target than the mark itself, centred on it. */
 .edit-select-outline b::before {
   content: "";
   position: absolute;
   inset: calc(-1 * var(--space-1));
+}
+.edit-select-outline[data-small] b::before {
+  inset: 0;
+}
+/* Around each corner, all but the quarter inside the clip turns it. */
+.edit-select-outline u {
+  width: 40px;
+  height: 40px;
+  margin: -20px;
+  transform-origin: 20px 20px;
+  cursor:
+    url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18.5 9A7 7 0 1 0 19 12M19 4v5h-5" stroke="black" stroke-width="4"/><path d="M18.5 9A7 7 0 1 0 19 12M19 4v5h-5" stroke="white" stroke-width="1.6"/></svg>')
+      12 12,
+    grab;
+}
+.edit-select-outline u[data-corner="nw"] {
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%);
+}
+.edit-select-outline u[data-corner="ne"] {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 50%, 0 50%);
+}
+.edit-select-outline u[data-corner="sw"] {
+  clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%);
+}
+.edit-select-outline u[data-corner="se"] {
+  clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%);
 }
 .edit-select-guides i[data-axis="x"] {
   height: 100%;

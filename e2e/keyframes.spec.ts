@@ -329,6 +329,41 @@ test("a clip with only Scale keyframes moves on the picture and from its Positio
   await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
+test("an undo pressed as soon as a keyframed value saves puts the picture back too", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Keyframe undo", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  const x = page.getByRole("textbox", { name: "Position X", exact: true });
+  const left = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#box")
+      .evaluate((element) => Math.round(element.getBoundingClientRect().left));
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="box"]').click();
+  await seekFrame(page, 0);
+  await page
+    .getByRole("button", { name: "Position keyframe", exact: true })
+    .click();
+  const saved = async () =>
+    (await readTimeline(request, project.id)).clips[0]?.keyframes?.position?.[0]
+      ?.value.x;
+  await expect.poll(saved).toBe(0);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+
+  await x.fill("100");
+  await x.press("Enter");
+  await expect.poll(left).toBe(320);
+  await page.keyboard.press("Control+z");
+  await expect.poll(saved).toBe(0);
+  await expect.poll(left).toBe(220);
+});
+
 test("a clip switch cannot key or type into the previous inspector subject", async ({
   page,
   request,
@@ -608,4 +643,92 @@ test("a clip opens to rows of keyframes that select, move, copy and delete toget
         .toEqual({ clips: 1, position: [0, 30, 50], opacity: [0, 35, 55] });
   }
   await expect.poll(saved).toEqual(before);
+});
+
+test("a handle on the line between two keyframes shapes the motion of every selected one, in the picture as it moves and in one undo step", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Keyframe curve", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = z
+    .object({ revision: z.string() })
+    .parse(await (await request.get(`${base}/timeline`)).json());
+  const key = { type: "setKeyframe", clipId: "box" };
+  const keyed = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { ...key, property: "position", frame: 0, value: { x: 0, y: 0 } },
+        { ...key, property: "position", frame: 30, value: { x: 200 } },
+        { ...key, property: "opacity", frame: 0, value: 0 },
+        { ...key, property: "opacity", frame: 30, value: 1 },
+      ],
+    },
+  });
+  expect(keyed.ok()).toBe(true);
+  const eases = async () => {
+    const { clips } = await readTimeline(request, project.id);
+    return [
+      clips[0]?.keyframes?.position?.[0]?.ease,
+      clips[0]?.keyframes?.opacity?.[0]?.ease,
+    ];
+  };
+  const left = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#box")
+      .evaluate((element) => Math.round(element.getBoundingClientRect().left));
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await page.locator('[data-row-keyframe="position:0"]').click();
+  await page
+    .locator('[data-row-keyframe="opacity:0"]')
+    .click({ modifiers: ["Shift"] });
+  await seekFrame(page, 15);
+  await expect.poll(left).toBe(320);
+  await page.locator('[data-row-line="position:0"]').click();
+  const editor = page.getByRole("dialog", { name: "Easing" });
+  await expect(editor.getByRole("radio", { name: "Linear" })).toBeChecked();
+
+  // Straight up to the next value, the start handle takes the box seven eighths of the way by half time.
+  const start = (await editor
+    .getByRole("slider", { name: "Start handle" })
+    .boundingBox())!;
+  const end = (await editor
+    .getByRole("slider", { name: "End handle" })
+    .boundingBox())!;
+  const pull = async () => {
+    await page.mouse.move(
+      start.x + start.width / 2,
+      start.y + start.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(start.x + start.width / 2, end.y + end.height / 2, {
+      steps: 5,
+    });
+    await expect.poll(left).toBe(395);
+  };
+  await pull();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(left).toBe(320);
+  await expect(editor).toBeVisible();
+
+  await pull();
+  expect(await eases()).toEqual(["linear", "linear"]);
+  await page.mouse.up();
+  const curve = [0, 1, 1, 1];
+  await expect.poll(eases).toEqual([curve, curve]);
+  await expect.poll(left).toBe(395);
+  await page.keyboard.press("Control+z");
+  await expect.poll(eases).toEqual(["linear", "linear"]);
+  await expect.poll(left).toBe(320);
+
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
 });

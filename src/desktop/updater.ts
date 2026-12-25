@@ -498,7 +498,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       );
       if (
         !nextVersion ||
-        persisted.failedVersions.includes(nextVersion) ||
+        (!manual && persisted.failedVersions.includes(nextVersion)) ||
         persisted.pending?.version === nextVersion
       ) {
         checked = true;
@@ -596,6 +596,9 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
           version: staged.version,
           previousVersion: options.currentVersion,
         },
+        failedVersions: persisted.failedVersions.filter(
+          (version) => version !== staged.version,
+        ),
         lastRolledBackVersion: null,
         switchError: null,
       };

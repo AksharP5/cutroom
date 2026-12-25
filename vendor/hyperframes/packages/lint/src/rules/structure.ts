@@ -1,3 +1,4 @@
+// Modified by Cutroom so captions that play at the same time are not told to share a track.
 import type { LintContext, HyperframeLintFinding, OpenTag } from "../context";
 import { readDecodedAttr, truncateSnippet } from "../utils";
 import {
@@ -156,6 +157,20 @@ function missingDurationFindings(rows: TagNode[], severity: Severity): Hyperfram
     }));
 }
 
+/** Rows that play at the same time cannot share a track. */
+function overlapInTime(rows: TagNode[]): boolean {
+  const windows = rows
+    .flatMap((row) => {
+      const { start, end } = readClipTiming({ getAttribute: (name) => row.attrs[name] ?? null });
+      return start === null || end === null ? [] : [{ start, end }];
+    })
+    .sort((a, b) => a.start - b.start);
+  return windows.some(
+    ({ start }, index) =>
+      index > 0 && start < windows[index - 1]!.end - TIMING_TOLERANCE_SECONDS,
+  );
+}
+
 function captionFindings(rows: TagNode[], severity: Severity): HyperframeLintFinding[] {
   const captionRows = rows.filter((row) => trackKindOf(row).kind === "captions");
   const findings: HyperframeLintFinding[] = captionRows
@@ -170,7 +185,7 @@ function captionFindings(rows: TagNode[], severity: Severity): HyperframeLintFin
   const lanes = new Set(
     captionRows.flatMap((row) => row.attrs["data-track-index"] ?? row.attrs["data-track"] ?? []),
   );
-  if (lanes.size > 1) {
+  if (lanes.size > 1 && !overlapInTime(captionRows)) {
     findings.push({
       code: "multiple_caption_tracks",
       severity,

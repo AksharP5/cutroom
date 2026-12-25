@@ -489,6 +489,31 @@ test.skipIf(!tools)(
   },
 );
 
+test.skipIf(!existsSync("/dev/full"))(
+  "a download that fills the disk fails, leaves no partial file and works when tried again",
+  async () => {
+    const { project, model, modelFile } = await setup({ weights: false });
+    const server = Bun.serve({ port: 0, fetch: () => new Response("weights") });
+    cleanup.push(async () => server.stop(true));
+    const service = createMatteService({
+      model,
+      segmenter,
+      modelFile: { ...modelFile, url: server.url.href },
+    });
+    cleanup.push(() => service.close());
+    // Every write to this device answers that the disk is full.
+    await symlink("/dev/full", `${model.weights}.${process.pid}.part`);
+    await service.downloadModel();
+    expect((await service.status(project)).model).toEqual({
+      status: "failed",
+      error: "The disk is full. Free some space, then try again.",
+    });
+    expect(await readdir(join(model.weights, ".."))).toEqual(["runtime"]);
+    await service.downloadModel();
+    expect((await service.status(project)).model).toEqual({ status: "ready" });
+  },
+);
+
 test.skipIf(!tools)(
   "stopping keeps the frames already made, and asking again makes only the rest",
   async () => {
@@ -940,6 +965,24 @@ test.skipIf(!tools)(
     ).rejects.toThrow("speed ramp");
   },
 );
+
+test("an export refuses a speed ramp Cutroom saved on a clip with its background removed", () => {
+  const ramp = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        points: [
+          { t: 0, v: 0.5 },
+          { t: 1, v: 2 },
+        ],
+      },
+    ],
+  }).replaceAll('"', "&quot;");
+  expect(() =>
+    mattedVideos(exportHtml("talk.mp4", ` data-automation="${ramp}"`)),
+  ).toThrow("v has a speed ramp and its background removed");
+});
 
 test.skipIf(!tools)(
   "a clip whose removal failed exports as shot, as the viewer shows it",

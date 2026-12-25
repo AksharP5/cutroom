@@ -25,6 +25,7 @@ import {
   syncOffsets,
 } from "../src/shared/timeline/sync";
 import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
+import { editReply } from "../src/server/mcp/timelineReply";
 import { volumePoints, withVolumePoints } from "../src/shared/timeline/mix";
 import { valueAt } from "../src/shared/timeline/keyframes";
 import { editKeys } from "../src/client/edit/keys";
@@ -235,7 +236,7 @@ test("auto-select razor cuts supported clips and reports the title it leaves who
     src: null,
     mediaStart: null,
     sourceRestrictions: {
-      copy: "Clip lower is animated by its id. Edit it in the source instead.",
+      split: "A script finds it by its ID.",
     },
   });
   const state = timeline([clip("picture", 0, 0, 180), title]);
@@ -254,7 +255,9 @@ test("auto-select razor cuts supported clips and reports the title it leaves who
       newId: countingIds,
       onSkip: (clip, reason) => {
         skipped.push(clip.id);
-        expect(reason).toContain("animated by its id");
+        expect(reason).toBe(
+          "Lower third can't be split. A script finds it by its ID.",
+        );
       },
     },
   );
@@ -267,7 +270,7 @@ test("auto-select razor cuts supported clips and reports the title it leaves who
   expect(skipped).toEqual(["lower"]);
   for (const clipIds of [["lower"], ["picture", "lower"]])
     expect(() => run(state, { type: "split", at: 90, clipIds })).toThrow(
-      "Edit it in the source instead.",
+      "Lower third can't be split. A script finds it by its ID.",
     );
   expect(run(timeline([title]), { type: "split", at: 90 }).clips).toEqual([
     title,
@@ -280,7 +283,7 @@ test("auto-select leaves a restricted clip's linked group whole", () => {
     clip("sound", 1, 0, 180, {
       kind: "audio",
       link: "pair",
-      sourceRestrictions: { copy: "Cannot copy sound." },
+      sourceRestrictions: { split: "Cannot split sound." },
     }),
     clip("other", 2, 0, 180),
   ]);
@@ -330,7 +333,7 @@ for (const [name, command, expected] of [
           clip("restricted", 1, 0, 300, {
             kind,
             label: kind === "audio" ? "Voiceover" : "Lower third",
-            sourceRestrictions: { copy: "Cannot copy restricted." },
+            sourceRestrictions: { split: "A script finds it by its ID." },
           }),
           clip("later-cue", 1, 420, 60, { kind }),
         ],
@@ -345,7 +348,7 @@ for (const [name, command, expected] of [
       expect(() =>
         applyAll(state, [CommandSchema.parse(command)], { onSkip }),
       ).toThrow(
-        `Command 1 (${command.type}): ${label} on ${track} can't be cut here. Turn off sync lock on ${track} to ripple without it.`,
+        `Command 1 (${command.type}): ${label} on ${track} can't be cut here. A script finds it by its ID. Turn off sync lock on ${track} to ripple without it.`,
       );
       expect(state).toEqual(before);
       const result = run(
@@ -1431,6 +1434,152 @@ test("a slower speed plays a bed on only as far as its file and later pieces all
   ]);
 });
 
+/** The volume lane's gain at a clip-local frame, to four places. */
+const volumeAt = (clip: Clip, frame: number) =>
+  Number(
+    sampleAutomationLane(
+      parseAutomation(clip.automation!).lanes.find(
+        ({ target }) => target === "volume",
+      )!,
+      frame / 30,
+    ).toFixed(4),
+  );
+
+/** Slowing "edit" puts 30 frames back at frame 60, on tracks below it too. */
+const slowed = (clips: Clip[]) =>
+  run(
+    timeline([
+      clip("edit", 0, 30, 30, { sourceDuration: 60 }),
+      clip("next", 0, 60, 30),
+      ...clips,
+    ]),
+    { type: "setSpeed", clipId: "edit", speed: 0.5 },
+  );
+
+test("time put back inside a Hold keeps the picture and the sound still until the next keyframe", () => {
+  const result = slowed([
+    clip("overlay", 1, 20, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      keyframes: {
+        opacity: [
+          { frame: 10, value: 0.2, ease: "hold" },
+          { frame: 55, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("bed", 2, 20, 60, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 60,
+      automation: JSON.stringify({
+        version: 1,
+        lanes: [
+          {
+            target: "volume",
+            points: [
+              { t: 1 / 3, v: 0.2, ease: "hold" },
+              { t: 55 / 30, v: 1 },
+            ],
+          },
+        ],
+      }),
+    }),
+  ]);
+  const overlay = result.clips.find((item) => item.id === "overlay")!;
+  expect(overlay.duration).toBe(90);
+  expect(
+    [20, 45, 70, 80, 84, 85].map((frame) => valueAt(overlay, "opacity", frame)),
+  ).toEqual([0.2, 0.2, 0.2, 0.2, 0.2, 1]);
+  const bed = result.clips.find((item) => item.id === "bed")!;
+  expect([20, 45, 70, 80, 84, 85].map((frame) => volumeAt(bed, frame))).toEqual(
+    [0.2, 0.2, 0.2, 0.2, 0.2, 1],
+  );
+});
+
+test("pieces that meet again across a Hold with time to spare keep it until the next keyframe", () => {
+  // The cut took 20 frames out, and 30 go back in.
+  const result = slowed([
+    clip("left", 1, 0, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      keyframes: {
+        opacity: [
+          { frame: 10, value: 0.2, ease: "hold" },
+          { frame: 90, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("right", 1, 60, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      mediaStart: 80 / 30,
+      keyframes: {
+        opacity: [
+          { frame: -70, value: 0.2, ease: "hold" },
+          { frame: 10, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+  ]);
+  const [joined, ...rest] = result.clips.filter((item) => item.track === 1);
+  expect(rest).toEqual([]);
+  expect(
+    [10, 59, 80, 90, 99, 100].map((frame) =>
+      valueAt(joined!, "opacity", frame),
+    ),
+  ).toEqual([0.2, 0.2, 0.2, 0.2, 0.2, 1]);
+});
+
+test("a piece without keyframes or volume points still shows and sounds once it rejoins one that fades in", () => {
+  const result = slowed([
+    clip("picture", 1, 0, 60, { src: "overlay.mp4", sourceDuration: 60 }),
+    clip("picture-later", 1, 60, 60, {
+      src: "overlay.mp4",
+      sourceDuration: 60,
+      mediaStart: 3,
+      keyframes: {
+        opacity: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 20, value: 1, ease: "linear" },
+        ],
+      },
+    }),
+    clip("bed", 2, 0, 60, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 60,
+    }),
+    clip("bed-later", 2, 60, 60, {
+      kind: "audio",
+      src: "bed.m4a",
+      sourceDuration: 60,
+      mediaStart: 3,
+      automation: withVolumePoints(
+        null,
+        [
+          { frame: 0, gain: 0 },
+          { frame: 20, gain: 1 },
+        ],
+        { num: 30, den: 1 },
+      ),
+    }),
+  ]);
+  expect(positions(result)).toMatchObject({
+    picture: [1, 0, 150],
+    bed: [2, 0, 150],
+  });
+  const at = [0, 59, 89, 90, 100, 110, 140];
+  const picture = result.clips.find((item) => item.id === "picture")!;
+  expect(at.map((frame) => valueAt(picture, "opacity", frame))).toEqual([
+    1, 1, 1, 0, 0.5, 1, 1,
+  ]);
+  const bed = result.clips.find((item) => item.id === "bed")!;
+  expect(at.map((frame) => volumeAt(bed, frame))).toEqual([
+    1, 1, 1, 0, 0.5, 1, 1,
+  ]);
+});
+
 test("speeding a clip up and slowing it back down restores every other track, rejoining its bed and linked B-roll", () => {
   const state = timeline([
     clip("shot", 0, 60, 60, { sourceDuration: 60 }),
@@ -1566,13 +1715,13 @@ test("a slower speed preserves #745 safety invariants: cuts ramps, keeps dissolv
           src: "ramp.mp4",
           label: "Ramped shot",
           automation: ramp,
-          sourceRestrictions: { copy: "Animated by id." },
+          sourceRestrictions: { split: "Animated by id." },
         }),
       ]),
       { type: "setSpeed", clipId: "edit", speed: 0.5 },
     ),
   ).toThrow(
-    "Ramped shot on V2 can't be cut here. Turn off sync lock on V2 to ripple without it.",
+    "Ramped shot on V2 can't be cut here. Animated by id. Turn off sync lock on V2 to ripple without it.",
   );
 });
 
@@ -3046,7 +3195,7 @@ test("paste overwrite clears each copied interval; insert opens the whole span o
 test("copy and paste refuse restricted clips by name, and insert gives the sync lock hint", () => {
   const restricted = clip("lower", 1, 0, 180, {
     label: "Lower third",
-    sourceRestrictions: { copy: "Styled by id." },
+    sourceRestrictions: { copy: "Styled by id.", split: "Styled by id." },
   });
   expect(() => copyClips(timeline([restricted]), ["lower"])).toThrow(
     "Lower third can't be copied",
@@ -3068,7 +3217,7 @@ test("copy and paste refuse restricted clips by name, and insert gives the sync 
     newId: countingIds,
   };
   expect(() => applyAll(state, [command], options)).toThrow(
-    "Lower third on V2 can't be cut here. Turn off sync lock on V2",
+    "Lower third on V2 can't be cut here. Styled by id. Turn off sync lock on V2",
   );
   const off = run(state, { type: "setTrack", index: 1, syncLock: false });
   expect(
@@ -3250,7 +3399,7 @@ test("removeRange takes a range off the auto-select tracks, as In and Out with n
         kind: "element",
         src: null,
         mediaStart: null,
-        sourceRestrictions: { copy: "Animated by id." },
+        sourceRestrictions: { split: "Animated by id." },
       }),
     ],
     [...avTracks, { index: 2, kind: "audio", name: "Music" }, { index: 3 }],
@@ -3259,7 +3408,7 @@ test("removeRange takes a range off the auto-select tracks, as In and Out with n
     expect(() =>
       run(animated, { type: "removeRange", from: 30, to: 45, ripple }),
     ).toThrow(
-      `anim on V2 can't be cut here. Turn off ${ripple ? "sync lock" : "auto-select"} on V2 to ${ripple ? "ripple" : "lift"} without it.`,
+      `anim on V2 can't be cut here. Animated by id. Turn off ${ripple ? "sync lock" : "auto-select"} on V2 to ${ripple ? "ripple" : "lift"} without it.`,
     );
 });
 
@@ -5432,4 +5581,54 @@ test("a separate recording silences only the camera sound it plays with", () => 
     { type: "setClip", clipId: "screen", audioMuted: true },
   ]);
   expect(silenceUnderRecording(state, ["talk.mp4", "screen.mp4"])).toEqual([]);
+});
+
+test("an agent hears once that a scene change misses a cut, on either side of it", () => {
+  const cut = take([
+    clip("cam-a", 1, 0, 100, { src: "camera.mp4", link: "a" }),
+    clip("scr-a", 0, 0, 100, { src: "screen.mp4", link: "a" }),
+    clip("cam-b", 1, 100, 200, { src: "camera.mp4", link: "b" }),
+    clip("scr-b", 0, 100, 200, { src: "screen.mp4", link: "b" }),
+  ]);
+  const camera = placeIn(cut, {
+    type: "setScene",
+    from: 0,
+    to: 300,
+    scene: "camera",
+  });
+  const side = (from: number, to: number) =>
+    placeIn(camera, { type: "setScene", from, to, scene: "side" });
+  const view = (state: Timeline) => ({
+    composition: "index.html",
+    revision: "r",
+    timeline: state,
+  });
+  const warnings = (before: Timeline, after: Timeline) =>
+    editReply(view(before), view(after), false).warnings;
+
+  expect(warnings(camera, side(102, 300))).toEqual([
+    {
+      clipId: "cam-b",
+      warning: expect.stringContaining(
+        "Camera shows for 2 frames beside the cut at frame 100.",
+      ),
+    },
+  ]);
+  expect(warnings(camera, side(99, 300))).toEqual([
+    {
+      clipId: "cam-a",
+      warning: expect.stringContaining(
+        "Side by side shows for 1 frame beside the cut at frame 100.",
+      ),
+    },
+  ]);
+  expect(warnings(camera, side(100, 300))).toBeUndefined();
+  expect(warnings(camera, side(150, 300))).toBeUndefined();
+  const missed = side(102, 300);
+  expect(
+    warnings(
+      missed,
+      placeIn(missed, { type: "setClip", clipId: "scr-a", opacity: 0.5 }),
+    ),
+  ).toBeUndefined();
 });

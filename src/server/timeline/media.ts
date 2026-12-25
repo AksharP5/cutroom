@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { MEDIA_REFUSALS } from "@hyperframes/studio-server";
 import { z } from "zod";
 import {
   FOOTAGE_PIXEL_LIMIT,
@@ -9,6 +10,7 @@ import type { FootageColour } from "../../shared/pipeline";
 import type { Project } from "../../shared/project";
 import {
   fileFingerprint,
+  isWebAddress,
   localMediaPath,
   makesProxy,
   mediaKind,
@@ -171,6 +173,23 @@ async function probe(ffprobe: string, path: string): Promise<Probe | null> {
     silent: !streams.some((stream) => stream.codec_type === "audio"),
     footageRefusal,
   };
+}
+
+/**
+ * Why a file outside the project cannot be used as media; undefined when it can, or when ffprobe
+ * is missing or stalls and cannot say.
+ */
+export async function mediaRefusal(path: string) {
+  const kind = mediaKind(path)?.kind;
+  const ffprobe = findFfBinary("ffprobe", { configuredMustExist: true });
+  if (kind === "image" || !ffprobe) return;
+  const result = await probe(ffprobe, path).catch((error: unknown) => {
+    console.warn("Could not probe media:", error);
+  });
+  if (result === null) return MEDIA_REFUSALS.damaged;
+  if (kind === "video" && result && !result.picture)
+    return MEDIA_REFUSALS.noPicture;
+  if (kind === "audio" && result?.silent) return MEDIA_REFUSALS.noSound;
 }
 
 /** A project file's cached probe and its size in bytes; null when it is missing or not a file. */
@@ -344,10 +363,11 @@ export async function missingMediaPaths(
 }
 
 /**
- * The missing files of these enabled clips. A clip bound to an image variable shows its value
- * in `values`, or else its default.
+ * The files of these enabled clips the preview draws nothing for: `missing` from the project, or
+ * still on the `web`. A clip bound to an image variable shows its value in `values`, or else its
+ * default.
  */
-export function offlineClipFiles(
+export async function undrawnClipFiles(
   project: Project,
   composition: string,
   clips: readonly Clip[],
@@ -361,16 +381,16 @@ export function offlineClipFiles(
       const value = values?.[variable.id] ?? variableDefaultValue(variable);
       if (typeof value === "string" && value) images.set(variable.id, value);
     }
-  return missingMediaPaths(
-    project,
-    composition,
-    clips.flatMap((clip) => {
-      if (!clip.enabled || clip.kind === "composition") return [];
-      const image = clip.variableBindings?.image;
-      const src = (image ? images.get(image) : undefined) ?? clip.src;
-      return src ? [src] : [];
-    }),
-  );
+  const sources = clips.flatMap((clip) => {
+    if (!clip.enabled || clip.kind === "composition") return [];
+    const image = clip.variableBindings?.image;
+    const src = (image ? images.get(image) : undefined) ?? clip.src;
+    return src ? [src] : [];
+  });
+  return {
+    missing: await missingMediaPaths(project, composition, sources),
+    web: [...new Set(sources.filter(isWebAddress))].sort(),
+  };
 }
 
 /** The enabled picture clips drawn at `frame`, transition handles included. */

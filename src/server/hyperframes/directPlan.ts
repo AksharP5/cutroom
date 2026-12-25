@@ -43,7 +43,11 @@ import {
 import { staticPageStyle } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readRegion } from "../timeline/regions.ts";
-import { readClipStyle, readElementStyle } from "../timeline/style.ts";
+import {
+  readClipStyle,
+  readElementStyle,
+  writeClipStyle,
+} from "../timeline/style.ts";
 import {
   KEYFRAMES_ATTRIBUTE,
   KEYFRAME_STYLE_ATTRIBUTE,
@@ -51,7 +55,7 @@ import {
   keyframesAttribute,
   readKeyframes,
 } from "../timeline/keyframes.ts";
-import { keyframeCss } from "../../shared/timeline/keyframes.ts";
+import { keyframeCss, trackValueAt } from "../../shared/timeline/keyframes.ts";
 import type { Clip } from "../../shared/timeline/schema.ts";
 import {
   TRANSITION_STYLE_ATTRIBUTE,
@@ -1113,6 +1117,8 @@ export function planDirectExport(
 
   type Clip = {
     element: Element;
+    /** The clip as the page writes it. A placement within it gets an `element` of its own. */
+    source: Element;
     start: number;
     end: number;
     order: number;
@@ -1121,6 +1127,8 @@ export function planDirectExport(
     origin: number;
     track: number;
     trackAttr: string;
+    /** Where its own keyframes put its picture at a frame. */
+    punch?: (frame: number) => Punch;
     id: string | undefined;
     name: string;
     overlay: boolean;
@@ -1184,10 +1192,6 @@ export function planDirectExport(
       ? attribute(element, KEYFRAMES_ATTRIBUTE)
       : undefined;
     const steps = id === undefined ? undefined : held?.get(id);
-    if (motion !== undefined && (!steps || element.tagName !== "video"))
-      return {
-        reason: `the motion on ${id ?? element.tagName} needs the browser`,
-      };
     if (element.tagName === "video" || element.tagName === "img")
       pictures.push(element);
     if (
@@ -1240,14 +1244,30 @@ export function planDirectExport(
     const trackAttr = attribute(element, "data-track-index");
     const name =
       attribute(element, "data-timeline-label") ?? id ?? element.tagName;
+    // An overlay plays its keyframes on its own layer.
+    const overlay = overlayClips.has(element);
+    const whole = [{ element, start: first, end: last }];
+    const punched =
+      motion !== undefined && !overlay && !steps
+        ? punchIn(element, motion, first, last, fps, { width, height })
+        : null;
     const parts =
-      motion === undefined || !steps
-        ? [{ element, start: first, end: last }]
-        : heldPlacements(element, motion, steps, first, last, fps, height);
-    if (!parts) return { reason: `the motion on ${name} needs the browser` };
-    for (const part of parts)
+      motion === undefined || overlay
+        ? whole
+        : steps
+          ? element.tagName === "video" &&
+            heldPlacements(element, motion, steps, first, last, fps, height)
+          : punched && [{ ...punched, start: first, end: last }];
+    if (!parts)
+      effects.push({
+        start: first,
+        end: last,
+        reason: `The motion on "${name}" needs the browser`,
+      });
+    for (const part of parts || whole)
       visual.push({
         ...part,
+        source: element,
         origin: first,
         order: visual.length,
         level: 0,
@@ -1255,7 +1275,7 @@ export function planDirectExport(
         trackAttr: trackAttr ?? "",
         id,
         name,
-        overlay: overlayClips.has(element),
+        overlay,
         cutout: cutouts.has(element),
       });
     if (transitions) {
@@ -1459,7 +1479,7 @@ export function planDirectExport(
     const fading = advanceDissolves(start);
     const place = (clip: Clip): PlacedClipResult => {
       if (clip.cutout && fading.length > 0) {
-        const fade = fading.find((span) => span.element === clip.element);
+        const fade = fading.find((span) => span.element === clip.source);
         if (fade) return fade;
       }
       return basePlacement(clip);
@@ -1467,11 +1487,12 @@ export function planDirectExport(
     // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
     // zoomed still, placed clip or title goes to the browser.
     const zooming = advanceZooms(start)[0];
-    const zoomRuns = (clip: Clip) => {
-      const { id } = clip;
+    const regionZoom = (clip: Clip) =>
+      zoomRuns((frame) => clip.id && zoomed?.(clip.id, frame));
+    const zoomRuns = (punchAt: (frame: number) => Punch | "" | undefined) => {
       const runs: NonNullable<SourceSegment["zoom"]> = [];
       for (let frame = start; frame < end; frame++) {
-        const at = (id && zoomed?.(id, frame)) || { scale: 1, x: 0, y: 0 };
+        const at = punchAt(frame) || { scale: 1, x: 0, y: 0 };
         // Far below a pixel, so a hold is one run however its keyframes round.
         const scale = Number(at.scale.toFixed(6));
         const x = Number(at.x.toFixed(4)) + 0;
@@ -1487,9 +1508,9 @@ export function planDirectExport(
     };
     /**
      * The pictures that show, bottom-up: from the highest down to the first that hides everything
-     * beneath it, or over the page colour when none does. A fading picture hides nothing, and nor
-     * does a still until the server reads its size. Several pictures draw together only unrotated
-     * and opaque, with at most one fading over the ones beneath it, which a colour adjustment
+     * beneath it, or over the page colour when none does. A fading or blended picture hides nothing,
+     * and nor does a still until the server reads its size. Several pictures draw together only unrotated
+     * and opaque or blended, with at most one fading over the ones beneath it, which a colour adjustment
      * grades together.
      */
     const pictureStack = (
@@ -1504,13 +1525,16 @@ export function planDirectExport(
           return { reason: "More than four pictures show at once" };
         const drawn = place(clip);
         if ("reason" in drawn) return drawn;
-        const zoom = zooming && zoomRuns(clip);
-        if (zoom && (drawn.placement || drawn.still))
+        const region = zooming && regionZoom(clip);
+        if (region && (drawn.placement || drawn.still || clip.punch))
           return { reason: `The zoom on "${clip.name}" needs the browser` };
+        if (clip.punch && drawn.placement)
+          return { reason: `The motion on "${clip.name}" needs the browser` };
+        const zoom = clip.punch ? zoomRuns(clip.punch) : region;
         let fade: (typeof fading)[number] | undefined;
         if (fading.length > 0) {
           for (const span of fading) {
-            if (span.element !== clip.element) continue;
+            if (span.element !== clip.source) continue;
             // Its dissolves in and out overlap, and the browser runs whichever comes last.
             if (fade) return fade;
             fade = span;
@@ -1534,6 +1558,7 @@ export function planDirectExport(
           !fade &&
           !drawn.cutout &&
           !drawn.still &&
+          !drawn.blend &&
           (!placement ||
             coversFrame(
               placement,
@@ -1548,14 +1573,24 @@ export function planDirectExport(
       const faded = layers.filter((layer) => layer.dissolve);
       // A dissolve needs a picture beneath it to blend with.
       if (faded.length > 1 || bottom.dissolve)
-        return fading.find((span) => span.element === faded[0]!.clip.element)!;
+        return fading.find((span) => span.element === faded[0]!.clip.source)!;
       if (layers.length > 1)
         for (const layer of layers) {
           if (layer.placement?.rotation)
             return { reason: `${id(layer)} is rotated over another picture` };
-          if ((layer.placement?.opacity ?? 1) < 1)
+          if ((layer.placement?.opacity ?? 1) < 1 && !layer.blend)
             return { reason: `${id(layer)} shows what lies beneath it` };
         }
+      // A blend reads finished pictures: a fade in the stack, or a grade that skips the page
+      // colour, would have to be drawn before it.
+      const blended = layers.find((layer) => layer.blend);
+      if (
+        blended &&
+        (bottom.blend ||
+          faded.length ||
+          (!covered && activeAdjustments.length > 0))
+      )
+        return { reason: `${id(blended)} blends with the picture beneath it` };
       if (!covered) {
         if (!colour && !bottom.still)
           return { reason: `${id(bottom)} shows what lies beneath it` };
@@ -1656,7 +1691,7 @@ export function planDirectExport(
     } else drawn = pictureStack(stacked, stacked.length);
     // Names the zoomed overlay the browser must draw, since another zoom may cover the frame too.
     const unzoomable =
-      zooming && overlays && foregrounds.find((clip) => zoomRuns(clip));
+      zooming && overlays && foregrounds.find((clip) => regionZoom(clip));
     if (unzoomable)
       drawn = {
         reason: `The zoom on "${unzoomable.name}" needs the browser`,
@@ -1767,6 +1802,67 @@ export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
       fps,
     )
   );
+}
+
+/** A full-frame picture scaled about the frame's top left, then moved by `x` and `y` pixels. */
+type Punch = Pick<ReturnType<typeof zoomAt>, "scale" | "x" | "y">;
+
+/**
+ * A full-frame video whose keyframes only punch in, by position and an even scale that keep the
+ * frame covered, as the clip without them and where they put its picture at each frame. Null for
+ * any other motion.
+ */
+function punchIn(
+  element: Element,
+  motion: string,
+  first: number,
+  last: number,
+  fps: Fps,
+  frame: Size,
+) {
+  if (element.tagName !== "video") return null;
+  const keyframes = readKeyframes(motion, fps);
+  if (!keyframes || keyframesAttribute(keyframes, fps) !== motion) return null;
+  const { position, scale, ...other } = keyframes;
+  // A clip placed another way too needs more than a punch-in.
+  if (
+    Object.keys(other).length ||
+    readClipStyle(attribute(element, "style") ?? "").scaleX !== null ||
+    attribute(element, "data-x") !== undefined ||
+    attribute(element, "data-y") !== undefined
+  )
+    return null;
+  const punch = (at: number): Punch => {
+    const local = at - first;
+    const { x, y } = position
+      ? trackValueAt("position", position, local)
+      : { x: 0, y: 0 };
+    const size = scale ? trackValueAt("scale", scale, local).x : 1;
+    // The browser scales about the frame's centre.
+    return {
+      scale: size,
+      x: x + (frame.width / 2) * (1 - size),
+      y: y + (frame.height / 2) * (1 - size),
+    };
+  };
+  if (scale?.some(({ value }) => value.x !== value.y)) return null;
+  const short = 1e-6;
+  for (let at = first; at < last; at++) {
+    const { scale, x, y } = punch(at);
+    if (
+      Math.max(x, y) > short ||
+      x + frame.width * (scale - 1) < -short ||
+      y + frame.height * (scale - 1) < -short
+    )
+      return null;
+  }
+  return {
+    element: {
+      ...element,
+      attrs: element.attrs.filter(({ name }) => name !== KEYFRAMES_ATTRIBUTE),
+    },
+    punch,
+  };
 }
 
 const HELD = new Set(["position", "scale", "crop"]);
@@ -1897,7 +1993,7 @@ export function pageColour(
 
 type PlacedPicture = Pick<
   SourceSegment,
-  "still" | "shape" | "placement" | "grade" | "cutout"
+  "still" | "shape" | "placement" | "grade" | "cutout" | "blend"
 >;
 
 /**
@@ -1958,9 +2054,11 @@ export function placedClip(
     return { reason: `${id} is not a file in the project` };
   if (seconds(attrs["data-media-start"] ?? "0") === null)
     return { reason: `${id} has an unreadable media start` };
-  const styleAttr = attrs["style"];
-  if (readElementStyle(styleAttr).blend)
-    return { reason: `${id} blends with the picture beneath it` };
+  const { blend } = readElementStyle(attrs["style"]);
+  if (blend && cutout) return { reason: `${id} is a blended cutout` };
+  const styleAttr = blend
+    ? (writeClipStyle(attrs["style"], { "mix-blend-mode": null }) ?? undefined)
+    : attrs["style"];
   let validated: ClipStyleValidation;
   try {
     validated = validateClipStyle(
@@ -2024,7 +2122,8 @@ export function placedClip(
   const fitted = shape && fit !== "fill" ? shape : undefined;
   if (fitted && shown && !cropSize(content, shown, fitted, placement))
     return { reason: `${id} crops part of a pixel` };
-  if (image) return { still: { fit }, placement, ...grade };
+  const mixed = blend && { blend };
+  if (image) return { still: { fit }, placement, ...mixed, ...grade };
   const plain =
     placement.x === 0 &&
     placement.y === 0 &&
@@ -2033,8 +2132,8 @@ export function placedClip(
     placement.rotation === 0 &&
     Object.values(crop).every((edge) => edge === 0) &&
     placement.opacity === 1;
-  const drawn = { ...(shape && { shape }), ...grade };
-  if (plain && !cutout && !fitted) return drawn;
+  const drawn = { ...(shape && { shape }), ...mixed, ...grade };
+  if (plain && !cutout && !fitted && !blend) return drawn;
   if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };
   if (cutout) {
     if (placement.rotation || placement.opacity < 1)

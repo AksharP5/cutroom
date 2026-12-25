@@ -2,7 +2,10 @@ import { GRADE_CACHE_SIZE } from "./grades";
 import type { GradeTexture } from "./grades";
 import type { vignetteParameters } from "../../shared/timeline/grade";
 import { usesPreviewColourMatrix } from "../../shared/videoColour";
+import { BLEND_NAMES } from "../../shared/timeline/elementStyle";
+import type { BlendMode } from "../../shared/timeline/elementStyle";
 import { PIXEL_DECIMALS, SCALE_DECIMALS } from "../../shared/timeline/scene";
+import type { PicturePlane } from "../../shared/preview";
 
 /** One picture as Cutroom places it: the clip's box fills the composition, then CSS moves it. */
 export interface Layer {
@@ -23,6 +26,8 @@ export interface Layer {
   /** A region zoom over the placed picture: a scale about the frame's top left, then a move. */
   zoom: { scale: number; x: number; y: number } | null;
   opacity: number;
+  /** How the picture mixes with what is drawn beneath it; null draws it over. */
+  blend: BlendMode | null;
   /** A dip's `brightness()` filter. */
   brightness: number;
   grade: DrawGrade | null;
@@ -229,41 +234,56 @@ function meetingEdges(
 }
 
 /**
- * The linked layer has no rotation or effects. Its handles surround the picture inside its box,
- * without the bars of another shape, and ignore its inset.
+ * Its handles surround the picture inside its box, without the bars of another shape, and ignore
+ * its inset.
  */
 export function pictureLayer(
   clipId: string,
   layer: Geometry,
-  width: number,
-  height: number,
+  viewWidth: number,
+  viewHeight: number,
 ) {
-  const placed = placement(layer, width, height);
-  const [sx, , , , sy, , x, y] = placed.matrix;
+  const placed = placement(layer, viewWidth, viewHeight);
+  const { width, height } = placed;
+  const [a, b, , c, d, , e, f] = placed.matrix;
   const [left, top, right, bottom] = placed.inset;
-  const [cx, cy, w, h] = placed.fit;
-  const l = Math.max(0, cx),
-    t = Math.max(0, cy),
-    r = Math.min(placed.width, cx + w),
-    b = Math.min(placed.height, cy + h);
+  const bars: [number, number] = [
+    Math.max(0, placed.fit[0]),
+    Math.max(0, placed.fit[1]),
+  ];
+  const wide = width - 2 * bars[0];
+  const tall = height - 2 * bars[1];
+  const across = Math.abs(a) * wide + Math.abs(c) * tall;
+  const down = Math.abs(b) * wide + Math.abs(d) * tall;
+  const x = e + (a * width + c * height) / 2;
+  const y = f + (b * width + d * height) / 2;
   const box = {
-    x: x + l * sx,
-    y: y + t * sy,
-    width: (r - l) * sx,
-    height: (b - t) * sy,
+    x: x - across / 2,
+    y: y - down / 2,
+    width: across,
+    height: down,
+    plane: {
+      x,
+      y,
+      matrix: [a, b, c, d] satisfies PicturePlane["matrix"],
+      width,
+      height,
+      bars,
+    },
   };
   return {
     clipId,
     box,
     placed,
     hit(px: number, py: number) {
-      const u = (px - x) / sx,
-        v = (py - y) / sy;
+      const size = a * d - b * c;
+      const u = (d * (px - e) - c * (py - f)) / size;
+      const v = (a * (py - f) - b * (px - e)) / size;
       if (
-        u < Math.max(left, l) ||
-        v < Math.max(top, t) ||
-        u >= Math.min(right, r) ||
-        v >= Math.min(bottom, b)
+        u < Math.max(left, bars[0]) ||
+        v < Math.max(top, bars[1]) ||
+        u >= Math.min(right, width - bars[0]) ||
+        v >= Math.min(bottom, height - bars[1])
       )
         return null;
       return { clipId, box, painted: true };
@@ -282,6 +302,53 @@ void main() {
   at = local + sign(local - view * 0.5) * (pixel * 0.5 + reach);
   vec2 p = (place * vec3(at, 1.0)).xy / view;
   gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+}`;
+
+/** The shader's number for a blend mode; 0 is none. */
+const blendIndex = (mode: BlendMode | null) =>
+  mode ? BLEND_NAMES.indexOf(mode) + 1 : 0;
+/** Each mode's mix of one backdrop channel `b` with one picture channel `s`, as CSS defines it. */
+const BLEND_CHANNEL: Record<Exclude<BlendMode, "add">, string> = {
+  screen: "b + s - b * s",
+  lighten: "max(b, s)",
+  "color-dodge": "b <= 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s))",
+  multiply: "b * s",
+  darken: "min(b, s)",
+  "color-burn":
+    "b >= 1.0 ? 1.0 : s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s)",
+  overlay: "hardLight(s, b)",
+  "soft-light": "softLight(b, s)",
+  "hard-light": "hardLight(b, s)",
+  difference: "abs(b - s)",
+};
+const BLEND = `
+float hardLight(float b, float s) {
+  return s <= 0.5 ? 2.0 * b * s : 1.0 - 2.0 * (1.0 - b) * (1.0 - s);
+}
+float softLight(float b, float s) {
+  if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+  float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);
+  return b + (2.0 * s - 1.0) * (d - b);
+}
+float mixChannel(float b, float s) {
+${Object.entries(BLEND_CHANNEL)
+  .map(
+    ([mode, mixed]) =>
+      `  if (blend == ${blendIndex(mode as BlendMode)}) return ${mixed};`,
+  )
+  .join("\n")}
+  return s;
+}
+/** The premultiplied picture mixed with the premultiplied pixel beneath it. */
+vec4 blended(vec4 below, vec4 above) {
+  if (blend == ${blendIndex("add")}) return min(below + above, 1.0);
+  vec3 b = below.rgb / max(below.a, 0.00001);
+  vec3 s = above.rgb / max(above.a, 0.00001);
+  vec3 mixed = vec3(mixChannel(b.r, s.r), mixChannel(b.g, s.g), mixChannel(b.b, s.b));
+  return vec4(
+    above.rgb * (1.0 - below.a) + below.rgb * (1.0 - above.a) + mixed * above.a * below.a,
+    above.a + below.a * (1.0 - above.a)
+  );
 }`;
 
 const VIGNETTE = `
@@ -321,7 +388,10 @@ uniform vec2 gradeGrid;
 uniform sampler2D matte;
 uniform bool matted;
 uniform bool showMatte;
+uniform int blend;
+uniform sampler2D backdrop;
 out vec4 colour;
+${BLEND}
 vec3 rgbAt(ivec2 texel) {
   texel = clamp(texel, ivec2(0), textureSize(luma, 0) - 1);
   vec3 ycbcr = vec3(
@@ -400,6 +470,7 @@ void main() {
     return;
   }
   colour = vec4(rgb * brightness * opacity * alpha, opacity * alpha) * coverage;
+  if (blend > 0) colour = blended(texelFetch(backdrop, ivec2(gl_FragCoord.xy), 0), colour);
 }`;
 
 const REFINE_VERTEX = `#version 300 es
@@ -532,6 +603,10 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     preserveDrawingBuffer: true,
   });
   if (!gl) throw new Error("WebGL2 is unavailable.");
+  const named = gl.getExtension("WEBGL_debug_renderer_info");
+  const software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(
+    String(gl.getParameter(named?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)),
+  );
   const compile = (type: number, source: string) => {
     const shader = gl.createShader(type)!;
     gl.shaderSource(shader, source);
@@ -592,6 +667,9 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   const off = [0, 0, 0, 0] as const;
   const matteUnit = textures.length + 1;
   gl.uniform1i(uniform("matte"), matteUnit);
+  const backdropUnit = matteUnit + 1;
+  gl.uniform1i(uniform("backdrop"), backdropUnit);
+  const blend = uniform("blend");
   const matted = uniform("matted");
   const showMatte = uniform("showMatte");
   const grades = new Map<number, WebGLTexture>();
@@ -649,45 +727,49 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     gl.uniform2f(grid, (lut.size - 1) / lut.size, 0.5 / lut.size);
   };
 
+  const makeBackdrop = () => {
+    const texture = gl.createTexture();
+    let shape = "";
+    gl.activeTexture(gl.TEXTURE0 + backdropUnit);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    return {
+      /** Copies what is drawn so far, on the GPU, for a shader to read. */
+      copy() {
+        gl.activeTexture(gl.TEXTURE0 + backdropUnit);
+        const { width, height } = canvas;
+        if (shape === `${width}x${height}`)
+          gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        else
+          gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, width, height, 0);
+        shape = `${width}x${height}`;
+      },
+      dispose: () => gl.deleteTexture(texture),
+    };
+  };
+  let backdrop: ReturnType<typeof makeBackdrop> | undefined;
+
   const makeComposite = () => {
     const stage = link(COMPOSITE_VERTEX, COMPOSITE_FRAGMENT);
     const grid = gl.getUniformLocation(stage, "gradeGrid");
     const edge = gl.getUniformLocation(stage, "vignette");
     const page = gl.getUniformLocation(stage, "pageColour");
-    const backdrop = gl.createTexture();
     gl.useProgram(stage);
     gl.uniform1i(gl.getUniformLocation(stage, "grade"), textures.length);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, backdrop);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    let backdropWidth = 0;
-    let backdropHeight = 0;
-    const restore = () => {
-      gl.useProgram(program);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, textures[0]!.texture);
-    };
-    restore();
+    gl.uniform1i(gl.getUniformLocation(stage, "backdrop"), backdropUnit);
+    gl.useProgram(program);
     return {
       grade({ cube: lut, vignette }: DrawGrade) {
         // The lower tracks stay on the GPU. Their premultiplied alpha survives the LUT.
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, backdrop);
-        const { width, height } = canvas;
-        if (width !== backdropWidth || height !== backdropHeight) {
-          gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, width, height, 0);
-          backdropWidth = width;
-          backdropHeight = height;
-        } else
-          gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        (backdrop ??= makeBackdrop()).copy();
         gl.useProgram(stage);
         bindGrade(lut, grid);
         gl.uniform4f(edge, ...(vignette ?? off));
         gl.disable(gl.BLEND);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         gl.enable(gl.BLEND);
-        restore();
+        gl.useProgram(program);
       },
       background(r: number, g: number, b: number) {
         // Page colour is beneath the tracks and outside the grade.
@@ -697,10 +779,9 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.uniform4f(page, 0, 0, 0, 0);
-        restore();
+        gl.useProgram(program);
       },
       dispose() {
-        gl.deleteTexture(backdrop);
         gl.deleteProgram(stage);
       },
     };
@@ -1031,7 +1112,16 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     }
     bindGrade(layer.grade?.cube ?? null);
     gl.uniform4f(vignette, ...(layer.grade?.vignette ?? off));
+    gl.uniform1i(blend, blendIndex(layer.blend));
+    if (!layer.blend) {
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return;
+    }
+    // The shader reads the pixel beneath and writes the finished mix.
+    (backdrop ??= makeBackdrop()).copy();
+    gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND);
   };
 
   return {
@@ -1129,6 +1219,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       onScreen = picture;
     },
     isAvailable,
+    /** Whether this machine draws without a GPU, where one picture can take several frames. */
+    software,
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -1138,6 +1230,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       grades.clear();
       gl.deleteTexture(ungraded);
       composite?.dispose();
+      backdrop?.dispose();
       refiner?.dispose();
       gl.deleteBuffer(corners);
       gl.deleteProgram(program);

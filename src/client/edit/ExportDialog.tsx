@@ -577,6 +577,21 @@ function ExportDialog({
     if (visible && !hasJob && !resolveExport && !forResolve)
       filenameInput.current?.focus({ preventScroll: true });
   }, [visible, hasJob, resolveExport, forResolve]);
+  const actions = useRef<HTMLDivElement>(null);
+  const openedOn = useRef<Element | null>(null);
+  useEffect(() => {
+    if (visible) openedOn.current = document.activeElement;
+  }, [visible]);
+  const finished = job?.status === "complete";
+  useEffect(() => {
+    if (!visible || !finished) return;
+    // Anything but the dialog's own first focus is where the person has gone since.
+    const focused = document.activeElement;
+    if (focused === document.body || focused === openedOn.current)
+      actions.current
+        ?.querySelector<HTMLElement>(".primary-button")
+        ?.focus({ preventScroll: true });
+  }, [visible, finished]);
   const active = exportActive(job);
   const projectSize =
     video && composition?.width && composition.height
@@ -1566,7 +1581,7 @@ function ExportDialog({
               </p>
             )}
           </div>
-          <div className="modal-actions">
+          <div ref={actions} className="modal-actions">
             {resolved ? (
               <>
                 <button

@@ -250,15 +250,31 @@ export const usePictureMove = create<{
   move: { clipId: string; x: number; y: number } | null;
 }>(() => ({ move: null }));
 
-/** A scale under way on the picture's corner handles, which the inspector's Scale fields show. */
-export const usePictureScale = create<{
-  scale: { clipId: string; scaleX: number; scaleY: number } | null;
-}>(() => ({ scale: null }));
+/** A scale or turn under way on the picture's handles, which the inspector's fields show. */
+export const usePictureTransform = create<{
+  draft: {
+    clipId: string;
+    scale: { x: number; y: number };
+    rotation: number;
+  } | null;
+}>(() => ({ draft: null }));
 
 /** A text clip whose words the inspector should take the keyboard for, asked from the picture. */
 export const useTextEdit = create<{ clipId: string | null }>(() => ({
   clipId: null,
 }));
+
+type PlacementDraft<Fields extends keyof Clip> = {
+  clipId: string;
+  fields: Pick<Clip, Fields>;
+  /** Saved, but the footage pipeline can still be drawing the timeline from before it. */
+  settled: boolean;
+};
+/** The placement under way on a clip, which the footage pipeline draws as previews do. */
+export const usePreviewPlacement = create<{
+  position: PlacementDraft<"x" | "y"> | null;
+  transform: PlacementDraft<keyof ClipTransform> | null;
+}>(() => ({ position: null, transform: null }));
 
 type PositionDraft = { clipId: string; x: number | null; y: number | null };
 const positionTargets = new Set<(draft: PositionDraft) => void>();
@@ -270,12 +286,19 @@ export function previewPosition(
   y: number | null,
 ) {
   positionDraft = { clipId, x, y };
+  usePreviewPlacement.setState({
+    position:
+      x === null && y === null
+        ? null
+        : { clipId, fields: { x, y }, settled: false },
+  });
   for (const target of positionTargets) target(positionDraft);
 }
 
 export function cancelPositionPreview(clipId: string, x: number, y: number) {
   previewPosition(clipId, x, y);
   positionDraft = null;
+  usePreviewPlacement.setState({ position: null });
 }
 
 export async function commitPositionPreview(commit: () => Promise<boolean>) {
@@ -285,6 +308,9 @@ export async function commitPositionPreview(commit: () => Promise<boolean>) {
   if (positionDraft !== draft) return;
   if (!accepted && draft) previewPosition(draft.clipId, null, null);
   positionDraft = null;
+  usePreviewPlacement.setState(({ position }) => ({
+    position: position && { ...position, settled: true },
+  }));
 }
 
 type TransformDraft = {
@@ -305,6 +331,18 @@ export function previewTransform(
     style: draft && transformStyle(draft),
     onGsap: relativeTransformStyle(draft ?? saved, saved),
   };
+  usePreviewPlacement.setState({
+    transform: draft && {
+      clipId,
+      fields: {
+        scaleX: draft.scaleX,
+        scaleY: draft.scaleY,
+        rotation: draft.rotation,
+        crop: draft.crop,
+      },
+      settled: false,
+    },
+  });
   for (const target of transformTargets) target(transformDraft);
 }
 
@@ -323,6 +361,9 @@ export async function commitTransformPreview(
   if (transformDraft !== draft) return;
   if (!accepted && draft) previewTransform(draft.clipId, null, saved);
   transformDraft = null;
+  usePreviewPlacement.setState(({ transform }) => ({
+    transform: transform && { ...transform, settled: true },
+  }));
 }
 
 /** Inline values that draw a keyframed property's draft, by CSS longhand. */
@@ -343,6 +384,25 @@ export async function commitKeyframePreview(commit: () => Promise<boolean>) {
   if (keyframeDraft !== draft) return;
   if (!accepted && draft) previewKeyframe(draft.clipId, null);
   keyframeDraft = null;
+}
+
+type TextDraft = { clipId: string; text: string | null };
+const textTargets = new Set<(draft: TextDraft) => void>();
+let textDraft: TextDraft | null = null;
+/** A text clip's words while they are typed; null puts the saved words back. */
+export function previewText(clipId: string, text: string | null) {
+  const draft = { clipId, text };
+  textDraft = text === null ? null : draft;
+  for (const target of textTargets) target(draft);
+}
+
+export async function commitTextPreview(commit: () => Promise<boolean>) {
+  const draft = textDraft;
+  const accepted = await commit();
+  // The saved document has the drafted words; an earlier commit never clears a later draft.
+  if (textDraft !== draft) return;
+  if (!accepted && draft) previewText(draft.clipId, null);
+  textDraft = null;
 }
 
 /**
@@ -809,6 +869,9 @@ export function connectPreview(
   const keyframe = (draft: KeyframeDraft) => {
     send("keyframe", draft);
   };
+  const words = (draft: TextDraft) => {
+    send("text", draft);
+  };
   const region = (draft: RegionDraft) => {
     send("region", draft);
   };
@@ -899,12 +962,17 @@ export function connectPreview(
     unfollowEdit();
     edit.dispose();
     moving.dispose();
-    if (positionTargets.delete(position) && !positionTargets.size)
+    if (positionTargets.delete(position) && !positionTargets.size) {
       positionDraft = null;
-    if (transformTargets.delete(transform) && !transformTargets.size)
+      usePreviewPlacement.setState({ position: null });
+    }
+    if (transformTargets.delete(transform) && !transformTargets.size) {
       transformDraft = null;
+      usePreviewPlacement.setState({ transform: null });
+    }
     if (keyframeTargets.delete(keyframe) && !keyframeTargets.size)
       keyframeDraft = null;
+    if (textTargets.delete(words) && !textTargets.size) textDraft = null;
     regionTargets.delete(region);
     mixTargets.delete(mixDraft);
     if (gradeTargets.delete(grade) && !gradeTargets.size)
@@ -954,7 +1022,10 @@ export function connectPreview(
         ...snapshot,
         verifyOnly,
         positionDraftClipId:
-          positionDraft?.clipId ?? transformDraft?.clipId ?? null,
+          positionDraft?.clipId ??
+          transformDraft?.clipId ??
+          keyframeDraft?.clipId ??
+          null,
       },
       signal,
     );
@@ -1078,6 +1149,7 @@ export function connectPreview(
       positionTargets.add(position);
       transformTargets.add(transform);
       keyframeTargets.add(keyframe);
+      textTargets.add(words);
       regionTargets.add(region);
       // A region draft outlives saves: a new document takes it before it is shown.
       if (regionDraft.css) region({ ...regionDraft, seek: true });
@@ -1089,15 +1161,18 @@ export function connectPreview(
       let shown: PositionDraft | null;
       let shownTransform: TransformDraft | null;
       let shownKeyframe: KeyframeDraft | null;
+      let shownText: TextDraft | null;
       let shownGrade: GradeDraft | null;
       do {
         shown = positionDraft;
         shownTransform = transformDraft;
         shownKeyframe = keyframeDraft;
+        shownText = textDraft;
         shownGrade = usePreviewGrade.getState().draft;
         if (shown) position(shown);
         if (shownTransform) transform(shownTransform);
         if (shownKeyframe) keyframe(shownKeyframe);
+        if (shownText) words(shownText);
         if (shownGrade) grade(shownGrade);
         await request("paint");
         closing.signal.throwIfAborted();
@@ -1105,6 +1180,7 @@ export function connectPreview(
         shown !== positionDraft ||
         shownTransform !== transformDraft ||
         shownKeyframe !== keyframeDraft ||
+        shownText !== textDraft ||
         shownGrade !== usePreviewGrade.getState().draft
       );
       // A candidate follows a drag already under way before it can replace the picture.

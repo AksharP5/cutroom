@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import type * as Compositor from "../src/client/pipeline/compositor";
 import { scenePlacement } from "../src/shared/timeline/scene";
+import { BLEND_NAMES } from "../src/shared/timeline/elementStyle";
+import { MIXED_GREYS } from "./blend-greys";
 
 test.skipIf(!browserExecutable() || !Bun.which("node"))(
   "a failed matte copy leaves the picture buffer with its current draw until the copy settles",
@@ -82,6 +84,7 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
           opacity: 1,
           brightness: 1,
           grade: null,
+          blend: null,
           matte: { frame: matte, shrink: 0, soften: 0, show: false },
         };
         try {
@@ -251,6 +254,7 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
               brightness: 1,
               grade: null,
               matte: null,
+              blend: null,
             } as const;
             try {
               await compositor.draw(
@@ -410,6 +414,7 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
           brightness: 1,
           grade: null,
           matte: null,
+          blend: null,
           opacity: 1,
         } as const;
         // The left picture ends at 961.2; the right ones start at 959.8 (top) and 961.2 (bottom).
@@ -462,4 +467,110 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
     }
   },
   20_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("node"))(
+  "each blend mode mixes a picture with the one beneath it, faded by its opacity",
+  async () => {
+    const bundle = await Bun.build({
+      entrypoints: [
+        fileURLToPath(
+          new URL("../src/client/pipeline/compositor.ts", import.meta.url),
+        ),
+      ],
+      target: "browser",
+    });
+    expect(bundle.success, bundle.logs.join("\n")).toBe(true);
+    const url =
+      "data:text/javascript;base64," +
+      Buffer.from(await bundle.outputs[0]!.arrayBuffer()).toString("base64");
+    const { default: puppeteer } = await import("puppeteer-core");
+    const browser = await puppeteer.launch({
+      executablePath: browserExecutable(),
+      headless: true,
+      args: ["--no-sandbox", "--mute-audio", "--enable-unsafe-swiftshader"],
+    });
+    try {
+      const page = await browser.newPage();
+      const drawn = await page.evaluate(
+        async (url, modes) => {
+          const { createCompositor }: typeof Compositor = await import(url);
+          const grey = (luma: number) =>
+            new VideoFrame(
+              new Uint8Array(32 * 32 * 1.5).fill(128).fill(luma, 0, 32 * 32),
+              {
+                format: "I420",
+                codedWidth: 32,
+                codedHeight: 32,
+                timestamp: 0,
+                colorSpace: {
+                  primaries: "bt709",
+                  transfer: "bt709",
+                  matrix: "bt709",
+                  fullRange: true,
+                },
+              },
+            );
+          const frames = [grey(96), grey(160)] as const;
+          const layer: Compositor.Layer = {
+            frame: frames[0],
+            intrinsic: { width: 32, height: 32 },
+            turn: 0,
+            fit: "fill",
+            x: 0,
+            y: 0,
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            crop: { top: 0, right: 0, bottom: 0, left: 0 },
+            zoom: null,
+            opacity: 1,
+            blend: null,
+            brightness: 1,
+            grade: null,
+            matte: null,
+          };
+          const stage = document.createElement("div");
+          stage.style.cssText = "width: 32px; height: 32px";
+          const canvas = document.createElement("canvas");
+          stage.append(canvas);
+          document.body.replaceChildren(stage);
+          const compositor = createCompositor(canvas);
+          const centre = async (layers: Compositor.Layer[]) => {
+            await compositor.draw(layers, "#000000", 32, 32);
+            const context = new OffscreenCanvas(1, 1).getContext("2d")!;
+            context.drawImage(canvas, 16, 16, 1, 1, 0, 0, 1, 1);
+            return context.getImageData(0, 0, 1, 1).data[0]!;
+          };
+          const out = [];
+          for (const blend of modes) {
+            const above = { ...layer, frame: frames[1], blend };
+            out.push({
+              whole: await centre([layer, above]),
+              half: await centre([layer, { ...above, opacity: 0.5 }]),
+              // The next picture is drawn over the mix as usual.
+              under: await centre([layer, above, layer]),
+            });
+          }
+          compositor.dispose();
+          for (const frame of frames) frame.close();
+          return out;
+        },
+        url,
+        [...BLEND_NAMES],
+      );
+      for (const [index, mode] of BLEND_NAMES.entries()) {
+        const { whole, half, under } = drawn[index]!;
+        const mixed = MIXED_GREYS[mode];
+        expect(Math.abs(whole - mixed), `${mode}: ${whole}`).toBeLessThan(2);
+        // Add clips to white after the fade, not before it.
+        const faded = mode === "add" ? 96 + 80 : (96 + mixed) / 2;
+        expect(Math.abs(half - faded), `${mode} half: ${half}`).toBeLessThan(2);
+        expect(under, mode).toBe(96);
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+  30_000,
 );

@@ -75,7 +75,13 @@ export async function createApp(
   // Cutouts of exports a closed server never finished.
   await Promise.all(
     listed.map(({ path }) =>
-      rm(join(path, EXPORT_FOLDER), { recursive: true, force: true }),
+      rm(join(path, EXPORT_FOLDER), { recursive: true, force: true }).catch(
+        (error: unknown) =>
+          console.warn(
+            `Could not clean up unfinished cutouts in ${path}:`,
+            error,
+          ),
+      ),
     ),
   );
   await sweepDuplicates([

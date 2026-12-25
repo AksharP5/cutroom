@@ -5,18 +5,24 @@ import {
   TimelineSettingsSchema,
 } from "../../shared/timeline/schema";
 import type { TimelineSettings } from "../../shared/timeline/schema";
-import { scenesWithFootage } from "../projects/sceneSources";
+import { localMediaPath } from "../../shared/media";
+import { isPinnedGsap } from "../hyperframes/previewTimingPolicy";
+import { compositionHosts, scenesWithFootage } from "../projects/sceneSources";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import {
+  authoredCode,
   compositionMarkup,
   compositionScope,
   existingStyleEdits,
   projectTimeline,
   refreshSourceStyles,
 } from "./composition";
+import type { CompositionMarkup } from "./composition";
 import { generatedTimelineStyles } from "./joinSource";
 import { mediaFacts } from "./media";
+import { hostCode, linkedAddress, linkedFile, linkedIds } from "./splitPage";
+import type { LinkedFile, LinkedUses } from "./splitPage";
 import { declaredFonts } from "./titles";
 
 export async function sourceWithCurrentStyles(
@@ -65,10 +71,11 @@ export async function readTimeline(
   // One scope for reading, media discovery, and the readback after an edit.
   const scope = compositionScope(composition);
   const markup = compositionMarkup(html, scope);
-  const [facts, fonts, footageScenes] = await Promise.all([
+  const [facts, fonts, footageScenes, linked] = await Promise.all([
     mediaFacts(project, composition, markup.sources({ versions: true })),
     compositionFonts(project, composition, html),
     scenesWithFootage(project.path, composition, markup.scenes()),
+    linkedUses(project, composition, markup),
   ]);
   return {
     scope,
@@ -79,9 +86,74 @@ export async function readTimeline(
       silentMedia: facts.silent,
       mediaFiles: facts.files,
       footageScenes,
+      linked,
       fonts,
     }),
   };
+}
+
+/**
+ * What reaches the page's elements from outside it: the stylesheets and scripts it links to, the
+ * pages that play it, and what those link to.
+ */
+async function linkedUses(
+  project: Project,
+  composition: string,
+  markup: CompositionMarkup,
+): Promise<LinkedUses | undefined> {
+  const load = (path: string) => readSource(project, path).catch(() => null);
+  const files: LinkedFile[] = [];
+  const versions: string[] = [];
+  const pages = [{ path: composition, markup }];
+  for (const path of await compositionHosts(project.path, composition)) {
+    const source = await load(path);
+    versions.push(`${path} ${source?.version ?? "unreadable"}`);
+    if (!source) {
+      files.push({ path, script: null });
+      continue;
+    }
+    const host = compositionMarkup(source.content, compositionScope(path));
+    pages.push({ path, markup: host });
+    files.push(...hostCode(path, authoredCode(host)));
+  }
+  const links = await Promise.all(
+    pages.flatMap((page) =>
+      page.markup.linkedCode().map(async (src) => {
+        const path = localMediaPath(page.path, src);
+        if (path === null) return { src };
+        let source = await load(path);
+        if (!source && page.path.includes("/") && !/^(\.\.\/|\/)/.test(src)) {
+          const root = localMediaPath("index.html", src);
+          if (root && root !== path) source = await load(root);
+        }
+        return { src, path, source, own: page.path === composition };
+      }),
+    ),
+  );
+  if (!versions.length && !links.length) return;
+  const own = new Set(markup.all.flatMap(({ attrs }) => attrs.id ?? []));
+  const ids = new Map<string, string>();
+  for (const link of links) {
+    if (link.path === undefined) {
+      versions.push(link.src);
+      files.push(...linkedAddress(link.src));
+      continue;
+    }
+    const { source, path } = link;
+    if (!source) {
+      versions.push(`${path} unreadable`);
+      files.push({ path, script: null });
+      continue;
+    }
+    versions.push(`${source.path} ${source.version}`);
+    if (isPinnedGsap(source.content)) continue;
+    const file = linkedFile(source.path, source.content);
+    files.push(file);
+    if (!link.own || source.path !== path) continue;
+    for (const id of linkedIds(file, source.content, own))
+      if (!ids.has(id)) ids.set(id, path);
+  }
+  return { files, ids, version: versions.join() };
 }
 
 /** Families a composition can use: its own `@font-face` rules and those of index.html. */

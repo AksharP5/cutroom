@@ -10,7 +10,9 @@ import type { ClipOrigin } from "../../shared/timeline/apply";
 import { clipName } from "../../shared/timeline/labels";
 import type { AnimationLeftBehind, Clip } from "../../shared/timeline/schema";
 import { isPinnedGsap } from "../hyperframes/previewTimingPolicy";
+import { selectorIdTokens } from "@hyperframes/core/compiler/selector-id-tokens";
 import type { ParsedComposition } from "./composition";
+import { selectorsOf } from "./splitPage";
 
 const starterScript = "assets/vendor/gsap.min.js";
 
@@ -26,7 +28,12 @@ export async function animationFeedback(
   const previous = new Map(
     before.timeline.clips.map((clip) => [clip.id, clip]),
   );
-  type Candidate = { clip: Clip; sourceId: string };
+  type Candidate = {
+    clip: Clip;
+    sourceId: string;
+    /** A piece cut from a clip was given its own copies of what names the clip's ids. */
+    cut: boolean;
+  };
   const contexts = new Map<ParsedComposition, Candidate[]>();
   const add = (source: ParsedComposition, candidate: Candidate) => {
     const candidates = contexts.get(source) ?? [];
@@ -44,21 +51,23 @@ export async function animationFeedback(
     const old = previous.get(clip.id);
     if (old && !canonicalSeconds(shifts.get(clip.id) ?? 0)) continue;
     const origin = origins.get(clip.id);
-    if (old) add(before, { clip, sourceId: old.id });
+    const cut = !old && !!origin && "copyOf" in origin;
+    if (old) add(before, { clip, sourceId: old.id, cut });
     else if (origin && "copyOf" in origin) {
       const source = previous.get(origin.copyOf);
-      if (source) add(before, { clip, sourceId: source.id });
+      if (source) add(before, { clip, sourceId: source.id, cut });
     } else if (origin && "clipboardId" in origin) {
       const snapshot = snapshots.get(origin.clipboardId)!;
       const source = snapshot.timeline.clips.find(
         (item) => item.id === origin.clipId,
       )!;
-      add(snapshot, { clip, sourceId: source.id });
+      add(snapshot, { clip, sourceId: source.id, cut });
     }
     // A new element or pasted program can introduce an animation match after the edit too.
     add(after, {
       clip,
       sourceId: clip.id,
+      cut,
     });
   }
   const warnings = new Map<string, AnimationLeftBehind>();
@@ -131,7 +140,7 @@ export async function animationFeedback(
           node,
           ...node.querySelectorAll("[id], [class]"),
         ]) {
-          if (descendant.id) tokens.add(`#${descendant.id}`);
+          if (descendant.id && !candidate.cut) tokens.add(`#${descendant.id}`);
           for (const name of (descendant.getAttribute("class") ?? "").split(
             /[\t\n\f\r ]+/,
           ))
@@ -143,7 +152,8 @@ export async function animationFeedback(
       const selectors = [...tokens].map(
         (token) => `${escape(token)}(?![\\w-])`,
       );
-      if (authored) selectors.push(`["'\x60]${escape(authored)}["'\x60]`);
+      if (authored && !candidate.cut)
+        selectors.push(`["'\x60]${escape(authored)}["'\x60]`);
       if (selectors.length)
         hints.set(candidate, new RegExp(selectors.join("|"), "i"));
     }
@@ -198,7 +208,7 @@ export async function animationFeedback(
     const matched = new Set<Candidate>();
     const targets = new Map<string, Element[]>();
     let dynamic = false;
-    const match = (selector: string) => {
+    const find = (selector: string) => {
       if (!targets.has(selector)) {
         const direct = /^#([\w-]+)$/.exec(selector);
         try {
@@ -212,20 +222,33 @@ export async function animationFeedback(
           targets.set(selector, []);
         }
       }
-      for (const target of targets.get(selector)!)
-        for (let node: Element | null = target; node; node = node.parentElement)
-          for (const candidate of owners.get(node) ?? [])
-            matched.add(candidate);
+      return targets.get(selector)!;
+    };
+    const match = (list: string) => {
+      let found = false;
+      for (const selector of selectorsOf(list)) {
+        const named = selectorIdTokens(selector);
+        for (const target of find(selector)) {
+          found = true;
+          let namesInside = false;
+          for (
+            let node: Element | null = target;
+            node;
+            node = node.parentElement
+          ) {
+            namesInside ||= named.includes(node.id);
+            for (const candidate of owners.get(node) ?? [])
+              if (!candidate.cut || !namesInside) matched.add(candidate);
+          }
+        }
+      }
+      return found;
     };
     for (const animation of animations) {
       const selector = animation.targetSelector;
-      match(selector);
+      const found = match(selector);
       // A compiler-created media id is absent from authored DOM, so prefer a nudge to silence.
-      if (
-        !targets.get(selector)!.length &&
-        /#hf-(?:video|audio)-\d+/.test(selector)
-      )
-        dynamic = true;
+      if (!found && /#hf-(?:video|audio)-\d+/.test(selector)) dynamic = true;
     }
     // The upstream inspector does not expand every receiver form. Inspect unmatched targets
     // as whole literals; only expression targets may use loose source references.

@@ -12,6 +12,7 @@ import {
   clipEnd,
   mergeRanges,
   rangeTracks,
+  splitRefused,
   toSeconds,
   trackLabel,
 } from "../../shared/timeline/apply";
@@ -43,6 +44,8 @@ import { hasRamp } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import type { Levels } from "../media/levels";
+import { CUT_FROM_ATTRIBUTE } from "../timeline/composition";
+import type { ParsedComposition } from "../timeline/composition";
 import type { CutEdge, CutNote } from "./cutNotes";
 
 const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
@@ -377,6 +380,37 @@ function wordPlaces(
   return { pieces, audible, places, playing, shown, at, frameAt, reach };
 }
 
+/**
+ * Whether another clip plays between two pieces, where the take itself doesn't: a title, or the
+ * other side of an interview. The words either side of it have no pause between them.
+ */
+function insertsBetween(timeline: Timeline, pieces: readonly Placed[]) {
+  const mix = trackMix(timeline);
+  const take = mergeRanges(
+    pieces.map(({ clip }) => [clip.start, clipEnd(clip)] as const),
+  ).map(([from, to]) => ({ from, to }));
+  const inserts = timeline.clips
+    .filter(
+      (clip) =>
+        clip.enabled &&
+        !mixHides(mix, clip) &&
+        !hasOverlap(take, clip.start, clipEnd(clip)),
+    )
+    .sort((a, b) => a.start - b.start);
+  return (from: number, to: number) => {
+    let low = 0;
+    let high = inserts.length;
+    while (low < high) {
+      const half = (low + high) >> 1;
+      if (inserts[half]!.start < from) low = half + 1;
+      else high = half;
+    }
+    for (; low < inserts.length && inserts[low]!.start < to; low++)
+      if (clipEnd(inserts[low]!) <= to) return true;
+    return false;
+  };
+}
+
 const WORDS_LIMIT = 60;
 
 /**
@@ -466,10 +500,11 @@ export function transcriptView(
   transcript: PlayedTranscript,
   timeline: Timeline,
 ) {
-  const { pieces, audible, places, shown, at } = wordPlaces(
+  const { pieces, audible, places, shown, at, reach } = wordPlaces(
     transcript,
     timeline,
   );
+  const holdsInsert = insertsBetween(timeline, pieces);
   const ordered = pieces.toSorted((a, b) => a.start - b.start);
   const clips = ordered.map<TranscriptView["clips"][number]>((piece) => ({
     id: piece.clip.id,
@@ -478,10 +513,16 @@ export function transcriptView(
     words: [],
   }));
   const byId = new Map(clips.map((clip) => [clip.id, clip]));
+  let previous: Placed | undefined;
   const words = transcript.words.map((word, index) => {
     const piece = shown[index];
     if (!piece)
       return { ...word, cut: true, timelineStart: null, timelineEnd: null };
+    const afterInsert =
+      !!previous &&
+      previous !== piece &&
+      holdsInsert(reach(previous).end, reach(piece).start);
+    previous = piece;
     for (const play of places[index]!) {
       byId.get(play.clip.id)!.words.push(
         play === piece
@@ -498,6 +539,7 @@ export function transcriptView(
       cut: false,
       timelineStart: at(piece, word.start),
       timelineEnd: at(piece, word.end),
+      ...(afterInsert && { afterInsert }),
     };
   });
   // Pieces stacked at one place, such as a picture and its sound, play that stretch once.
@@ -990,7 +1032,7 @@ export function cutCommands(
           leftAlone(timeline, clip.track, "cut these words"),
         );
       const restrictions = clip.sourceRestrictions;
-      if (!restrictions?.copy && !restrictions?.remove) continue;
+      if (!restrictions?.split && !restrictions?.remove) continue;
       const end = clip.start + clip.duration;
       let low = 0;
       let high = removed.length;
@@ -1004,7 +1046,7 @@ export function cutCommands(
         if (from >= end) break;
         const refused =
           clip.start < from && end > to
-            ? restrictions.copy
+            ? restrictions.split && splitRefused(clip, restrictions.split)
             : clip.start >= from && end <= to
               ? restrictions.remove
               : undefined;
@@ -1054,9 +1096,10 @@ export function cutCommands(
  * two neighbouring placed words as the timeline plays them, loses whole frames until `leave` is
  * left within a frame, from its middle, so the silence it keeps sits evenly either side. With
  * `wordIds`, only the pauses between two of those words. Two words whose stretch holds the
- * midpoint of another word that plays, such as a sentence moved between them, have no pause.
- * Where an edge lands on sound, the stretch slides whole to the quietest place in the pause.
- * Tightening again changes nothing.
+ * midpoint of another word that plays, such as a sentence moved between them, have no pause, nor
+ * do two with another clip between them.
+ * Where the pause already has a cut in it, the stretch takes in that cut. Where an edge lands on
+ * sound, the stretch slides whole to the quietest place in the pause. Tightening again changes nothing.
  */
 export function tightenCommands(
   transcript: PlayedTranscript,
@@ -1068,10 +1111,15 @@ export function tightenCommands(
 ) {
   const { fps } = timeline;
   const rate = fps.num / fps.den;
-  const { pieces, places, playing, shown, at } = wordPlaces(
-    transcript,
-    timeline,
-  );
+  const {
+    pieces,
+    places,
+    playing,
+    shown,
+    at,
+    reach: playsThrough,
+  } = wordPlaces(transcript, timeline);
+  const holdsInsert = insertsBetween(timeline, pieces);
   const placed = transcript.words.flatMap((word, index) => {
     const piece = shown[index];
     return piece
@@ -1141,12 +1189,28 @@ export function tightenCommands(
   for (const [index, before] of placed.entries()) {
     const after = placed[index + 1];
     if (!after) break;
+    if (
+      holdsInsert(
+        playsThrough(before.piece).end,
+        playsThrough(after.piece).start,
+      )
+    )
+      continue;
     if (wordIds && !(wordIds.has(before.word.id) && wordIds.has(after.word.id)))
       continue;
     const pause = after.start - before.end;
-    const count = tightenFrames(pause, leave, rate);
-    if (count <= 0 || holdsMidpoint(before.end, after.start)) continue;
-    const from = Math.round((before.end + (pause - count / rate) / 2) * rate);
+    const over = tightenFrames(pause, leave, rate);
+    if (over <= 0 || holdsMidpoint(before.end, after.start)) continue;
+    // Where the pause already has cuts in it, the stretch covers them, so none of the silence it
+    // keeps flashes past as a clip of its own. One more frame still leaves `leave` within a frame.
+    const firstCut = playsThrough(before.piece).end;
+    const lastCut = playsThrough(after.piece).start;
+    const covers = firstCut <= lastCut && lastCut - firstCut <= over + 1;
+    const count = covers ? Math.max(over, lastCut - firstCut) : over;
+    const evenly = Math.round((before.end + (pause - count / rate) / 2) * rate);
+    const earliest = covers ? lastCut - count : -Infinity;
+    const latest = covers ? firstCut : Infinity;
+    const from = Math.min(latest, Math.max(earliest, evenly));
     // Sliding whole, not edge by edge, keeps `leave` exact, so tightening again changes nothing.
     let slide = 0;
     if (levels) {
@@ -1166,10 +1230,12 @@ export function tightenCommands(
       const lowest = Math.max(
         -reach,
         Math.ceil(before.end * rate - NEAR) - from,
+        earliest - from,
       );
       const highest = Math.min(
         reach,
         Math.floor(after.start * rate + NEAR) - from - count,
+        latest - from,
       );
       const offsets = Array.from(
         { length: Math.max(0, highest - lowest + 1) },
@@ -1392,6 +1458,39 @@ export function cutEdges(
       }),
     }))
     .filter(({ edges }) => edges.length);
+}
+
+/**
+ * Refuses an edit that would cut a clip the page animates, or move one piece of it away from
+ * another: the animation stays where it was.
+ */
+export function keepAnimatedPieces(
+  { timeline, elements }: ParsedComposition,
+  {
+    shifts,
+    splitClipIds,
+  }: {
+    shifts: ReadonlyMap<string, number>;
+    splitClipIds: ReadonlySet<string>;
+  },
+) {
+  const moved = new Map<string, number>();
+  for (const clip of timeline.clips) {
+    if (!clip.sourceRestrictions?.words) continue;
+    if (splitClipIds.has(clip.id))
+      throw new HttpError(
+        422,
+        splitRefused(clip, clip.sourceRestrictions.words),
+      );
+    const whole = elements.get(clip.id)?.attrs[CUT_FROM_ATTRIBUTE] ?? clip.id;
+    const shift = shifts.get(clip.id) ?? 0;
+    if (shift !== (moved.get(whole) ?? shift))
+      throw new HttpError(
+        422,
+        `Script can't change the words at a cut in ${clipName(clip)}. The page animates it, so the piece after the cut would fall out of step. Edit it in the timeline instead.`,
+      );
+    moved.set(whole, shift);
+  }
 }
 
 /**

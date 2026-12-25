@@ -1785,7 +1785,8 @@ test("MCP reports clips left whole by auto-select razor and refuses an explicit 
         {
           clipId: "lower",
           label: "Lower third",
-          reason: expect.stringContaining("animated by its id"),
+          reason:
+            "Lower third can't be split. A script on this page uses code Cutroom can't follow, such as a loop or a function.",
         },
       ]);
       expect(edited.timeline).not.toEqual(before.timeline);
@@ -1809,12 +1810,47 @@ test("MCP reports clips left whole by auto-select razor and refuses an explicit 
     });
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.content)).toContain(
-      "Edit it in the source instead.",
+      "A script on this page uses code Cutroom can't follow, such as a loop or a function.",
     );
     expect((await read()).timeline).toEqual(before.timeline);
   } finally {
     await client.close();
     server.stop(true);
+    await fixture.close();
+  }
+});
+
+test("an insert whose file is not in the project changes nothing and names what is missing", async () => {
+  const fixture = await timelineFixture();
+  const { project } = fixture;
+  const api = `/projects/${project.id}`;
+  try {
+    await writeFile(join(project.path, "still.png"), "still");
+    const before = TimelineViewSchema.parse(
+      await (await fixture.request(`${api}/timeline`)).json(),
+    );
+    const files = await fixture.files();
+    const place = (...sources: string[]) =>
+      fixture.request(`${api}/commands`, "POST", {
+        expectedRevision: before.revision,
+        commands: sources.map((src, index) => ({
+          type: "insert",
+          track: 5,
+          at: index * 30,
+          clip: { kind: "image", src, duration: 30 },
+        })),
+      });
+    const refused = await place("still.png", "typo.png", "assets/gone.png");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toEqual({
+      code: "not_found",
+      error:
+        "Not in this project: assets/gone.png, typo.png. Add the files to Media, or correct the path.",
+    });
+    expect(await fixture.files()).toEqual(files);
+    const placed = await place("still.png", "https://example.com/web.png");
+    expect(placed.status, await placed.text()).toBe(200);
+  } finally {
     await fixture.close();
   }
 });
@@ -1879,6 +1915,7 @@ for (const [name, command, expectedPicture] of [
       structuredContent: z.object({ result: TimelineViewSchema }),
     });
     try {
+      await writeFile(join(project.path, "still.png"), "still");
       await writeFile(index, html);
       await client.connect(
         new StreamableHTTPClientTransport(
@@ -1887,7 +1924,7 @@ for (const [name, command, expectedPicture] of [
       );
       const before = await read();
       const files = await fixture.files();
-      const reason = `Command 1 (${command.type}): Lower third on V2 can't be cut here. Turn off sync lock on V2 to ripple without it.`;
+      const reason = `Command 1 (${command.type}): Lower third on V2 can't be cut here. A script on this page uses code Cutroom can't follow, such as a loop or a function. Turn off sync lock on V2 to ripple without it.`;
       const response = await fixture.request(`${api}/commands`, "POST", {
         expectedRevision: before.revision,
         commands: [command],

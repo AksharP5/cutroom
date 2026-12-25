@@ -383,6 +383,104 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
     ]);
 });
 
+test("keyframes send only their own clip's frames to the browser, and a keyframed title keeps its layer", () => {
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const video = (id: string, start: number) =>
+    `<video id="${id}" src="talk.mp4" muted data-start="${start}" data-duration="1" data-media-start="${start}" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0, 2])}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="3">${video("a", 0)}${video("b", 1)}${video("c", 2)}<div id="name" class="clip" data-start="0" data-duration="1" data-track-index="2"${title}>Name</div></main></body></html>`;
+  const slide = (clipId: string): CommandInput => ({
+    type: "setClip",
+    clipId,
+    keyframes: {
+      position: [
+        { frame: 0, value: { x: 0, y: 200 }, ease: "ease-out" },
+        { frame: 15, value: { x: 0, y: 0 }, ease: "linear" },
+      ],
+    },
+  });
+  const plan = planDirectExport(
+    edit(html, [slide("name"), slide("b")]),
+    fps,
+    null,
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(
+    plan.segments.map((run) =>
+      run.kind === "source"
+        ? [run.start, run.end, run.overlays?.join() ?? null]
+        : [run.start, run.end, run.reason],
+    ),
+  ).toEqual([
+    [0, 30, "name"],
+    [30, 60, 'The motion on "b" needs the browser'],
+    [60, 90, null],
+  ]);
+});
+
+test("keyframes that punch into footage draw from the source while the picture covers the frame", () => {
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><video id="next" src="next.mp4" muted data-start="1" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main></body></html>`;
+  const plan = (x: number, scale: number) =>
+    planDirectExport(
+      edit(html, [
+        {
+          type: "setClip",
+          clipId: "talk",
+          keyframes: {
+            position: [
+              { frame: 0, value: { x: 0, y: 0 }, ease: "linear" },
+              { frame: 10, value: { x, y: 0 }, ease: "linear" },
+            ],
+            scale: [
+              { frame: 0, value: { x: 1, y: 1 }, ease: "linear" },
+              { frame: 10, value: { x: scale, y: scale }, ease: "linear" },
+            ],
+          },
+        },
+      ]),
+      fps,
+      null,
+    );
+  const punched = plan(30, 1.5);
+  if ("reason" in punched) throw new Error(punched.reason);
+  const [talk, next] = punched.segments;
+  if (talk?.kind !== "source") throw new Error("The punch-in was captured.");
+  expect(talk.zoom).toHaveLength(11);
+  // Halfway in, 1.25x about the centre and 15 px right. Then it holds.
+  expect(talk.zoom![5]).toEqual({
+    start: 5,
+    end: 6,
+    scale: 1.25,
+    x: -65,
+    y: -45,
+  });
+  expect(talk.zoom![10]).toEqual({
+    start: 10,
+    end: 30,
+    scale: 1.5,
+    x: -130,
+    y: -90,
+  });
+  expect(next).toMatchObject({ kind: "source", src: "next.mp4", start: 30 });
+  // Moved further than the punch-in hides, or shrunk, it shows what lies beneath.
+  for (const [x, scale] of [
+    [170, 1.5],
+    [0, 0.9],
+  ] as const)
+    expect(plan(x, scale)).toMatchObject({
+      segments: [
+        {
+          kind: "capture",
+          start: 0,
+          end: 30,
+          reason: 'The motion on "talk" needs the browser',
+        },
+        { kind: "source", start: 30 },
+      ],
+    });
+});
+
 test("a look above a title grades the title with its footage, and one below grades only the footage", () => {
   const look = (track: number) =>
     `<div id="look${track}" class="clip" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading="{&quot;adjust&quot;:{&quot;temperature&quot;:${track / 10}}}"></div>`;
@@ -547,6 +645,77 @@ test("a cross dissolve blends the cut it reveals from the source, each side grad
     68,
     "A colour adjustment grades a dissolve over the page colour",
   ]);
+});
+
+test("a blended clip draws from the source over the footage beneath it, except where something else must draw first", () => {
+  const clip = (id: string, track: number, start: number, seconds: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="${seconds}" data-media-start="1" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const runs = (commands: CommandInput[]) => {
+    const html = page({
+      body: clip("a", 0, 0, 2) + clip("b", 0, 2, 2) + clip("leak", 1, 1, 2),
+    }).replace('data-duration="2" class', 'data-duration="4" class');
+    const plan = planDirectExport(
+      edit(html, [
+        { type: "setClip", clipId: "leak", style: { blend: "screen" } },
+        ...commands,
+      ]),
+      fps,
+      null,
+    );
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.map((run) =>
+      run.kind === "source"
+        ? [
+            run.start,
+            run.end,
+            ...(run.under ?? []).map(({ src }) => src),
+            run.src,
+            run.blend ?? null,
+          ]
+        : [run.start, run.end, run.reason],
+    );
+  };
+  const blended = [
+    [0, 30, "a.mp4", null],
+    [30, 60, "a.mp4", "leak.mp4", "screen"],
+    [60, 90, "b.mp4", "leak.mp4", "screen"],
+    [90, 120, "b.mp4", null],
+  ];
+  expect(runs([])).toEqual(blended);
+  expect(runs([{ type: "setClip", clipId: "leak", opacity: 0.4 }])).toEqual(
+    blended,
+  );
+  // Its vignette darkens before it mixes, which only the browser draws.
+  expect(
+    runs([
+      {
+        type: "setClip",
+        clipId: "leak",
+        grade: { details: { vignette: 0.8 } },
+      },
+    ]),
+  ).toEqual([
+    [0, 30, "a.mp4", null],
+    [30, 90, "The vignette needs the composited picture"],
+    [90, 120, "b.mp4", null],
+  ]);
+  // The page colour is the only thing beneath it.
+  expect(runs([{ type: "setClip", clipId: "a", enabled: false }])[1]).toEqual([
+    30,
+    60,
+    "leak blends with the picture beneath it",
+  ]);
+  // The dissolve has to finish before the leak mixes with it.
+  expect(
+    runs([
+      {
+        type: "setTransition",
+        from: "a",
+        to: "b",
+        transition: { duration: 10 },
+      },
+    ]),
+  ).toContainEqual([55, 65, "leak blends with the picture beneath it"]);
 });
 
 test("a dissolve into or out of a still plans the still for the server to size", () => {

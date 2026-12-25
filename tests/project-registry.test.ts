@@ -292,6 +292,38 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Cutroom starts with a project folder it cannot read, and still clears unfinished cutouts in the others",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-unreadable-"));
+    const folders = {
+      dataDir: join(root, "data"),
+      projectsDir: join(root, "projects"),
+    };
+    const before = await createApp(folders);
+    const locked = await before.projects.create({ name: "Locked" });
+    const readable = await before.projects.create({ name: "Readable" });
+    await before.dispose();
+    for (const { path } of [locked, readable])
+      await mkdir(join(path, "mattes", ".export"), { recursive: true });
+    await chmod(locked.path, 0o000);
+    try {
+      const restarted = await createApp(folders);
+      try {
+        expect(
+          (await restarted.projects.list()).map(({ name }) => name).sort(),
+        ).toEqual(["Locked", "Readable"]);
+        expect(await readdir(join(readable.path, "mattes"))).toEqual([]);
+      } finally {
+        await restarted.dispose();
+      }
+    } finally {
+      await chmod(locked.path, 0o755);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test("agents cannot remove a project", async () => {
   const fixture = await projectFixture();
   try {

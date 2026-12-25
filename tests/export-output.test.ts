@@ -503,7 +503,7 @@ test("an export sized beyond free memory fails with the reason before starting a
   const workerPath = join(root, "worker.mjs");
   await writeFile(
     workerPath,
-    `import {writeFile} from 'node:fs/promises';import {dirname,join} from 'node:path';let raw='';for await(const chunk of process.stdin)raw+=chunk;const {outputPath}=JSON.parse(raw);await writeFile(join(dirname(dirname(outputPath)),'limits.json'),JSON.stringify({max:process.env.PRODUCER_MAX_WORKERS,min:process.env.PRODUCER_MIN_PARALLEL_FRAMES}));await writeFile(outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+    `import {writeFile} from 'node:fs/promises';import {dirname,join} from 'node:path';let raw='';for await(const chunk of process.stdin)raw+=chunk;const {outputPath}=JSON.parse(raw);await writeFile(join(dirname(dirname(outputPath)),'limits.json'),JSON.stringify({max:process.env.PRODUCER_MAX_WORKERS,min:process.env.PRODUCER_MIN_PARALLEL_FRAMES,cache:process.env.PRODUCER_FRAME_DATA_URI_CACHE_BYTES_MB}));await writeFile(outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
   );
   try {
     for (const freeMemory of [2 * 1024 ** 3, 16 * 1024 ** 3]) {
@@ -538,12 +538,14 @@ test("an export sized beyond free memory fails with the reason before starting a
           expect(state.status).toBe("complete");
           // One browser for 30 frames, and no HyperFrames minimum that could raise it.
           const limits = z
-            .object({ max: z.string(), min: z.string() })
+            .object({ max: z.string(), min: z.string(), cache: z.string() })
             .parse(
               JSON.parse(await readFile(join(root, "limits.json"), "utf8")),
             );
           expect(limits.max).toBe("1");
           expect(Number(limits.min)).toBeGreaterThan(30);
+          // 4K footage once filled 1.5 GB of extracted frames, whatever size the export was.
+          expect(Number(limits.cache)).toBeLessThanOrEqual(512);
         }
       } finally {
         await workers.cancelAll();

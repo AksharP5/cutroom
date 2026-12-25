@@ -41,6 +41,7 @@ import {
   mediaSettings,
   MediaFileDetailsSchema,
   MediaImportSchema,
+  MediaRelinkSchema,
   MediaRemoveSchema,
   MediaRenameSchema,
   isMediaItem,
@@ -54,7 +55,7 @@ import {
   EDIT_SUMMARY_HEADER,
 } from "../../shared/timeline/schema";
 import type { AnimationFeedback } from "../../shared/timeline/schema";
-import type { MediaFileDetails } from "../../shared/media";
+import type { MediaFileDetails, MediaImportResult } from "../../shared/media";
 import { animationEvents } from "./animationFollowup";
 import { registerTimelineTools } from "./timelineTools";
 import { registerJoinTools } from "./joinTools";
@@ -102,7 +103,7 @@ interface McpOptions {
     signal: AbortSignal,
     agentName: string,
     progress: (copied: number, total: number) => void,
-  ) => Promise<{ files: string[] } | null>;
+  ) => Promise<MediaImportResult | null>;
 }
 const project = {
   projectId: z.string().describe("Project ID returned by projects_list"),
@@ -406,7 +407,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_import",
     {
       description:
-        "Import video, audio, or images by absolute path through the local stdio bridge. Same-filesystem files are hard linked; other files are copied. Returns project-relative paths in assets/. Imported files stay in Media when you undo timeline edits. This reads outside the project and always asks in Cutroom.",
+        "Import video, audio, or images by absolute path through the local stdio bridge. Same-filesystem files are hard linked; other files are copied; an iPhone .heic photo becomes a JPEG. Returns project-relative paths in assets/, and under `invalid` any file left out because it cannot be read, with the reason. Imported files stay in Media when you undo timeline edits. This reads outside the project and always asks in Cutroom.",
       inputSchema: { ...project, ...MediaImportSchema.shape },
       annotations: edit,
     },
@@ -636,6 +637,17 @@ export function createMcpServer(options: McpOptions = {}) {
       request(`/projects/${id(projectId)}/media/rename`, "POST", input),
   );
   registry.registerTool(
+    "media_relink",
+    {
+      description:
+        "Bring clips whose media file is missing back online with another file from Media, as one undo step. The file moves to where the clips look for the missing one and takes its name; clips already playing that file follow it, and if the extension differs, so does every reference to the missing one. Import a file from outside the project with media_import first, then pass its returned path.",
+      inputSchema: MediaRelinkSchema.extend(project),
+      annotations: edit,
+    },
+    ({ projectId, ...input }) =>
+      request(`/projects/${id(projectId)}/media/relink`, "POST", input),
+  );
+  registry.registerTool(
     "timeline_duplicate",
     {
       description:
@@ -744,7 +756,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcripts_list",
     {
       description:
-        "Read each transcript's words with their source timings, cut state and timeline positions in seconds. Pass transcriptId for one transcript and from/to for a stretch of the timeline. detail words lists each word: id, text, source start and end, cut, timelineStart and timelineEnd (null when cut). detail lines gives one line of text per subtitle cue or sentence, as \"12.40-15.10 cue-5-1..cue-5-7 So [um] we keep going\": its timeline span (cut when every word is), its first and last word ids, and its words, cut ones in brackets. A line's ids run in transcript order; read the line's stretch with detail words for the ids between. auto, the default, lists words while they stay under 64 KB, about 400 words, and gives lines past that. A cut word sits where restoring it would put it. wordCount, cutCount and duration cover the whole transcript.",
+        "Read each transcript's words with their source timings, cut state and timeline positions in seconds. Pass transcriptId for one transcript and from/to for a stretch of the timeline. detail words lists each word: id, text, source start and end, cut, timelineStart and timelineEnd (null when cut). detail lines gives one line of text per subtitle cue, or per sentence and wherever the recording pauses for 0.8 seconds or more, so a false start and its retake read apart, as \"12.40-15.10 cue-5-1..cue-5-7 So [um] we keep going\": its timeline span (cut when every word is), its first and last word ids, and its words, cut ones in brackets. A line's ids run in transcript order; read the line's stretch with detail words for the ids between. auto, the default, lists words while they stay under 64 KB, about 400 words, and gives lines past that. A cut word sits where restoring it would put it. wordCount, cutCount and duration cover the whole transcript.",
       inputSchema: {
         ...project,
         transcriptId: z

@@ -152,9 +152,12 @@ export async function placeStills(
     const covers =
       !still.translucent &&
       !layer.dissolve &&
+      !layer.blend &&
       coversFrame(placement, shown, frame);
-    // Only the lowest picture may show the page colour; one above it must be opaque.
-    if (lowest ? !placement.beneath && !covers : still.translucent)
+    // Only the lowest picture may show the page colour; one above it must be opaque or blended.
+    if (
+      lowest ? !placement.beneath && !covers : still.translucent && !layer.blend
+    )
       return `${layer.src} shows what lies beneath it`;
     return {
       layer: {

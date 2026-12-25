@@ -94,6 +94,9 @@ export const mediaKind = (path: string) => {
   );
 };
 
+/** An iPhone photo. Browsers cannot show one, so importing it makes a JPEG. */
+export const isHeic = (path: string) => /\.hei[cf]$/i.test(path);
+
 /**
  * Where Remove puts a media file: an ordinary folder in the project, so the file stays
  * recoverable by hand and project history can move it back.
@@ -170,6 +173,24 @@ export const MediaRemoveSchema = z.object({
     ),
 });
 
+export const MediaRelinkSchema = z.object({
+  missing: mediaPath.describe(
+    "Project-relative path of the missing file, as the clips name it",
+  ),
+  path: mediaPath.describe(
+    "Project-relative path of the file in Media to put in its place",
+  ),
+});
+
+export const MediaImportResultSchema = z.object({
+  files: z.array(z.string()),
+  /** Files left out because they cannot be read, and why. */
+  invalid: z
+    .array(z.object({ name: z.string(), reason: z.string() }))
+    .optional(),
+});
+export type MediaImportResult = z.infer<typeof MediaImportResultSchema>;
+
 export const MediaImportSchema = z.object({
   paths: z
     .array(z.string().min(1).max(4096))
@@ -186,6 +207,8 @@ export function fileFingerprint(
 ) {
   return JSON.stringify([path, info.size, info.mtimeMs]);
 }
+
+export const isWebAddress = (src: string) => /^(?:https?:)?\/\//i.test(src);
 
 /**
  * The project file a `src` in `sourceFile` names, relative to the project root; null for remote
@@ -209,6 +232,10 @@ export function localMediaPath(sourceFile: string, src: string): string | null {
     else if (part !== "" && part !== ".") parts.push(part);
   return parts.join("/") || ".";
 }
+
+/** The name of the file a `src` plays, as it reads on disk rather than as a URL spells it. */
+export const mediaName = (src: string) =>
+  (localMediaPath("index.html", src) ?? src).split("/").at(-1)!;
 
 /** A bare scene URL can fall back to a project-root file when there is no sibling asset. */
 export function previewMediaPath(

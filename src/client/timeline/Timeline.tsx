@@ -6,6 +6,7 @@ import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import { useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
+import { isWebAddress } from "../../shared/media";
 import { clipVideoPath, usePreparation } from "../edit/preparation";
 import { previewImageSources, useVariables } from "../edit/variables";
 import { isAuditioning } from "../edit/versions";
@@ -204,6 +205,7 @@ export interface TimelineProps {
   snapping: boolean;
   /** A drag or drop ended in an edit: one undo step. */
   onEdit: LaneGestureOptions["onEdit"];
+  onImport: LaneGestureOptions["onImport"];
   onGesture: LaneGestureOptions["onGesture"];
   /** A click on a marker or pin. */
   onSeek(frame: number): void;
@@ -310,6 +312,9 @@ function readSizes(): {
     tick: px("--size-pin-ruler"),
   };
 }
+
+const fromWeb = ({ src, variableBindings }: Clip) =>
+  !variableBindings?.image && src !== null && isWebAddress(src);
 
 const ClipBody = memo(function ClipBody({
   clip,
@@ -505,6 +510,9 @@ const ClipLabel = memo(function ClipLabel({
       {offline && (
         <span className="tl-text-line tl-offline">Media offline</span>
       )}
+      {fromWeb(clip) && (
+        <span className="tl-text-line tl-offline">Not downloaded</span>
+      )}
       {timed &&
         (preparing === undefined ? (
           <TimecodeText
@@ -672,6 +680,8 @@ const RunLabel = memo(function RunLabel({
         <span className="tl-run-source">{clipName(run.first)}</span>{" "}
         {offline ? (
           <span className="tl-count">Offline</span>
+        ) : fromWeb(run.first) ? (
+          <span className="tl-count">Not downloaded</span>
         ) : showCount && run.clips.length > 1 ? (
           <span className="tl-count tl-run-count">
             <span className="tl-count-num">{run.clips.length}</span> clips
@@ -1258,6 +1268,7 @@ export function Timeline({
   tool,
   snapping,
   onEdit,
+  onImport,
   onGesture,
   onSeek,
   onScrub,
@@ -1773,6 +1784,7 @@ export function Timeline({
     playhead: clock.frame,
     onSelect,
     onEdit,
+    onImport,
     onGesture,
     onTrackDrag: setTrackDrag,
   });

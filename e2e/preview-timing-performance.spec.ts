@@ -3,6 +3,7 @@ import { timelineWorkload } from "../scripts/timeline-performance";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { seekFrame } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
 import { expect, test } from "./fixtures";
 
 declare global {
@@ -119,15 +120,12 @@ for (const scenario of [
             : (["reload", "live"] as const);
         for (const next of modes) {
           mode = next;
+          const authorized = page.waitForResponse(/cutroom-status/);
           if (samples.length) await page.reload();
           else await page.goto(`/#project/${project.id}`);
-          await page.waitForFunction(() =>
-            document
-              .querySelector(".edit-stage")
-              ?.hasAttribute("data-preview-ready"),
-          );
+          await authorized;
+          await waitForPreview(page, { timing: mode === "live" });
           if (scenario === "interview title style") await seekFrame(page, 90);
-          await page.waitForTimeout(4500);
           await page.locator('[data-clip="title-0"]').click({ force: true });
           const title = page
             .locator("iframe[data-live]")

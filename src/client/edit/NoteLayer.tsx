@@ -183,6 +183,7 @@ export function NoteLayer({
         field.current?.focus({ preventScroll: true });
     };
     const key = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       const inside = event.target === field.current;
       if (event.target instanceof Element && event.target.closest("dialog"))
         return;

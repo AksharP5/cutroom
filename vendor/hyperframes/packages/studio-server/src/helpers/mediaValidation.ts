@@ -1,3 +1,4 @@
+// Modified by Cutroom to share actionable media errors with local imports.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +22,12 @@ type FfprobeRunner = (
 };
 
 type MediaCheck = { ok: true; unchecked?: string } | { ok: false; reason: string };
+
+export const MEDIA_REFUSALS = {
+  damaged: "the file is damaged or incomplete. Copy, export or download it again",
+  noPicture: "it has no picture Cutroom can read. If it only holds sound, convert it to WAV or M4A",
+  noSound: "it has no sound Cutroom can read. Convert it to WAV or M4A",
+} as const;
 
 const defaultRunner = spawnSync as unknown as FfprobeRunner;
 const FFPROBE_MISSING =
@@ -64,7 +71,7 @@ export function validateUploadedMedia(
     return { ok: true, unchecked: FFPROBE_MISSING };
   }
   if (result.status !== 0) {
-    return { ok: false, reason: "ffprobe failed to read the media file" };
+    return { ok: false, reason: MEDIA_REFUSALS.damaged };
   }
 
   return checkStreams(String(result.stdout || "{}"), isVideo, isAudio);
@@ -78,14 +85,14 @@ function checkStreams(stdout: string, isVideo: boolean, isAudio: boolean): Media
     const hasAudio = decodableAudioStream(streams) !== null;
 
     if (isVideo && !hasVideo) {
-      return { ok: false, reason: "no supported video stream found" };
+      return { ok: false, reason: MEDIA_REFUSALS.noPicture };
     }
     if (isAudio && !hasAudio) {
-      return { ok: false, reason: "no supported audio stream found" };
+      return { ok: false, reason: MEDIA_REFUSALS.noSound };
     }
     return { ok: true };
   } catch {
-    return { ok: false, reason: "ffprobe returned unreadable media metadata" };
+    return { ok: false, reason: MEDIA_REFUSALS.damaged };
   }
 }
 

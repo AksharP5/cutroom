@@ -170,6 +170,7 @@ function layerQuery(
   to: number,
   drawsHtml: boolean,
   draftClip?: string,
+  drafted?: (clip: Clip) => Clip,
 ) {
   const { fps } = timeline;
   const zooms = timelineZooms(timeline, plan);
@@ -231,18 +232,19 @@ function layerQuery(
       const { first, end } = candidate;
       let { clip } = candidate;
       if (frame < first || frame >= end) continue;
-      // A blur, highlight or blend reads the pictures beneath it, which only HyperFrames composites.
+      // A blur or highlight reads the pictures beneath it, which only HyperFrames composites.
       if (
         clip.adjustment &&
         (clip.sourceRestrictions?.grade || clip.region?.effect !== "zoom")
       )
         return null;
-      if (clip.style.blend) return null;
       const level = plan.trackZ[String(clip.track)] ?? 0;
       const index = order.get(clip.id) ?? Infinity;
       const fit = clip.kind === "video" ? ownerOf(clip) : "hyperframes";
       if (!fit) return null;
       if (fit === "hyperframes") {
+        // What it blends with lies on the pipeline's canvas, which the preview cannot read.
+        if (clip.style.blend) return null;
         hyperframes.push({
           level,
           index,
@@ -261,6 +263,7 @@ function layerQuery(
         if (placed) clip = placed;
         else if (clip.sceneSteps) return null;
       }
+      if (drafted) clip = drafted(clip);
       const partner = (edge: "in" | "out") =>
         timeline.clips.find(
           (other) =>
@@ -349,11 +352,12 @@ function layerQuery(
       hyperframes.every((other) => below(layer, other)),
     );
     const upper = shown.filter((layer) => !lower.includes(layer));
-    // A picture between HyperFrames layers, or an uncut one above them, needs HyperFrames.
+    // A picture between HyperFrames layers, or an uncut or blended one above them, needs HyperFrames.
     if (
       upper.some(
         (layer) =>
           !layer.clip.background ||
+          layer.clip.style.blend ||
           hyperframes.some((other) => !below(other, layer)),
       )
     )
@@ -398,13 +402,14 @@ export function shownAt(timeline: Timeline, plan: Plan, frame: number) {
   );
 }
 
-/** An opaque picture with no exposed edges or removed background covers everything beneath it. */
+/** An opaque, unblended picture with no exposed edges or removed background covers everything beneath it. */
 export function coversFrame({ clip, fit, opacity, brightness }: Shown) {
   return (
     opacity === 1 &&
     brightness === 1 &&
-    // A cutout shows what lies beneath it.
+    // A cutout or a blend shows what lies beneath it.
     !clip.background &&
+    !clip.style.blend &&
     fit !== "contain" &&
     !clip.x &&
     !clip.y &&
@@ -456,16 +461,28 @@ export function waitingForAngle(
   });
 }
 
-/** `drawsHtml`: whether the browser can draw HTML into a canvas, as `drawsHtml` in setting.ts. */
+/**
+ * `drawsHtml`: whether the browser can draw HTML into a canvas, as `drawsHtml` in setting.ts.
+ * `drafted`: a clip with the placement being dragged on it, which can uncover what lies beneath.
+ */
 export function frameLayersAt(
   timeline: Timeline,
   plan: Plan,
   frame: number,
   drawsHtml: boolean,
   draftClip?: string,
+  drafted?: (clip: Clip) => Clip,
 ) {
   return visible(
-    layerQuery(timeline, plan, frame, frame, drawsHtml, draftClip)(frame),
+    layerQuery(
+      timeline,
+      plan,
+      frame,
+      frame,
+      drawsHtml,
+      draftClip,
+      drafted,
+    )(frame),
   );
 }
 

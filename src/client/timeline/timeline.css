@@ -1231,7 +1231,7 @@ input.tl-track-gain {
   --rail: var(--clip-video);
   --head: var(--clip-video-head);
   --body: var(--clip-video-body);
-  z-index: var(--z-clip);
+  z-index: var(--z-clip-selected);
   overflow: hidden;
   margin-top: 1px;
   padding: calc(var(--stroke-rail) + 1px) 6px 0;
@@ -1855,18 +1855,29 @@ input.tl-track-gain {
   border-color: var(--selection);
   background: var(--selection);
 }
+/* The line to the next keyframe takes a press anywhere in its row, which opens its easing. */
 .tl-keyframe-span {
   position: absolute;
+  inset-block: 0;
+  cursor: pointer;
+}
+.tl-keyframe-span::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
   top: calc(50% - 0.5px);
   height: var(--stroke-hair);
   background: var(--glyph-faint);
 }
-.tl-keyframe-span[data-ease="hold"] {
+.tl-keyframe-span[data-ease="hold"]::before {
   background: repeating-linear-gradient(
     to right,
     var(--glyph-faint) 0 2px,
     transparent 2px 5px
   );
+}
+.tl-keyframe-span:hover::before {
+  background: var(--text-secondary);
 }
 .tl-keyframe-names {
   position: absolute;

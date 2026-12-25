@@ -131,6 +131,14 @@ export function retimeAutomation(
   });
 }
 
+/** The level at `at`, held on from there where the lane's own point before it holds. */
+const levelInto = (lane: HfAutomationLane, at: number) => ({
+  v: sampleAutomationLane(lane, at),
+  ...(lane.points.findLast((point) => point.t <= at)?.ease === "hold" && {
+    ease: "hold" as const,
+  }),
+});
+
 /**
  * Automation with `by` seconds opened at clip-local `at`: points from there move later, and where
  * points lie on both sides, the level at `at` holds through the opened time. Speed stays.
@@ -150,7 +158,12 @@ export function openAutomation(
       if (lane.target === RATE_TARGET || !after.length) return lane;
       const v = sampleAutomationLane(lane, at);
       const held = before.length
-        ? [{ t: at, v }, ...(after[0]!.t === at ? [] : [{ t: at + by, v }])]
+        ? [
+            { t: at, v },
+            ...(after[0]!.t === at
+              ? []
+              : [{ ...levelInto(lane, at), t: at + by }]),
+          ]
         : [];
       return {
         ...lane,
@@ -236,7 +249,8 @@ function withoutFlatHolds<Point extends { v: number }>(
 
 /**
  * One clip's automation from two pieces': the first's up to its `end`, holding its level there,
- * then the second's from `at`, both in seconds into the first.
+ * then the second's from `at`, both in seconds into the first. Volume points only the second has
+ * leave the first at its own level.
  */
 export function joinAutomation(
   first: string | null,
@@ -255,9 +269,17 @@ export function joinAutomation(
     lanes: [...targets].map((target) => {
       const head = lanes(first).find((lane) => lane.target === target);
       const tail = lanes(second).find((lane) => lane.target === target);
-      const held =
-        head && at > end
-          ? [{ t: end, v: sampleAutomationLane(head, end) }]
+      const held = !head
+        ? target === VOLUME_TARGET
+          ? [
+              { t: 0, v: 1, ease: "hold" as const },
+              ...(tail!.points[0]?.t === 0
+                ? []
+                : [{ t: microseconds(at), v: sampleAutomationLane(tail!, 0) }]),
+            ]
+          : []
+        : at > end
+          ? [{ ...levelInto(head, end), t: end }]
           : [];
       const moved =
         tail?.points.map((point) => ({

@@ -331,6 +331,31 @@ test("an agent's write refreshes a clean buffer and is a conflict over an edited
   }
 });
 
+test("an outside change that is undone clears its conflict, and Save works again", async ({
+  page,
+  request,
+}) => {
+  const { project, index } = await cardsProject(request);
+  await page.goto(`/#project/${project.id}`);
+  const code = await openCode(page);
+  const original = await readFile(index, "utf8");
+  await find(page, code, "Card three");
+  await page.keyboard.type("Card by person");
+
+  const alert = code.getByRole("alert");
+  await writeFile(index, original.replace("Card two", "Card two outside"));
+  await expect(alert).toContainText("Changed outside the code panel.");
+  await writeFile(index, original);
+  await expect(alert).toHaveCount(0);
+  await expect(code.getByText("Edited", { exact: true })).toBeVisible();
+
+  await page.keyboard.press("Control+s");
+  await expect(code.getByText("Edited", { exact: true })).toHaveCount(0);
+  expect(await readFile(index, "utf8")).toBe(
+    original.replace("Card three", "Card by person"),
+  );
+});
+
 test("a missing composition root offers the source and undo from the timeline", async ({
   page,
   request,

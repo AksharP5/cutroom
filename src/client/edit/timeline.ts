@@ -2139,6 +2139,34 @@ export async function editTimeline(
   }
 }
 
+/** Edits a timeline the editor has left, as one undo step. Throws when the edit is refused. */
+export function editLeftTimeline(
+  projectId: string,
+  composition: string,
+  label: string,
+  build: (timeline: Timeline) => CommandInput[],
+) {
+  return enqueue(async () => {
+    const { timeline, revision } = await read(
+      projectId,
+      undefined,
+      true,
+      composition,
+    );
+    const commands = z.array(CommandSchema).parse(build(timeline));
+    await api(`${project(projectId)}/commands`, TimelineViewSchema, {
+      ...json("POST", {
+        composition,
+        expectedRevision: revision,
+        label: editLabel(commands, timeline, label, "history"),
+        commands,
+      }),
+      headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
+    });
+    await refreshOpenTimeline(projectId, undefined, false);
+  });
+}
+
 /** Resolves true once the step lands; a refusal shows its toast and resolves otherwise. */
 export function stepHistory(
   projectId: string,
@@ -2495,7 +2523,9 @@ export function stepHistory(
             showToast(
               inMediaTrash(removed.path)
                 ? `Restored ${name} to Media.`
-                : `Renamed ${from} back to ${name}.`,
+                : entry.label.startsWith("Undid: Relink ")
+                  ? `${entry.label.slice("Undid: Relink ".length)} is missing again. ${name} is still in Media.`
+                  : `Renamed ${from} back to ${name}.`,
               redo,
               { tone: "info" },
             );

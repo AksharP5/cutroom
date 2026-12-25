@@ -1,6 +1,7 @@
 import { CaretRight } from "@phosphor-icons/react";
 import { useRef } from "react";
 import { clipEnd } from "../../../shared/timeline/apply";
+import { mediaName } from "../../../shared/media";
 import { DEFAULT_HEAD, placeScenes } from "../../../shared/timeline/scene";
 import type { Box } from "../../../shared/timeline/scene";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
@@ -51,7 +52,7 @@ export function SourceSection({
 }) {
   const source = timeline.sources?.[src];
   const head = source?.head ?? DEFAULT_HEAD;
-  const name = src.split("/").at(-1);
+  const name = mediaName(src);
   const previewed = useRef<Clip | undefined>(undefined);
   const piece = () => {
     const at = transport.use.getState().frame;

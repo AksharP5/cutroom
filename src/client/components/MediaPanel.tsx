@@ -11,6 +11,8 @@ import {
 import { z } from "zod";
 import {
   MEDIA_TRASH,
+  MediaImportResultSchema,
+  isHeic,
   isMediaItem,
   mediaKind,
   mediaKinds,
@@ -18,7 +20,7 @@ import {
   needsVideoProxy,
   previewMediaPath,
 } from "../../shared/media";
-import type { MediaInfo } from "../../shared/media";
+import type { MediaImportResult, MediaInfo } from "../../shared/media";
 import type { TimelineView } from "../../shared/timeline/schema";
 import { trackLabel } from "../../shared/timeline/apply";
 import { destinationTracks, shownTracks } from "../../shared/timeline/tracks";
@@ -74,9 +76,14 @@ import { LibraryList, offlineReason } from "./LibraryList";
 import { useLibrary } from "../edit/library";
 import { RenameField } from "./RenameField";
 
-const acceptedFiles = mediaKinds
-  .flatMap(({ extensions }) => extensions.map((extension) => `.${extension}`))
+const acceptedFiles = [
+  ...mediaKinds.flatMap(({ extensions }) => extensions),
+  "heic",
+  "heif",
+]
+  .map((extension) => `.${extension}`)
   .join(",");
+const importable = (name: string) => isHeic(name) || !!mediaKind(name);
 const UPLOAD_BYTES = 500 * 1024 * 1024;
 const STILL_IMPORTING =
   "Still importing. Drop the next files when it finishes.";
@@ -87,13 +94,11 @@ const projectFilesSchema = z.object({
   files: z.array(z.string()),
   fileVersions: z.record(z.string(), z.string().nullable()),
 });
-const uploadSchema = z.object({
-  files: z.array(z.string()),
+const uploadSchema = MediaImportResultSchema.extend({
   skipped: z.array(z.string()).default([]),
-  invalid: z
-    .array(z.object({ name: z.string(), reason: z.string() }))
-    .default([]),
 });
+const unsupportedNote = (files: File[]) =>
+  `${files.map((file) => file.name).join(", ")} ${files.length === 1 ? "is in a format" : "are in formats"} Cutroom cannot use. Convert video to MP4 or MOV, sound to WAV or MP3, and pictures to PNG or JPEG`;
 
 const fileName = (path: string) => path.split("/").at(-1) ?? path;
 let openRequest = 0;
@@ -192,6 +197,7 @@ function MediaRow({
   onRenameCommit,
   onRenameCancel,
   onRemove,
+  onRelink,
 }: {
   projectId: string;
   /** The project's folder on disk, for the desktop's file manager. */
@@ -208,6 +214,8 @@ function MediaRow({
   onRenameCommit(stem: string, by: "key" | "blur"): Promise<boolean>;
   onRenameCancel(): void;
   onRemove(): void;
+  /** Asks for the file to put back; only while this one is offline. */
+  onRelink(): void;
 }) {
   const uses = useTimeline((state) =>
     state.projectId === projectId && state.view
@@ -318,6 +326,7 @@ function MediaRow({
   };
   // The source viewer needs a timeline: its playhead counts the timeline's frames.
   const open = () => {
+    if (offline) return onRelink();
     const timeline = useTimeline.getState();
     if (!timeline.view || isNavigatingComposition(projectId)) return;
     if (placeable) {
@@ -370,9 +379,11 @@ function MediaRow({
       className="media-row"
       aria-label={path}
       title={
-        uses
-          ? `${path} · Used by ${uses} ${uses === 1 ? "clip" : "clips"}`
-          : path
+        offline
+          ? `${path} is missing. Double-click to find it.`
+          : uses
+            ? `${path} · Used by ${uses} ${uses === 1 ? "clip" : "clips"}`
+            : path
       }
       data-used={uses || undefined}
       data-kind={kind}
@@ -404,6 +415,12 @@ function MediaRow({
             event,
             path,
             [
+              ...(offline
+                ? [
+                    { label: "Find missing file…", run: onRelink },
+                    "separator" as const,
+                  ]
+                : []),
               {
                 label: "Copy path",
                 run: () =>
@@ -960,19 +977,52 @@ export function MediaPanel({
     }).catch(failed);
   }
 
-  async function importFiles(list: FileList | null) {
+  function findMissing(path: string) {
+    const kind = mediaKind(path);
+    if (!kind) return;
+    const input = document.createElement("input");
+    input.type = "file";
+    input.onchange = () => relink(path, input.files);
+    input.accept = kind.extensions
+      .map((extension) => `.${extension}`)
+      .join(",");
+    input.click();
+  }
+
+  /** Imports the chosen file, then puts it where the clips look for the missing one. */
+  function relink(missing: string, list: FileList | null) {
+    void importFiles(list, (paths) =>
+      change(async () => {
+        const path = paths[0];
+        if (!path) return;
+        await api(
+          `${cutroomUrl}/media/relink`,
+          z.object({ path: z.string() }),
+          json("POST", { missing, path }),
+        );
+      }).catch(failed),
+    );
+  }
+
+  /** With `place`, Media comes forward only to show a problem or an import that takes a while. */
+  async function importFiles(
+    list: FileList | null,
+    place?: (paths: string[]) => Promise<unknown>,
+  ) {
+    const tell = (text: string) => {
+      setMessage(text);
+      if (text && place) reveal();
+    };
     const files = [...(list ?? [])];
-    const unsupported = files.filter((file) => !mediaKind(file.name));
-    const media = files.filter((file) => mediaKind(file.name));
+    const unsupported = files.filter((file) => !importable(file.name));
+    const media = files.filter((file) => importable(file.name));
     if (!media.length) {
       if (unsupported.length)
-        setMessage(
-          `Not imported. ${unsupported.map((file) => file.name).join(", ")} is not a supported video, audio, or image format.`,
-        );
+        tell(`Not imported. ${unsupportedNote(unsupported)}.`);
       return;
     }
     if (importing || nativeImport.current) {
-      setMessage(STILL_IMPORTING);
+      tell(STILL_IMPORTING);
       return;
     }
     // A browser upload rejected by the server can surface as a reset, not a 413.
@@ -980,19 +1030,19 @@ export function MediaPanel({
       !desktop &&
       media.reduce((total, file) => total + file.size, 0) > UPLOAD_BYTES
     ) {
-      setMessage(UPLOAD_LIMIT);
+      tell(UPLOAD_LIMIT);
       return;
     }
     setImporting(true);
     setMessage("");
+    const slow = place && setTimeout(reveal, 1000);
     try {
-      const refused = unsupported.map(
-        (file) => `${file.name} is not a supported format`,
-      );
+      const refused = unsupported.length ? [unsupportedNote(unsupported)] : [];
+      let result: MediaImportResult | null;
       if (desktop) {
         const id = crypto.randomUUID();
         nativeImport.current = id;
-        const result = await desktop.importMedia(
+        result = await desktop.importMedia(
           id,
           projectId,
           media,
@@ -1000,7 +1050,7 @@ export function MediaPanel({
             setCopyProgress(Math.floor((100 * copied) / total)),
         );
         if (!result) {
-          setMessage("Import cancelled.");
+          tell("Import cancelled.");
           return;
         }
       } else {
@@ -1013,17 +1063,20 @@ export function MediaPanel({
         if (response.status === 413) throw new Error(UPLOAD_LIMIT);
         if (!response.ok)
           throw new Error(`The import failed (${response.status}).`);
-        const result = uploadSchema.parse(await response.json());
-        refused.push(
-          ...result.skipped.map((name) => `${name} is too large`),
-          ...result.invalid.map((item) => `${item.name}: ${item.reason}`),
-        );
+        const upload = uploadSchema.parse(await response.json());
+        refused.push(...upload.skipped.map((name) => `${name} is too large`));
+        result = upload;
       }
-      if (refused.length) setMessage(`Not imported. ${refused.join(". ")}.`);
+      refused.push(
+        ...(result.invalid ?? []).map((item) => `${item.name}: ${item.reason}`),
+      );
+      if (refused.length) tell(`Not imported. ${refused.join(". ")}.`);
       await load();
+      if (result.files.length) await place?.(result.files);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      tell(error instanceof Error ? error.message : String(error));
     } finally {
+      clearTimeout(slow);
       nativeImport.current = undefined;
       setCopyProgress(undefined);
       setCancelling(false);
@@ -1076,8 +1129,11 @@ export function MediaPanel({
   const takeFiles = useRef(importFiles);
   takeFiles.current = importFiles;
   useEffect(() => {
-    const importMedia = (files?: FileList) => {
-      if (files) void takeFiles.current(files);
+    const importMedia = (
+      files?: FileList,
+      place?: (paths: string[]) => Promise<unknown>,
+    ) => {
+      if (files) void takeFiles.current(files, place);
       else picker.current?.click();
     };
     useWorkspace.setState({ importMedia });
@@ -1209,7 +1265,7 @@ export function MediaPanel({
           }}
         />
       </header>
-      {desktop && importing && (
+      {importing && (
         <div className="media-import-status">
           <span role="status">
             {cancelling
@@ -1218,7 +1274,7 @@ export function MediaPanel({
                 ? "Importing media"
                 : `Copying media ${copyProgress}%`}
           </span>
-          {copyProgress !== undefined && copyProgress < 100 && (
+          {desktop && copyProgress !== undefined && copyProgress < 100 && (
             <button
               className="text-button"
               disabled={cancelling}
@@ -1311,9 +1367,7 @@ export function MediaPanel({
           </div>
         ) : media?.length === 0 ? (
           <div className="media-invite">
-            {importing ? (
-              !desktop && <span>Importing</span>
-            ) : (
+            {!importing && (
               <>
                 <span>Drop footage here.</span>
                 <button
@@ -1394,6 +1448,7 @@ export function MediaPanel({
                 onRenameCommit={(stem, by) => rename(path, stem, by)}
                 onRenameCancel={() => setRenaming(undefined)}
                 onRemove={() => void remove(path)}
+                onRelink={() => findMissing(path)}
               />
             ))}
           </ul>

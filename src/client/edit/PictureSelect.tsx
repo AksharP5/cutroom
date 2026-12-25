@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import type { PictureBox, PictureHit } from "../../shared/preview";
+import type {
+  PictureBox,
+  PictureHit,
+  PicturePlane,
+} from "../../shared/preview";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { SNAP_PX } from "../timeline/gesture";
@@ -8,33 +12,41 @@ import { useWorkspace } from "../workspace";
 import { sameValue } from "./anchors";
 import { inspectorSubject } from "./inspector/fields";
 import {
+  CORNERS,
   contains,
-  cornerScale,
+  cornerAt,
+  dragCorner,
   dragOffset,
+  holdOpposite,
+  isUpright,
   pickHit,
+  planeOf,
   snapLines,
+  snapTurn,
+  turnBetween,
 } from "./pictureDrag";
-import { editTransform } from "../../shared/timeline/transform";
+import type { Corner } from "./pictureDrag";
 import { valueAt } from "../../shared/timeline/keyframes";
 import {
   cancelKeyframeDraft,
+  cancelPlacement,
   commitKeyframe,
+  commitPlacement,
   draftKeyframe,
+  draftPlacement,
   isKeyed,
 } from "./inspector/Keyframes";
+import type { Placement } from "./inspector/Keyframes";
 import {
   cancelPositionPreview,
-  cancelTransformPreview,
   commitPositionPreview,
-  commitTransformPreview,
   hitPicture,
   watchPicture,
   pictureBox,
   shownClips,
   previewPosition,
-  previewTransform,
   usePictureMove,
-  usePictureScale,
+  usePictureTransform,
   usePositionWarning,
   useTextEdit,
 } from "./preview";
@@ -71,16 +83,42 @@ const pickable = (timeline: Timeline, hits: readonly PictureHit[]) =>
     );
   });
 
+/** The outline's edges, each from one corner to the next: top, bottom, left and right. */
+const EDGES = [
+  ["nw", "ne"],
+  ["sw", "se"],
+  ["nw", "sw"],
+  ["ne", "se"],
+] as const satisfies readonly (readonly [Corner, Corner])[];
+const CORNER_NAMES = ["nw", "ne", "sw", "se"] as const;
+const RESIZE = ["ew", "nwse", "ns", "nesw"] as const;
+/** How far inside the picture a corner's handles wait while the corner itself is out of view. */
+const HANDLE_INSET = 12;
+
 /**
- * Places an outline around a box: one-pixel edges stretched by transform, so nothing lays out as
- * the box follows playback. They sit just outside the box and never cover the clip's own pixels.
+ * Places an outline around a clip: one-pixel edges stretched by transform, so nothing lays out as
+ * the box follows playback. They sit just outside the clip and never cover its own pixels.
  */
 function placeOutline(element: HTMLElement, box: PictureBox, scale: Offset) {
+  const marks = element.children as HTMLCollectionOf<HTMLElement>;
+  const plane = planeOf(box);
+  if (!isUpright(plane)) {
+    [2, 1].forEach((outside, ring) => {
+      const corner = outlineCorners(plane, scale, outside);
+      EDGES.forEach(([from, to], edge) => {
+        const start = corner[from];
+        const x = corner[to].x - start.x;
+        const y = corner[to].y - start.y;
+        marks[ring * 4 + edge]!.style.transform =
+          `translate(${start.x}px, ${start.y}px) rotate(${Math.atan2(y, x)}rad) scaleX(${Math.hypot(x, y)})`;
+      });
+    });
+    return;
+  }
   const left = Math.round(box.x * scale.x);
   const top = Math.round(box.y * scale.y);
   const width = Math.max(1, Math.round((box.x + box.width) * scale.x) - left);
   const height = Math.max(1, Math.round((box.y + box.height) * scale.y) - top);
-  const marks = element.children as HTMLCollectionOf<HTMLElement>;
   const place = (at: number, l: number, t: number, w: number, h: number) => {
     marks[at]!.style.transform = `translate(${l}px, ${t}px) scaleX(${w})`;
     marks[at + 1]!.style.transform =
@@ -91,15 +129,89 @@ function placeOutline(element: HTMLElement, box: PictureBox, scale: Offset) {
   };
   place(0, left - 2, top - 2, width + 4, height + 4);
   place(4, left - 1, top - 1, width + 2, height + 2);
-  // Corner handles, centred on the line; only the selection's outline has them.
-  if (marks.length < 12) return;
-  for (const [at, x, y] of [
-    [8, left - 1, top - 1],
-    [9, left + width, top - 1],
-    [10, left - 1, top + height],
-    [11, left + width, top + height],
-  ] as const)
-    marks[at]!.style.transform = `translate(${x - 2}px, ${y - 2}px)`;
+}
+
+/** A clip's corners on the stage, in screen pixels, `outside` it by that many. */
+function outlineCorners(plane: PicturePlane, scale: Offset, outside: number) {
+  const [a, b, c, d] = plane.matrix;
+  const across = Math.hypot(a * scale.x, b * scale.y) || 1;
+  const down = Math.hypot(c * scale.x, d * scale.y) || 1;
+  const place = (name: Corner) => {
+    const at = cornerAt(plane, name);
+    const x = (CORNERS[name].x * outside) / across;
+    const y = (CORNERS[name].y * outside) / down;
+    return {
+      x: (at.x + a * x + c * y) * scale.x,
+      y: (at.y + b * x + d * y) * scale.y,
+    };
+  };
+  return {
+    nw: place("nw"),
+    ne: place("ne"),
+    sw: place("sw"),
+    se: place("se"),
+  } satisfies Record<Corner, Offset>;
+}
+
+/**
+ * Places the corner handles and the turning zones round them. A corner out of view leaves its
+ * handles at the nearest edge of the picture, where the clip still shows.
+ */
+function placeHandles(
+  element: HTMLElement,
+  box: PictureBox,
+  scale: Offset,
+  stage: { left: number; top: number; right: number; bottom: number },
+  /** The picture's size, in screen pixels. */
+  frame: { width: number; height: number },
+) {
+  const plane = planeOf(box);
+  const [a, b] = plane.matrix;
+  const turn = Math.atan2(b * scale.y, a * scale.x);
+  const corners = outlineCorners(plane, scale, 0);
+  const small =
+    Math.min(
+      Math.hypot(corners.ne.x - corners.nw.x, corners.ne.y - corners.nw.y),
+      Math.hypot(corners.sw.x - corners.nw.x, corners.sw.y - corners.nw.y),
+    ) < 32;
+  element.toggleAttribute("data-small", small);
+  for (const name of CORNER_NAMES) {
+    const at = corners[name];
+    let { x, y } = at;
+    if (
+      x < stage.left - 1 ||
+      x > stage.right + 1 ||
+      y < stage.top - 1 ||
+      y > stage.bottom + 1
+    ) {
+      const near = {
+        x: Math.min(
+          Math.min(stage.right, frame.width) - HANDLE_INSET,
+          Math.max(Math.max(stage.left, 0) + HANDLE_INSET, x),
+        ),
+        y: Math.min(
+          Math.min(stage.bottom, frame.height) - HANDLE_INSET,
+          Math.max(Math.max(stage.top, 0) + HANDLE_INSET, y),
+        ),
+      };
+      // Just inside, since a corner out of view one way only lands on the clip's own edge.
+      const inside = {
+        x: (near.x + Math.sign(plane.x * scale.x - near.x)) / scale.x,
+        y: (near.y + Math.sign(plane.y * scale.y - near.y)) / scale.y,
+      };
+      if (contains(box, inside)) ({ x, y } = near);
+    }
+    const direction = Math.atan2(CORNERS[name].y, CORNERS[name].x) + turn;
+    const cursor =
+      RESIZE[((Math.round((direction * 4) / Math.PI) % 4) + 4) % 4]!;
+    for (const handle of element.querySelectorAll<HTMLElement>(
+      `[data-corner="${name}"]`,
+    )) {
+      handle.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) rotate(${turn}rad)`;
+      if (!handle.hasAttribute("data-turn"))
+        handle.style.cursor = `${cursor}-resize`;
+    }
+  }
 }
 
 /** The clip-local frame under the playhead, held inside the clip: where a keyframed edit lands. */
@@ -129,18 +241,36 @@ interface Hover {
   hits: readonly PictureHit[] | null;
 }
 
-/** A corner handle held down: the clip scales about its centre, in composition pixels. */
-interface Scaling {
+/** A handle held down: a corner scales the clip, and the zone outside one turns it. */
+interface Shaping {
+  pointerId: number;
+  kind: "scale" | "turn";
+  corner: Corner;
   timeline: Timeline;
   clip: Clip;
-  center: Offset;
-  /** Where the handle was pressed, from the centre. */
+  plane: PicturePlane;
+  /** Where the pointer was pressed and is now, in composition pixels. */
   press: Offset;
   pointer: Offset;
-  free: boolean;
-  from: Offset;
-  to: Offset;
+  /** Degrees the pointer has gone round the clip's centre, past a whole turn too. */
+  turned: number;
+  keys: { shift: boolean; alt: boolean; bypass: boolean };
+  /** The other clips drawn on the picture, once the preview says where. */
+  others: PictureBox[];
+  from: Placement;
+  to: Placement;
 }
+
+const heldKeys = (event: {
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+}) => ({
+  shift: event.shiftKey,
+  alt: event.altKey,
+  bypass: event.ctrlKey || event.metaKey,
+});
 
 interface Press {
   pointerId: number;
@@ -179,6 +309,7 @@ export function PictureSelect({
   box,
   frame,
   scale,
+  stage,
   active,
   onToggleFullscreen,
 }: {
@@ -189,6 +320,8 @@ export function PictureSelect({
   frame: { width: number; height: number };
   /** Screen pixels per composition pixel. */
   scale: Offset;
+  /** The part of the stage handles can be pressed in, in screen pixels. */
+  stage: { width: number; height: number };
   /** Only the Select tool takes presses and keys; the outline shows with every tool. */
   active: boolean;
   onToggleFullscreen?: () => void;
@@ -203,8 +336,24 @@ export function PictureSelect({
     clip &&
     view?.timeline.tracks.find((track) => track.index === clip.track)?.locked,
   );
+  /** Only a clip whose Transform fields can be edited has handles. */
+  const shapeable =
+    active &&
+    clip !== null &&
+    !locked &&
+    !clip.adjustment &&
+    !clip.scene &&
+    !clip.sceneSteps &&
+    !clip.sourceRestrictions?.transform;
   const latest = useRef({ projectId, frame, scale, clip, locked, active });
   latest.current = { projectId, frame, scale, clip, locked, active };
+  const visible = useRef({ left: 0, top: 0, right: 0, bottom: 0 });
+  visible.current = {
+    left: -box.left,
+    top: -box.top,
+    right: stage.width - box.left,
+    bottom: stage.height - box.top,
+  };
 
   const surface = useRef<HTMLDivElement>(null);
   const outline = useRef<HTMLDivElement>(null);
@@ -222,13 +371,13 @@ export function PictureSelect({
     hits: null,
   });
   const nudge = useRef<(Move & { keys: Set<string> }) | null>(null);
-  const scaling = useRef<Scaling | null>(null);
+  const shaping = useRef<Shaping | null>(null);
 
   const draw = () => {
     const element = outline.current;
     if (!element) return;
     const shown = pictureBox.current();
-    const { scale } = latest.current;
+    const { frame, scale } = latest.current;
     // A picture hit publishes before React renders the new selection. Read the same store now
     // so the outline can join that paint rather than waiting for the inspector to render.
     const { view, selection } = useTimeline.getState();
@@ -238,6 +387,10 @@ export function PictureSelect({
     if (!box || !shown) return;
     element.dataset.outlined = shown.clipId;
     placeOutline(element, box, scale);
+    placeHandles(element, box, scale, visible.current, {
+      width: frame.width * scale.x,
+      height: frame.height * scale.y,
+    });
   };
 
   /** What a press at the resting pointer would act on, or null. */
@@ -265,7 +418,12 @@ export function PictureSelect({
   /** The move cursor says a drag from here moves a clip: the selected one, or the one outlined. */
   const aim = () => {
     const element = surface.current;
-    if (!element || (press.current && !press.current.released)) return;
+    if (
+      !element ||
+      shaping.current ||
+      (press.current && !press.current.released)
+    )
+      return;
     const shown = pictureBox.current();
     const { clip, locked } = latest.current;
     // The selected clip's box is already known; any other clip waits for the preview's answer.
@@ -307,7 +465,15 @@ export function PictureSelect({
     draw();
     drawHover();
     return pictureBox.subscribe(draw);
-  }, [clip?.id, scale.x, scale.y]);
+  }, [
+    clip?.id,
+    scale.x,
+    scale.y,
+    box.left,
+    box.top,
+    stage.width,
+    stage.height,
+  ]);
   // A box found under the pointer is only good for the frame and the edit it was found in.
   useEffect(() => dropHover, [view, frame]);
   useEffect(
@@ -387,75 +553,89 @@ export function PictureSelect({
     );
   };
 
-  /** A handle drag draws through the same drafts as the inspector's Scale fields. */
-  const scaleTo = (current: Scaling) => {
-    const factor = cornerScale(
-      current.press,
-      {
-        x: current.pointer.x - current.center.x,
-        y: current.pointer.y - current.center.y,
-      },
-      current.free,
-    );
-    const scale = (from: number, by: number) =>
-      Math.min(100, Math.max(0.01, Number((from * by).toFixed(3))));
-    current.to = {
-      x: scale(current.from.x, factor.x),
-      y: scale(current.from.y, factor.y),
-    };
-    if (isKeyed(current.clip, "scale"))
-      draftKeyframe(current.clip, "scale", current.to);
-    else
-      previewTransform(
-        current.clip.id,
-        editTransform(current.clip, {
-          scaleX: current.to.x,
-          scaleY: current.to.y,
-        }),
-        current.clip,
+  const guidesFor = (others: PictureBox[]) =>
+    snapLines(latest.current.frame, useWorkspace.getState(), others);
+  /** A handle drag draws through the same drafts as the inspector's fields. */
+  const shape = (current: Shaping) => {
+    const { from, clip, plane, corner, keys } = current;
+    // An overridden Position moves the picture by some other amount than the offset.
+    const snapping =
+      useTimeline.getState().snapping &&
+      !keys.bypass &&
+      !usePositionWarning.getState().warning;
+    if (current.kind === "turn")
+      current.to = {
+        ...from,
+        rotation: current.turned
+          ? snapTurn(from.rotation + current.turned, keys.shift, snapping)
+          : from.rotation,
+      };
+    else {
+      const { by, guides } = dragCorner(
+        plane,
+        corner,
+        {
+          x: current.pointer.x - current.press.x,
+          y: current.pointer.y - current.press.y,
+        },
+        {
+          free: keys.shift,
+          opposite: keys.alt,
+          lines: guidesFor(current.others),
+          reach: snapping ? SNAP_PX / latest.current.scale.x : 0,
+        },
       );
-    usePictureScale.setState({
-      scale: {
-        clipId: current.clip.id,
-        scaleX: current.to.x,
-        scaleY: current.to.y,
-      },
+      // An edge held to a line needs the finer step, or rounding lands it beside the line.
+      const places = guides.x === null && guides.y === null ? 3 : 5;
+      const sized = (from: number, by: number) =>
+        Math.min(100, Math.max(0.01, Number((from * by).toFixed(places))));
+      const scale = {
+        x: sized(from.scale.x, by.x),
+        y: sized(from.scale.y, by.y),
+      };
+      const moved = keys.alt
+        ? holdOpposite(plane, corner, {
+            x: scale.x / from.scale.x,
+            y: scale.y / from.scale.y,
+          })
+        : { x: 0, y: 0 };
+      current.to = {
+        ...from,
+        scale,
+        position: {
+          x: Number((from.position.x + moved.x).toFixed(2)),
+          y: Number((from.position.y + moved.y).toFixed(2)),
+        },
+      };
+      showGuides(guides);
+    }
+    draftPlacement(clip, current.to);
+    const { scale, rotation, position } = current.to;
+    usePictureTransform.setState({
+      draft: { clipId: clip.id, scale, rotation },
     });
+    usePictureMove.setState({ move: { clipId: clip.id, ...position } });
   };
   /** Release saves one edit, so one undo step; Esc or a lost pointer puts the clip back. */
-  const endScale = (cancel: boolean) => {
-    const current = scaling.current;
-    scaling.current = null;
+  const endShape = (cancel: boolean) => {
+    const current = shaping.current;
+    shaping.current = null;
     if (!current) return;
+    const { kind, timeline, clip, from, to } = current;
     useWorkspace.setState({ gesture: false });
-    usePictureScale.setState({ scale: null });
-    const { clip, from, to } = current;
-    const keyed = isKeyed(clip, "scale");
-    if (cancel || (to.x === from.x && to.y === from.y)) {
-      if (keyed) cancelKeyframeDraft(clip);
-      else cancelTransformPreview(clip.id, clip);
-      return;
-    }
-    if (keyed) {
-      const { projectId } = latest.current;
-      void commitKeyframe(projectId, clip, "scale", playheadIn(clip), to);
-      return;
-    }
-    void commitTransformPreview(clip, () =>
-      editTimeline(
-        latest.current.projectId,
-        "Edit scale",
-        () => [
-          {
-            type: "setClip",
-            clipId: clip.id,
-            ...(to.x === to.y
-              ? { scale: to.x }
-              : { scaleX: to.x, scaleY: to.y }),
-          },
-        ],
-        current.timeline,
-      ),
+    usePictureTransform.setState({ draft: null });
+    usePictureMove.setState({ move: null });
+    showGuides(null);
+    aim();
+    if (cancel) return cancelPlacement(clip);
+    commitPlacement(
+      latest.current.projectId,
+      kind === "turn" ? "Edit rotation" : "Edit scale",
+      timeline,
+      clip,
+      playheadIn(clip),
+      from,
+      to,
     );
   };
 
@@ -493,7 +673,7 @@ export function PictureSelect({
       current.idle
     )
       return;
-    const { frame, scale, clip } = latest.current;
+    const { scale, clip } = latest.current;
     if (!current.drag) {
       const { client } = current.latest;
       const moved =
@@ -579,7 +759,7 @@ export function PictureSelect({
       {
         axis: pointer.axis,
         box: drag.box,
-        lines: snapLines(frame, useWorkspace.getState(), drag.others),
+        lines: guidesFor(drag.others),
         reach: snapping ? SNAP_PX / scale.x : 0,
       },
     );
@@ -626,16 +806,20 @@ export function PictureSelect({
         if (hover.current.hits) drawHover();
         else probe();
       }
-      const scale = scaling.current;
-      if (scale) {
+      const held = shaping.current;
+      if (held) {
         if (event.key === "Escape" && event.type === "keydown") {
           event.preventDefault();
           event.stopPropagation();
-          endScale(true);
-        } else if (scale.free !== event.shiftKey) {
-          scale.free = event.shiftKey;
-          scaleTo(scale);
+          endShape(true);
+          return;
         }
+        // Alt on its own would otherwise take the keyboard to the browser's menu.
+        if (event.key === "Alt") event.preventDefault();
+        const keys = heldKeys(event);
+        if (sameValue(keys, held.keys)) return;
+        held.keys = keys;
+        shape(held);
         return;
       }
       if (!current || current.idle) return;
@@ -651,7 +835,7 @@ export function PictureSelect({
       act(current);
     };
     const blur = () => {
-      endScale(true);
+      endShape(true);
       end(true);
       endNudge(false);
     };
@@ -675,7 +859,7 @@ export function PictureSelect({
       document.removeEventListener("keyup", key, true);
       document.removeEventListener("pointerdown", leave, true);
       window.removeEventListener("blur", blur);
-      endScale(true);
+      endShape(true);
       end(true);
       endNudge(true);
     };
@@ -683,7 +867,7 @@ export function PictureSelect({
   // Another tool, or another clip, ends what the last one started.
   useEffect(() => {
     if (active) return;
-    endScale(true);
+    endShape(true);
     end(true);
     endNudge(false);
     dropHover();
@@ -705,7 +889,7 @@ export function PictureSelect({
       aria-describedby="edit-select-help"
       title={
         active && clip
-          ? `Drag to move. Click the selected clip again to nudge with arrow keys.${clip.text === null ? "" : " Double-click to edit its text."}`
+          ? `Drag to move, a corner to scale, or just outside a corner to rotate. Click the selected clip again to nudge with arrow keys.${clip.text === null ? "" : " Double-click to edit its text."}`
           : undefined
       }
       data-active={active || undefined}
@@ -714,19 +898,25 @@ export function PictureSelect({
       onMouseDown={(event) => event.preventDefault()}
       onPointerDown={(event) => {
         const view = useTimeline.getState().view;
-        if (!active || !view || event.button !== 0 || press.current) return;
-        const hitHandle =
-          event.target instanceof Element &&
-          event.target.closest("[data-corner]") !== null;
-        handlePress.current = hitHandle;
+        if (
+          !active ||
+          !view ||
+          event.button !== 0 ||
+          press.current ||
+          shaping.current
+        )
+          return;
+        const handle =
+          event.target instanceof Element
+            ? event.target.closest<HTMLElement>("[data-corner]")
+            : null;
+        handlePress.current = handle !== null;
         const { timeline } = view;
         const shown = pictureBox.current();
-        // The handles show only on a grabbed, unlocked selection.
         if (
-          hitHandle &&
+          handle &&
           clip &&
-          !locked &&
-          !clip.sourceRestrictions?.transform &&
+          shapeable &&
           shown?.clipId === clip.id &&
           shown.box
         ) {
@@ -735,23 +925,46 @@ export function PictureSelect({
             x: (event.clientX - bounds.left) / scale.x,
             y: (event.clientY - bounds.top) / scale.y,
           };
-          const center = {
-            x: shown.box.x + shown.box.width / 2,
-            y: shown.box.y + shown.box.height / 2,
+          const local = playheadIn(clip);
+          const from: Placement = {
+            position: valueAt(clip, "position", local),
+            scale: valueAt(clip, "scale", local),
+            rotation: valueAt(clip, "rotation", local),
           };
-          const from = valueAt(clip, "scale", playheadIn(clip));
-          event.currentTarget.setPointerCapture(event.pointerId);
-          useWorkspace.setState({ gesture: true });
-          scaling.current = {
+          const current: Shaping = {
+            pointerId: event.pointerId,
+            kind: handle.hasAttribute("data-turn") ? "turn" : "scale",
+            corner: CORNER_NAMES.find(
+              (name) => name === handle.dataset.corner,
+            )!,
             timeline,
             clip,
-            center,
-            press: { x: pointer.x - center.x, y: pointer.y - center.y },
+            plane: planeOf(shown.box),
+            press: pointer,
             pointer,
-            free: event.shiftKey,
+            turned: 0,
+            keys: heldKeys(event),
+            others: [],
             from,
             to: from,
           };
+          dropHover();
+          // The capture shows the picture's cursor wherever the pointer goes.
+          event.currentTarget.style.cursor = getComputedStyle(handle).cursor;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          grab();
+          useWorkspace.setState({ gesture: true });
+          shaping.current = current;
+          void shownClips().then(
+            (clips) => {
+              if (shaping.current !== current) return;
+              current.others = clips.flatMap(({ clipId, box }) =>
+                clipId === clip.id ? [] : [box],
+              );
+            },
+            // A preview replaced mid-drag keeps the frame's own lines.
+            () => {},
+          );
           return;
         }
         // A press still ends typing elsewhere, as a click on any other part of the editor does.
@@ -808,14 +1021,23 @@ export function PictureSelect({
         );
       }}
       onPointerMove={(event) => {
-        if (scaling.current) {
+        const held = shaping.current;
+        if (held) {
+          if (held.pointerId !== event.pointerId) return;
           const bounds = event.currentTarget.getBoundingClientRect();
-          scaling.current.pointer = {
+          const pointer = {
             x: (event.clientX - bounds.left) / scale.x,
             y: (event.clientY - bounds.top) / scale.y,
           };
-          scaling.current.free = event.shiftKey;
-          scaleTo(scaling.current);
+          const { plane } = held;
+          const from = (at: Offset) => ({
+            x: at.x - plane.x,
+            y: at.y - plane.y,
+          });
+          held.turned += turnBetween(from(held.pointer), from(pointer));
+          held.pointer = pointer;
+          held.keys = heldKeys(event);
+          shape(held);
           return;
         }
         const current = press.current;
@@ -828,7 +1050,12 @@ export function PictureSelect({
           state.y = (event.clientY - bounds.top) / scale.y;
           state.cycle = event.altKey;
           // A playing picture would outrun the preview's answer, so only a still one is asked.
-          state.over = useTransport.getState().state.kind === "stopped";
+          state.over =
+            useTransport.getState().state.kind === "stopped" &&
+            !(
+              event.target instanceof Element &&
+              event.target.closest("[data-corner]")
+            );
           if (state.over) probe();
           else dropHover();
           aim();
@@ -895,7 +1122,7 @@ export function PictureSelect({
         );
       }}
       onPointerUp={(event) => {
-        endScale(false);
+        if (shaping.current?.pointerId === event.pointerId) endShape(false);
         const current = press.current;
         if (current?.pointerId !== event.pointerId || current.released) return;
         if (current.drag || current.idle) end(false);
@@ -911,11 +1138,11 @@ export function PictureSelect({
         }
       }}
       onPointerCancel={(event) => {
-        endScale(true);
+        if (shaping.current?.pointerId === event.pointerId) endShape(true);
         if (press.current?.pointerId === event.pointerId) end(true);
       }}
       onLostPointerCapture={(event) => {
-        endScale(true);
+        if (shaping.current?.pointerId === event.pointerId) endShape(true);
         // Pointer-up releases capture even while the hit request is still pending.
         const current = press.current;
         if (current?.pointerId === event.pointerId && !current.released)
@@ -1028,7 +1255,8 @@ export function PictureSelect({
     >
       <span id="edit-select-help" hidden>
         Click a clip to select it. Drag it, or click it again and use the arrow
-        keys, to move it. Double-click a text clip to edit its words.
+        keys, to move it. Drag a corner to scale it, or just outside a corner to
+        rotate it. Double-click a text clip to edit its words.
       </span>
       <div ref={guides} className="edit-select-guides" aria-hidden="true">
         <i data-axis="x" hidden />
@@ -1052,6 +1280,7 @@ export function PictureSelect({
       <div
         ref={outline}
         className="edit-select-outline"
+        data-shapeable={shapeable || undefined}
         aria-hidden="true"
         hidden
       >
@@ -1063,10 +1292,12 @@ export function PictureSelect({
         <i />
         <i />
         <i />
-        <b data-corner="nw" />
-        <b data-corner="ne" />
-        <b data-corner="sw" />
-        <b data-corner="se" />
+        {CORNER_NAMES.map((name) => (
+          <u key={name} data-corner={name} data-turn />
+        ))}
+        {CORNER_NAMES.map((name) => (
+          <b key={name} data-corner={name} />
+        ))}
       </div>
     </div>
   );

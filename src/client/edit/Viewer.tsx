@@ -74,6 +74,7 @@ import {
   transitionHandoff,
 } from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
+import { previewSettled } from "../lint";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
 
@@ -418,6 +419,7 @@ export function Viewer({
       if (ready || handoff.kind === "failed") {
         replacement.current?.resolve(ready);
         replacement.current = null;
+        previewSettled(projectId);
       }
       if (needsPage)
         showWait(
@@ -477,6 +479,7 @@ export function Viewer({
     pipelineActive,
     preparationMessage,
     showWait,
+    projectId,
   ]);
 
   useLayoutEffect(() => {
@@ -2355,6 +2358,11 @@ export function Viewer({
           box={box}
           frame={live}
           scale={{ x: width / live.width, y: height / live.height }}
+          stage={{
+            width: stageSize.width,
+            // The rail lies over what reaches below the picture.
+            height: Math.min(box.top + box.height, stageSize.height),
+          }}
           active={mode === "select"}
           onToggleFullscreen={onToggleFullscreen}
         />
