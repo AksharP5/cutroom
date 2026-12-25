@@ -141,6 +141,28 @@ test("an approval names the note, clips, or file, and never an id or tool identi
   }
 });
 
+test("tightening pauses never reads as cutting words", async () => {
+  const detail = async (wordIds?: string[]) =>
+    (
+      await toolApproval(
+        tool("transcript_edit"),
+        {
+          projectId: project.id,
+          transcriptId: "t",
+          action: "tighten",
+          leave: 0.25,
+          ...(wordIds && { wordIds }),
+        },
+        project.path,
+        names,
+      )
+    ).detail;
+  expect(await detail(["w1", "w2"])).toBe(
+    "Shorten pauses to 0.25 s across 2 words",
+  );
+  expect(await detail()).toBe("Shorten pauses to 0.25 s");
+});
+
 test("native and outside tools ask in plain words", async () => {
   expect(
     await toolApproval(
