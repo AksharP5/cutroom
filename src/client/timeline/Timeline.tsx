@@ -2512,6 +2512,18 @@ export function Timeline({
               );
               if (hit && !hit.mix && !hit.speed) onOpenClip?.(hit.clip);
             }}
+            onContextMenuCapture={(event) => {
+              if (
+                event.button < 0 ||
+                !(event.target instanceof Element) ||
+                !event.target.closest("[data-transition]")
+              )
+                return;
+              const clip = gestures.menuHitAt(event)?.clip;
+              if (!clip) return;
+              event.stopPropagation();
+              onClipMenu(event, event.currentTarget, clip, null);
+            }}
             onContextMenu={(event) => {
               if (event.button < 0) return;
               const clip = gestures.menuHitAt(event)?.clip ?? null;
