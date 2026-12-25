@@ -453,6 +453,50 @@ test("malformed tiny MP4 falls back without expanding 10M claimed samples", asyn
   });
 });
 
+test("a reader that gives up leaves the others waiting on the same file their pictures", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "shared.mkv");
+    await writeFile(file, "not-an-mp4");
+    const probing = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const probe = async (args: string[], signal?: AbortSignal) => {
+      probing.resolve();
+      await held.promise;
+      signal?.throwIfAborted();
+      return args.includes("packet=pts,duration,flags")
+        ? "packet|pts=0|duration=40|flags=K_"
+        : [
+            "stream|index=0|codec_type=video|time_base=1/1000|avg_frame_rate=25/1|r_frame_rate=25/1",
+            "format|start_time=0",
+          ].join("\n");
+    };
+    const first = new AbortController();
+    const third = new AbortController();
+    const readers = [
+      sourcePictures(file, { probe, signal: first.signal }),
+      sourcePictures(file, { probe }),
+      sourcePictures(file, { probe, signal: third.signal }),
+    ];
+    const settled = Promise.allSettled(readers);
+    await probing.promise;
+    first.abort();
+    third.abort();
+    const stopped = await Promise.race([
+      Promise.allSettled([readers[0], readers[2]]),
+      Bun.sleep(1000).then(() => "still waiting"),
+    ]);
+    held.resolve();
+    expect(stopped).toMatchObject([
+      { status: "rejected" },
+      { status: "rejected" },
+    ]);
+    expect((await settled)[1]).toMatchObject({
+      status: "fulfilled",
+      value: { packets: [{ pts: 0n }] },
+    });
+  });
+});
+
 test("ffprobe packet parser does not corrupt repeated long durations after a short duration", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "long-dur.mkv");
