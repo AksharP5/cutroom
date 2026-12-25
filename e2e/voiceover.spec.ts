@@ -1337,6 +1337,112 @@ test("recording and failed-save controls stay visible through recovery", async (
   ).toHaveAttribute("aria-pressed", "false");
 });
 
+for (const audio of ["occupied", "locked"] as const)
+  test(`a take that fails to save with every audio track ${audio} can be retried, downloaded or discarded`, async ({
+    page,
+    request,
+  }, info) => {
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: { name: "Failed save", duration: 8 },
+        })
+      ).json(),
+    );
+    await writeFile(join(project.path, "occupied.wav"), await readFile(input));
+    const api = `/api/cutroom/projects/${project.id}`;
+    const read = async () =>
+      TimelineViewSchema.parse(
+        await (await request.get(`${api}/timeline`)).json(),
+      );
+    const { revision } = await read();
+    const prepared = await request.post(`${api}/commands`, {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          { type: "setTrack", index: 3, kind: "audio" },
+          audio === "locked"
+            ? { type: "setTrack", index: 3, locked: true }
+            : {
+                type: "insert",
+                track: 3,
+                at: 0,
+                clip: { kind: "audio", src: "occupied.wav", duration: 240 },
+              },
+        ],
+      },
+    });
+    expect(prepared.ok()).toBe(true);
+    await page.goto(`/#project/${project.id}`);
+    await expect(page.locator("iframe[data-live]")).toBeVisible();
+    await page.route("**/upload?dir=assets/voiceover", (route) =>
+      route.fulfill({ status: 503, json: { error: "Unavailable" } }),
+    );
+    await page.keyboard.press("Control+Alt+Shift+V");
+    await expect(page.locator(".toast")).toContainText(
+      "Recording on a new audio track.",
+    );
+    await page.waitForTimeout(1000);
+    await page.keyboard.press("Space");
+    await expect(page.locator(".toast")).toContainText(
+      "could not be saved (503)",
+    );
+    await page.keyboard.press("Control+Alt+Shift+V");
+    await expect(page.locator(".toast")).toContainText(
+      "take from Unsaved take",
+    );
+    const projects = page.getByRole("button", {
+      name: "Projects",
+      exact: true,
+    });
+    await projects.click();
+    await expect(page.locator(".toast")).toContainText("Save or discard");
+
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    const unsaved = page.getByRole("button", {
+      name: "Unsaved take",
+      exact: true,
+    });
+    await expect(unsaved).toBeVisible();
+    await page.getByRole("button", { name: "Timeline", exact: true }).click();
+    await unsaved.click();
+    const retry = page.getByRole("button", { name: "Retry save", exact: true });
+    await expect(retry).toBeFocused();
+    await page.screenshot({ path: info.outputPath("unsaved-take.png") });
+    const downloading = page.waitForEvent("download");
+    await page
+      .getByRole("button", { name: "Download take", exact: true })
+      .click();
+    const download = await downloading;
+    await download.saveAs(info.outputPath("take.wav"));
+    expect(
+      (await readFile(info.outputPath("take.wav"))).length,
+    ).toBeGreaterThan(rate);
+    await page.unroute("**/upload?dir=assets/voiceover");
+    const takes = async () =>
+      (await read()).timeline.clips.filter((clip) => clip.kind === "voiceover");
+    if (audio === "occupied") {
+      await retry.click();
+      await expect.poll(takes).toHaveLength(1);
+      expect((await takes())[0]!.track).not.toBe(3);
+    } else {
+      await page
+        .getByRole("button", { name: "Discard take", exact: true })
+        .click();
+      await page
+        .getByRole("dialog", { name: "Discard voiceover take?" })
+        .getByRole("button", { name: "Discard take", exact: true })
+        .click();
+      await expect(page.locator(".toast")).toContainText("discarded");
+      expect(await takes()).toEqual([]);
+    }
+    await expect(unsaved).toHaveCount(0);
+    await projects.click();
+    await expect(
+      page.locator(`.home-project[data-project="${project.id}"]`),
+    ).toBeVisible();
+  });
+
 test("a dropped microphone block stays silent without losing or shifting the take", async ({
   page,
   request,
