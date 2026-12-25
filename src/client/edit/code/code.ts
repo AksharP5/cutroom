@@ -260,11 +260,12 @@ export function codeCanLeave() {
     {
       label: "Discard",
       // The buffer takes the file back; leaving then goes ahead on the next try.
-      run: () =>
+      run: () => {
+        if (get().outside) return resolveOutside("theirs");
         set((state) => ({
           file: state.file && { ...state.file, load: ++loads },
-          outside: null,
-        })),
+        }));
+      },
     },
     { tone: "info" },
   );
