@@ -195,7 +195,9 @@ export function syncFiles(
     );
   const rate = timeline.fps.num / timeline.fps.den;
   const angles = [...files].map(([src, clips]) => {
-    if (clips.some((clip) => clip.playbackRate !== 1 || clip.automation))
+    if (
+      clips.some((clip) => clip.playbackRate !== 1 || readClipSource(clip).lane)
+    )
       throw new TimelineError(
         "unsupported",
         `${mediaName(src)} is retimed. Sync it at normal speed.`,
