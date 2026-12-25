@@ -85,6 +85,8 @@ export interface RuntimePlayer {
   time(at?: DOMHighResTimeStamp): number;
   /** Continuous playback time paired with the instant it was observed in the preview. */
   clock(): PlaybackClock | null;
+  /** Runs playback on from `clock` at 1x, waiting for no media, until called with null. */
+  followClock?(clock: PlaybackClock | null): void;
   /** False once the runtime stops by itself at the end of the composition. */
   playing(): boolean;
   setMuted(muted: boolean): void;
@@ -145,6 +147,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   const get = use.getState;
   const set = use.setState;
   let player: RuntimePlayer | null = null;
+  let followed: PlaybackClock | null = null;
   let tick = 0;
   let follows = 0;
   let origin = { frame: 0, at: 0 };
@@ -284,6 +287,12 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   const transport = {
     use,
     clock: () => player?.clock() ?? null,
+    /** Playback keeps time with `clock`, through a new document too, until called with null. */
+    followClock(clock: PlaybackClock | null) {
+      if (followed === clock) return;
+      followed = clock;
+      player?.followClock?.(clock);
+    },
     playBounds: bounds,
     /**
      * Where a shuttle's playhead is at page time `at`, in frames between whole ones; the frame
@@ -488,6 +497,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         next !== previous &&
         get().state.kind === "playing";
       if (!handoff) previous?.pause();
+      if (followed && next !== previous) {
+        previous?.followClock?.(null);
+        next?.followClock?.(followed);
+      }
       player = next;
       if (!next) return park(get().frame);
       next.setVolume?.(get().volume);

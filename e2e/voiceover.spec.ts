@@ -714,7 +714,7 @@ test("a take says Starting until playback moves, and keeps everything said once 
   await expect(page).not.toHaveURL(new RegExp(project.id));
 });
 
-test("a take keeps every word when playback falls behind, up to the end of the timeline", async ({
+test("a take keeps every word when the preview freezes, and stops when playback stands still", async ({
   page,
   request,
 }, info) => {
@@ -730,15 +730,15 @@ test("a take keeps every word when playback falls behind, up to the end of the t
   const live = page.locator("iframe[data-live]");
   await expect(live).toBeVisible();
   const toast = page.locator(".toast");
-  const startAndFreeze = async () => {
+  const startAndFreeze = async (ms: number) => {
     await page.keyboard.press("Control+Alt+Shift+V");
     await expect(recordingMark(page)).toBeVisible();
     await page.waitForTimeout(500);
     const preview = await (await live.elementHandle())!.contentFrame();
-    await preview!.evaluate(() => {
-      const until = performance.now() + 1500;
+    await preview!.evaluate((ms) => {
+      const until = performance.now() + ms;
       while (performance.now() < until);
-    });
+    }, ms);
   };
   const takes = async () =>
     TimelineViewSchema.parse(
@@ -747,7 +747,7 @@ test("a take keeps every word when playback falls behind, up to the end of the t
       ).json(),
     ).timeline.clips.filter((clip) => clip.kind === "voiceover");
 
-  await startAndFreeze();
+  await startAndFreeze(1500);
   await page.waitForTimeout(500);
   const lastFrameSaid = await page.evaluate(
     () => window.microphoneReference.at(-1)!.frame,
@@ -778,23 +778,95 @@ test("a take keeps every word when playback falls behind, up to the end of the t
   expect(take!.duration).toBeGreaterThanOrEqual(
     Math.floor(((said.length - match.offset) / rate) * 30),
   );
-  await expect(toast).toContainText(
-    /^Playback fell 1\.\d s behind while you recorded, so later words may sit late against the picture\./,
-  );
-  await page.screenshot({ path: info.outputPath("fell-behind.png") });
+  const playhead = parseTimecode(
+    (
+      await page.getByRole("button", { name: /^Current time/ }).innerText()
+    ).replace(/\D/g, ""),
+    { num: 30, den: 1 },
+  )!;
+  expect(Math.abs(take!.duration - playhead)).toBeLessThanOrEqual(3);
+  await expect(toast).toHaveCount(0);
 
   await page.getByRole("button", { name: /^Current time/ }).click();
-  await page.getByLabel("Go to time").pressSequentially("0500");
+  await page.getByLabel("Go to time").pressSequentially("0000");
   await page.keyboard.press("Enter");
-  await startAndFreeze();
+  void startAndFreeze(9000);
   await expect(toast).toContainText(
-    /the timeline ended before you did\. The last 1\.\d s are in the take's file/,
+    "Playback stopped, so the recording did too. The take is saved up to there.",
+    { timeout: 30_000 },
   );
-  const last = (await takes()).find((clip) => clip.start === 150)!;
-  expect(last.duration).toBe(90);
+  await page.screenshot({ path: info.outputPath("stood-still.png") });
+  expect(await takes()).toHaveLength(2);
+  for (const { duration } of await takes())
+    expect(duration).toBeGreaterThan(60);
+});
+
+test("a take plays on past a clip that has not loaded, where plain playback waits", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Late clip", width: 640, height: 360, duration: 8 },
+      })
+    ).json(),
+  );
+  for (const name of ["first", "late", "later"])
+    await run("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i"],
+      "testsrc2=size=640x360:rate=30:duration=8",
+      ...["-pix_fmt", "yuv420p", join(project.path, `assets/${name}.mp4`)],
+    ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body style="margin:0"><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="8"><video id="first" class="clip" src="assets/first.mp4" muted data-start="0" data-duration="1.5" data-track-index="0"></video><video id="late" class="clip" src="assets/late.mp4" muted data-start="1.5" data-duration="4" data-track-index="0"></video><video id="later" class="clip" src="assets/later.mp4" muted data-start="5.5" data-duration="2.5" data-track-index="0"></video></main></body></html>',
+  );
+  await page.addInitScript(() => {
+    if (self === top) localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  await page.route(/later?\.mp4/, () => {});
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  const time = page.getByRole("button", { name: /^Current time/ });
+  const frame = async () =>
+    parseTimecode((await time.innerText()).replace(/\D/g, ""), {
+      num: 30,
+      den: 1,
+    })!;
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect.poll(frame).toBeGreaterThan(40);
+  await page.waitForTimeout(1500);
+  expect(await frame()).toBeLessThan(50);
+  await play.click();
+
+  await time.click();
+  await page.getByLabel("Go to time").pressSequentially("0000");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+Alt+Shift+V");
+  await expect(recordingMark(page)).toBeVisible();
+  await expect.poll(frame).toBeGreaterThan(90);
+  await page.keyboard.press("Space");
+  const takes = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips.filter((clip) => clip.kind === "voiceover");
+  await expect.poll(async () => (await takes()).length).toBe(1);
   expect(
-    (await pcm(join(project.path, last.src!))).length / rate,
-  ).toBeGreaterThan(4);
+    Math.abs((await takes())[0]!.duration - (await frame())),
+  ).toBeLessThanOrEqual(3);
+
+  // Playback gives up on a file after eight seconds without data, so this waits for another one.
+  await time.click();
+  await page.getByLabel("Go to time").pressSequentially("0400");
+  await page.keyboard.press("Enter");
+  await play.click();
+  await expect.poll(frame).toBeGreaterThan(160);
+  await page.waitForTimeout(1500);
+  expect(await frame()).toBeLessThan(170);
 });
 
 test("arming is exclusive, device choice persists, and microphone denial is explained", async ({

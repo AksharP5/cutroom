@@ -79,6 +79,8 @@ type Transition = {
 const UploadSchema = z.object({ files: z.array(z.string()).length(1) });
 const DEVICE_KEY = "cutroom.voiceover.input";
 const NOTICED_LAG_SECONDS = 0.3;
+const STILL_CHECK_MS = 500;
+const STILL_CHECKS_TO_STOP = 8;
 
 /** One project owns one armed microphone. Audio samples and meter updates stay outside React. */
 export function createVoiceoverSession(projectId: string) {
@@ -115,6 +117,7 @@ export function createVoiceoverSession(projectId: string) {
   let stopTimeline = () => {};
   let stopTransport = () => {};
   let limit: number | undefined;
+  let stillness: number | undefined;
   let peak = 0;
   const meters = new Set<(peak: number) => void>();
   let closing = new AbortController();
@@ -162,6 +165,8 @@ export function createVoiceoverSession(projectId: string) {
     stopTransport();
     stopTransport = () => {};
     clearTimeout(limit);
+    clearInterval(stillness);
+    transport.followClock(null);
   };
 
   async function arm(track: Track, device = get().device) {
@@ -270,7 +275,22 @@ export function createVoiceoverSession(projectId: string) {
             clock.time - frameTime(frame, fps),
             clock.at,
           );
+          transport.followClock(clock);
           transition("record", { kind: "recording", ...take });
+          // Counts checks, not time: a busy page runs the checks it missed as one.
+          let seen = next.frame;
+          let still = 0;
+          stillness = window.setInterval(() => {
+            const { frame } = useTransport.getState();
+            still = frame === seen ? still + 1 : 0;
+            seen = frame;
+            if (still >= STILL_CHECKS_TO_STOP)
+              void stop(
+                false,
+                undefined,
+                "Playback stopped, so the recording did too. The take is saved up to there.",
+              );
+          }, STILL_CHECK_MS);
           onRecording();
         });
         // Bound memory and upload size even on very long timelines: at most 173 MB of mono PCM.
@@ -341,7 +361,7 @@ export function createVoiceoverSession(projectId: string) {
     }
   }
 
-  async function stop(discard = false, playedThrough?: number) {
+  async function stop(discard = false, playedThrough?: number, stopped = "") {
     const recording = get().state;
     if (
       (recording.kind !== "starting" && recording.kind !== "recording") ||
@@ -388,11 +408,12 @@ export function createVoiceoverSession(projectId: string) {
         start: recording.start,
         file: null,
         notice:
-          behind <= NOTICED_LAG_SECONDS
+          stopped ||
+          (behind <= NOTICED_LAG_SECONDS
             ? ""
             : heard - placed > NOTICED_LAG_SECONDS
               ? `Playback fell ${behind.toFixed(1)} s behind while you recorded, so the timeline ended before you did. The last ${(heard - placed).toFixed(1)} s are in the take's file, past the end of its clip.`
-              : `Playback fell ${behind.toFixed(1)} s behind while you recorded, so later words may sit late against the picture.`,
+              : `Playback fell ${behind.toFixed(1)} s behind while you recorded, so later words may sit late against the picture.`),
       });
     } catch (error) {
       if (!disposed) {
