@@ -39,7 +39,13 @@ import {
   type TranscriptList,
   type TranscriptView,
 } from "../../shared/project";
-import { captionPaint, bareWord, handEditsText } from "../../shared/captions";
+import {
+  captionPaint,
+  captionText,
+  bareWord,
+  handEditsText,
+  MAX_CORRECTED_WORDS,
+} from "../../shared/captions";
 import type { CaptionLayout, CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
@@ -71,7 +77,7 @@ import {
 } from "./scriptLines";
 import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
-import { findInScript } from "./scriptFind";
+import { findInScript, timesSaid } from "./scriptFind";
 
 function readJob(projectId: string) {
   try {
@@ -362,7 +368,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   );
   const [captions, setCaptions] = useState<CaptionsView[]>([]);
   const [captionEdit, setCaptionEdit] = useState<
-    | { kind: "text"; wordIds: string[]; text: string }
+    | { kind: "text"; wordIds: string[][]; text: string }
     | { kind: "transform" }
     | null
   >(null);
@@ -618,18 +624,30 @@ export const ScriptPanel = memo(function ScriptPanel({
   const captionToEdit = useMemo(() => {
     const [first] = selectedWords;
     if (!activeCaptions || !first) return null;
-    const shown = (word: ScriptWord) =>
-      activeCaptions.edits[word.id] ?? word.text;
-    const wordIds = selectedWords.map((word) => word.id);
-    if (wordIds.length === 1)
+    if (selectedWords.length === 1)
       return first.cut
         ? null
-        : { kind: "text" as const, wordIds, text: shown(first) };
-    const text = bareWord(shown(first));
-    const same = selectedWords.every(
-      (word) => bareWord(shown(word)).toLowerCase() === text.toLowerCase(),
+        : {
+            kind: "text" as const,
+            wordIds: [[first.id]],
+            text: activeCaptions.edits[first.id] || first.text,
+          };
+    const times = timesSaid(
+      selectedWords.map(({ id, text }) => ({
+        id,
+        text: activeCaptions.edits[id] ?? text,
+      })),
+      MAX_CORRECTED_WORDS,
     );
-    return text && same ? { kind: "text" as const, wordIds, text } : null;
+    return (
+      times && {
+        kind: "text" as const,
+        wordIds: times.map((words) => words.map(({ id }) => id)),
+        text: bareWord(
+          captionText(times[0]!.map(({ text }) => text).join(" ")),
+        ),
+      }
+    );
   }, [activeCaptions, selectedWords]);
   const kept = selectedWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
@@ -1785,14 +1803,14 @@ export const ScriptPanel = memo(function ScriptPanel({
               onSubmit={(event) => {
                 event.preventDefault();
                 const edit = captionEdit;
-                const [wordId, ...others] = edit.wordIds;
+                const words = edit.wordIds.flat();
                 run(() =>
                   editCaptions(projectId, {
                     transcriptId: active.id,
                     text: edit.text,
-                    ...(others.length
+                    ...(words.length > 1
                       ? { action: "words", wordIds: edit.wordIds }
-                      : { action: "word", wordId: wordId! }),
+                      : { action: "word", wordId: words[0]! }),
                   }).then(closeCaptionEdit),
                 );
               }}

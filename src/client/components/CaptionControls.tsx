@@ -362,7 +362,10 @@ function CaptionLines({
       lines.flatMap((ids, index) => {
         const placed = ids.flatMap((id, at) => {
           const word = byId.get(id);
-          return word && !word.cut && word.timelineStart !== null
+          return word &&
+            !word.cut &&
+            word.timelineStart !== null &&
+            edits[id] !== ""
             ? [{ at, word }]
             : [];
         });
@@ -370,7 +373,7 @@ function CaptionLines({
           ? [{ index, placed, start: placed[0]!.word.timelineStart! }]
           : [];
       }),
-    [byId, lines],
+    [byId, edits, lines],
   );
   const active = useTransport(({ frame, fps }) => {
     const time = frameTime(frame, fps);

@@ -39,7 +39,7 @@ export interface CaptionsFrame {
 }
 
 /** A silence this long between words starts a new line. */
-const PAUSE = 0.5;
+export const PAUSE = 0.5;
 /** How long a line stays up after its last word, unless the next line starts sooner. */
 export const HOLD = 0.6;
 const SENTENCE_END = /[.!?…]["'”’)\]]*$/;
