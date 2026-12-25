@@ -1037,6 +1037,46 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
   15_000,
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "an export drawn only from footage is refused when its encoder can't fit in memory",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-footage-memory-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({
+      scratchDir,
+      freeMemory: 0.5 * 1024 ** 3,
+    });
+    const fps = { num: 30, den: 1 };
+    try {
+      await source(join(root, "a.mp4"), "640x360", "30", BT709, true);
+      await writeFile(
+        join(root, "index.html"),
+        project(fps, [{ src: "a.mp4", start: 0, frames: 60, mediaStart: 0 }]),
+      );
+      const state = workers.start(
+        {
+          project: { id: "footage", dir: root },
+          outputPath: join(root, "out.mp4"),
+          format: "mp4",
+          fps,
+          quality: "draft",
+          jobId: "footage",
+        },
+        { filename: "out.mp4", directory: root, range: null },
+      );
+      while (state.status === "rendering") await Bun.sleep(20);
+      expect(state.error).toMatch(
+        /^This export needs about 0\.7 GB of free memory and 0\.5 GB is free\. Close other apps and try again\.$/,
+      );
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a mixed export reports audio work and encodes against the full output length",
   async () => {
