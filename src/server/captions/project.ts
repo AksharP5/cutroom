@@ -272,8 +272,9 @@ export function captionEdits(
     for (const { id, text } of words) {
       if (!original.has(id)) continue;
       // The displayed text is authoritative for words still present in the file.
-      if (original.get(id) === text) edits.delete(id);
-      else edits.set(id, text);
+      // One with an empty correction shows its own while the word that speaks for it is cut.
+      if (original.get(id) !== text) edits.set(id, text);
+      else if (edits.get(id)) edits.delete(id);
     }
   return edits;
 }
@@ -293,34 +294,46 @@ function showWord<Word extends TimedWord>(shown: Word[], word: Word) {
   return shown;
 }
 
-/** The words a timeline plays, as captions show them, in the order they play. */
+/**
+ * The words a timeline plays, as captions show them, in the order they play. A word with no text of
+ * its own shows what was said when the word before it, which shows for both, doesn't play.
+ */
 const playedWords = (
   view: TranscriptView,
   edits: ReadonlyMap<string, string>,
   duration: number,
   sliver = SLIVER,
-) =>
-  view.words
-    .flatMap((word) =>
+) => {
+  let spokenFor = false;
+  return view.words
+    .flatMap((word) => {
+      const said = captionText(word.text);
+      const text = edits.get(word.id) ?? said;
       // A cut word can keep a sliver where a timeline edit rounded its piece to whole frames.
-      word.cut ||
-      word.timelineStart === null ||
-      word.timelineEnd === null ||
-      word.timelineEnd - word.timelineStart <
-        Math.min(sliver.seconds, (word.end - word.start) * sliver.share)
-        ? []
-        : [
-            {
-              id: word.id,
-              text: edits.get(word.id) ?? captionText(word.text),
-              start: word.timelineStart,
-              end: word.timelineEnd,
-            },
-          ],
-    )
+      if (
+        word.cut ||
+        word.timelineStart === null ||
+        word.timelineEnd === null ||
+        word.timelineEnd - word.timelineStart <
+          Math.min(sliver.seconds, (word.end - word.start) * sliver.share)
+      ) {
+        if (text) spokenFor = false;
+        return [];
+      }
+      if (text) spokenFor = true;
+      return [
+        {
+          id: word.id,
+          text: spokenFor ? text : said,
+          start: word.timelineStart,
+          end: word.timelineEnd,
+        },
+      ];
+    })
     .filter((word) => word.start < duration)
     .sort((a, b) => a.start - b.start)
     .reduce<TimedWord[]>(showWord, []);
+};
 
 /**
  * Captions for the transcript's words where they now play, and the frames the clip needs to hold
@@ -490,11 +503,19 @@ const sameCaptions = (a: Captions, b: Captions) =>
  * behind by an edit still do, though their words have moved since.
  */
 function ownLines({ captions, frame }: PlacedCaptions, transcript: Transcript) {
+  const written = new Map(
+    captions.groups.flatMap(({ words }) =>
+      words.map(({ id, text }) => [id, text] as const),
+    ),
+  );
   const spoken = new Map(
     transcript.words
       .map((word) => ({
         ...word,
-        text: captions.edits[word.id] ?? captionText(word.text),
+        text:
+          written.get(word.id) ??
+          captions.edits[word.id] ??
+          captionText(word.text),
       }))
       .reduce<TimedWord[]>(showWord, [])
       .map((word) => [word.id, word]),
@@ -751,6 +772,9 @@ export function captionsView(
   const { html, timeline } = parsed;
   const composition = { fps: timeline.fps, ...captionsFrame(parsed, timeline) };
   const edits = captionEdits(placed.captions, transcript);
+  const shown = new Set(
+    placed.captions.groups.flatMap(({ words }) => words.map(({ id }) => id)),
+  );
   const pieces = [placed, ...rest];
   let stale = true;
   try {
@@ -778,7 +802,9 @@ export function captionsView(
     stale,
     handEdits: handEdits(pieces, transcript, timeline, composition, html),
     cues: transcriptCues([placed]),
-    edits: Object.fromEntries(edits),
+    edits: Object.fromEntries(
+      [...edits].filter(([id, text]) => text || !shown.has(id)),
+    ),
     wordTransforms: placed.captions.wordTransforms,
   };
 }

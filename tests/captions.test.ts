@@ -799,6 +799,24 @@ test("a name heard as two words is corrected everywhere at once, and follows cut
     });
     const before = await captions();
 
+    for (const wordIds of [[[ids[1], ids[3]]], [[ids[2], ids[1]]]]) {
+      const refused = await fixture.request(
+        `/projects/${project.id}/captions`,
+        "POST",
+        {
+          action: "words",
+          transcriptId: transcript.id,
+          wordIds,
+          text: "Kutroom",
+        },
+      );
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain(
+        "must be one run of neighbouring transcript words, in order",
+      );
+    }
+    expect(await captions()).toEqual(before);
+
     await correct("Kutroom");
     const after = await captions();
     expect(after.cues).toEqual([
@@ -811,7 +829,17 @@ test("a name heard as two words is corrected everywhere at once, and follows cut
     expect(await shown()).toEqual(["“Kutroom”.", "Kutroom and Kutroom"]);
     await cut("cut", 5, 6);
     expect(await shown()).toEqual(["“Kutroom”.", "Kutroom and"]);
-    await cut("restore", 0, 5, 6);
+    // A half left playing shows what was said, since the word that spoke for it is gone.
+    await cut("restore", 5, 6);
+    await cut("cut", 1, 5);
+    const halves = await captions();
+    expect(halves.cues.map(({ text }) => text)).toEqual([
+      "Room”.",
+      "Kutroom and room",
+    ]);
+    expect(halves).toMatchObject({ stale: false, handEdits: [] });
+    expect(halves.edits).not.toHaveProperty(ids[2]!);
+    await cut("restore", 0, 1, 5);
     expect(await captions()).toMatchObject({
       cues: after.cues,
       stale: false,

@@ -136,12 +136,20 @@ function correctedTexts(
     return new Map([[input.wordId, input.text]]);
   }
   requireWords(transcript, input.wordIds.flat());
-  const spoken = new Map(transcript.words.map(({ id, text }) => [id, text]));
+  const spoken = new Map(
+    transcript.words.map(({ id, text }, index) => [id, { text, index }]),
+  );
   return new Map(
     input.wordIds.flatMap((entry) => {
       const ids = [entry].flat();
+      const first = spoken.get(ids[0]!)!.index;
+      if (ids.some((id, at) => spoken.get(id)!.index !== first + at))
+        throw new HttpError(
+          422,
+          `The words in [${ids.join(", ")}] must be one run of neighbouring transcript words, in order.`,
+        );
       const phrase = captionText(
-        ids.map((id) => shown.get(id) ?? spoken.get(id)).join(" "),
+        ids.map((id) => shown.get(id) ?? spoken.get(id)!.text).join(" "),
       );
       const words = replaceBareWord(phrase, input.text).split(" ");
       return ids.map(

@@ -346,6 +346,7 @@ test("a name heard as two words is corrected everywhere from Find", async ({
     "cutroom",
     "or",
     "cut",
+    "um",
     "room.",
   ];
   const panel = await openScript(
@@ -356,9 +357,13 @@ test("a name heard as two words is corrected everywhere from Find", async ({
     0.5,
   );
   await waitForPreview(page);
+  await panel.getByRole("button", { name: "um", exact: true }).click();
+  await panel.getByRole("button", { name: "Cut", exact: true }).last().click();
+  await expect(panel.locator(".word-cut")).toHaveText("um");
   await panel.getByRole("button", { name: "Add captions" }).click();
   await panel.getByText("Layout", { exact: true }).click();
   const line = panel.locator(".caption-line");
+  await panel.getByRole("button", { name: "is", exact: true }).click();
   await expect(line).toHaveText("CutRoomishere.");
   await panel
     .getByRole("button", { name: "Room", exact: true })
@@ -379,6 +384,8 @@ test("a name heard as two words is corrected everywhere from Find", async ({
   await field.press("Enter");
   await expect(line).toHaveText("Cutroomishere.");
   await expect(line.getByRole("button", { name: /^Split/ })).toHaveCount(2);
+  await panel.getByRole("button", { name: "or", exact: true }).click();
+  await expect(line).toHaveText("TryCutroomorCutroom.");
 
   await panel
     .getByRole("button", { name: "here.", exact: true })

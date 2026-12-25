@@ -639,16 +639,31 @@ export const ScriptPanel = memo(function ScriptPanel({
       })),
       MAX_CORRECTED_WORDS,
     );
-    return (
-      times && {
-        kind: "text" as const,
-        wordIds: times.map((words) => words.map(({ id }) => id)),
-        text: bareWord(
-          captionText(times[0]!.map(({ text }) => text).join(" ")),
-        ),
-      }
+    if (!active || !times) return null;
+    // A name said around a cut "um" takes the "um" with it, so its words stay one run.
+    const order = new Map(active.words.map(({ id }, index) => [id, index]));
+    const chosen = new Set(selectedWords.map(({ id }) => id));
+    const runs = times.map((words) =>
+      active.words.slice(
+        order.get(words[0]!.id),
+        order.get(words.at(-1)!.id)! + 1,
+      ),
     );
-  }, [activeCaptions, selectedWords]);
+    if (
+      runs.some(
+        (run, at) =>
+          run.length < times[at]!.length ||
+          run.length > MAX_CORRECTED_WORDS ||
+          run.some(({ id, cut }) => !cut && !chosen.has(id)),
+      )
+    )
+      return null;
+    return {
+      kind: "text" as const,
+      wordIds: runs.map((run) => run.map(({ id }) => id)),
+      text: bareWord(captionText(times[0]!.map(({ text }) => text).join(" "))),
+    };
+  }, [active, activeCaptions, selectedWords]);
   const kept = selectedWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
   const count = selectedWords.length || playing;

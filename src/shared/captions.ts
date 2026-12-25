@@ -296,7 +296,7 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
         .min(1)
         .max(200_000)
         .describe(
-          'Nest the ids of a name heard as several words: [["w1","w2"],"w9"]',
+          'Nest neighbouring ids for a name heard as several words: [["w1","w2"],"w9"]',
         ),
       text: z
         .string()
