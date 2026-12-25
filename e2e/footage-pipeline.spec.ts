@@ -1129,11 +1129,8 @@ test("after an edit the viewer stops waiting once the canvas draws the saved edi
   await expect(stage).toHaveAttribute("data-preview-ready");
 });
 
-test("an edit away from the playhead keeps the picture at rest without drawing it again", async ({
-  page,
-  request,
-}) => {
-  test.setTimeout(120_000);
+/** Three shots of one file, ending at frame 150, and how often the viewer's canvas draws. */
+async function threeShots(page: Page, request: APIRequestContext) {
   const created = await project(
     request,
     { num: 30, den: 1 },
@@ -1166,6 +1163,15 @@ test("an edit away from the playhead keeps the picture at rest without drawing i
         (window as unknown as { viewerDraws: { draws: number } }).viewerDraws
           .draws,
     );
+  return { created, draws };
+}
+
+test("an edit away from the playhead keeps the picture at rest without drawing it again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const { created, draws } = await threeShots(page, request);
   await page.goto(`/#project/${created.id}`);
   const stage = page.locator(".edit-stage");
   await expect(stage).toHaveAttribute("data-pipeline", "on");
@@ -1220,6 +1226,38 @@ test("an edit away from the playhead keeps the picture at rest without drawing i
   await page.keyboard.press("Delete");
   await expect.poll(shown).toBe(80);
   expect(await draws()).toBeGreaterThan(before);
+});
+
+test("the first edit after opening a project keeps the picture without drawing it again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const { created, draws } = await threeShots(page, request);
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "0");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  const last = (await readTimeline(request, created.id)).clips.find(
+    ({ id }) => id === "v2",
+  )!;
+  const { x, y } = await timelinePick(page, last);
+  await page.mouse.click(x, y);
+  await expect(page.locator('[data-clip-outline="v2"]')).toBeVisible();
+  const before = await draws();
+  expect(before).toBeGreaterThan(0);
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith("/pipeline") && response.ok(),
+  );
+  await page.keyboard.press("Delete");
+  await saved;
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await page.waitForTimeout(300);
+  expect(await draws()).toBe(before);
 });
 
 test("a cutout without its matte stays on screen when the title under it is lifted and restored at rest", async ({
