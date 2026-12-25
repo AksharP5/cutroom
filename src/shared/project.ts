@@ -426,7 +426,7 @@ export const MediaClipSchema = z.object({
   uses: z.number().int().positive(),
   /**
    * The editing proxy the preview plays for a video the browser cannot decode, such as HEVC or
-   * ProRes. Absent for a video that plays as it is.
+   * ProRes. Absent for a video that plays as it is, or that the open timeline does not play.
    */
   proxy: JobStateSchema.optional(),
   /** A video's timeline filmstrip, done once every tile is made. */

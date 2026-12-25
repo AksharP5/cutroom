@@ -1605,7 +1605,12 @@ function annotateStaggeredCollections(anims: Omit<GsapAnimation, "id">[]): void 
 // ── Timeline position resolution ─────────────────────────────────────────────
 
 // fallow-ignore-next-line complexity
-function resolvePositionString(pos: string, cursor: number, prevStart: number): number | null {
+function resolvePositionString(
+  pos: string,
+  cursor: number,
+  prevStart: number,
+  prevEnd: number,
+): number | null {
   const trimmed = pos.trim();
   if (trimmed === "") return cursor;
   if (trimmed.startsWith("+=")) {
@@ -1617,14 +1622,14 @@ function resolvePositionString(pos: string, cursor: number, prevStart: number): 
     return Number.isFinite(n) ? cursor - n : null;
   }
   if (trimmed === "<") return prevStart;
-  if (trimmed === ">") return cursor;
+  if (trimmed === ">") return prevEnd;
   if (trimmed.startsWith("<")) {
     const n = Number.parseFloat(trimmed.slice(1));
     return Number.isFinite(n) ? prevStart + n : null;
   }
   if (trimmed.startsWith(">")) {
     const n = Number.parseFloat(trimmed.slice(1));
-    return Number.isFinite(n) ? cursor + n : null;
+    return Number.isFinite(n) ? prevEnd + n : null;
   }
   const n = Number.parseFloat(trimmed);
   return Number.isFinite(n) ? n : null;
@@ -1789,6 +1794,7 @@ function resolveAnimStart(
   anim: Omit<GsapAnimation, "id">,
   cursor: number,
   prevStart: number,
+  prevEnd: number,
   labels: Map<string, number>,
 ): number | null {
   if (anim.implicitPosition) return cursor;
@@ -1796,18 +1802,43 @@ function resolveAnimStart(
   if (typeof anim.position === "string") {
     return (
       resolveLabelPosition(anim.position, labels, cursor) ??
-      resolvePositionString(anim.position, cursor, prevStart)
+      resolvePositionString(anim.position, cursor, prevStart, prevEnd)
     );
   }
   return cursor;
 }
 
+/** Seconds from a tween's place to its last repeat's end; null when the script does not say. */
+function heldSeconds(
+  anim: Omit<GsapAnimation, "id">,
+  targetCount?: (selector: string) => number,
+): number | null {
+  if (anim.durationUnresolved) return null;
+  const duration = anim.method === "set" ? 0 : (anim.duration ?? GSAP_DEFAULT_DURATION);
+  if (!anim.inspectionTiming) return duration;
+  const { delay, repeat, repeatDelay, stagger } = anim.inspectionTiming;
+  if (delay === null || repeat === null || repeatDelay === null || repeat < 0) return null;
+  const once = delay + duration * (repeat + 1) + repeatDelay * repeat;
+  // Without the page, a stagger's length is left out.
+  if (!targetCount) return once;
+  if (!stagger) return null;
+  const [seconds, shared] =
+    "amount" in stagger ? [stagger.amount, true] : [stagger.each, false];
+  if (seconds === 0) return once;
+  const targets = targetCount(anim.targetSelector);
+  if (targets === 0) return null;
+  return once + Math.abs(seconds) * (shared ? Math.min(1, targets - 1) : targets - 1);
+}
+
 function resolveTimelinePositions(
   anims: Omit<GsapAnimation, "id">[],
   labelDefs: AddLabelDef[] = [],
+  targetCount?: (selector: string) => number,
 ): void {
   let cursor = 0;
+  // GSAP's "<" and ">" read the tween before this one, delay included, wherever it was placed.
   let prevStart = 0;
+  let prevEnd = 0;
   // Once a tween's start or duration is unknown, the timeline end is unknown:
   // every later position that reads the cursor, the previous start or a label is unresolved.
   let cursorKnown = true;
@@ -1842,16 +1873,19 @@ function resolveTimelinePositions(
       return;
     }
 
-    const duration = anim.method === "set" ? 0 : (anim.duration ?? GSAP_DEFAULT_DURATION);
+    const held = heldSeconds(anim, targetCount);
     const readsCursor = anim.implicitPosition || typeof anim.position !== "number";
     const start =
-      cursorKnown || !readsCursor ? resolveAnimStart(anim, cursor, prevStart, labels) : null;
+      cursorKnown || !readsCursor
+        ? resolveAnimStart(anim, cursor, prevStart, prevEnd, labels)
+        : null;
 
-    if (start == null || anim.durationUnresolved) cursorKnown = false;
+    if (start == null || held == null) cursorKnown = false;
     if (start != null) {
       anim.resolvedStart = Math.max(0, start);
-      prevStart = anim.resolvedStart;
-      cursor = Math.max(cursor, anim.resolvedStart + duration);
+      prevStart = anim.resolvedStart + (anim.inspectionTiming?.delay ?? 0);
+      prevEnd = anim.resolvedStart + (held ?? 0);
+      cursor = Math.max(cursor, prevEnd);
     }
   });
 
@@ -1986,7 +2020,11 @@ export interface ParsedGsapAcornForWrite {
  * Parse a GSAP script and return internal AST + call nodes for the write path.
  * Consumed by gsapWriterAcorn.ts (magic-string offset-splice).
  */
-export function parseGsapScriptAcornForWrite(script: string): ParsedGsapAcornForWrite | null {
+export function parseGsapScriptAcornForWrite(
+  script: string,
+  /** How many elements a selector finds, so a stagger's length counts toward later starts. */
+  targetCount?: (selector: string) => number,
+): ParsedGsapAcornForWrite | null {
   try {
     const ast = parseProgram(script);
     const scope = collectScopeBindings(ast);
@@ -2001,7 +2039,11 @@ export function parseGsapScriptAcornForWrite(script: string): ParsedGsapAcornFor
       tweenCallToAnimation(call, scope, script, identifierBindings),
     );
     applyTimelineDefaults(rawAnims, detection.defaults);
-    resolveTimelinePositions(rawAnims, collectAddLabelDefs(ast, ref, scope, calls));
+    resolveTimelinePositions(
+      rawAnims,
+      collectAddLabelDefs(ast, ref, scope, calls),
+      targetCount,
+    );
     const animations = assignStableIds(rawAnims);
     const readIds = calls.length ? readIdsBySourceCall(script, ast) : new Map();
     const listed = new Set([...readIds.values()].flat());
