@@ -38,10 +38,9 @@ async function mixed(
     name,
     ...[...fps, totalFrames, ...(marks ?? [])].map(String),
   ]);
-  const pcmPath = marks
-    ? join(dir, name, "cutroom-range-audio.wav")
-    : join(dir, name, "plan", "work", "audio-source.wav");
-  const pcm = await readFile(pcmPath);
+  const pcm = await readFile(
+    join(dir, name, "plan", "work", "audio-source.wav"),
+  );
   const data = pcm.indexOf("data", 12);
   const count = pcm.readUInt32LE(data + 4) / 8;
   return Int16Array.from(

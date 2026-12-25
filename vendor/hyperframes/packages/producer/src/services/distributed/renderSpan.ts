@@ -12,7 +12,6 @@ import type { ChunkSliceJson } from "../render/stages/freezePlan.js";
 import { assertChunksShareCaptureMode } from "./assemble.js";
 import { writeStitchedMp4 } from "./mp4Stitch.js";
 import { plan, type DistributedRenderConfig } from "./plan.js";
-import { resolvePlanAudioPath } from "./shared.js";
 import { renderChunk } from "./renderChunk.js";
 import { RenderCancelledError } from "../renderOrchestrator.js";
 import { removeWorkDir } from "./removeWorkDir.js";
@@ -84,12 +83,34 @@ export async function renderSpan(
   }
   const spanFps = host ? host.fps.num / host.fps.den : config.fps;
   const workDir = mkdtempSync(join(host?.scratchDir ?? tmpdir(), "hf-render-span-"));
+  // A host's audio mixes while its frames capture. Either one failing stops the other.
+  const stop = new AbortController();
+  const abortSignal = host
+    ? AbortSignal.any([stop.signal, ...(config.abortSignal ? [config.abortSignal] : [])])
+    : config.abortSignal;
+  let audio: Promise<string | null> | undefined;
+  let audioFailure: unknown;
   try {
     const planDir = join(workDir, "plan");
     const partsDir = join(workDir, "parts");
     mkdirSync(partsDir, { recursive: true });
-    const planned = await plan(projectDir, spanPlanConfig(config), planDir, {
+    const audioDir = join(workDir, "audio", "mix");
+    mkdirSync(audioDir, { recursive: true });
+    const planned = await plan(projectDir, spanPlanConfig({ ...config, abortSignal }), planDir, {
       chunksCarryAudio: !host,
+      ...(host && {
+        audioBeside: {
+          workDir: audioDir,
+          started: (mix) => {
+            audio = mix.catch((error: unknown) => {
+              audioFailure ??= error;
+              stop.abort();
+              throw error;
+            });
+            audio.catch(() => {});
+          },
+        },
+      }),
       deferVideoExtraction: host?.deferVideoExtraction,
       allowOutsideProjectAssets: options.allowOutsideProjectAssets,
       includeOutsideScripts: options.includeOutsideScripts,
@@ -110,12 +131,12 @@ export async function renderSpan(
       range: { startFrame: number; endFrame: number },
       index: number,
     ) => {
-      throwIfAborted(config.abortSignal);
+      throwIfAborted(abortSignal);
       const part = join(partsDir, `part-${String(index).padStart(4, "0")}.${format}`);
       const { captureMode, launchCaptureMode } = await renderChunk(planDir, slice.index, part, {
         frameRange: range,
         projectDir,
-        ...(config.abortSignal && { signal: config.abortSignal }),
+        ...(abortSignal && { signal: abortSignal }),
       });
       partModes.push(captureMode);
       partLaunchModes.push(launchCaptureMode);
@@ -124,12 +145,13 @@ export async function renderSpan(
     if (host) {
       const range = { startFrame, endFrame };
       const parts = await host.renderParts(slices, range, capture);
+      const audioPath = (await audio) ?? null;
       throwIfAborted(config.abortSignal);
       await host.assemble({
         format,
         parts,
         videoPath: join(workDir, `range.${format}`),
-        audioPath: resolvePlanAudioPath(planDir),
+        audioPath,
         outputPath,
         range,
         signal: config.abortSignal,
@@ -157,8 +179,10 @@ export async function renderSpan(
     };
   } catch (error) {
     throwIfAborted(config.abortSignal);
-    throw error;
+    throw audioFailure ?? error;
   } finally {
+    stop.abort();
+    await audio?.catch(() => {});
     removeWorkDir(workDir);
   }
 }

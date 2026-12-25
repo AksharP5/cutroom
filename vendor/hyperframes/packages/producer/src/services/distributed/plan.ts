@@ -372,6 +372,15 @@ export interface BuildLocalExecutionPlanOptions {
   readonly sliceChunkAudio?: boolean;
   /** Leave the audio to {@link buildPlanAudio}; chunks render video only. mp4 without `cfr` only. */
   readonly deferAudio?: boolean;
+  /**
+   * Mix the audio in this folder, outside the plan, and hand the mix to `started` instead of
+   * waiting for it, so a caller that captures in this process can do both at once. It resolves
+   * to the mixed file, or null for a silent composition. Its owner removes the folder.
+   */
+  readonly audioBeside?: {
+    readonly workDir: string;
+    readonly started: (mix: Promise<string | null>) => void;
+  };
   /** Trusted local callers only; see CompileForRenderOptions. Never read from config. */
   readonly allowOutsideProjectAssets?: boolean;
   readonly includeOutsideScripts?: boolean;
@@ -1838,10 +1847,20 @@ async function buildExecutionPlan(
   const frameWeights = planFrameWeights({ ...shown, width, height });
   const toneMappedMegapixels = toneMappedMegapixelsPerFrame(shown);
   stageStarted = Date.now();
+  const mixStarted = stageStarted;
+  const mixIn = (mixDir: string) =>
+    mixPlanAudio({ ...c, workDir: mixDir }, finalCompiledDir).finally(() =>
+      logPlanStage(log, "audio", mixStarted),
+    );
+  const { audioBeside } = options;
+  audioBeside?.started(
+    mixIn(audioBeside.workDir).then(({ audioError, audioFailures, hasAudio, audioOutputPath }) => {
+      if (audioError) applyDistributedAudioWarningPolicy(job, audioError, audioFailures, log);
+      return hasAudio && existsSync(audioOutputPath) ? audioOutputPath : null;
+    }),
+  );
   const [audioOutcome, overlapOutcome, frameCostOutcome] = await Promise.allSettled([
-    separateAudio
-      ? null
-      : mixPlanAudio(c, finalCompiledDir).finally(() => logPlanStage(log, "audio", stageStarted)),
+    separateAudio || audioBeside ? null : mixIn(workDir),
     (async () => {
       for (const dir of [finalCompiledDir, videoFramesDst, videoSourcesDir]) {
         await prehashPlanFiles(dir, digests);
@@ -2121,7 +2140,11 @@ export async function plan(
   planDir: string,
   options: Pick<
     BuildLocalExecutionPlanOptions,
-    "chunksCarryAudio" | "deferVideoExtraction" | "allowOutsideProjectAssets" | "includeOutsideScripts"
+    | "chunksCarryAudio"
+    | "deferVideoExtraction"
+    | "audioBeside"
+    | "allowOutsideProjectAssets"
+    | "includeOutsideScripts"
   > = {},
 ): Promise<PlanResult> {
   const executionPlan = await buildLocalExecutionPlan(projectDir, config, planDir, options);
