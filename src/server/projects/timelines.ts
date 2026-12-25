@@ -35,10 +35,11 @@ import { moveFiles, referenceEdits } from "./mediaFiles";
 import {
   canonicalProjectPath,
   isMissing,
+  projectPath,
   projectWritePath,
   rootHtmlFiles,
 } from "./path";
-import { readSource, timelinePage } from "./store";
+import { readSource, requireUtf8, timelinePage } from "./store";
 import type { ProjectStore } from "./store";
 import { projectViews } from "./view";
 
@@ -101,6 +102,7 @@ export async function duplicateTimeline(
     `Duplicate ${timelineName(project, source)}`,
     async (project) => {
       const { content } = await readSource(project, source);
+      requireUtf8(source, await projectPath(project, source), content);
       const document = await store.document(project);
       const transcripts = new Map(
         document.transcripts

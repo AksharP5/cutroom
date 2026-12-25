@@ -8,7 +8,8 @@ import {
 } from "../history/projectHistory";
 import { fpsToFfmpegArg } from "@hyperframes/core";
 import { replaceFileAtomically } from "@hyperframes/core/atomic-file";
-import { statSync } from "node:fs";
+import { isUtf8 } from "node:buffer";
+import { readFileSync, statSync } from "node:fs";
 import { projectEditedAt } from "./edited";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
@@ -107,6 +108,16 @@ export async function readSource(
   if (content.includes("\0"))
     throw new HttpError(422, "This file is not text.");
   return { path, content, version: fileContentVersion(content) };
+}
+
+/** Reading a file that is not UTF-8 replaces its other letters, so writing that text back would lose them. */
+export function requireUtf8(path: string, absolute: string, content?: string) {
+  if (content !== undefined && !content.includes("\uFFFD")) return;
+  if (isUtf8(readFileSync(absolute))) return;
+  throw new HttpError(
+    422,
+    `${path} is not saved as UTF-8, so editing it here would damage its accented letters. Save it as UTF-8 in a text editor, then try again.`,
+  );
 }
 
 function escapeHtml(value: string): string {
@@ -672,6 +683,8 @@ export async function createProjectStore(options: {
               return { ...mutation, absPath: join(directory, path) };
             })
           : mutations;
+      for (const { sourceFile, absPath, before, after } of files)
+        if (after !== before) requireUtf8(sourceFile, absPath, before);
       const applied = applyFileMutations(
         directory,
         files,
