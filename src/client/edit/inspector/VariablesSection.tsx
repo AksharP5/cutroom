@@ -170,12 +170,14 @@ export function SceneVariablesSection({
 
   const scene = snapshot?.scene;
   useEffect(() => {
-    if (!scene) return;
+    // A scene that failed to load names no file here, so any repair is worth another read.
+    if (!scene && !error) return;
     return subscribeProjectEvents(projectId, "file-change", (event) => {
       const change = SceneFileChangeSchema.safeParse(JSON.parse(event.data));
-      if (change.data?.path === scene) setGeneration((value) => value + 1);
+      if (error || change.data?.path === scene)
+        setGeneration((value) => value + 1);
     });
-  }, [projectId, scene]);
+  }, [projectId, scene, error]);
 
   const blocked = disabled || !!snapshot?.locked || sourceBusy || saving;
   const save = async (id: string, value: VariableValue | null) => {
