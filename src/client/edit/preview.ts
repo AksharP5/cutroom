@@ -876,6 +876,20 @@ export function connectPreview(
       );
     },
     clock: () => clock,
+    followClock: (next) => {
+      if (!closing.signal.aborted)
+        frame.contentWindow?.postMessage(
+          {
+            source: "hf-parent",
+            type: "control",
+            action: "audio-clock",
+            ...(next
+              ? { time: next.time, at: next.at, rate: 1 }
+              : { time: null }),
+          },
+          "*",
+        );
+    },
     playing: () => state.playing,
     setMuted: (muted) => {
       send("mute", { muted });
