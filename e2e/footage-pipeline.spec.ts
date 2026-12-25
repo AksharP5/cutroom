@@ -21,6 +21,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { defaultTitle } from "../src/shared/timeline/title";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { readTimeline, timelinePick } from "./timeline-picks";
 
@@ -122,10 +123,10 @@ async function edit(
  */
 async function settledShot(page: Page) {
   const picture = page.locator(".edit-picture");
-  let shot = (await picture.screenshot()).toString("base64");
+  let shot = (await capture(picture)).toString("base64");
   for (let tries = 0; tries < 20; tries++) {
     await page.waitForTimeout(300);
-    const next = (await picture.screenshot()).toString("base64");
+    const next = (await capture(picture)).toString("base64");
     if (next === shot) break;
     shot = next;
   }
