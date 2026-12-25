@@ -785,6 +785,31 @@ test("a plain clip at 30000/1001 plans its source time from its own start", () =
   });
 });
 
+test("a clip's constant speed or its ramp draws from the source", () => {
+  const points = [
+    { t: 0, v: 2, ease: "in-out" },
+    { t: 1, v: 0.5 },
+  ];
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [{ target: "rate", points }],
+  });
+  const planned = (attributes: string) =>
+    planDirectExport(page({ body: video(attributes) }), fps, null);
+  expect(planned(' data-playback-rate="2"')).toMatchObject({
+    segments: [{ kind: "source", src: "v.mp4", playbackRate: 2 }],
+  });
+  expect(planned(` data-automation='${automation}'`)).toMatchObject({
+    segments: [
+      {
+        kind: "source",
+        src: "v.mp4",
+        playbackRate: { target: "rate", points },
+      },
+    ],
+  });
+});
+
 const second = (track: number) =>
   `<video id="w" src="w.mp4" muted data-start="0" data-duration="2" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%"></video>`;
 const layer = `<style>@layer cutroom-tracks{${[0, 1]
@@ -1023,7 +1048,14 @@ test("Main effects and gain leave the picture on the source", () => {
 
 // Each of these draws something FFmpeg's plain copy of the source would not, so it must use the browser.
 for (const [name, html] of [
-  ["a speed change", page({ body: video(' data-playback-rate="2"') })],
+  [
+    "automation other than speed",
+    page({
+      body: video(
+        ` data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":1}]}]}'`,
+      ),
+    }),
+  ],
   ["a translate of its own", page({ body: video("", ";translate:10px 0px") })],
   ["a transform", page({ body: video("", ";transform:scale(1.2)") })],
   [
