@@ -2022,6 +2022,7 @@ function installPreviewBridge(
           }
           // With the runtime's media-element lead, at the place export's frame shows.
           await loadPictures(element);
+          if (retired || version !== pictureVersion) return element;
           sourceSeeks.add(element);
           element.currentTime = edge.time + 0.00001;
         }
