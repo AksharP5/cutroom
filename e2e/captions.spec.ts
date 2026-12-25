@@ -224,6 +224,9 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     path: info.outputPath("caption-transform-form.png"),
   });
   await wordTransform.getByRole("button", { name: "Apply" }).click();
+  // Finishing with a caption, saved or not, goes back to its word in the script.
+  const edited = page.locator(".transcript-words button", { hasText: /^room/ });
+  await expect(edited).toBeFocused();
   const transformed = preview.locator(".caption-word", { hasText: /^room$/ });
   await expect(transformed).toHaveCSS("translate", "12px -48px");
   await expect(transformed).toHaveCSS("scale", "1.25");
@@ -234,8 +237,13 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
 
   await page.getByRole("button", { name: "Caption", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit caption" }).click();
+  await page.getByRole("textbox", { name: "Caption text" }).press("Escape");
+  await expect(edited).toBeFocused();
+  await page.getByRole("button", { name: "Caption", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit caption" }).click();
   await page.getByRole("textbox", { name: "Caption text" }).fill("<b>ROOM</b>");
   await page.getByRole("button", { name: "Save" }).click();
+  await expect(edited).toBeFocused();
   await shownAt(page, preview, 30, "Make [<b>ROOM</b>] for this");
   await expect(
     preview.locator(".caption-word", { hasText: "<b>ROOM</b>" }),
