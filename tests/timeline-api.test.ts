@@ -1961,7 +1961,7 @@ for (const [name, command, expectedPicture] of [
     const client = new Client({ name: "ripple-sync", version: "1" });
     const api = `/projects/${project.id}`;
     const index = join(project.path, "index.html");
-    const html = `<main data-composition-id="main" data-duration="16" data-fps="30"><video id="shot" src="shot.mp4" muted data-start="2" data-duration="2" data-media-start="2" data-track-index="0"></video><video id="later" src="shot.mp4" muted data-start="4" data-duration="12" data-track-index="0"></video><div id="lower" class="clip" data-label="Lower third" data-start="0" data-duration="10" data-track-index="1"></div><div id="later-title" class="clip" data-start="14" data-duration="2" data-track-index="1">Later cue</div><script>gsap.to("#lower", {opacity:1});</script></main>`;
+    const html = `<main data-composition-id="main" data-duration="16" data-fps="30"><video id="shot" src="shot.mp4" muted data-start="2" data-duration="2" data-media-start="2" data-track-index="0"></video><video id="later" src="shot.mp4" muted data-start="4" data-duration="12" data-track-index="0"></video><div id="lower" class="clip" data-label="Lower third" data-start="0" data-duration="10" data-track-index="1"><video src="shot.mp4" muted></video></div><div id="later-title" class="clip" data-start="14" data-duration="2" data-track-index="1">Later cue</div><script>gsap.to("#lower", {opacity:1});</script></main>`;
     const read = async () =>
       TimelineViewSchema.parse(
         await (await fixture.request(`${api}/timeline`)).json(),
@@ -3461,6 +3461,10 @@ test("ripple cuts scenes that play footage, however deep, and shortens the rest"
             { name: "Take", src: "Footage.html" },
           ])}'`,
         ),
+        '  <div id="shape" class="clip" data-start="0" data-duration="10" data-track-index="6"></div>',
+        '  <div id="framed" class="clip" data-start="0" data-duration="10" data-track-index="7"><video src="shot.mp4" muted></video></div>',
+        '  <div id="named" class="clip" data-start="0" data-duration="10" data-track-index="8"><video src="shot.mp4" muted></video><p>Ada</p></div>',
+        '  <div id="whoosh" class="clip" data-start="0" data-duration="10" data-track-index="9"><audio src="bed.wav"></audio><p>Ada</p></div>',
       ].join("\n"),
     );
     const files = {
@@ -3526,6 +3530,16 @@ test("ripple cuts scenes that play footage, however deep, and shortens the rest"
       ]);
     for (const src of ["Graphic.html", "Missing.html"])
       expect(pieces(one, src)).toEqual([[0, 270, 0]]);
+    const onTrack = (track: number) =>
+      one.timeline.clips
+        .filter((clip) => clip.track === track)
+        .map(({ start, duration }) => [start, duration]);
+    for (const track of [6, 9]) expect(onTrack(track)).toEqual([[0, 270]]);
+    for (const track of [7, 8])
+      expect(onTrack(track)).toEqual([
+        [0, 60],
+        [60, 210],
+      ]);
 
     const two = await cut([
       {
