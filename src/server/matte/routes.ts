@@ -73,7 +73,7 @@ export function createMatteRoutes(
     const needs = matteNeeds(view.timeline, composition);
     await mattes.release(project, composition, needs);
     for (const { clip, ...need } of needs)
-      // A source that is offline or unreadable shows its original picture.
+      // A source that is offline or unreadable shows its original picture, and its status says why.
       await mattes
         .request(project, { ...need, composition, retry: retry.has(clip) })
         .catch(() => {});

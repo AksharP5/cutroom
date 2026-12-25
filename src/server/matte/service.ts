@@ -85,6 +85,10 @@ interface Job extends MatteJob {
   startedAt?: number;
   endedAt?: number;
   stop?: () => void;
+  /** Settles once a job told to stop has kept the frames it made. */
+  stopping?: Promise<void>;
+  /** The source could not be read, so the job only says why. */
+  unread?: true;
 }
 
 /** `00-01-02` for 62 seconds: a time a file name can carry. */
@@ -243,6 +247,8 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           startedAt,
           endedAt,
           stop: _stop,
+          stopping: _stopping,
+          unread: _unread,
           ...job
         }) => ({
           revision: source.revision,
@@ -634,6 +640,49 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     });
   };
 
+  /** Records why a source cannot be read as a failed job, which its clips then show. */
+  const refuse = async (
+    project: MatteProject,
+    { src }: MatteRequest,
+    error: unknown,
+  ) => {
+    const revision = await currentRevision(project, src).catch(() => "");
+    const every = {
+      start: 0,
+      rate: 1,
+      count: Number.MAX_SAFE_INTEGER,
+    };
+    const at = jobs.findIndex(
+      (job) => job.unread && job.project.id === project.id && job.src === src,
+    );
+    if (at >= 0) jobs.splice(at, 1);
+    jobs.push({
+      id: randomUUID(),
+      project,
+      src,
+      ...every,
+      first: 0,
+      frames: every.count,
+      done: 0,
+      status: "failed",
+      elapsed: 0,
+      error: error instanceof Error ? error.message : String(error),
+      unread: true,
+      source: {
+        ...every,
+        absolute: "",
+        path: src,
+        revision,
+        size: 0,
+        mtimeMs: 0,
+        still: true,
+        rateText: "1",
+        variable: false,
+      },
+    });
+    changed(project.id);
+  };
+
   const service = {
     status,
 
@@ -642,7 +691,12 @@ export function createMatteService(options: MatteServiceOptions = {}) {
      * no job. A range that failed is asked again only with `retry`.
      */
     async queue(project: MatteProject, request: MatteRequest) {
-      const source = await sourceFrames(project, request.src);
+      const source = await sourceFrames(project, request.src).catch(
+        async (error: unknown) => {
+          await refuse(project, request, error);
+          throw error;
+        },
+      );
       const first = source.still
         ? 0
         : Math.min(source.count - 1, matteFrameAt(source, request.from));
@@ -660,7 +714,11 @@ export function createMatteService(options: MatteServiceOptions = {}) {
       const current = (job: Job) => job.source.revision === source.revision;
       // Results for an older version of the file, and failures being retried, are forgotten.
       for (const job of jobs.filter(mine))
-        if (!current(job) || (request.retry && job.status === "failed")) {
+        if (
+          !current(job) ||
+          job.unread ||
+          (request.retry && job.status === "failed")
+        ) {
           job.stop?.();
           jobs.splice(jobs.indexOf(job), 1);
         }

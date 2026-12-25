@@ -21,7 +21,7 @@ import { createMatteService } from "../src/server/matte/service";
 import type { MatteRequest, MatteService } from "../src/server/matte/service";
 import { mattedVideos, prepareMatteExport } from "../src/server/matte/export";
 import type { MatteJob, MatteStatus } from "../src/shared/matte";
-import { MatteManifestSchema } from "../src/shared/matte";
+import { clipMatte, MatteManifestSchema } from "../src/shared/matte";
 
 const tools = !!Bun.which("ffmpeg") && !!Bun.which("ffprobe");
 const segmenter = new URL("./fixtures/stub-segmenter.ts", import.meta.url);
@@ -1048,3 +1048,22 @@ test.skipIf(!tools)(
     expect((await manifest(project)).mattes).toHaveLength(1);
   },
 );
+
+test("a source that cannot be read says why until it can", async () => {
+  const { project, model, modelFile } = await setup();
+  const service = createMatteService({ model, segmenter, modelFile });
+  cleanup.push(() => service.close());
+  const talk = { src: "talk.jpg", from: 0, to: 1 };
+  const shown = async () =>
+    clipMatte(await service.status(project), talk.src, talk.from, talk.to);
+  for (let tries = 0; tries < 2; tries++)
+    await expect(service.request(project, talk)).rejects.toThrow("not found");
+  expect((await service.status(project)).jobs).toHaveLength(1);
+  expect(await shown()).toMatchObject({
+    state: "failed",
+    error: "Project file not found.",
+  });
+  await writeFile(join(project.path, talk.src), "picture");
+  await service.request(project, talk);
+  expect((await shown()).state).not.toBe("failed");
+});
