@@ -6362,10 +6362,11 @@ function rejoined(
         ? between
         : Math.min(between, unplayedSource(right, clips, fps))),
     automation: joinAutomation(
-      left.automation,
-      right.automation,
-      frameTime(left.duration, fps),
-      frameTime(right.start - left.start, fps),
+      left,
+      right,
+      left.duration,
+      right.start - left.start,
+      fps,
     ),
     keyframes: joinKeyframes(
       left,
