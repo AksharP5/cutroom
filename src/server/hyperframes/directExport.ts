@@ -972,15 +972,12 @@ function placed({
   )
     throw new Error("A blended clip outside the frame was planned.");
   const fills =
-    !!inside &&
+    !!target &&
     opaque &&
     !radius &&
     !shadow &&
     !soft &&
-    !inside.left &&
-    !inside.top &&
-    inside.right === frame.width &&
-    inside.bottom === frame.height;
+    fillsFrame(target, frame);
   const toFrame =
     blended && target && inside
       ? [
@@ -993,12 +990,14 @@ function placed({
     filter: "premultiply" | "unpremultiply",
     clear = translucent,
   ) => (clear ? [`${filter}=inplace=1`] : []);
+  // Nothing shows through or around it, so it needs no alpha and nothing beneath it.
+  const alone = fills && !blended && !onto && placement.opacity === 1 && target;
   const picturePart = [
     ...before,
     ...(grading.length
       ? grading
       : ["scale=flags=accurate_rnd+full_chroma_int"]),
-    "format=gbrap",
+    alone ? "format=gbrp" : "format=gbrap",
     ...weigh("premultiply"),
     ...(crop.x ||
     crop.y ||
@@ -1039,6 +1038,7 @@ function placed({
           `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
         ]),
     ...weigh("unpremultiply", !!soft || (shadow ? !target : translucent)),
+    ...(alone ? [cropToFrame(alone, frame)] : []),
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
     ...adjustments,
@@ -1080,6 +1080,8 @@ function placed({
       `[u${index}k][q${index}]${["overlay=format=gbrp", ...after].join(",")}`,
     ].join(";");
   }
+  if (alone)
+    return `[${index}:${stream}]${[...picturePart, ...after].join(",")}`;
   return [
     `[${index}:${stream}]${picturePart.join(",")}[q${index}]`,
     ...(onto
@@ -1092,6 +1094,22 @@ function placed({
     `[${onto ?? `b${index}`}][q${index}]${[`overlay=format=gbrp${target ? `:x=${target.left}:y=${target.top}` : ""}${onto ? "" : ":shortest=1"}`, ...after].join(",")}`,
   ].join(";");
 }
+
+type Landing = { left: number; top: number; width: number; height: number };
+type FrameSize = { width: number; height: number };
+
+const fillsFrame = ({ left, top, width, height }: Landing, frame: FrameSize) =>
+  left <= 0 &&
+  top <= 0 &&
+  left + width >= frame.width &&
+  top + height >= frame.height;
+
+/**
+ * The part of a picture laid over the whole frame that shows. Resizing to whole pixels can leave a
+ * pixel shape just off square, which FFmpeg would refuse to join with other parts.
+ */
+const cropToFrame = ({ left, top }: Landing, frame: FrameSize) =>
+  `crop=${frame.width}:${frame.height}:${-left}:${-top},setsar=1`;
 
 /**
  * Lays a straight-alpha picture drawn at `size` for the box rectangle `rect` on a larger sheet
@@ -1257,10 +1275,11 @@ function fittedPicture(
 }
 
 /**
- * Where an opaque, ungraded video placed on whole, even pixels lands: it composites in the
- * delivery's 4:2:0 YUV, as a plain cut does, without the trip through RGB. Null otherwise.
+ * Where an opaque, ungraded video placed on whole pixels lands, when it can stay in the delivery's
+ * YUV, as a plain cut does, without the trip through RGB. Its edges must be even, for 4:2:0, unless
+ * they all lie outside the frame, as a punch-in's do. Null otherwise.
  */
-function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
+function yuvPlacement(piece: Piece, frame: { width: number; height: number }) {
   const { placement } = piece;
   if (
     !placement ||
@@ -1290,10 +1309,18 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     width: pixels((shown.right - shown.left) * across),
     height: pixels((shown.bottom - shown.top) * down),
   };
-  const even = [...Object.values(crop), ...Object.values(target)].every(
-    (value) => value % 2 === 0,
-  );
-  return even ? { crop, target } : null;
+  const edges = [...Object.values(crop), ...Object.values(target)];
+  const even = edges.every((value) => value % 2 === 0);
+  const covers = fillsFrame(target, frame);
+  return even || (covers && edges.every(Number.isInteger))
+    ? {
+        crop,
+        target,
+        even,
+        covers,
+        whole: crop.width === picture.width && crop.height === picture.height,
+      }
+    : null;
 }
 
 export type VideoEncoder = "libx264" | "h264_nvenc";
@@ -1621,22 +1648,37 @@ async function encodePartAttempt(
       adjustments.length || piece.zoom
         ? [...composite, deliveryMatrix, deliveryFormat]
         : [deliveryMatrix, ...format];
-    const even = !rgb && !adjustments.length && evenPlacement(piece, frame);
-    if (even) {
-      const { crop, target } = even;
+    const yuv = !rgb && !adjustments.length && yuvPlacement(piece, frame);
+    if (yuv) {
+      const { crop, target, even, covers, whole } = yuv;
+      const resized =
+        target.width !== crop.width || target.height !== crop.height;
+      const picture = [
+        ...layer,
+        // 4:2:0 cannot be cut at an odd pixel, so the chroma is kept whole until the frame is.
+        ...(whole && !even
+          ? [
+              `scale=${target.width}:${target.height}:out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd`,
+              "format=yuv444p",
+            ]
+          : [
+              deliveryMatrix,
+              even ? deliveryFormat : "format=yuv444p",
+              `crop=${crop.width}:${crop.height}:${crop.left}:${crop.top}`,
+              ...(resized
+                ? [`scale=${target.width}:${target.height}:flags=bicubic`]
+                : []),
+            ]),
+        ...(covers ? [cropToFrame(target, frame), deliveryFormat] : []),
+      ];
+      if (covers && !onto)
+        return `[${index}:${source.stream}]${[...picture, deliveryTags, ...trim].join(",")}`;
+      const at = covers ? { left: 0, top: 0 } : target;
       // The page colour is converted once and held, one frame longer than the picture's run.
       const canvas = `color=c=${(piece.placement!.beneath ?? "#000000").replace("#", "0x")}:s=${width}x${height}:r=${rate},format=gbrp,${deliveryMatrix},${deliveryFormat},trim=end_frame=1,loop=loop=${frames}:size=1[b${index}];[b${index}]`;
       return [
-        `[${index}:${source.stream}]${[
-          ...layer,
-          deliveryMatrix,
-          deliveryFormat,
-          `crop=${crop.width}:${crop.height}:${crop.left}:${crop.top}`,
-          ...(target.width !== crop.width || target.height !== crop.height
-            ? [`scale=${target.width}:${target.height}:flags=bicubic`]
-            : []),
-        ].join(",")}[q${index}]`,
-        `${onto ? `[${onto}]` : canvas}[q${index}]${[`overlay=x=${target.left}:y=${target.top}${onto ? "" : ":shortest=1"}`, ...trim, deliveryTags].join(",")}`,
+        `[${index}:${source.stream}]${picture.join(",")}[q${index}]`,
+        `${onto ? `[${onto}]` : canvas}[q${index}]${[`overlay=x=${at.left}:y=${at.top}${onto ? "" : ":shortest=1"}`, ...trim, deliveryTags].join(",")}`,
       ].join(";");
     }
     if (piece.placement && fitted)
@@ -1684,7 +1726,7 @@ async function encodePartAttempt(
       !rgb &&
       !adjustments.length &&
       layers.every(({ piece }) =>
-        piece.placement ? evenPlacement(piece, frame) : !piece.still,
+        piece.placement ? yuvPlacement(piece, frame) : !piece.still,
       );
     const composite = layers.reduce<string | undefined>(
       (below, { piece, input }) => {
