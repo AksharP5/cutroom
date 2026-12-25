@@ -100,7 +100,13 @@ import {
 import { newTrack, nextTrackIndex } from "./tracks";
 import { editTransform, hasTransformEdit } from "./transform";
 import { editStyle, takesStyleField } from "./elementStyle";
-import { FREEZE_DIR, localMediaPath, mediaKind, sourceUrl } from "../media";
+import {
+  FREEZE_DIR,
+  localMediaPath,
+  mediaKind,
+  mediaName,
+  sourceUrl,
+} from "../media";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import {
   fitSlowMoHit,
@@ -1794,7 +1800,7 @@ function run(
       )
         throw new TimelineError(
           "unsupported",
-          `${input.src.split("/").at(-1)} is ${fileKind === "video" ? "a video" : "an image"}. Insert it as ${fileKind}.`,
+          `${mediaName(input.src)} is ${fileKind === "video" ? "a video" : "an image"}. Insert it as ${fileKind}.`,
         );
       // A file name is quoted so it reads as written, never as a clip id.
       assertTrackKind(
@@ -3305,7 +3311,7 @@ function run(
       if (role && !size && batch.mediaSizes)
         throw new TimelineError(
           "unsupported",
-          `${command.src.split("/").at(-1)} has no picture, so it cannot be the camera or the screen.`,
+          `${mediaName(command.src)} has no picture, so it cannot be the camera or the screen.`,
         );
       const sources =
         take || role
@@ -5381,7 +5387,8 @@ function refuseRippleCut(
   edit: "ripple" | "lift" = "ripple",
 ): never {
   const track = trackLabel(timeline, clip.track);
-  const name = clip.label ?? clip.src?.split("/").at(-1) ?? clip.id;
+  const name =
+    clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
   throw new TimelineError(
     "unsupported",
     `${name} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
@@ -6614,7 +6621,7 @@ function windowClip(
 }
 
 const clipName = (clip: Clip) =>
-  clip.label ?? clip.src?.split("/").at(-1) ?? clip.id;
+  clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
 
 const joinedClip = (from: Clip, to: Clip): Clip => ({
   ...from,

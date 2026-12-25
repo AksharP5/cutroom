@@ -2,7 +2,7 @@ import type { RippleCut } from "./schema";
 import { rateLabel } from "../projectFormat";
 import { activeVersion, mediaVersions } from "./versions";
 import { audioGainToDb } from "@hyperframes/core/audio-gain";
-import { localMediaPath } from "../media";
+import { mediaName } from "../media";
 import { closableGaps, gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
 import { firstTextLine, isAudioKind } from "./schema";
@@ -78,7 +78,7 @@ function gradeParts(
       : [
           lut === null
             ? `${mode === "pending" ? "Remove" : "Removed"} look LUT`
-            : `Set look LUT to ${lut.src.split("/").at(-1)}`,
+            : `Set look LUT to ${mediaName(lut.src)}`,
         ]),
     ...(intensity === undefined
       ? []
@@ -99,9 +99,6 @@ const decibelText = (volume: number) => {
   return volume === 0 ? "-inf dB" : `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
 };
 
-const sourceName = (src: string) =>
-  (localMediaPath("index.html", src) ?? src).split("/").at(-1);
-
 /**
  * A clip's name as the timeline shows it. A title without a label goes by its first line, and an
  * adjustment layer by its effect when it has one.
@@ -112,7 +109,7 @@ export function clipName(
 ) {
   const { label, src } = clip;
   if (label !== null) return label;
-  if (src !== null) return sourceName(src) ?? clip.id;
+  if (src !== null) return mediaName(src);
   return (
     (clip.title && clip.textPreview) ||
     (clip.adjustment &&
@@ -214,7 +211,7 @@ export function editLabel(
       const clip = clips.find((clip) => clip.id === id);
       return clip
         ? (clip.label ??
-            (clip.src === null ? undefined : sourceName(clip.src)) ??
+            (clip.src === null ? undefined : mediaName(clip.src)) ??
             ((clip.title && clip.textPreview) ||
               (clip.adjustment && clipName(clip)) ||
               `a ${clip.kind === "element" ? "text" : clip.kind} clip`))
@@ -349,7 +346,7 @@ export function editLabel(
                     ? `${REGION_NAMES[command.clip.region.effect].toLowerCase()} layer`
                     : "adjustment layer"))
                 : (command.clip.label ??
-                  sourceName(command.clip.src) ??
+                  mediaName(command.clip.src) ??
                   command.clip.kind);
           if (pending && command.mode === "overwrite") {
             const tracks = [trackName(command.track)];
@@ -755,7 +752,7 @@ export function editLabel(
         case "pasteGrade":
           return `${pending ? "Paste" : "Pasted"} grade on ${target(command.clipIds)}`;
         case "setSourceGrade": {
-          const file = command.src.split("/").at(-1);
+          const file = mediaName(command.src);
           if (command.grade === null)
             return `${pending ? "Remove" : "Removed"} the source grade for ${file}`;
           const parts = gradeParts(command.grade, tense);
@@ -846,7 +843,7 @@ export function editLabel(
                 .join("; ") || "Change In/Out"
             : "Changed in/out range";
         case "setSource":
-          return `Set the take and role of ${command.src.split("/").at(-1)}`;
+          return `Set the take and role of ${mediaName(command.src)}`;
         case "setScene":
           return `Set the scene to ${command.scene ? SCENE_NAMES[command.scene] : "None"}`;
       }

@@ -42,7 +42,7 @@ import {
   trackRows,
   zoomToSlider,
 } from "../src/client/timeline/math";
-import { localMediaPath, sourceUrl } from "../src/shared/media";
+import { localMediaPath, mediaName, sourceUrl } from "../src/shared/media";
 import {
   clickSelection,
   emptySelection,
@@ -820,6 +820,13 @@ test("a trimmed clip's first tile is its first frame, never footage from before 
     expect(times[1]).toBeCloseTo(mediaStart + 0.0625, 9);
     expect(times[2]).toBeCloseTo(mediaStart + 0.125, 9);
   }
+});
+
+test("a file goes by its name on disk, spaces and percent signs included", () => {
+  expect(mediaName("assets/Screen%20Recording%20at%2010.12.mp4")).toBe(
+    "Screen Recording at 10.12.mp4",
+  );
+  expect(mediaName("assets/50%25%20off.png")).toBe("50% off.png");
 });
 
 test("filmstrip frames come from the sprite until a tile is shorter than its two seconds", () => {
