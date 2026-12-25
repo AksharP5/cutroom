@@ -1076,6 +1076,7 @@ export function createReviewService(store: ProjectStore) {
         marks?: (result: T) => CutMark[] | undefined;
         movement?: (result: T) => Movement | undefined;
         shiftedClipIds?: (result: T) => ReadonlySet<string> | undefined;
+        unchangedClipIds?: (result: T) => ReadonlySet<string>;
         cutClipIds?: (result: T) => ReadonlySet<string>;
         origin?: string;
       } = {},
@@ -1140,6 +1141,8 @@ export function createReviewService(store: ProjectStore) {
           for (const id of before.keys()) if (!after.has(id)) changed.add(id);
           const shifted = options.shiftedClipIds?.(value);
           for (const id of shifted ?? []) changed.delete(id);
+          for (const id of options.unchangedClipIds?.(value) ?? [])
+            changed.delete(id);
           const movement = options.movement?.(value);
           if (
             !changed.size &&
