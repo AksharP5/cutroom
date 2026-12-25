@@ -781,6 +781,7 @@ export function createTimelineRoutes(
     const ripples: Ripple[] = [];
     const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
+    let last = current.parsed.timeline;
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
       : [];
@@ -855,6 +856,7 @@ export function createTimelineRoutes(
                 })
             : undefined,
           onApply: (before, after, command) => {
+            last = after;
             if (command.type === "join" && before === after) return;
             // A title or text clip given versions is lifted and replaced by a scene clip that
             // plays them. That reads as one change: the versions, not the lift and the insert.
@@ -933,6 +935,24 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
+    // How far each clip's content moved, so the elements timed inside it can move with it.
+    const contentShifts = new Map(shifts);
+    for (const clip of last.clips) {
+      const origin = origins.get(clip.id);
+      if (!origin || !("copyOf" in origin || "clipboardId" in origin)) continue;
+      const [from, id] =
+        "copyOf" in origin
+          ? [current.parsed.timeline, origin.copyOf]
+          : [snapshots.get(origin.clipboardId)!.timeline, origin.clipId];
+      const source = from.clips.find((item) => item.id === id);
+      if (source)
+        contentShifts.set(
+          clip.id,
+          canonicalSeconds(
+            animationOrigin(clip, last.fps) - animationOrigin(source, from.fps),
+          ),
+        );
+    }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
     // Captions follow where their words play now, in the same undo step. A Script edit names
@@ -1035,6 +1055,7 @@ export function createTimelineRoutes(
         freezeExports,
         format,
         readBack,
+        format ? undefined : contentShifts,
       ),
       resized,
       size ?? frame,

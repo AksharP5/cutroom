@@ -3660,3 +3660,84 @@ test("one edit can insert a clip and change it, saving what two edits would", as
     await close();
   }
 });
+
+test("what a clip holds moves with it: starts, ends and the part of a file that plays", async () => {
+  const fixture = await timelineFixture();
+  try {
+    const file = join(fixture.project.path, "index.html");
+    const base = `/projects/${fixture.project.id}`;
+    const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="10">
+<div class="clip" data-start="0" data-duration="8" data-track-index="0"><p data-start="4" data-duration="2"></p><p data-start="4" data-end="6"></p><p data-start="0" data-duration="0.5"></p><video src="talk.mp4" muted data-duration="8"></video><div data-composition-id="card" data-start="5"><b data-start="1" data-duration="1"></b></div></div>
+</main></body></html>`;
+    await writeFile(join(fixture.project.path, "talk.mp4"), "media");
+    await writeFile(file, html);
+    const edit = async (command: CommandInput) => {
+      const { revision } = TimelineViewSchema.parse(
+        await (await fixture.request(`${base}/timeline`)).json(),
+      );
+      const response = await fixture.request(`${base}/commands`, "POST", {
+        expectedRevision: revision,
+        commands: [command],
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return (await readFile(file, "utf8")).split('<div class="clip"').at(-1)!;
+    };
+    const second = await edit({
+      type: "removeRange",
+      from: 60,
+      to: 90,
+      ripple: true,
+    });
+    expect(second).toContain('<p data-start="3" data-duration="2">');
+    expect(second).toContain('<p data-start="3" data-end="5">');
+    expect(second).toContain(
+      '<p data-start="0" data-duration="0.5" data-hidden="">',
+    );
+    expect(second).toContain(
+      '<video src="talk.mp4" muted data-duration="7" data-start="0" data-media-start="1">',
+    );
+    expect(second).toContain(
+      '<div data-composition-id="card" data-start="4"><b data-start="1" data-duration="1">',
+    );
+    expect(
+      (await fixture.request(`${base}/history/undo`, "POST", {})).status,
+    ).toBe(200);
+    expect(await readFile(file, "utf8")).toBe(html);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a clip that holds sound is not cut in two, so the sound never plays twice", async () => {
+  const fixture = await timelineFixture();
+  try {
+    const file = join(fixture.project.path, "index.html");
+    const base = `/projects/${fixture.project.id}`;
+    const clip = (inner: string, index: number) =>
+      `<div id="card-${index}" class="clip" data-start="0" data-duration="8" data-track-index="${index}">${inner}</div>`;
+    const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="10">
+${clip('<audio src="talk.mp4" data-start="0" data-duration="8"></audio>', 0)}
+${clip('<video src="talk.mp4" muted></video>', 1)}
+</main></body></html>`;
+    await writeFile(join(fixture.project.path, "talk.mp4"), "media");
+    await writeFile(file, html);
+    const razor = async (id: string) => {
+      const { revision } = TimelineViewSchema.parse(
+        await (await fixture.request(`${base}/timeline`)).json(),
+      );
+      return fixture.request(`${base}/commands`, "POST", {
+        expectedRevision: revision,
+        commands: [{ type: "split", clipIds: [id], at: 90 }],
+      });
+    };
+    const refused = await razor("card-0");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining("It holds sound"),
+    });
+    expect(await readFile(file, "utf8")).toBe(html);
+    expect((await razor("card-1")).status).toBe(200);
+  } finally {
+    await fixture.close();
+  }
+});
