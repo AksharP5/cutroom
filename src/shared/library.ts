@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CommandBatchSchema } from "./timeline/schema";
 import { VariableValuesSchema } from "./variables";
 
 /**
@@ -132,6 +133,7 @@ export const LibraryAddSchema = z.object({
   variables: VariableValuesSchema.optional().describe(
     "Values for the item's variables on this clip; the rest keep their defaults",
   ),
+  noteId: CommandBatchSchema.shape.noteId,
 });
 export type LibraryAdd = z.input<typeof LibraryAddSchema>;
 

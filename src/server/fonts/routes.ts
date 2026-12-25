@@ -76,6 +76,7 @@ export function createFontRoutes(
         faces,
         c.req.header(AGENT_HEADER),
         historyWho(reviews, c, project),
+        input.noteId,
       ),
     );
   });

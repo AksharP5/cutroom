@@ -5,6 +5,7 @@ import { readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { createMcpServer } from "../src/server/mcp/server";
+import { addAnnotation } from "../src/server/projects/review";
 import { createLayerTextRoutes } from "../src/server/projects/layerText";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { LayerTextSnapshotSchema } from "../src/shared/layerText";
@@ -314,6 +315,77 @@ test("replacing the vendor script makes the composition source-only without chan
     expect((await f.update(before.version)).status).toBe(422);
     expect(await readFile(f.file, "utf8")).toBe(authored);
   } finally {
+    await f.close();
+  }
+});
+
+test("an agent working on several notes names the one its edit is for", async () => {
+  const f = await fixture();
+  const { server } = createMcpServer({
+    fetch: (url, init) => f.app.request(url, init),
+  });
+  const client = new Client({ name: "notes-test", version: "1" });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(remote);
+    await client.connect(local);
+    const call = (name: string, args: object) =>
+      client.callTool({
+        name,
+        arguments: { projectId: f.project.id, ...args },
+      });
+    const notes: string[] = [];
+    for (const body of ["Fix the title", "Fix the credit"]) {
+      const { value } = await addAnnotation(f.store, f.project, {
+        kind: "comment",
+        compositionPath: "index.html",
+        body,
+        time: 1,
+        strokes: [],
+      });
+      notes.push(value.id);
+    }
+    for (const noteId of notes)
+      expect((await call("review_claim", { noteId })).isError).not.toBe(true);
+    const change = async () => ({
+      clipId: "card",
+      layerId: "title",
+      expectedVersion: (await f.list()).version,
+      text: "Final title",
+    });
+    expect(
+      JSON.stringify(await call("layer_text_update", await change())),
+    ).toContain("Pass noteId");
+    const edited = await call("layer_text_update", {
+      ...(await change()),
+      noteId: notes[0],
+    });
+    expect(edited.isError, JSON.stringify(edited)).not.toBe(true);
+
+    const { tools } = await client.listTools();
+    for (const name of [
+      "audio_carve",
+      "audio_duck",
+      "audio_loudness",
+      "clip_version_keep",
+      "clip_version_show",
+      "clip_versions_set",
+      "fonts_add",
+      "library_add",
+      "motion_add_fade",
+      "motion_update",
+      "variables_bind",
+      "variables_declare",
+      "variables_instance_set",
+      "variables_set_default",
+    ])
+      expect(
+        tools.find((tool) => tool.name === name)?.inputSchema.properties,
+        name,
+      ).toHaveProperty("noteId");
+  } finally {
+    await client.close();
+    await server.close();
     await f.close();
   }
 });

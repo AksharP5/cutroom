@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +20,7 @@ import {
   LibraryFramesSchema,
   createLibrary,
 } from "../src/server/library/registry";
+import { createMcpServer } from "../src/server/mcp/server";
 import { createLibraryRoutes } from "../src/server/library/routes";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
@@ -961,6 +964,30 @@ test("search gives lengths in the timeline's frames, as library_add takes them",
       `/projects/${project.id}/library?query=blur`,
     )) as { items: { name: string; duration: number }[] };
     expect(component.items[0]).toMatchObject({ name: "blur-in", duration: 90 });
+    await writeFile(
+      join(project.path, "fast.html"),
+      index.replace('data-fps="30"', 'data-fps="60"'),
+    );
+    const { server } = createMcpServer({
+      fetch: (url, init) => fixture.app.request(url, init),
+    });
+    const client = new Client({ name: "library-test", version: "1" });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    await client.connect(local);
+    expect(
+      await client.callTool({
+        name: "library_search",
+        arguments: {
+          projectId: project.id,
+          query: "lower third",
+          composition: "fast.html",
+        },
+      }),
+    ).toMatchObject({
+      structuredContent: { result: { items: [{ duration: 288 }] } },
+    });
+    await client.close();
   } finally {
     await fixture.close();
   }
