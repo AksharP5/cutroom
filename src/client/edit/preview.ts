@@ -1503,8 +1503,9 @@ export function connectPreview(
         throw new Error(
           "The preview did not acknowledge the saved timing revision.",
         );
-      heard = updated = snapshot.version;
+      heard = snapshot.version;
       captionFrame();
+      updated = snapshot.version;
       return true;
     },
     dispose,
