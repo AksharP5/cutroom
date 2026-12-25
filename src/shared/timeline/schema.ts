@@ -153,6 +153,8 @@ export const KeyframeValueSchemas = {
   crop: CropSchema,
   opacity,
 } as const;
+/** Keyframes one property of a clip holds. */
+export const MAX_KEYFRAMES = 1_000;
 const track = <T extends z.ZodType>(value: T) =>
   z
     .array(
@@ -163,7 +165,7 @@ const track = <T extends z.ZodType>(value: T) =>
       }),
     )
     .min(1)
-    .max(1_000)
+    .max(MAX_KEYFRAMES)
     .refine(
       (keyframes) =>
         keyframes.every(
@@ -1433,6 +1435,37 @@ export const CommandSchema = z.discriminatedUnion("type", [
       ),
     })
     .describe("Retime one keyframe, keeping its value and ease."),
+  z
+    .object({
+      type: z.literal("recordMove"),
+      clipId,
+      points: z
+        .array(z.object({ frame: keyframeFrame, x: offset, y: offset }))
+        .min(2)
+        .max(100_000)
+        .refine(
+          (points) =>
+            points.every(
+              (point, index) =>
+                index === 0 || point.frame > points[index - 1]!.frame,
+            ),
+          "Points are in frame order, one per frame.",
+        )
+        .describe(
+          "The path: Position offsets in composition pixels at clip-local frames inside the clip, in frame order",
+        ),
+      tolerance: z
+        .number()
+        .min(0)
+        .max(1_000)
+        .default(2)
+        .describe(
+          "How far, in composition pixels, the saved motion may stray from a point. 0 keeps every bend",
+        ),
+    })
+    .describe(
+      "Move a clip along a path, as recording a drag on the picture does. Saves only the Position keyframes needed to stay within tolerance of every point, straight between them. They replace the Position keyframes from the first point's frame to the last's and leave the others.",
+    ),
   z
     .object({
       type: z.literal("setTransition"),

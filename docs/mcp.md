@@ -658,6 +658,22 @@ Three commands edit single keyframes, each one undo step:
 
 `setKeyframe` adds a keyframe or changes the one at that frame. What it leaves out of `value` keeps what the clip shows there, so `{ "property": "position", "frame": 30, "value": { "x": 80 } }` moves only X. The first keyframe replaces the static value, and `setClip` refuses a keyframed property. Removing the last keyframe leaves its value as the static value. `moveKeyframe` keeps the value and ease. Keyframes must lie inside the clip, one per frame per property. `setClip.keyframes` replaces all of a clip's tracks at once, and `null` clears them. Keyframing Scale or Rotation on a clip with a static Position keyframes Position too, at the same frame.
 
+`recordMove` moves a clip along a path, as recording a drag on the picture does:
+
+```json
+{
+  "type": "recordMove",
+  "clipId": "logo",
+  "points": [
+    { "frame": 0, "x": 0, "y": 0 },
+    { "frame": 10, "x": 90, "y": -40 },
+    { "frame": 20, "x": 200, "y": 0 }
+  ]
+}
+```
+
+`points` holds 2 to 100,000 Position offsets in frame order, at clip-local frames inside the clip. It saves only the Position keyframes needed to stay within `tolerance` of every point, 2 composition pixels unless you set it, and moves straight between them. `tolerance: 0` keeps every bend. The keyframes replace the clip's Position keyframes from the first point's frame to the last's. A property holds at most 1,000 keyframes, so a longer path is thinned further.
+
 To move, copy or delete several keyframes as one undo step, send their commands in one batch. Commands apply in order, so when a group moves later send its last keyframe first, and when it moves earlier its first.
 
 Keyframes stay on the content they animate: moves and ripples carry them, a head trim shifts them so each stays on its frame of footage, and a razor gives both pieces the keyframes. A clip whose own stylesheet animates it keeps that animation instead.

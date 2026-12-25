@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
-import { valueAt } from "../src/shared/timeline/keyframes";
+import { recordMove, valueAt } from "../src/shared/timeline/keyframes";
 import {
   CommandSchema,
   emptyTimelineSettings,
@@ -344,4 +344,65 @@ test("the viewer leaves a keyframed video to HyperFrames, and the export draws i
   if (fade?.kind !== "source") throw new Error(fade?.reason);
   // Halfway through the 30-frame fade.
   expect(fade.moves![15]).toMatchObject({ start: 45, opacity: 0.5 });
+});
+
+test("a recorded move keeps only the points its path needs and the keyframes outside it", () => {
+  const key = {
+    type: "setKeyframe",
+    clipId: "a",
+    property: "position",
+  } as const;
+  // Right for a second, then down for a second, with a hand's one-pixel shake.
+  const points = Array.from({ length: 41 }, (_, index) => ({
+    frame: 10 + index,
+    x: Math.min(index, 20) * 10 + (index % 2),
+    y: Math.max(index - 20, 0) * 10,
+  }));
+  const { html, timeline } = edit(page(shot), [
+    { ...key, frame: 0, value: { x: -50, y: 0 } },
+    { ...key, frame: 30, value: { x: 999, y: 999 } },
+    { ...key, frame: 59, value: { x: 7, y: 7 } },
+    { type: "recordMove", clipId: "a", points },
+  ]);
+  const track = clipOf(timeline, "a").keyframes!.position!;
+  expect(track.map(({ frame }) => frame)).toEqual([0, 10, 30, 50, 59]);
+  expect(track[0]!.value).toEqual({ x: -50, y: 0 });
+  expect(track.at(-1)!.value).toEqual({ x: 7, y: 7 });
+  for (const { frame, x, y } of points) {
+    const at = valueAt(clipOf(timeline, "a"), "position", frame);
+    expect(Math.hypot(at.x - x, at.y - y)).toBeLessThanOrEqual(2);
+  }
+  expect(html).toContain('data-cutroom-keyframes="position 0 -50 0, ');
+});
+
+test("a long shaky path is thinned to what a property can hold", () => {
+  const points = Array.from({ length: 3_000 }, (_, frame) => ({
+    frame,
+    x: (frame % 2) * 100,
+    y: frame,
+  }));
+  const clip = recordMove(
+    clipOf(edit(page(shot), []).timeline, "a"),
+    points,
+    2,
+  );
+  const track = clip.keyframes!.position!;
+  expect(track.length).toBeLessThanOrEqual(1_000);
+  expect([track[0]!.frame, track.at(-1)!.frame]).toEqual([0, 2_999]);
+});
+
+test("a recorded move is refused outside its clip or out of order", () => {
+  const move =
+    (...frames: number[]) =>
+    () =>
+      edit(page(shot), [
+        {
+          type: "recordMove",
+          clipId: "a",
+          points: frames.map((frame) => ({ frame, x: frame, y: 0 })),
+        },
+      ]);
+  expect(move(0, 90)).toThrow("outside");
+  expect(move(-1, 5)).toThrow("outside");
+  expect(move(5, 5)).toThrow("frame order");
 });

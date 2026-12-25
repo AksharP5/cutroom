@@ -329,6 +329,11 @@ export function clipMenuItems({
     new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
       ? [{ label: "Sync by sound", run: () => onSync(clips) }]
       : []),
+    ...(clips.length === 1 &&
+    !isAudioKind(clips[0]!.kind) &&
+    !clips[0]!.adjustment
+      ? [{ action: "cutroomRecordMove" as const }]
+      : []),
     ...(clips.some((clip) => clip.keyframes)
       ? [
           {
