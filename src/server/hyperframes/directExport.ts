@@ -122,6 +122,8 @@ type Piece = Picture &
     /** What draws the vignette over everything, and the one under the overlays. */
     mask?: Mask;
     underMask?: Mask;
+    /** What draws the clip's own vignette, in RGB. */
+    ownMask?: Mask;
     underFinish?: FinishStep[];
     finish?: FinishStep[];
     /** The pictures beneath this one that still show, bottom-up. */
@@ -510,13 +512,15 @@ export async function prepareDirectExport(
     }
     return drawn;
   };
-  const vignetted = async (vignette: Picture["vignette"]) => {
+  const vignetted = async (vignette: Picture["vignette"], rgb = false) => {
     if (!vignette) return;
-    const key = JSON.stringify(vignette);
+    const key = JSON.stringify([vignette, rgb]);
     const saved = vignettes.get(key);
     if (saved) return saved;
+    const levels = vignetteMask(plan.width, plan.height, vignette);
+    const channel = levels.subarray(0, plan.width * plan.height);
     const mask = await saveMask(
-      vignetteMask(plan.width, plan.height, vignette),
+      rgb ? Buffer.concat([channel, channel, channel]) : levels,
     );
     vignettes.set(key, mask);
     return mask;
@@ -525,10 +529,12 @@ export async function prepareDirectExport(
     const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
     const mask = await vignetted(segment.vignette);
     const underMask = await vignetted(segment.underVignette);
+    const ownMask = await vignetted(segment.ownVignette, true);
     return {
       ...segment,
       ...(mask && { mask }),
       ...(underMask && { underMask }),
+      ...(ownMask && { ownMask }),
       ...sources.get(segment.src)!,
       cubes: await lookups(cubes),
       adjustmentCubes: await lookups(adjustmentCubes),
@@ -1341,6 +1347,7 @@ function yuvPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.cutout ||
     piece.blend ||
     piece.cubes.length ||
+    piece.ownMask ||
     piece.dip ||
     piece.moves ||
     placement.radius ||
@@ -1514,6 +1521,7 @@ async function encodePartAttempt(
   const openMask = (
     { path, digest }: Mask,
     { width, height }: { width: number; height: number },
+    rgb = false,
   ) => {
     const open = maskInputs.get(path);
     if (open) return open.index;
@@ -1522,11 +1530,9 @@ async function encodePartAttempt(
       "-f",
       "rawvideo",
       "-pixel_format",
-      "yuv420p",
-      "-colorspace",
-      "bt709",
-      "-color_range",
-      "tv",
+      ...(rgb
+        ? ["gbrp", "-color_range", "pc"]
+        : ["yuv420p", "-colorspace", "bt709", "-color_range", "tv"]),
       "-video_size",
       `${width}x${height}`,
       "-framerate",
@@ -1671,6 +1677,11 @@ async function encodePartAttempt(
         : []),
       ...(toneMap ?? sdrCanvasColourFilters(metadata)),
     ];
+    const shade = piece.ownMask
+      ? [
+          `null[own${index}];color=black:s=${width}x${height}:r=${rate},format=gbrp,trim=end_frame=1[own${index}k];[own${index}][own${index}k][${openMask(piece.ownMask, frame, true)}:v]maskedmerge`,
+        ]
+      : [];
     const sampleSize = piece.placement ? frame : size;
     if (
       fitted &&
@@ -1697,11 +1708,12 @@ async function encodePartAttempt(
         ? ["scale=flags=accurate_rnd+full_chroma_int", "format=gbrp"]
         : []),
       ...(resize ? [resize] : []),
+      ...shade,
       ...(piece.zoom ? [zoomFilter(piece, piece.zoom, frame)] : []),
       ...adjustments,
     ];
     const delivery =
-      adjustments.length || piece.zoom
+      adjustments.length || piece.zoom || shade.length
         ? [...composite, deliveryMatrix, deliveryFormat]
         : [deliveryMatrix, ...format];
     const yuv = !rgb && yuvPlacement(piece, frame);
@@ -1751,7 +1763,9 @@ async function encodePartAttempt(
         rate,
         after: [...finish, ...trim],
         before: layer,
-        grading: grade,
+        grading: shade.length
+          ? [...(grade.length ? grade : [decoded, "format=gbrp"]), ...shade]
+          : grade,
         adjustments,
         stream: source.stream,
         onto,
@@ -1831,7 +1845,7 @@ async function encodePartAttempt(
     const ungraded =
       !adjustments.length &&
       layers.every(({ piece }, order) => {
-        if (piece.cubes.length || piece.dissolve) return false;
+        if (piece.cubes.length || piece.ownMask || piece.dissolve) return false;
         if (!piece.placement) return !piece.still && !piece.zoom;
         const placed = yuvPlacement(piece, frame);
         return !!placed && (order > 0 || placed.covers);

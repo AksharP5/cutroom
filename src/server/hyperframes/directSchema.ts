@@ -99,6 +99,8 @@ const SourceLayerSchema = z.object({
   blend: z.enum(BLEND_NAMES).optional(),
   /** The clip's colour grade, drawn as a 3D LUT baked from it before placement. */
   grade: GradeSchema.optional(),
+  /** The clip's vignette, which darkens its whole picture after the grade and before placement. */
+  ownVignette: VignetteSchema.optional(),
   /**
    * A zoom region's punch-in, in frame order and covering the run: from `start` to `end`, the
    * picture is scaled by `scale` about the frame's top left and moved by `x` and `y` pixels, as
