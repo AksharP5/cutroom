@@ -2104,10 +2104,11 @@ for (const [kind, described] of [
       dataDir: root,
       projectsDir: join(root, "projects"),
     });
+    const media = createMediaService();
     const editor = createHyperframesApi(
       store,
       createReviewService(store),
-      createMediaService(),
+      media,
     );
     const app = new Hono().route("/api", editor);
     const signature = spyOn(hyperframes, "createProjectSignatureAsync");
@@ -2222,6 +2223,7 @@ for (const [kind, described] of [
       expect(signature).not.toHaveBeenCalled();
     } finally {
       signature.mockRestore();
+      await media.dispose();
       await editor.dispose();
       await store.close();
       await rm(root, { recursive: true, force: true });

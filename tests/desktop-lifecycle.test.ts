@@ -57,6 +57,7 @@ test("cancelling desktop startup stops its owned backend before returning", asyn
         ),
       ),
       CUTROOM_BUN_PATH: process.execPath,
+      CUTROOM_DATA_DIR: join(fixture.root, "data"),
     },
   });
   try {
