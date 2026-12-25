@@ -129,17 +129,24 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "moving, turning and fading pictures export from the sources as frame capture draws them",
   () =>
     compare(130, [
-      // A shrinking shot slides away over the page colour, with an ease that overshoots.
-      clip("alone", "a.mp4", 0, [0, 30], {
-        position: [
-          { frame: 0, value: { x: 0, y: 0 }, ease: [0.3, -0.4, 0.6, 1.4] },
-          { frame: 26, value: { x: 180, y: -70 }, ease: "linear" },
-        ],
-        scale: [
-          { frame: 4, value: { x: 1, y: 1 }, ease: "ease-in-out" },
-          { frame: 26, value: { x: 0.4, y: 0.4 }, ease: "linear" },
-        ],
-      }),
+      // A shrinking shot, faded throughout, slides away over the page colour, with an ease that overshoots.
+      clip(
+        "alone",
+        "a.mp4",
+        0,
+        [0, 30],
+        {
+          position: [
+            { frame: 0, value: { x: 0, y: 0 }, ease: [0.3, -0.4, 0.6, 1.4] },
+            { frame: 26, value: { x: 180, y: -70 }, ease: "linear" },
+          ],
+          scale: [
+            { frame: 4, value: { x: 1, y: 1 }, ease: "ease-in-out" },
+            { frame: 26, value: { x: 0.4, y: 0.4 }, ease: "linear" },
+          ],
+        },
+        ";opacity:0.7",
+      ),
       clip("under", "a.mp4", 0, [30, 130]),
       // An inset pops in turning over another clip, rests, then fades out.
       clip("inset", "b.mp4", 1, [34, 74], {

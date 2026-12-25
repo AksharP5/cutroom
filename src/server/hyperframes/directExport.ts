@@ -821,7 +821,7 @@ function placed({
     ...adjustments,
     ...toFrame,
     // The lookup fades a picture that fills the frame.
-    ...(placement.opacity < 1 && !(blended && fills)
+    ...(!moves && placement.opacity < 1 && !(blended && fills)
       ? [`colorchannelmixer=aa=${placement.opacity}`]
       : []),
     ...(opacities?.some((opacity) => opacity < 1)
