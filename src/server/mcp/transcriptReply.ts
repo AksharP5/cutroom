@@ -6,6 +6,7 @@ import {
   TranscriptViewSchema,
 } from "../../shared/project.ts";
 import type { TranscriptView } from "../../shared/project.ts";
+import { findRepeats } from "../../shared/repeats.ts";
 
 export const TranscriptDetailSchema = z.enum(["auto", "lines", "words"]);
 type Detail = z.infer<typeof TranscriptDetailSchema>;
@@ -21,6 +22,8 @@ const WORD_DETAIL_BUDGET = 64 * 1024;
 /** A transcription's line breaks at a sentence's end, after a pause this long or at this many words. */
 const LINE_PAUSE_SECONDS = 0.8;
 const LINE_WORDS = 12;
+/** A reply names this many repeats and counts the rest. */
+const REPEATS_LISTED = 50;
 
 const seconds = (value: number) => value.toFixed(2);
 
@@ -93,6 +96,25 @@ function lineText(line: readonly Word[]) {
   return `${time} ${ids} ${text}`;
 }
 
+/** Words said twice in a row where they play, as the ids of the first saying. */
+function repeatsIn(words: readonly Word[]) {
+  const repeats = findRepeats(
+    words
+      .filter((word) => !word.cut)
+      .toSorted((a, b) => a.timelineStart! - b.timelineStart!),
+  );
+  return {
+    ...(repeats.length && {
+      repeats: repeats.slice(0, REPEATS_LISTED).map((said) => ({
+        at: said[0]!.timelineStart!,
+        text: said.map((word) => word.text).join(" "),
+        wordIds: said.map((word) => word.id),
+      })),
+    }),
+    ...(repeats.length > REPEATS_LISTED && { repeatCount: repeats.length }),
+  };
+}
+
 const summary = (transcript: TranscriptView) => ({
   id: transcript.id,
   mediaPath: transcript.mediaPath,
@@ -144,6 +166,7 @@ export function transcriptsReply(
     detail: words ? "words" : "lines",
     transcripts: read.map(({ transcript, words: inRange, lines: inLines }) => ({
       ...summary(transcript),
+      ...repeatsIn(inRange),
       ...(words ? { words: inRange } : { lines: inLines.map(lineText) }),
     })),
     // A composition whose timeline can't be read leaves out its scripts; this says why.
