@@ -577,6 +577,9 @@ export function transcriptView(
         previous !== piece &&
         holdsInsert(reach(previous).end, reach(piece).start);
       previous = piece;
+      const whole = reach(piece);
+      const heard =
+        Math.min(word.end, whole.to) - Math.max(word.start, whole.from);
       for (const play of places[index]!) {
         byId.get(play.clip.id)!.words.push(
           play === piece
@@ -593,6 +596,7 @@ export function transcriptView(
         cut: false,
         timelineStart: at(piece, word.start),
         timelineEnd: at(piece, word.end),
+        ...(heard < (word.end - word.start) / 4 && { scrap: true }),
         ...(afterInsert && { afterInsert }),
       };
     },

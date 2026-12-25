@@ -77,13 +77,10 @@ import { cueOf } from "./subtitles";
 export const CAPTIONS_TRACK_KIND = "captions";
 
 /**
- * What a cut left of a word is not heard, so it is not captioned: under this many seconds, and
- * under this share of the word. A short word that plays whole, such as "a", always is.
+ * What a cut left of a word is not heard when it plays for less than this many seconds, so it is
+ * not captioned. A short word that plays whole, such as "a", always is.
  */
-const SLIVER = { seconds: 0.05, share: 0.25 };
-
-/** Before 25 December 2026, a short word that played whole was left out too. */
-const EARLIER_SLIVER: typeof SLIVER = { seconds: 0.05, share: Infinity };
+const SLIVER = 0.05;
 
 /** A captions clip in a composition and the file it plays. */
 export interface PlacedCaptions {
@@ -267,7 +264,7 @@ const playedWords = (
   view: TranscriptView,
   edits: ReadonlyMap<string, string>,
   duration: number,
-  sliver = SLIVER,
+  keepsShortWords = true,
 ) =>
   view.words
     .flatMap((word) =>
@@ -275,8 +272,8 @@ const playedWords = (
       word.cut ||
       word.timelineStart === null ||
       word.timelineEnd === null ||
-      word.timelineEnd - word.timelineStart <
-        Math.min(sliver.seconds, (word.end - word.start) * sliver.share)
+      ((word.scrap || !keepsShortWords) &&
+        word.timelineEnd - word.timelineStart < SLIVER)
         ? []
         : [
             {
@@ -302,9 +299,9 @@ export function layoutCaptions(
   composition: { fps: Fps; width: number; height: number; duration: number },
   wordTransforms: Captions["wordTransforms"] = {},
   layout: CaptionLayout = {},
-  sliver = SLIVER,
+  keepsShortWords = true,
 ) {
-  const words = playedWords(view, edits, composition.duration, sliver);
+  const words = playedWords(view, edits, composition.duration, keepsShortWords);
   const groups = groupWords(words, composition, layout).map((group) => ({
     ...group,
     end: Math.min(group.end, composition.duration),
@@ -566,7 +563,8 @@ function handEditsOf(
   if (asLaidOut.get(placed.captions) === transcript.words) return [];
   const ours =
     ownLines(placed, transcript) ||
-    [SLIVER, EARLIER_SLIVER].some((sliver) =>
+    // Before 25 December 2026, a short word that played whole was left out too.
+    [true, false].some((keepsShortWords) =>
       sameCaptions(
         layoutCaptions(
           transcriptView(transcript, timeline),
@@ -575,7 +573,7 @@ function handEditsOf(
           composition,
           placed.captions.wordTransforms,
           placed.captions.layout,
-          sliver,
+          keepsShortWords,
         ).captions,
         placed.captions,
       ),

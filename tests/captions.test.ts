@@ -164,7 +164,7 @@ test("adding captions is named for the step in Changes, not as a composition edi
   }
 });
 
-test("captions keep short words, at double speed too, and leave out what a cut left of one", async () => {
+test("captions keep short words, sped up too, and leave out what a cut left of one", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
     const transcript = TranscriptSchema.parse(
@@ -196,6 +196,14 @@ test("captions keep short words, at double speed too, and leave out what a cut l
       ),
     );
     expect(await generate()).toEqual(["It costs a lot.", "Gone."]);
+    await writeFile(
+      path,
+      (await readFile(path, "utf8")).replace(
+        'data-start="0" data-duration="6" data-playback-rate="2"',
+        'data-start="0" data-duration="2" data-playback-rate="6"',
+      ),
+    );
+    expect((await generate()).join(" ")).toBe("It costs a lot. Gone.");
     await writeFile(
       path,
       source
