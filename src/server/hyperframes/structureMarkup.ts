@@ -149,6 +149,13 @@ export function structureMarkup(
     // write them differently from the copy.
     if (!(node instanceof Element) || node.prefix !== null)
       throw new Error("The live preview holds markup its check cannot read.");
+    // The runtime takes a scene and its scripts out of the page and puts them back as the playhead
+    // moves, so only the scene's place counts. Its styles stay.
+    const scene = node.getAttribute("data-hf-scene");
+    if (scene !== null && node.localName !== "style") {
+      if (node.localName !== "script") out.push(`<!--hf-scene:${scene}-->`);
+      return;
+    }
     const attributes = live
       ? attributesOf(node)
       : [...node.attributes].map(({ name, value }): [string, string] => [
