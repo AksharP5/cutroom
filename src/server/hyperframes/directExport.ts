@@ -119,7 +119,9 @@ type Piece = Picture &
     foregrounds?: (TitleLayer | Piece)[];
     adjustmentCubes: string[];
     overTitleCubes: string[];
+    /** What draws the vignette over everything, and the one under the overlays. */
     mask?: Mask;
+    underMask?: Mask;
     underFinish?: FinishStep[];
     finish?: FinishStep[];
     /** The pictures beneath this one that still show, bottom-up. */
@@ -463,22 +465,25 @@ export async function prepareDirectExport(
     }
     return drawn;
   };
+  const vignetted = async (vignette: Picture["vignette"]) => {
+    if (!vignette) return;
+    const key = JSON.stringify(vignette);
+    const saved = vignettes.get(key);
+    if (saved) return saved;
+    const mask = await saveMask(
+      vignetteMask(plan.width, plan.height, vignette),
+    );
+    vignettes.set(key, mask);
+    return mask;
+  };
   const piece = async (segment: Picture): Promise<Piece> => {
     const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
-    let mask;
-    if (segment.vignette) {
-      const key = JSON.stringify(segment.vignette);
-      mask = vignettes.get(key);
-      if (!mask) {
-        mask = await saveMask(
-          vignetteMask(plan.width, plan.height, segment.vignette),
-        );
-        vignettes.set(key, mask);
-      }
-    }
+    const mask = await vignetted(segment.vignette);
+    const underMask = await vignetted(segment.underVignette);
     return {
       ...segment,
       ...(mask && { mask }),
+      ...(underMask && { underMask }),
       ...sources.get(segment.src)!,
       cubes: await lookups(cubes),
       adjustmentCubes: await lookups(adjustmentCubes),
@@ -1756,11 +1761,12 @@ async function encodePartAttempt(
         ),
       );
     const out = piece.mask ? `lit${index}` : composited;
-    if (piece.mask)
+    const darken = (mask: Mask, from: string, to: string) =>
       chains.push(
-        `color=black:s=${width}x${height}:r=${rate},format=yuv420p,trim=end_frame=1[black${index}]`,
-        `[${out}][black${index}][${openMask(piece.mask, frame)}:v]maskedmerge,${deliveryTags}[${composited}]`,
+        `color=black:s=${width}x${height}:r=${rate},format=yuv420p,trim=end_frame=1[${from}k]`,
+        `[${from}][${from}k][${openMask(mask, frame)}:v]maskedmerge,${deliveryTags}[${to}]`,
       );
+    if (piece.mask) darken(piece.mask, out, composited);
     const adjustments = adjustmentFilters(piece.adjustmentCubes);
     const overTitle = adjustmentFilters(piece.overTitleCubes);
     const layers = [
@@ -1786,8 +1792,8 @@ async function encodePartAttempt(
       !!piece.foregrounds &&
       ((overTitle.length > 0 && !ungraded) ||
         piece.foregrounds.some((layer) => !("overlay" in layer)));
-    // A box under a title reads the picture as delivered.
-    const bareRgb = rgb && !piece.underFinish?.length;
+    // A vignette or box under a title reads the picture as delivered.
+    const bareRgb = rgb && !piece.underMask && !piece.underFinish?.length;
     const fade = layers.findIndex((layer) => layer.piece.dissolve);
     const fading = layers[fade];
     let page: string | null | undefined;
@@ -1847,20 +1853,24 @@ async function encodePartAttempt(
       chains.push(`${base}[${out}]`);
       continue;
     }
-    if (piece.underFinish?.length) {
-      // Boxes under a title work on the finished picture, before the title is drawn on it.
+    if (piece.underMask || piece.underFinish?.length) {
+      // These work on the finished picture, before the title is drawn on it.
       const bare = rgb ? `g${index}` : `s${index}_0`;
-      chains.push(
-        `${base}[u${index}_0]`,
-        ...finishChains(
-          piece,
-          piece.underFinish,
-          `u${index}_0`,
-          bare,
-          openMask,
-          input,
-        ),
-      );
+      const boxed = piece.underFinish?.length ? `v${index}_0` : bare;
+      const lit = piece.underMask ? `u${index}_0` : boxed;
+      chains.push(`${base}[${lit}]`);
+      if (piece.underMask) darken(piece.underMask, lit, boxed);
+      if (piece.underFinish?.length)
+        chains.push(
+          ...finishChains(
+            piece,
+            piece.underFinish,
+            boxed,
+            bare,
+            openMask,
+            input,
+          ),
+        );
       if (rgb) chains.push(`[${bare}]${decoded},format=gbrp[s${index}_0]`);
     } else chains.push(`${base}[s${index}_0]`);
     const finish = rgb
