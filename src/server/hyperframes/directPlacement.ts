@@ -132,7 +132,7 @@ export function wholePixels(placement: Placement, rect: Rect, frame: Size) {
  * pixel and an unrotated one must lie on or outside it.
  */
 export function coversFrame(placement: Placement, rect: Rect, frame: Size) {
-  if (placement.opacity < 1) return false;
+  if (placement.opacity < 1 || placement.radius) return false;
   const place = placeOnFrame(placement, frame);
   const corners = [
     place({ x: rect.left, y: rect.top }),
@@ -172,6 +172,26 @@ export function coversFrame(placement: Placement, rect: Rect, frame: Size) {
   );
 }
 
+/**
+ * How much of each pixel of a `size` picture of `rect` its box's rounded corners leave, from 0 to
+ * 255, as a `geq` expression.
+ */
+export function roundedCorners(
+  radius: number,
+  rect: Rect,
+  size: Size,
+  frame: Size,
+) {
+  const r = Math.min(radius, frame.width / 2, frame.height / 2);
+  const across = (rect.right - rect.left) / size.width;
+  const down = (rect.bottom - rect.top) / size.height;
+  const beyond = (at: string, from: number, step: number, length: number) =>
+    `max(0,abs((${at}+0.5)*${step}+${from - length / 2})-${length / 2 - r})`;
+  const x = beyond("X", rect.left, across, frame.width);
+  const y = beyond("Y", rect.top, down, frame.height);
+  return `255*clip(0.5-(hypot(${x},${y})-${r})/${Math.sqrt(across * down)},0,1)`;
+}
+
 /** Whether what lies beneath shows through a picture in any frame. */
 export const seeThrough = ({
   placement,
@@ -179,4 +199,5 @@ export const seeThrough = ({
   still,
 }: Pick<SourceLayer, "placement" | "moves" | "still">) =>
   !!still?.translucent ||
+  !!placement?.shadow ||
   (moves ?? (placement ? [placement] : [])).some(({ opacity }) => opacity < 1);

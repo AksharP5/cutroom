@@ -52,6 +52,7 @@ import {
   contentRect,
   cropSize,
   placeOnFrame,
+  roundedCorners,
   seeThrough,
   visibleRect,
   wholePixels,
@@ -703,39 +704,52 @@ function placed({
   translucent?: boolean;
 }) {
   const content = contentRect(fit, picture, frame);
-  const shown = visibleRect(content, placement.crop, frame);
-  if (!shown)
+  const visible = visibleRect(content, placement.crop, frame);
+  if (!visible)
     throw new Error("A placed clip with nothing visible was planned.");
   const across = (content.right - content.left) / picture.width;
   const down = (content.bottom - content.top) / picture.height;
   // Round each source edge independently. An Inset can cut between samples even though
   // its destination below lands on whole pixels.
-  const x = Math.round((shown.left - content.left) / across);
-  const y = Math.round((shown.top - content.top) / down);
+  const x = Math.round((visible.left - content.left) / across);
+  const y = Math.round((visible.top - content.top) / down);
   const crop = {
     x,
     y,
-    width: Math.round((shown.right - content.left) / across) - x,
-    height: Math.round((shown.bottom - content.top) / down) - y,
+    width: Math.round((visible.right - content.left) / across) - x,
+    height: Math.round((visible.bottom - content.top) / down) - y,
   };
   // Unrotated on whole pixels, it is resized to its box and laid there with no warp.
-  const target = moves ? null : wholePixels(placement, shown, frame);
+  const landing = moves ? null : wholePixels(placement, visible, frame);
   // Resample once to about the size it is drawn at, so the warp below moves it by less than a pixel.
   // A moving picture is shrunk to its largest size and left to the warp to enlarge, as the browser does.
   const largest = (axis: "scaleX" | "scaleY") =>
     moves
       ? Math.min(1, Math.max(...moves.map((move) => move[axis])))
       : placement[axis];
-  const size = target ?? {
+  const drawn = landing ?? {
     width: Math.max(
       1,
-      Math.round((shown.right - shown.left) * largest("scaleX")),
+      Math.round((visible.right - visible.left) * largest("scaleX")),
     ),
     height: Math.max(
       1,
-      Math.round((shown.bottom - shown.top) * largest("scaleY")),
+      Math.round((visible.bottom - visible.top) * largest("scaleY")),
     ),
   };
+  const { radius } = placement;
+  const shadow =
+    placement.shadow && castShadow(index, placement.shadow, drawn, visible);
+  // From here on, the picture is the sheet it lies on with its shadow.
+  const { size, shown } = shadow ?? { size: drawn, shown: visible };
+  const target =
+    landing && shadow
+      ? {
+          ...size,
+          left: landing.left - shadow.left,
+          top: landing.top - shadow.top,
+        }
+      : landing;
   const canvas = {
     width: Math.max(size.width, frame.width) + 2 * MARGIN,
     height: Math.max(size.height, frame.height) + 2 * MARGIN,
@@ -776,6 +790,8 @@ function placed({
   const fills =
     !!inside &&
     opaque &&
+    !radius &&
+    !shadow &&
     !inside.left &&
     !inside.top &&
     inside.right === frame.width &&
@@ -788,8 +804,10 @@ function placed({
         ]
       : [];
   // Resampled as it is, a clear pixel's own colour would bleed into the edge beside it.
-  const weigh = (filter: "premultiply" | "unpremultiply") =>
-    translucent ? [`${filter}=inplace=1`] : [];
+  const weigh = (
+    filter: "premultiply" | "unpremultiply",
+    clear = translucent,
+  ) => (clear ? [`${filter}=inplace=1`] : []);
   const picturePart = [
     ...before,
     ...(grading.length
@@ -803,8 +821,21 @@ function placed({
     crop.height !== picture.height
       ? [`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}`]
       : []),
-    ...(size.width !== crop.width || size.height !== crop.height
-      ? [`scale=${size.width}:${size.height}:flags=bicubic`]
+    ...(drawn.width !== crop.width || drawn.height !== crop.height
+      ? [`scale=${drawn.width}:${drawn.height}:flags=bicubic`]
+      : []),
+    ...(radius
+      ? [
+          // Every channel is weighed by its alpha already when the picture has its own.
+          `null[r${index}];color=s=${drawn.width}x${drawn.height}:r=${rate},format=gbrap,trim=end_frame=1,geq=${["r", "g", "b", "a"].map((channel) => `${channel}='${translucent || channel === "a" ? roundedCorners(radius, visible, drawn, frame) : 255}'`).join(":")}[e${index}];[r${index}][e${index}]blend=${translucent ? "all" : "c3"}_mode=multiply`,
+        ]
+      : []),
+    ...(shadow
+      ? [
+          ...weigh("unpremultiply"),
+          shadow.filter,
+          ...(target ? [] : weigh("premultiply", true)),
+        ]
       : []),
     ...(target
       ? []
@@ -815,7 +846,7 @@ function placed({
           warp(corners),
           `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
         ]),
-    ...weigh("unpremultiply"),
+    ...weigh("unpremultiply", shadow ? !target : translucent),
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
     ...adjustments,
@@ -868,6 +899,54 @@ function placed({
     // last frame has no duration, so the composite beneath ends it.
     `[${onto ?? `b${index}`}][q${index}]${[`overlay=format=gbrp${target ? `:x=${target.left}:y=${target.top}` : ""}${onto ? "" : ":shortest=1"}`, ...after].join(",")}`,
   ].join(";");
+}
+
+/**
+ * Lays a straight-alpha picture drawn at `size` for the box rectangle `rect` on a larger sheet
+ * with its shadow beneath: the size and box rectangle of the sheet, where the picture lies on it,
+ * and the filter. The first frame casts the shadow of the whole run.
+ */
+function castShadow(
+  index: number,
+  { x, y, blur, color }: NonNullable<Placement["shadow"]>,
+  size: { width: number; height: number },
+  rect: { left: number; top: number; right: number; bottom: number },
+) {
+  const across = size.width / (rect.right - rect.left);
+  const down = size.height / (rect.bottom - rect.top);
+  const reach = (shift: number) => Math.max(0, Math.ceil(shift + 3 * blur));
+  const left = Math.ceil(reach(-x) * across);
+  const top = Math.ceil(reach(-y) * down);
+  const sheet = {
+    width: left + size.width + Math.ceil(reach(x) * across),
+    height: top + size.height + Math.ceil(reach(y) * down),
+  };
+  const [red, green, blue, alpha = 255] = color
+    .slice(1)
+    .match(/../g)!
+    .map((channel) => Number.parseInt(channel, 16));
+  const cast = [
+    "trim=end_frame=1",
+    `pad=${sheet.width}:${sheet.height}:${left + Math.round(x * across)}:${top + Math.round(y * down)}:color=black@0`,
+    ...(blur
+      ? [`gblur=sigma=${blur * across}:sigmaV=${blur * down}:steps=4:planes=8`]
+      : []),
+    `lutrgb=r=${red}:g=${green}:b=${blue}:a=val*${alpha / 255}`,
+    "loop=loop=-1:size=1",
+    "setpts=N/FRAME_RATE/TB",
+  ];
+  return {
+    left,
+    top,
+    size: sheet,
+    shown: {
+      left: rect.left - left / across,
+      top: rect.top - top / down,
+      right: rect.left + (sheet.width - left) / across,
+      bottom: rect.top + (sheet.height - top) / down,
+    },
+    filter: `split[n${index}][h${index}];[h${index}]${cast.join(",")}[o${index}];[o${index}][n${index}]overlay=x=${left}:y=${top}:format=gbrp:shortest=1`,
+  };
 }
 
 const secondsOf = (frames: number, fps: Fps) =>
@@ -929,6 +1008,8 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.cubes.length ||
     piece.dip ||
     piece.moves ||
+    placement.radius ||
+    placement.shadow ||
     placement.opacity < 1
   )
     return null;
