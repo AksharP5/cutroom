@@ -430,9 +430,9 @@ export function createMcpServer(options: McpOptions = {}) {
       inputSchema: { ...project, ...MediaSourcesPageSchema.shape },
       annotations: readOnly,
     },
-    ({ projectId, limit, offset }) =>
+    ({ projectId, limit, offset, composition }) =>
       request(
-        `/projects/${id(projectId)}/media/sources?${new URLSearchParams({ limit: String(limit), offset: String(offset) })}`,
+        `/projects/${id(projectId)}/media/sources?${new URLSearchParams({ limit: String(limit), offset: String(offset), ...(composition !== undefined && { composition }) })}`,
       ),
   );
   registry.registerTool(
