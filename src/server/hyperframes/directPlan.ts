@@ -1627,8 +1627,8 @@ export function planDirectExport(
       }
       return basePlacement(clip);
     };
-    // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
-    // zoomed still, placed clip or title goes to the browser.
+    // A zoom punches into the video it magnifies, on either side of a dissolve. A zoomed title goes
+    // to the browser.
     const zooming = advanceZooms(start)[0];
     const regionZoom = (clip: Clip) =>
       zoomRuns((frame) => clip.id && zoomed?.(clip.id, frame));
@@ -1682,9 +1682,18 @@ export function planDirectExport(
         if ("reason" in drawn) return drawn;
         let { placement } = drawn;
         let moves: SourceLayer["moves"];
-        if (clip.move) {
+        const region = zooming && regionZoom(clip);
+        // A zoom magnifies a full-frame video as one picture, and any other by moving it.
+        const magnify =
+          region && (placement || clip.move || drawn.still)
+            ? (frame: number) => zoomed?.(clip.id!, frame)
+            : undefined;
+        const move = magnify
+          ? magnifiedMove(clip.move, placement ?? FULL_FRAME, magnify, box)
+          : clip.move;
+        if (move) {
           placement ??= FULL_FRAME;
-          const runs = moveRuns(clip.move, placement, start, end);
+          const runs = moveRuns(move, placement, start, end);
           if (runs.every(({ at }) => at.opacity === 0)) continue;
           if (runs.length === 1) placement = { ...placement, ...runs[0]!.at };
           else
@@ -1693,12 +1702,15 @@ export function planDirectExport(
         const clear = seeThrough({ placement, moves });
         // The dip animates the opacity of a see-through clip as well.
         if (dip && (drawn.blend || clear)) return dip;
-        const region = zooming && regionZoom(clip);
-        if (region && (placement || drawn.still || clip.punch))
+        if (region && clip.punch)
           return { reason: `The zoom on "${clip.name}" needs the browser` };
         if (clip.punch && drawn.placement)
           return { reason: `The motion on "${clip.name}" needs the browser` };
-        const zoom = clip.punch ? zoomRuns(clip.punch) : region;
+        const zoom = clip.punch
+          ? zoomRuns(clip.punch)
+          : magnify
+            ? undefined
+            : region;
         let fade: (typeof fading)[number] | undefined;
         if (fading.length > 0) {
           for (const span of fading) {
@@ -2157,6 +2169,28 @@ function placedAt(move: Move, placement: Placement, frame: number) {
     opacity: Number(opacity.toFixed(4)),
   };
 }
+
+/** Where a zoom over a placed clip puts it: scaled about the frame's top left with its offset, and moved. */
+const magnifiedMove =
+  (
+    move: Move | undefined,
+    placement: Placement,
+    zoomAt: (frame: number) => Punch | undefined,
+    { width, height }: Size,
+  ): Move =>
+  (frame) => {
+    const at = { ...placement, ...move?.(frame) };
+    const zoom = zoomAt(frame);
+    if (!zoom) return at;
+    const { scale } = zoom;
+    return {
+      ...at,
+      x: zoom.x + scale * at.x + ((scale - 1) * width) / 2,
+      y: zoom.y + scale * at.y + ((scale - 1) * height) / 2,
+      scaleX: at.scaleX * scale,
+      scaleY: at.scaleY * scale,
+    };
+  };
 
 /** A moving clip's placements from `start` to `end`, one for each stretch it rests. */
 function moveRuns(
