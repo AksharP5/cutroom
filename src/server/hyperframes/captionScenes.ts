@@ -204,13 +204,15 @@ export async function captionDataUpdate(
     )
       return;
     const head = content.slice(0, fileStart);
-    const layout = / data-caption-layout="[^"]*"/;
-    const oldLayout = layout.exec(innerTag)?.[0];
-    const newLayout = layout.exec(head)?.[0];
-    if (!!oldLayout !== !!newLayout) return;
+    // The saved line choices, corrections and word styles, each written only once there are any.
+    const overrides =
+      /(?<= data-caption-transcript="[^"]*")(?: data-caption-(?:layout|word-edits|word-transforms)="[^"]*")*/;
+    const oldOverrides = overrides.exec(innerTag)?.[0];
+    const newOverrides = overrides.exec(head)?.[0];
+    if (oldOverrides === undefined || newOverrides === undefined) return;
     const before =
       head
-        .replace(layout, () => oldLayout ?? "")
+        .replace(overrides, () => oldOverrides)
         .replace(
           / data-duration="[^"]*"( data-cutroom-captions=)/,
           ` data-duration="${oldDuration}"$1`,
@@ -254,7 +256,7 @@ export async function captionDataUpdate(
         ` data-hf-id="${nextId}"`,
       ) +
       innerTag
-        .replace(layout, () => newLayout ?? "")
+        .replace(overrides, () => newOverrides)
         .replace(` data-hf-id="${innerId}"`, ` data-hf-id="${rootId}"`) +
       stage +
       HOST_END;
