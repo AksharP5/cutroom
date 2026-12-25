@@ -1,7 +1,7 @@
 // Modified by Cutroom to apply the monitor volume and silence hidden media without
 // either write being mistaken for an authored volume edit, and to leave held sound unloaded and
 // unseeked on a capture page. A joined audio source starts at its first kept sample. An element
-// the playhead follows can be left unsteered.
+// the playhead follows can be left unsteered. Sound starts when it is due, not a tick ahead.
 import { isVolumeLocked, setRuntimeVolume, volumeChangedOutsideRuntime } from "./runtimeVolume";
 import { sourceLengthOf } from "./sourceLength";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
@@ -741,7 +741,7 @@ export function syncRuntimeMedia(params: {
   keepLateMedia?: boolean;
   /** False while the playhead is not moving (audio output has not started): a paused video waits for it. */
   clockAdvancing?: boolean;
-  /** How far the next tick will move the playhead: an audio clip due within it starts now. */
+  /** How far the next tick will move the playhead: a video due within half of it starts now. */
   cueAheadSeconds?: number;
   /** Seeks a sounding element under a gain dip; false when it has no dip stage and the sync seeks it plainly. */
   seekUnderDip?: (el: HTMLMediaElement, target: number) => boolean;
@@ -769,7 +769,7 @@ export function syncRuntimeMedia(params: {
     const dueIn = clip.start - params.timeSeconds;
     const cueAhead =
       el.tagName === "AUDIO"
-        ? (params.cueAheadSeconds ?? 0)
+        ? 0
         : params.playing && videoStartLatency !== null
           ? videoStartLatency * params.playbackRate + (params.cueAheadSeconds ?? 0) / 2
           : 0;

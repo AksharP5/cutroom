@@ -1,6 +1,7 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to let its live preview rediscover adapter animations after adding clips,
-// leave proxy decisions to the preload pass, keep media its footage pipeline parked, read
+// tick between frames where the next sound starts, leave proxy decisions to the preload pass, keep
+// media its footage pipeline parked, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. Play, Pause and paused seeks visit the clips near the
 // playhead. Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
@@ -4446,6 +4447,26 @@ export function initSandboxRuntimeModular(): void {
   runtimeCleanupCallbacks.push(watchMediaFetches(document));
   runtimeCleanupCallbacks.push(watchMediaErrors(document));
 
+  // A frame can land well before or after a cut in the sound, which play() starts there and then.
+  let soundStartTimerId: ReturnType<typeof wallSetTimeout> | null = null;
+  const tickAtNextSoundStart = (clips: RuntimeMediaClip[]) => {
+    wallClearTimeout(soundStartTimerId);
+    const now = clock.now();
+    const next = Math.min(
+      ...clips.flatMap(({ el, start }) =>
+        el.tagName === "AUDIO" && start > now && !webAudio.ownsElement(el) ? [start] : [],
+      ),
+    );
+    if (!Number.isFinite(next)) return;
+    soundStartTimerId = wallSetTimeout(
+      () => {
+        if (state.tornDown || !clock.isPlaying()) return;
+        cancelTransportTick();
+        transportTick();
+      },
+      Math.ceil(((next - now) / state.playbackRate) * 1000),
+    );
+  };
   let lastVisibilityPassSeconds: number | null = null;
   const syncMediaForCurrentState = (timingRevision?: number, metadataAtRest = false) => {
     if (previewSeek?.time !== undefined && !previewSeek.committing) return;
@@ -4537,6 +4558,7 @@ export function initSandboxRuntimeModular(): void {
         },
       });
     }
+    if (indexed && state.isPlaying) tickAtNextSoundStart(mediaClips);
     if (syncedClips && indexed) {
       lastSyncedMediaTimeSeconds = state.currentTime;
       // Unvisited clips were out of window at both ends of this seek: only visited ones can be in.
