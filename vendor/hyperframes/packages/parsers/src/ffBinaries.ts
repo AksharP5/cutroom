@@ -1,3 +1,4 @@
+// Modified by Cutroom so a host can answer what ffprobe says about a file from one read of its own.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readSync, rmdirSync } from "node:fs";
@@ -445,6 +446,17 @@ export function mediaInputFormatArgs(
   }
   return ["-format_whitelist", allowed(formats)];
 }
+
+let headerReader: ((filePath: string) => Promise<string>) | undefined;
+
+/** Has the host answer probes of a local file: ffprobe's JSON for the format and every stream, tags and dispositions included. */
+export function setMediaHeaderReader(reader: typeof headerReader): void {
+  headerReader = reader;
+}
+
+/** The host's answer for a local file, or undefined when no host reads for this process. */
+export const hostMediaHeader = (filePath: string): Promise<string> | undefined =>
+  headerReader?.(filePath);
 
 export function mediaInputArgs(
   listingBinary: string,

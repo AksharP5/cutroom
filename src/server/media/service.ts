@@ -24,6 +24,7 @@ import {
   mediaCacheKey,
   mediaFingerprint,
 } from "./cacheKeys";
+import { footageHeader } from "./header";
 import { FilmstripSchema, PiecesSchema, filmstripLayout } from "./protocol";
 import type {
   Filmstrip,
@@ -861,6 +862,11 @@ export function createMediaService(
           };
           const work = async (sheet?: number) => {
             let tiles = 0;
+            // A file it cannot read goes to the worker without one, which says why it failed.
+            const header =
+              (kind === "probe" &&
+                (await footageHeader(source).catch(() => null))) ||
+              undefined;
             const worker = startMediaWorker(
               {
                 kind,
@@ -869,6 +875,7 @@ export function createMediaService(
                 ...(kind === "pieces" && { projectDir: project.path }),
                 ffmpeg,
                 ffprobe,
+                header,
                 info,
                 time,
                 ramp: ramp && { run: ramp.run, frames: ramp.frames },

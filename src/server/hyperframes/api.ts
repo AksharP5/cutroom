@@ -77,6 +77,7 @@ import {
   rebaseSceneImageDeclarations,
 } from "./imageVariables";
 import type { lintHyperframeHtml } from "@hyperframes/core/lint";
+import { setMediaHeaderReader } from "@hyperframes/parsers/ff-binaries";
 import { createLinter } from "./lint";
 import { declaredFonts } from "../timeline/titles";
 import {
@@ -212,6 +213,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
+import { mediaHeader } from "../media/header";
 import { convertHeicUploads } from "../media/heic";
 import type { MediaService, OriginalSounds, RampPins } from "../media/service";
 
@@ -654,6 +656,7 @@ export function createHyperframesApi(
   const exportRequest = new AsyncLocalStorage<ExportRequest>();
   /** The timeline the editor shows while it asks for lint; unset lints every timeline in full. */
   const lintScope = new AsyncLocalStorage<string>();
+  setMediaHeaderReader(mediaHeader);
   const linter = createLinter();
   const timelineLints = new Map<
     string,

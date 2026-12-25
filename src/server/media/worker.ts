@@ -186,17 +186,19 @@ async function colourTags(video: { height: number; codec: string }) {
 }
 try {
   if (task.kind === "probe") {
-    const raw = await run([
-      task.ffprobe,
-      "-v",
-      "error",
-      ...localMediaInputOptions,
-      "-show_entries",
-      "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
-      "-of",
-      "json",
-      task.source,
-    ]);
+    const raw =
+      task.header ??
+      (await run([
+        task.ffprobe,
+        "-v",
+        "error",
+        ...localMediaInputOptions,
+        "-show_entries",
+        "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
+        "-of",
+        "json",
+        task.source,
+      ]));
     const probe = z
       .object({
         streams: z.array(
