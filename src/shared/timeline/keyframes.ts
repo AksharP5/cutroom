@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { withoutFlatHolds } from "./mix";
 import { KEYFRAME_PROPERTIES, KeyframeValueSchemas } from "./schema";
 import type {
   Clip,
@@ -101,7 +102,7 @@ const CLEARED = {
 } satisfies Record<KeyframeProperty, Partial<Clip>>;
 
 /** CSS easing for each named ease, applied from a keyframe to the next. */
-const EASE_CURVES = {
+export const EASE_CURVES = {
   linear: [0, 0, 1, 1],
   "ease-in": [0.42, 0, 1, 1],
   "ease-out": [0, 0, 0.58, 1],
@@ -165,20 +166,38 @@ export function valueAt<P extends KeyframeProperty>(
   property: P,
   frame: number,
 ): KeyframeValues[P] {
-  const spec = PROPERTIES[property];
   const track = tracksOf(clip)[property];
-  if (!track) return spec.read(clip);
+  return track
+    ? trackValueAt(property, track, frame)
+    : PROPERTIES[property].read(clip);
+}
+
+/** What a property's keyframes show at a frame. */
+export function trackValueAt<P extends KeyframeProperty>(
+  property: P,
+  track: Keyframe<P>[],
+  frame: number,
+): KeyframeValues[P] {
   const next = track.findIndex((keyframe) => keyframe.frame > frame);
   if (next === 0) return track[0]!.value;
   if (next === -1) return track.at(-1)!.value;
   const from = track[next - 1]!;
   const to = track[next]!;
-  return spec.mix(
+  return PROPERTIES[property].mix(
     from.value,
     to.value,
     easeProgress(from.ease, (frame - from.frame) / (to.frame - from.frame)),
   );
 }
+
+/** The ease of a keyframe put in at `frame`, so a held value stays held to the next one. */
+const easeInto = (
+  track: readonly { frame: number; ease: KeyframeEase }[],
+  frame: number,
+): KeyframeEase =>
+  track.findLast((keyframe) => keyframe.frame <= frame)?.ease === "hold"
+    ? "hold"
+    : "linear";
 
 /**
  * Keyframes with `by` frames opened at clip-local `frame`: keyframes from there move later, and
@@ -202,7 +221,7 @@ export function openKeyframes(
           { frame, value, ease: "linear" },
           ...(after[0]!.frame === frame
             ? []
-            : [{ frame: frame + by, value, ease: "linear" as const }]),
+            : [{ frame: frame + by, value, ease: easeInto(track, frame) }]),
         ]
       : [];
     return {
@@ -259,12 +278,35 @@ export function closeKeyframes(
 }
 
 /**
+ * Whether a cut at `end` left both pieces inside one move between the same two keyframes. Speed
+ * changes round each piece's keyframes to whole frames, so their values at the cut can differ.
+ */
+function sameMove<P extends KeyframeProperty>(
+  head: Keyframe<P>[],
+  end: number,
+  tail: Keyframe<P>[],
+) {
+  const move = (track: Keyframe<P>[], frame: number) => {
+    const next = track.findIndex((keyframe) => keyframe.frame > frame);
+    const from = track[next - 1];
+    return from && JSON.stringify([from.value, from.ease, track[next]!.value]);
+  };
+  const across = move(head, end);
+  return (
+    across !== undefined &&
+    across === move(tail, 0) &&
+    head.every((keyframe) => keyframe.frame !== end)
+  );
+}
+
+/**
  * One clip's keyframes from two pieces': the first's before its `end`, holding its values there,
- * then the second's from `at`, both in frames into the first.
+ * then the second's from `at`, both in frames into the first. Where their values differ, or only
+ * one has keyframes, each piece keeps its own value up to the join.
  */
 export function joinKeyframes(
   first: Clip,
-  second: Pick<Clip, "keyframes">,
+  second: Clip,
   end: number,
   at: number,
 ): Keyframes | null {
@@ -273,23 +315,40 @@ export function joinKeyframes(
     const head = tracksOf(first)[property];
     const tail = tracksOf(second)[property];
     if (!head && !tail) return {};
+    const opening = valueAt(second, property, 0);
+    const carries = head && tail && sameMove(head, end, tail);
+    const meets =
+      carries ||
+      JSON.stringify(valueAt(first, property, end)) === JSON.stringify(opening);
+    const holdFrom = meets || at > end ? end : end - 1;
+    const held: Keyframe<P>[] =
+      meets && at === end
+        ? []
+        : [
+            {
+              frame: holdFrom,
+              value: valueAt(first, property, holdFrom),
+              ease: meets ? easeInto(head ?? [], end) : "hold",
+            },
+          ];
+    const moved = (tail ?? [])
+      .filter((keyframe) => keyframe.frame >= 0)
+      .map((keyframe) => ({ ...keyframe, frame: keyframe.frame + at }));
+    const opens: Keyframe<P>[] =
+      moved[0]?.frame === at || carries
+        ? []
+        : [{ frame: at, value: opening, ease: easeInto(tail ?? [], 0) }];
     return {
-      [property]: [
-        ...(head?.filter((keyframe) => keyframe.frame < end) ?? []),
-        ...(head && at > end
-          ? [
-              {
-                frame: end,
-                value: valueAt(first, property, end),
-                ease: "linear" as const,
-              },
-            ]
-          : []),
-        ...(tail
-          ?.filter((keyframe) => keyframe.frame >= 0)
-          .map((keyframe) => ({ ...keyframe, frame: keyframe.frame + at })) ??
-          []),
-      ],
+      [property]: withoutFlatHolds(
+        [
+          ...(head ?? []).filter((keyframe) => keyframe.frame < holdFrom),
+          ...held,
+          ...opens,
+          ...moved,
+        ],
+        [...held, ...opens],
+        ({ value }) => JSON.stringify(value),
+      ),
     };
   };
   return KEYFRAME_PROPERTIES.reduce<Tracks>(
@@ -419,6 +478,30 @@ export function moveKeyframe<P extends KeyframeProperty>(
       )
       .sort((a, b) => a.frame - b.frame),
   );
+}
+
+/** The clip with one ease on the keyframes `picked` answers true for. */
+export function easeKeyframes(
+  clip: Clip,
+  picked: (property: KeyframeProperty, frame: number) => boolean,
+  ease: KeyframeEase,
+): Clip {
+  const tracks = tracksOf(clip);
+  const eased = <P extends KeyframeProperty>(property: P): Tracks =>
+    tracks[property]
+      ? {
+          [property]: tracks[property].map((keyframe) =>
+            picked(property, keyframe.frame) ? { ...keyframe, ease } : keyframe,
+          ),
+        }
+      : {};
+  return {
+    ...clip,
+    keyframes: KEYFRAME_PROPERTIES.reduce<Tracks>(
+      (all, property) => ({ ...all, ...eased(property) }),
+      {},
+    ),
+  };
 }
 
 /** Keyframes on a clip whose first frame moves `by` frames later in its content. */

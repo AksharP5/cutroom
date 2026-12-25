@@ -10,8 +10,10 @@ import { localMediaPath } from "../../shared/media";
 import {
   apply,
   clipEnd,
+  cutInTwo,
   mergeRanges,
   rangeTracks,
+  splitRefused,
   toSeconds,
   trackLabel,
 } from "../../shared/timeline/apply";
@@ -43,6 +45,8 @@ import { hasRamp } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
 import type { Levels } from "../media/levels";
+import { CUT_FROM_ATTRIBUTE } from "../timeline/composition";
+import type { ParsedComposition } from "../timeline/composition";
 import type { CutEdge, CutNote } from "./cutNotes";
 
 const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
@@ -679,12 +683,8 @@ function cutEdge(
 const leftAlone = (timeline: Timeline, track: number, change: string) =>
   `${trackLabel(timeline, track)} is locked, or has auto-select and sync lock off, so a ripple delete leaves it alone. Change that to ${change}.`;
 
-function scriptRanges(
-  transcript: PlayedTranscript,
-  timeline: Timeline,
-  ranges: { from: number; to: number }[],
-): CommandInput[] {
-  if (!ranges.length) return [];
+/** The B-roll, music and other media a Script cut shortens at their tails, rather than cut in two. */
+function shortenedMedia(transcript: PlayedTranscript, timeline: Timeline) {
   const { fps } = timeline;
   const spans = (clips: Clip[]) =>
     mergeRanges(clips.map((clip) => [clip.start, clipEnd(clip)] as const));
@@ -781,7 +781,7 @@ function scriptRanges(
     }
   }
   const tracks = rangeTracks(timeline, true);
-  const shortenThrough = timeline.clips
+  return timeline.clips
     .filter(
       (clip) =>
         tracks.has(clip.track) &&
@@ -791,6 +791,15 @@ function scriptRanges(
         !hasRamp(clip),
     )
     .map(({ id }) => id);
+}
+
+function scriptRanges(
+  transcript: PlayedTranscript,
+  timeline: Timeline,
+  ranges: { from: number; to: number }[],
+): CommandInput[] {
+  if (!ranges.length) return [];
+  const shortenThrough = shortenedMedia(transcript, timeline);
   return [
     {
       type: "removeRanges",
@@ -1029,7 +1038,7 @@ export function cutCommands(
           leftAlone(timeline, clip.track, "cut these words"),
         );
       const restrictions = clip.sourceRestrictions;
-      if (!restrictions?.copy && !restrictions?.remove) continue;
+      if (!restrictions?.split && !restrictions?.remove) continue;
       const end = clip.start + clip.duration;
       let low = 0;
       let high = removed.length;
@@ -1043,7 +1052,7 @@ export function cutCommands(
         if (from >= end) break;
         const refused =
           clip.start < from && end > to
-            ? restrictions.copy
+            ? restrictions.split && splitRefused(clip, restrictions.split)
             : clip.start >= from && end <= to
               ? restrictions.remove
               : undefined;
@@ -1089,6 +1098,48 @@ export function cutCommands(
 }
 
 /**
+ * Finds the clips that stop Script from taking a stretch out of the timeline: ones it would cut in
+ * two that can't be, and pieces of a clip the page animates that would move apart.
+ */
+export function uncuttableClips(
+  { timeline, elements }: ParsedComposition,
+  transcript: PlayedTranscript,
+): (from: number, to: number) => Clip[] {
+  const held = ({ sourceRestrictions }: Clip) =>
+    !!(sourceRestrictions?.split ?? sourceRestrictions?.words);
+  const holding = timeline.clips.filter(held);
+  if (!holding.length) return () => [];
+  const byLink = groupByLink(timeline.clips);
+  const nearby = [
+    ...new Set(
+      holding.flatMap((clip) =>
+        clip.link === null ? [clip] : (byLink.get(clip.link) ?? [clip]),
+      ),
+    ),
+  ];
+  const tracks = rangeTracks(timeline, true);
+  const shortened = new Set(shortenedMedia(transcript, timeline));
+  const pieces = new Map<string, Clip[]>();
+  for (const clip of holding) {
+    if (!clip.sourceRestrictions?.words) continue;
+    const whole = elements.get(clip.id)?.attrs[CUT_FROM_ATTRIBUTE] ?? clip.id;
+    pieces.set(whole, [...(pieces.get(whole) ?? []), clip]);
+  }
+  const apart = [...pieces.values()].filter((group) => group.length > 1);
+  return (from, to) => {
+    const moves = (clip: Clip) => tracks.has(clip.track) && from <= clip.start;
+    return [
+      ...cutInTwo(nearby, { from, to }, timeline, tracks, shortened).filter(
+        held,
+      ),
+      ...apart.flatMap((group) =>
+        group.some(moves) && !group.every(moves) ? [group[0]!] : [],
+      ),
+    ];
+  };
+}
+
+/**
  * Pause tightening as one ripple `removeRanges`: every pause longer than `leave` seconds, between
  * two neighbouring placed words as the timeline plays them, loses whole frames until `leave` is
  * left within a frame, from its middle, so the silence it keeps sits evenly either side. With
@@ -1097,6 +1148,7 @@ export function cutCommands(
  * do two with another clip between them.
  * Where the pause already has a cut in it, the stretch takes in that cut. Where an edge lands on
  * sound, the stretch slides whole to the quietest place in the pause. Tightening again changes nothing.
+ * `uncuttable` gives the clips that stop a stretch from going, and `left` lists the pauses kept for one.
  */
 export function tightenCommands(
   transcript: PlayedTranscript,
@@ -1105,6 +1157,7 @@ export function tightenCommands(
   wordIds?: ReadonlySet<string>,
   levels?: Levels,
   edges?: TightenEdges,
+  uncuttable: ReturnType<typeof uncuttableClips> = () => [],
 ) {
   const { fps } = timeline;
   const rate = fps.num / fps.den;
@@ -1249,6 +1302,7 @@ export function tightenCommands(
   // Words play in source order, but a moved passage plays them out of timeline order.
   type Range = { from: number; to: number; also: boolean };
   const removed: Range[] = [];
+  const left: Clip[][] = [];
   const tracks = rangeTracks(timeline, true);
   const byLink = groupByLink(timeline.clips);
   const checkedClips = new Set<Clip>();
@@ -1257,6 +1311,11 @@ export function tightenCommands(
   )) {
     const last = removed.at(-1);
     if (last && from < last.to) continue;
+    const stopping = uncuttable(from, to);
+    if (stopping.length) {
+      left.push(stopping);
+      continue;
+    }
     for (const cut of clips) {
       const group = cut.link === null ? [cut] : (byLink.get(cut.link) ?? [cut]);
       for (const clip of group) {
@@ -1272,7 +1331,7 @@ export function tightenCommands(
     removed.push({ from, to, also: false });
   }
   const commands = scriptRanges(transcript, timeline, removed);
-  return { commands, removed };
+  return { commands, removed, left };
 }
 
 /**
@@ -1455,6 +1514,49 @@ export function cutEdges(
       }),
     }))
     .filter(({ edges }) => edges.length);
+}
+
+/** Says how many pauses Tighten kept, and which clips it kept them for. */
+export function pausesLeft(left: readonly Clip[][]) {
+  const names = [...new Set(left.flat().map(clipName))];
+  const shown =
+    names.length > 3
+      ? [...names.slice(0, 2), `${names.length - 2} more`]
+      : names;
+  return `Left ${left.length} ${left.length === 1 ? "pause" : "pauses"} as ${left.length === 1 ? "it was" : "they were"}, because ${new Intl.ListFormat("en").format(shown)} can't be cut there.`;
+}
+
+/**
+ * Refuses an edit that would cut a clip the page animates, or move one piece of it away from
+ * another: the animation stays where it was.
+ */
+export function keepAnimatedPieces(
+  { timeline, elements }: ParsedComposition,
+  {
+    shifts,
+    splitClipIds,
+  }: {
+    shifts: ReadonlyMap<string, number>;
+    splitClipIds: ReadonlySet<string>;
+  },
+) {
+  const moved = new Map<string, number>();
+  for (const clip of timeline.clips) {
+    if (!clip.sourceRestrictions?.words) continue;
+    if (splitClipIds.has(clip.id))
+      throw new HttpError(
+        422,
+        splitRefused(clip, clip.sourceRestrictions.words),
+      );
+    const whole = elements.get(clip.id)?.attrs[CUT_FROM_ATTRIBUTE] ?? clip.id;
+    const shift = shifts.get(clip.id) ?? 0;
+    if (shift !== (moved.get(whole) ?? shift))
+      throw new HttpError(
+        422,
+        `Script can't change the words at a cut in ${clipName(clip)}. The page animates it, so the piece after the cut would fall out of step. Edit it in the timeline instead.`,
+      );
+    moved.set(whole, shift);
+  }
 }
 
 /**

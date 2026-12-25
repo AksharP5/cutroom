@@ -98,8 +98,9 @@ function isMediaOperation(entry: Entry) {
         isFreezeExport(source.path) ||
         entry.label === mediaRemoveLabel(source.path)
       : mediaPath(destination.path) &&
-        dirname(destination.path) === dirname(source.path) &&
-        (entry.category === "media" || entry.label.startsWith("Rename ")));
+        (entry.category === "media" ||
+          (dirname(destination.path) === dirname(source.path) &&
+            entry.label.startsWith("Rename "))));
   return (
     moved.length >= 2 &&
     moved.every((file) =>

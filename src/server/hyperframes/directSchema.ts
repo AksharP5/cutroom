@@ -3,6 +3,7 @@ import {
   ExportCaptureNoteSchema,
   ExportRangeSchema,
 } from "../../shared/export.ts";
+import { BLEND_NAMES } from "../../shared/timeline/elementStyle.ts";
 import { GradeSchema, VignetteSchema } from "../../shared/timeline/grade.ts";
 
 const frame = z.number().int().nonnegative();
@@ -60,6 +61,8 @@ const SourceLayerSchema = z.object({
   placement: PlacementSchema.optional(),
   /** A prepared cutout keeps its alpha even when its box fills the frame. */
   cutout: z.literal(true).optional(),
+  /** How the placed picture mixes with the pictures beneath it, which cover the frame. */
+  blend: z.enum(BLEND_NAMES).optional(),
   /** The clip's colour grade, drawn as a 3D LUT baked from it before placement. */
   grade: GradeSchema.optional(),
   /**

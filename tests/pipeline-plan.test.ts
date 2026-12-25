@@ -14,6 +14,7 @@ import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import {
   appearances,
   frameLayersAt,
+  playingLayersAt,
   shownAt,
   visibleAt,
 } from "../src/client/pipeline/layers";
@@ -438,6 +439,37 @@ test("lookahead prepares the pipeline’s return after an unclassified clip", ()
   ).toEqual([55, 60, 90]);
 });
 
+test("during Play the canvas already holds the next cut when a HyperFrames video ends over it", () => {
+  const drawn = (html: string, frame: number) => {
+    const plan = drawable(html);
+    const { timeline } = parseComposition(html, emptyTimelineSettings());
+    return playingLayersAt(timeline, plan, frame, (at) =>
+      frameLayersAt(timeline, plan, at, true),
+    )?.pictures.map(({ clip, time }) => [clip.id, time.toFixed(2)]);
+  };
+  const cut = page()
+    .replace(/<video id="broll".*<\/video>/, "")
+    .replace('<video id="a"', '<video id="a" data-playback-rate="2"');
+  // The page draws a to 90, where b starts ten seconds into its file.
+  expect([87, 88, 89, 90].map((frame) => drawn(cut, frame))).toEqual([
+    [],
+    [["b", "10.00"]],
+    [["b", "10.00"]],
+    [["b", "10.00"]],
+  ]);
+  const over = page().replace(
+    '<video id="broll"',
+    '<video id="broll" data-playback-rate="2"',
+  );
+  expect(drawn(over, 59)).toEqual([["a", "2.00"]]);
+  // Around a smaller picture the canvas is in view, so it keeps its own time.
+  const inset = over.replace(
+    `data-track-index="1" style="${fill}`,
+    `data-track-index="1" style="${fill};scale:0.5`,
+  );
+  expect(drawn(inset, 59)).toEqual([["a", "1.97"]]);
+});
+
 test("a frame showing one of HyperFrames' videos still draws the pipeline's beneath it", () => {
   const html = page(
     `<video id="loud" src="talk.mp4" data-start="0" data-duration="1" data-track-index="5" style="${fill}"></video>`,
@@ -460,21 +492,23 @@ test("a frame showing one of HyperFrames' videos still draws the pipeline's bene
   expect(shownAt(cut, plan, 20)!.map(({ clip }) => clip.id)).toEqual(["a"]);
 });
 
-test("a blended clip gives HyperFrames only the frames it shows in", () => {
+test("the pipeline draws blended footage, and HyperFrames the frames a blended title shows in", () => {
   const html = edit(page(), [
+    { type: "setClip", clipId: "b", style: { blend: "screen" } },
     { type: "setClip", clipId: "broll", style: { blend: "screen" } },
-    { type: "setClip", clipId: "title", style: { blend: "overlay" } },
   ]);
   const plan = drawable(html);
+  expect(plan.drawable).toEqual({ a: "fill", b: "cover", broll: "fill" });
   const { timeline } = parseComposition(html, emptyTimelineSettings());
-  expect(shownAt(timeline, plan, 45)).toBeNull();
-  // The title alone, after the b-roll it overlapped.
-  const alone = edit(html, [
-    { type: "setClip", clipId: "broll", style: { blend: null } },
-  ]);
-  const titled = parseComposition(alone, emptyTimelineSettings()).timeline;
-  expect(shownAt(titled, drawable(alone), 10)).toBeNull();
-  expect(shownAt(timeline, plan, 60)!.map(({ clip }) => clip.id)).toEqual([
+  // Blended b-roll that fills the frame still shows the picture beneath it.
+  expect(visibleAt(timeline, plan, 45)!.map(({ clip }) => clip.id)).toEqual([
     "a",
+    "broll",
   ]);
+  const titled = edit(html, [
+    { type: "setClip", clipId: "title", style: { blend: "overlay" } },
+  ]);
+  const { timeline: over } = parseComposition(titled, emptyTimelineSettings());
+  expect(shownAt(over, drawable(titled), 45)).toBeNull();
+  expect(shownAt(over, drawable(titled), 60)).toHaveLength(1);
 });

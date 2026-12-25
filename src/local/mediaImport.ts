@@ -15,7 +15,7 @@ import {
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { HttpError } from "../shared/errors";
-import { mediaKind } from "../shared/media";
+import { isHeic, MediaImportResultSchema, mediaKind } from "../shared/media";
 import { protectedPath } from "../shared/sourcePaths";
 
 export const importSocketPath = (
@@ -70,7 +70,8 @@ export const sourceIdentity = (info: {
 export async function openImportSource(
   path: string,
   expected?: string,
-  accepts: (name: string) => boolean = (name) => mediaKind(name) !== undefined,
+  accepts: (name: string) => boolean = (name) =>
+    mediaKind(name) !== undefined || isHeic(name),
 ) {
   const name = basename(path);
   if (
@@ -130,7 +131,7 @@ export const MediaImportEventSchema = z.discriminatedUnion("type", [
     copied: z.number(),
     total: z.number(),
   }),
-  z.object({ type: z.literal("result"), files: z.array(z.string()) }),
+  MediaImportResultSchema.extend({ type: z.literal("result") }),
   z.object({ type: z.literal("cancelled") }),
   z.object({ type: z.literal("error"), error: z.string() }),
 ]);
@@ -179,7 +180,7 @@ export async function requestMediaImport(
       const event = MediaImportEventSchema.parse(JSON.parse(line));
       if (event.type === "error") throw (failure = new Error(event.error));
       if (event.type === "cancelled") return null;
-      if (event.type === "result") return { files: event.files };
+      if (event.type === "result") return MediaImportResultSchema.parse(event);
       options.progress?.(event);
     }
   } catch (error) {

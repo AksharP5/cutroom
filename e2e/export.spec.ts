@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -58,6 +58,64 @@ async function exportable(page: Page, request: APIRequestContext) {
   );
   expect(written.ok()).toBeTruthy();
   return { project, errors };
+}
+
+/** Replaces the project's picture with one synced camera and screen take. */
+async function useScenes(projectPath: string) {
+  const size = { width: 320, height: 240 };
+  for (const [file, color] of [
+    ["camera", "red"],
+    ["screen", "blue"],
+  ]) {
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `color=${color}:s=320x240:r=30:d=1`,
+      join(projectPath, `${file}.mp4`),
+    ]);
+  }
+  await writeFile(
+    join(projectPath, "cutroom.json"),
+    JSON.stringify({
+      schemaVersion: 2,
+      annotations: [],
+      transcripts: [],
+      timelines: {
+        "index.html": {
+          tracks: [],
+          markers: [],
+          range: { in: null, out: null },
+          sources: {
+            "camera.mp4": { role: "camera", size },
+            "screen.mp4": { role: "screen", size },
+          },
+        },
+      },
+    }),
+  );
+  await writeFile(
+    join(projectPath, "index.html"),
+    `<main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
+    <video muted id="screen" src="screen.mp4" data-start="0" data-duration="1" data-track-index="0" data-link="take" data-hidden data-cutroom-scene="camera"></video>
+    <video muted id="camera" src="camera.mp4" data-start="0" data-duration="1" data-track-index="1" data-link="take" data-cutroom-scene="camera"></video>
+  </main>`,
+  );
+}
+
+/** Holds the first matching POST until it is released. */
+async function holdPost(page: Page, url: string) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(url, async (route) => {
+    if (route.request().method() === "POST") await gate;
+    await route.continue();
+  });
+  return release;
 }
 
 async function expectEncoded(path: string, duration = 1) {
@@ -367,52 +425,81 @@ test("an export finished while hidden does not stay on the next project's Export
   expect(errors).toEqual([]);
 });
 
+test("a Resolve export left running in another project keeps its error, then its result", async ({
+  page,
+  request,
+}, info) => {
+  const { project, errors } = await exportable(page, request);
+  const { project: other } = await exportable(page, request);
+  const folder = join(project.path, "Unplugged");
+  await mkdir(folder);
+  const url = `**/api/projects/${project.id}/export`;
+  let release = () => {};
+  await page.route(url, async (route) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await route.continue();
+  });
+  const open = async (id: string) => {
+    await page.getByRole("button", { name: "Projects", exact: true }).click();
+    await page.locator(`.home-project[data-project="${id}"]`).click();
+    await expect(page).toHaveURL(new RegExp(id));
+    await page.locator(".export-indicator").click();
+  };
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const mp4 = dialog.getByRole("button", { name: "Export MP4", exact: true });
+  const format = dialog.getByRole("combobox", { name: "Format" });
+  const submit = dialog.getByRole("button", { name: "Export for Resolve" });
+  const exportThenLeave = async () => {
+    const sent = page.waitForRequest(url);
+    await submit.click();
+    await sent;
+    await expect(dialog).toContainText("Writing the Resolve folder.");
+    await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+    await open(other.id);
+    await expect(mp4).toBeVisible();
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+  };
+
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await format.click();
+  await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+  await dialog.getByLabel("Folder", { exact: true }).fill(folder);
+  await exportThenLeave();
+  await rm(folder, { recursive: true });
+  const refused = page.waitForResponse(url);
+  release();
+  expect((await refused).status()).toBe(400);
+  await open(project.id);
+  await dialog.screenshot({ path: info.outputPath("left-error.png") });
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The output folder does not exist.",
+  );
+
+  await exportThenLeave();
+  const exported = page.waitForResponse(url, { timeout: 60_000 });
+  release();
+  const { outputPath } = ResolveExportSchema.parse(
+    await (await exported).json(),
+  );
+  await open(project.id);
+  await dialog.screenshot({ path: info.outputPath("left-result.png") });
+  await expect(dialog).toContainText("Ready for Resolve.");
+  await expect(dialog).toContainText(outputPath);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(mp4).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("Multiple keeps the chosen angles and overlays until New export", async ({
   page,
   request,
 }) => {
   const { project, errors } = await exportable(page, request);
-  const size = { width: 320, height: 240 };
-  for (const [file, color] of [
-    ["camera", "red"],
-    ["screen", "blue"],
-  ]) {
-    await promisify(execFile)("ffmpeg", [
-      "-v",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      `color=${color}:s=320x240:r=30:d=1`,
-      join(project.path, `${file}.mp4`),
-    ]);
-  }
-  await writeFile(
-    join(project.path, "cutroom.json"),
-    JSON.stringify({
-      schemaVersion: 2,
-      annotations: [],
-      transcripts: [],
-      timelines: {
-        "index.html": {
-          tracks: [],
-          markers: [],
-          range: { in: null, out: null },
-          sources: {
-            "camera.mp4": { role: "camera", size },
-            "screen.mp4": { role: "screen", size },
-          },
-        },
-      },
-    }),
-  );
-  await writeFile(
-    join(project.path, "index.html"),
-    `<main data-composition-id="main" data-width="320" data-height="240" data-duration="1" data-fps="30" data-no-timeline>
-    <video muted id="screen" src="screen.mp4" data-start="0" data-duration="1" data-track-index="0" data-link="take" data-hidden data-cutroom-scene="camera"></video>
-    <video muted id="camera" src="camera.mp4" data-start="0" data-duration="1" data-track-index="1" data-link="take" data-cutroom-scene="camera"></video>
-  </main>`,
-  );
+  await useScenes(project.path);
   await page.goto(`/#project/${project.id}`);
   const open = page.getByRole("button", { name: "Export", exact: true });
   await open.click();
@@ -451,6 +538,165 @@ test("Multiple keeps the chosen angles and overlays until New export", async ({
   await chooseMultiple();
   await expect(camera).toBeChecked();
   await expect(overlays).toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+test("New export after Hide takes the viewer's current title and keeps a value typed in the dialog", async ({
+  page,
+  request,
+}, info) => {
+  const { project, errors } = await exportable(page, request);
+  const variables = [
+    { id: "title", type: "string", label: "Title", default: "Untitled" },
+    { id: "place", type: "string", label: "Place", default: "Nowhere" },
+  ];
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html data-composition-variables='${JSON.stringify(variables)}'><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-duration="1"><div id="picture" class="clip" data-start="0" data-duration="1" data-track-index="0"><b data-var-text="title">Untitled</b> <i data-var-text="place">Nowhere</i></div></main></body></html>`,
+  );
+  const preview = async (title: string) => {
+    const response = await request.put(
+      `/api/cutroom/projects/${project.id}/variables/preview`,
+      { data: { composition: "index.html", values: { title } } },
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await preview("Episode 1");
+  await page.goto(`/#project/${project.id}`);
+  const inspected = page
+    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("textbox", { name: "Title", exact: true });
+  await expect(inspected).toHaveValue("Episode 1");
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const title = dialog.getByRole("textbox", { name: "Title", exact: true });
+  const place = dialog.getByRole("textbox", { name: "Place", exact: true });
+  await expect(title).toHaveValue("Episode 1");
+  await place.fill("Lisbon");
+  const submit = dialog.getByRole("button", { name: "Export MP4" });
+  await submit.click();
+  await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+  await preview("Episode 2");
+  await expect(inspected).toHaveValue("Episode 2");
+  await page
+    .getByRole("button", { name: "Export complete", exact: true })
+    .click({ timeout: 45_000 });
+  await dialog.getByRole("button", { name: "New export", exact: true }).click();
+  await dialog.screenshot({ path: info.outputPath("title.png") });
+  await expect(title).toHaveValue("Episode 2");
+  await expect(place).toHaveValue("Lisbon");
+  const sent = page.waitForRequest(`**/api/projects/${project.id}/render`);
+  await submit.click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    variables: { title: "Episode 2", place: "Lisbon" },
+  });
+  await expect(dialog).toContainText("Finished", { timeout: 45_000 });
+  expect(errors).toEqual([]);
+});
+
+test("a one-camera export that fails while hidden retries with the same Scene", async ({
+  page,
+  request,
+}, info) => {
+  const { project, errors } = await exportable(page, request);
+  await useScenes(project.path);
+  const folder = join(project.path, "Unplugged");
+  await mkdir(folder);
+  const release = await holdPost(page, `**/api/projects/${project.id}/render`);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const scene = dialog.getByRole("combobox", { name: "Scene" });
+  const overlays = dialog.getByRole("checkbox", { name: /B-roll/ });
+  await scene.click();
+  await page.getByRole("option", { name: "Camera", exact: true }).click();
+  await overlays.uncheck();
+  await dialog.getByLabel("Folder", { exact: true }).fill(folder);
+  const submit = dialog.getByRole("button", { name: "Export MP4" });
+  await submit.click();
+  await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+  await rm(folder, { recursive: true });
+  release();
+  const failed = page.getByRole("button", {
+    name: "Export failed",
+    exact: true,
+  });
+  await expect(failed).toBeVisible();
+  await mkdir(folder);
+  await failed.click();
+  await dialog.screenshot({ path: info.outputPath("scene.png") });
+  await expect(scene).toHaveText("Camera");
+  await expect(overlays).not.toBeChecked();
+  const sent = page.waitForRequest(`**/api/projects/${project.id}/render`);
+  await submit.click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    cutroom: { scene: "camera", includeOverlays: false },
+  });
+  // Once it finishes, the next export starts from the cut again.
+  await dialog
+    .getByRole("button", { name: "New export", exact: true })
+    .click({ timeout: 45_000 });
+  await expect(scene).toHaveText("As cut");
+  expect(errors).toEqual([]);
+});
+
+test("a hidden Resolve export keeps its error, then its result", async ({
+  page,
+  request,
+}, info) => {
+  const { project, errors } = await exportable(page, request);
+  const folder = join(project.path, "Unplugged");
+  await mkdir(folder);
+  const url = `**/api/projects/${project.id}/export`;
+  let release = await holdPost(page, url);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+  const location = dialog.getByLabel("Folder", { exact: true });
+  await location.fill(folder);
+  const submit = dialog.getByRole("button", { name: "Export for Resolve" });
+  const hide = async () => {
+    await expect(dialog).toContainText("Writing the Resolve folder.");
+    await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  const reopen = () => page.locator(".export-indicator").click();
+
+  await submit.click();
+  await hide();
+  await rm(folder, { recursive: true });
+  const refused = page.waitForResponse(url);
+  release();
+  expect((await refused).status()).toBe(400);
+  await mkdir(folder);
+  await reopen();
+  await dialog.screenshot({ path: info.outputPath("resolve-error.png") });
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The output folder does not exist.",
+  );
+  await expect(location).toHaveValue(folder);
+
+  await page.unroute(url);
+  release = await holdPost(page, url);
+  await submit.click();
+  await hide();
+  const exported = page.waitForResponse(url, { timeout: 60_000 });
+  release();
+  const { outputPath } = ResolveExportSchema.parse(
+    await (await exported).json(),
+  );
+  await reopen();
+  await dialog.screenshot({ path: info.outputPath("resolve-result.png") });
+  await expect(dialog).toContainText("Ready for Resolve.");
+  await expect(dialog).toContainText(outputPath);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await reopen();
+  await expect(
+    dialog.getByRole("button", { name: "Export MP4", exact: true }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -541,6 +787,39 @@ test("changing the export folder refreshes the suggested name and preserves a ty
   await page.getByLabel("Folder", { exact: true }).fill(project.path);
   await expect(page.getByRole("button", { name: "Export MP4" })).toBeEnabled();
   await expect(filename).toHaveValue("My name");
+});
+
+test("edits save while a hidden Resolve export runs", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  const url = `**/api/projects/${project.id}/export`;
+  let release = () => {};
+  await page.route(url, async (route) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await route.continue();
+  });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+  const sent = page.waitForRequest(url);
+  await dialog.getByRole("button", { name: "Export for Resolve" }).click();
+  await sent;
+  await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+  await page.keyboard.press("m");
+  await expect
+    .poll(() => readFile(join(project.path, "cutroom.json"), "utf8"))
+    .toMatch(/"markers":\s*\[\s*\{/);
+  const exported = page.waitForResponse(url, { timeout: 60_000 });
+  release();
+  expect((await exported).ok()).toBe(true);
+  expect(errors).toEqual([]);
 });
 
 test("Export reports a refused pending edit instead of rendering the saved version", async ({
@@ -1211,6 +1490,40 @@ test("Export holds its place from settings to finished and reopens with its fold
   releaseTyped();
   await expect(exportButton).toBeEnabled();
   await expect(location).toHaveValue(project.path);
+  expect(errors).toEqual([]);
+});
+
+test("a finished export focuses Open unless focus has moved on", async ({
+  page,
+  request,
+}) => {
+  const { project, errors } = await exportable(page, request);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator('[data-clip="picture"]')).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const open = dialog.getByRole("link", { name: "Open", exact: true });
+  const close = dialog.getByRole("button", { name: "Close dialog" });
+  const start = async () => {
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const submit = dialog.getByRole("button", { name: "Export MP4" });
+    await expect(submit).toBeEnabled();
+    await submit.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Hide" })).toBeVisible();
+  };
+  await start();
+  await expect(open).toBeFocused({ timeout: 45_000 });
+  await page.keyboard.press("Escape");
+
+  await start();
+  await dialog.getByRole("button", { name: "Hide" }).click();
+  await page.getByRole("button", { name: /^Export(ing| complete)/ }).click();
+  await expect(open).toBeFocused({ timeout: 45_000 });
+  await page.keyboard.press("Escape");
+
+  await start();
+  await close.focus();
+  await expect(open).toBeVisible({ timeout: 45_000 });
+  await expect(close).toBeFocused();
   expect(errors).toEqual([]);
 });
 

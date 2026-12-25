@@ -31,6 +31,7 @@ import {
   resolve,
   sep,
 } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
   affectsProjectSignature,
   applyFileMutations,
@@ -420,7 +421,7 @@ export async function createProjectStore(options: {
         allowMissing: true,
       });
       ownWrites.getStore()?.check();
-      await mkdir(dirname(absolute), { recursive: true });
+      await mkdirWithinProjectAsync(project.path, dirname(absolute));
       const text = content(path);
       ownWrites.getStore()?.check();
       const written = await writeFile(absolute, text, { flag: "wx" }).then(
@@ -733,7 +734,11 @@ export async function createProjectStore(options: {
           }),
         })),
       );
-      return current.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return current.sort(
+        (a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt) ||
+          b.createdAt.localeCompare(a.createdAt),
+      );
     },
     get,
     history,

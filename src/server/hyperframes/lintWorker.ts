@@ -204,6 +204,19 @@ async function lintTimelineHtml(
 ) {
   const [html, options] = args;
   const result = await lintHyperframeHtml(...args);
+  // Captions name the font their timeline declares, and no timeline plays a file linted without one.
+  if (
+    options?.isSubComposition &&
+    !options.projectFontFamilies &&
+    generatedCaptions(html)
+  ) {
+    const findings = result.findings.filter(
+      ({ code }) => code !== "font_family_without_font_face",
+    );
+    result.errorCount -= result.findings.length - findings.length;
+    result.findings = findings;
+    result.ok = result.errorCount === 0;
+  }
   if (options?.compSrcPath)
     applyCutroomPolicy(
       result,

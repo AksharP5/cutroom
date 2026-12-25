@@ -148,6 +148,11 @@ const cutroomTools: Record<
     kind: "edit",
     object: (target) => target ?? "a media file",
   },
+  media_relink: {
+    verb: ["Relinked", "Relinking", "Relink"],
+    kind: "edit",
+    object: (target) => target ?? "a media file",
+  },
   media_remove: {
     verb: ["Removed", "Removing", "Remove"],
     kind: "edit",

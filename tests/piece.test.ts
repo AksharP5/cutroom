@@ -634,64 +634,65 @@ test(
   full ? 600_000 : 5_000,
 );
 
-test(
-  "exhaustively re-encodes three frame periods of stored values for selected rate and curve pairs",
-  () => {
-    const curves: Curve[] = [1, 1.03125, 0.1, 2, 3.3333333, ramp];
-    const reduced: [Fps, Curve][] = [
-      [ntsc, 1],
-      [thirty, 1.03125],
-      [film, 0.1],
-      [fps(48), 2],
-      [fps(120), 3.3333333],
-      [fps(128), ramp],
-      [fps(240), ramp],
-      [fps(60_000, 1001), 1],
+const exhaustiveCurves: Curve[] = [1, 1.03125, 0.1, 2, 3.3333333, ramp];
+const reduced: [Fps, Curve][] = [
+  [ntsc, 1],
+  [thirty, 1.03125],
+  [film, 0.1],
+  [fps(48), 2],
+  [fps(120), 3.3333333],
+  [fps(128), ramp],
+  [fps(240), ramp],
+  [fps(60_000, 1001), 1],
+];
+const exhaustivePairs = full
+  ? rates
+      .slice(0, 13)
+      .flatMap((rate) =>
+        exhaustiveCurves.map((curve): [Fps, Curve] => [rate, curve]),
+      )
+  : reduced;
+
+test.each(exhaustivePairs)(
+  "exhaustively re-encodes three frame periods of stored values at rate %j and curve %j",
+  (rate, curve) => {
+    const period = (rate.den * 1_000_000) / rate.num;
+    const span = Math.ceil(
+      3 * period * (typeof curve === "number" ? curve : 1),
+    );
+    const targets = [
+      ...[0, 1, 2, 3, 31, 100_003].map((frame) => frames(frame, rate)),
+      ...[1, 48, 12_301, 7_200_000_123].map(micros),
+      fraction(BigInt(rate.den), 2n * BigInt(rate.num)),
     ];
-    const pairs = full
-      ? rates
-          .slice(0, 13)
-          .flatMap((rate) => curves.map((curve): [Fps, Curve] => [rate, curve]))
-      : reduced;
-    for (const [rate, curve] of pairs) {
-      const period = (rate.den * 1_000_000) / rate.num;
-      const span = Math.ceil(
-        3 * period * (typeof curve === "number" ? curve : 1),
-      );
-      const targets = [
-        ...[0, 1, 2, 3, 31, 100_003].map((frame) => frames(frame, rate)),
-        ...[1, 48, 12_301, 7_200_000_123].map(micros),
-        fraction(BigInt(rate.den), 2n * BigInt(rate.num)),
-      ];
-      // Every in-point or offset is exercised at each pair's frame and off-grid start.
-      for (const start of [
-        ...[0, 1, 7].map((frame) => frames(frame, rate)),
-        ...[48, 12_300, 1_012_300].map(micros),
-      ]) {
-        for (let value = 0; value < span; value++) {
-          const stored =
-            typeof curve === "number"
-              ? { mediaStart: value }
-              : { mediaStart: 725000, offset: value };
-          const map = decode(stored, curve, start, rate);
-          for (const target of targets) {
-            const roundTrip = decode(
-              encode(map, curve, target, rate),
-              curve,
-              target,
-              rate,
+    // Every in-point or offset is exercised at each pair's frame and off-grid start.
+    for (const start of [
+      ...[0, 1, 7].map((frame) => frames(frame, rate)),
+      ...[48, 12_300, 1_012_300].map(micros),
+    ]) {
+      for (let value = 0; value < span; value++) {
+        const stored =
+          typeof curve === "number"
+            ? { mediaStart: value }
+            : { mediaStart: 725000, offset: value };
+        const map = decode(stored, curve, start, rate);
+        for (const target of targets) {
+          const roundTrip = decode(
+            encode(map, curve, target, rate),
+            curve,
+            target,
+            rate,
+          );
+          if (
+            roundTrip.c !== map.c ||
+            roundTrip.tau !== map.tau ||
+            roundTrip.zero !== map.zero
+          )
+            deepStrictEqual(
+              roundTrip,
+              map,
+              `rate ${rate.num}/${rate.den}, value ${value}`,
             );
-            if (
-              roundTrip.c !== map.c ||
-              roundTrip.tau !== map.tau ||
-              roundTrip.zero !== map.zero
-            )
-              deepStrictEqual(
-                roundTrip,
-                map,
-                `rate ${rate.num}/${rate.den}, value ${value}`,
-              );
-          }
         }
       }
     }

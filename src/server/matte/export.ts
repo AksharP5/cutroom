@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join, posix, relative } from "node:path";
-import { scanHtmlOpeningTags } from "@hyperframes/parsers";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
+import {
+  decodeAuthoredAttribute,
+  scanHtmlOpeningTags,
+} from "@hyperframes/parsers";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { z } from "zod";
@@ -72,7 +76,9 @@ export function mattedVideos(
       )
         return [];
     }
-    const automation = value("data-automation")?.value ?? null;
+    const automation = decodeAuthoredAttribute(
+      value("data-automation")?.value ?? "",
+    );
     if (!(rate > 0) || parseRateLane(automation) !== null)
       throw new Error(
         `${value("id")?.value ?? src.value} has a speed ramp and its background removed, which cannot be exported yet. Set a constant speed, or keep its background.`,
@@ -404,7 +410,7 @@ export async function prepareMatteExport(options: {
     await Bun.sleep(250);
   }
   const parent = await projectPath(options.project, EXPORT_FOLDER, true);
-  await mkdir(parent, { recursive: true });
+  await mkdirWithinProjectAsync(options.project.path, parent);
   // A folder only this export made: nothing already there, a link included, is written through.
   const absolute = join(parent, randomUUID());
   await mkdir(absolute);

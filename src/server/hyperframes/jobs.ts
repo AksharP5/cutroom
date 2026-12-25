@@ -3,7 +3,6 @@ import type { Stats } from "node:fs";
 import {
   link,
   lstat,
-  mkdir,
   mkdtemp,
   readFile,
   rm,
@@ -14,6 +13,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { freemem, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { runFfmpeg, usableCpuCount } from "@hyperframes/engine";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
@@ -22,7 +22,11 @@ import type { RenderRequestOptions } from "@hyperframes/producer";
 import { browserExecutable } from "./render";
 import { diagnostics, renderFailure } from "./renderFailure";
 import { checkExport } from "./exportCheck";
-import { planCaptureBrowsers, planTitleCapture } from "./exportMemory";
+import {
+  FRAME_CACHE_MB,
+  planCaptureBrowsers,
+  planTitleCapture,
+} from "./exportMemory";
 import { captureDocument, timedCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
 import { frameTime } from "../../shared/timeline/time";
@@ -802,7 +806,7 @@ export function createRenderWorkers(configuration: {
           throw new Error(
             "Node.js 22.19 or newer is required for local exports.",
           );
-        await mkdir(dirname(outputPath), { recursive: true });
+        await mkdirWithinProjectAsync(options.project.dir, dirname(outputPath));
         // Refuse a taken name before rendering. Publishing refuses it again, so no file is replaced.
         if (existsSync(outputPath))
           throw new Error(
@@ -1213,6 +1217,9 @@ export function createRenderWorkers(configuration: {
               PUPPETEER_TMP_DIR: scratch,
               PRODUCER_TMP_PROJECT_DIR: scratch,
               HYPERFRAMES_EXTRACT_CACHE_DIR: join(scratch, "frames"),
+              PRODUCER_FRAME_DATA_URI_CACHE_BYTES_MB:
+                process.env.PRODUCER_FRAME_DATA_URI_CACHE_BYTES_MB ??
+                String(FRAME_CACHE_MB),
               ...(fallback && "browsers" in fallback
                 ? {
                     PRODUCER_MAX_WORKERS: String(fallback.browsers),

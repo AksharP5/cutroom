@@ -171,7 +171,11 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       hostname: "127.0.0.1",
       port: 0,
       idleTimeout: 120,
-      fetch: (request) => app.fetch(request),
+      async fetch(request) {
+        if (new URL(request.url).pathname.endsWith("/chart-grade.cube"))
+          await Bun.sleep(750);
+        return app.fetch(request);
+      },
     });
     const mcp = createMcpHttpHandler({ baseUrl: server.url.origin });
     app.all("/mcp", (c) => mcp(c.req.raw));

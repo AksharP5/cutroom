@@ -354,7 +354,8 @@
   --breakpoint-drawer: 1304px;
   --breakpoint-rail: 1024px;
   --breakpoint-short: 960px;
-  --width-left-base: 320px; /* Media above's column, and the most the project's cell takes, so its buttons keep their place */
+  --width-left-base: 320px; /* Media above's column */
+  --width-project: clamp(320px, 30vw, 420px); /* The most the project's cell takes, over any column */
   --width-left: var(--width-left-base);
   --width-left-min: 300px;
   --width-left-max: 560px;

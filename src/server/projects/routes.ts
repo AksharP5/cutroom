@@ -8,8 +8,9 @@ import { projectMutationGuard } from "./authorization";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { statSync, writeFileSync } from "node:fs";
-import { mkdir, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
 import { fileContentVersion } from "@hyperframes/studio-server";
@@ -53,14 +54,18 @@ import {
   ExportDefaultsSchema,
   ExportDestinationSchema,
 } from "../../shared/export";
-import { MediaRemoveSchema, MediaRenameSchema } from "../../shared/media";
+import {
+  MediaRelinkSchema,
+  MediaRemoveSchema,
+  MediaRenameSchema,
+} from "../../shared/media";
 import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
 import { nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { listMedia } from "./media";
-import { mediaUses, removeMedia, renameMedia } from "./mediaFiles";
+import { mediaUses, relinkMedia, removeMedia, renameMedia } from "./mediaFiles";
 import { ReviewFileError, addAnnotation, reviewPosition } from "./review";
 import type { ReviewService } from "./review";
 import { ProjectFolderChangedError, readSource } from "./store";
@@ -341,6 +346,21 @@ export function createProjectRoutes(
       ),
     );
   });
+  api.post("/projects/:id/media/relink", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const input = parseInput(MediaRelinkSchema, await c.req.json());
+    return c.json(
+      await reviews.editAssets(
+        project,
+        c.req.header(AGENT_HEADER),
+        () => relinkMedia(store, project, input, agentWho(c, project)),
+        {
+          sources: true,
+          historyId: (result) => result.historyId,
+        },
+      ),
+    );
+  });
   api.get("/projects/:id/timelines", async (c) =>
     c.json({
       timelines: await listTimelines(await store.get(c.req.param("id"))),
@@ -501,7 +521,7 @@ export function createProjectRoutes(
             }
             if (!source) {
               checkFolder();
-              await mkdir(dirname(absolute), { recursive: true });
+              await mkdirWithinProjectAsync(project.path, dirname(absolute));
               const destination = await projectWritePath(project, body.path, {
                 allowMissing: true,
               });

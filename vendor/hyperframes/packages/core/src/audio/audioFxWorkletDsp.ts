@@ -161,6 +161,10 @@ export const DENOISE_LATENCY_SAMPLES = DN_N;
  */
 const DN_WINDOW_SECONDS = 1.6;
 const DN_SUBWINDOWS = 8;
+/** How long a floor outlasts the sound it came from, so a gap between clips does not forget the room. */
+const DN_MEMORY_SECONDS = 60;
+/** Input a render needs ahead of a range to hold the same floor: the memory, and time to settle before it. */
+export const DENOISE_WARMUP_SECONDS = DN_MEMORY_SECONDS + 2;
 /** Noise power is a lower bound tracked on a smoothed spectrum; this lifts it back to the mean. */
 const DN_BIAS = 2;
 /** Decision-directed weight: how much of the last frame's clean estimate carries into this one. */
@@ -219,7 +223,7 @@ function dnFft(re: Float64Array, im: Float64Array, sign: number): void {
 
 /**
  * Spectral noise reduction. Each bin's noise floor is the lowest smoothed power
- * it held over the last 1.6 s, a Wiener gain removes the share that floor
+ * it held over the last 1.6 s of sound, a Wiener gain removes the share that floor
  * explains, never by more than Reduction, and the gain rises over one hop (under
  * 3 ms) and falls over 80 ms so onsets and consonant releases keep their level
  * and word tails fade with the room.
@@ -234,13 +238,16 @@ class DenoiseDsp implements AudioFxDspProcessor {
   private readonly fall: number;
   private readonly smoothing: number;
   private readonly subLength: number;
+  private readonly memory: number;
+  private readonly settled: number;
   private subFrames = 0;
   private readonly power = new Float64Array(DN_BINS);
   private readonly smoothed = new Float64Array(DN_BINS);
   private readonly current = new Float64Array(DN_BINS).fill(Infinity);
-  private readonly past = Array.from({ length: DN_SUBWINDOWS }, () =>
-    new Float64Array(DN_BINS).fill(Infinity),
-  );
+  private readonly past = Array.from({ length: DN_SUBWINDOWS }, () => ({
+    lowest: new Float64Array(DN_BINS).fill(Infinity),
+    age: 0,
+  }));
   private readonly gain = new Float64Array(DN_BINS).fill(1);
   private readonly clean = new Float64Array(DN_BINS);
   private readonly re: Float64Array[] = [];
@@ -257,7 +264,10 @@ class DenoiseDsp implements AudioFxDspProcessor {
     this.rise = Math.exp(-1);
     this.fall = Math.exp(-hopSeconds / 0.08);
     this.smoothing = Math.exp(-hopSeconds / 0.025);
+    // One frame's power is far below the mean in some bins; the smoothing needs a few to even that out.
+    this.settled = DN_N / DN_HOP + Math.ceil(0.075 / hopSeconds);
     this.subLength = Math.ceil(DN_WINDOW_SECONDS / hopSeconds / DN_SUBWINDOWS);
+    this.memory = Math.floor(DN_MEMORY_SECONDS / (this.subLength * hopSeconds));
   }
 
   update(next: Record<string, unknown>): void {
@@ -292,28 +302,32 @@ class DenoiseDsp implements AudioFxDspProcessor {
     }
     if (++this.subFrames >= this.subLength) {
       this.subFrames = 0;
-      const oldest = this.past.shift()!;
-      oldest.set(this.current);
-      this.past.push(oldest);
-      this.current.fill(Infinity);
+      for (const sub of this.past) if (++sub.age > this.memory) sub.lowest.fill(Infinity);
+      if (this.current[0]! < Infinity) {
+        const oldest = this.past.shift()!;
+        oldest.lowest.set(this.current);
+        oldest.age = 0;
+        this.past.push(oldest);
+        this.current.fill(Infinity);
+      }
     }
     // Digital silence (before the first clip, in a gap, or a ring a seek just
-    // cleared) is not the room: the floor learns only from a whole frame of sound.
+    // cleared) is not the room: the floor learns only from settled frames of sound.
     this.heard = newest > 1e-12 ? this.heard + 1 : 0;
-    const learning = this.heard >= DN_N / DN_HOP;
+    const learning = this.heard >= this.settled;
     const primed = this.heard === DN_N / DN_HOP;
     const floor = dbToLin(-numOpt(this.params, "reduction", 12));
     const { smoothed, current, past, gain, clean } = this;
     // Half a window of sound must be heard before the floor is trusted, so a
     // track that opens on a word does not take the word for the room.
-    const trusted = past.filter((sub) => sub[0]! < Infinity).length >= DN_SUBWINDOWS / 2;
+    const trusted = past.filter((sub) => sub.lowest[0]! < Infinity).length >= DN_SUBWINDOWS / 2;
     for (let k = 0; k < DN_BINS; k++) {
       const p = power[k]!;
       smoothed[k] = primed ? p : p + this.smoothing * (smoothed[k]! - p);
       if (learning && smoothed[k]! < current[k]!) current[k] = smoothed[k]!;
       let lowest = current[k]!;
       for (let s = 0; s < DN_SUBWINDOWS; s++) {
-        const v = past[s]![k]!;
+        const v = past[s]!.lowest[k]!;
         if (v < lowest) lowest = v;
       }
       let target = 1;

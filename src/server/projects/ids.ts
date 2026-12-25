@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
@@ -139,9 +140,10 @@ export async function recordClipIds(project: Project, ids: Iterable<string>) {
     }
   }
   if (!used) return;
-  await mkdir(await projectStatePath(project, ".cutroom", true), {
-    recursive: true,
-  });
+  await mkdirWithinProjectAsync(
+    project.path,
+    await projectStatePath(project, ".cutroom", true),
+  );
   const raw = `${JSON.stringify({ ids: [...used].sort() }, null, 2)}\n`;
   const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, raw);

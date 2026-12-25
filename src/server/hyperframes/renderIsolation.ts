@@ -24,7 +24,11 @@ import { ExportStageError } from "./renderFailure.ts";
 import { MEDIA_TRASH, mediaKind } from "../../shared/media.ts";
 import { adjustmentCapture } from "./adjustmentCapture.ts";
 import { spanIndex } from "../../shared/timeline/spanIndex.ts";
-import { isolateCapturePage, previewPolicy } from "./isolation.ts";
+import {
+  holdCaptureSound,
+  isolateCapturePage,
+  previewPolicy,
+} from "./isolation.ts";
 import { captureBrowserArgs } from "./captureBrowserArgs.ts";
 import { chromeSdrColourFilters } from "./videoColour.ts";
 import { frameCacheSource } from "./frameCache.ts";
@@ -512,26 +516,21 @@ export function registerRenderIsolation(
       extractionCacheSource: (path: string) =>
         frameCacheSource(path, range.projectDir),
     }),
-    ...(adjustment && {
-      beforeFrame: async (page, time) => {
-        await page.evaluate(
-          (time) =>
-            (
-              window as Window & {
-                __cutroomAdjustmentCapture?: ReturnType<
-                  typeof adjustmentCapture
-                >;
-              }
-            ).__cutroomAdjustmentCapture?.render(time),
-          time,
-        );
-      },
-    }),
+    beforeFrame: async (page, time) => {
+      await holdCaptureSound(page);
+      if (!adjustment) return;
+      await page.evaluate(
+        (time) =>
+          (
+            window as Window & {
+              __cutroomAdjustmentCapture?: ReturnType<typeof adjustmentCapture>;
+            }
+          ).__cutroomAdjustmentCapture?.render(time),
+        time,
+      );
+    },
   } satisfies RenderHost &
     Required<
-      Omit<
-        RenderHost,
-        "span" | "beforeFrame" | "extractionCacheSource" | "deliveryLoudness"
-      >
+      Omit<RenderHost, "span" | "extractionCacheSource" | "deliveryLoudness">
     >);
 }

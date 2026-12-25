@@ -84,7 +84,11 @@ import {
   useTimeline,
 } from "./timeline";
 import { clearRefusalMarks } from "../timeline/refusals";
-import { DiscardRecording, useVoiceover } from "../voiceover/Voiceover";
+import {
+  DiscardRecording,
+  UnsavedTake,
+  useVoiceover,
+} from "../voiceover/Voiceover";
 import {
   closeSource,
   markSource,
@@ -1096,6 +1100,7 @@ export function EditPage({
           aria-label="Project"
           onClick={blurPointerButton}
         >
+          <UnsavedTake session={voiceover} />
           <InspectorToggle />
           <ExportControl projectId={projectId} projectName={projectName} />
         </div>

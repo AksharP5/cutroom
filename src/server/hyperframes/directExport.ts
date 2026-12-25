@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   buildEncoderArgs,
   concatVideoFiles,
+  displaySize,
   extractMediaMetadata,
   getEncoderPreset,
   isHdrColorSpace,
@@ -35,6 +36,7 @@ import {
   writeCube,
 } from "../grade/luts.ts";
 import type { CubeLut3D } from "@hyperframes/core/color-luts";
+import type { BlendMode } from "../../shared/timeline/elementStyle.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { vignetteMask } from "./vignette.ts";
@@ -217,9 +219,12 @@ export async function prepareDirectExport(
     signal.throwIfAborted();
     if (metadata.sampleAspectRatio && metadata.sampleAspectRatio !== 1)
       return { reason: `${src} has non-square pixels` };
-    if (metadata.rotation) return { reason: `${src} is rotated` };
+    // FFmpeg turns each picture as it decodes, in quarter turns as a phone records them.
+    if ((metadata.rotation ?? 0) % 90)
+      return { reason: `${src} is turned by part of a quarter turn` };
+    const size = displaySize(metadata);
     const { width, height } = shape ?? plan;
-    if (metadata.width * height !== metadata.height * width)
+    if (size.width * height !== size.height * width)
       return { reason: `${src} is not the shape it was planned at` };
     if (
       isHdrColorSpace(metadata.colorSpace) ||
@@ -294,15 +299,16 @@ export async function prepareDirectExport(
     baked.set(key, path);
   }
   const stacksOf = (segment: SourceSegment) => {
-    const metadata = sources.get(segment.src)!.video?.metadata;
+    const video = sources.get(segment.src)!.video;
+    const size = video && displaySize(video.metadata);
     const adjacent =
-      !!metadata &&
+      !!size &&
       !segment.placement &&
       !segment.dissolve &&
       !segment.under &&
       !segment.zoom &&
-      metadata.width === plan.width &&
-      metadata.height === plan.height;
+      size.width === plan.width &&
+      size.height === plan.height;
     const grade = segment.grade ? [segment.grade] : [];
     const adjustments = segment.adjustments ?? [];
     return {
@@ -504,6 +510,35 @@ function zoomFilter(
   return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=destination:interpolation=linear:eval=frame`;
 }
 
+/** One channel of each mode as CSS defines it: the picture beneath in register 0, the blended one in 1. */
+const BLEND_CHANNEL: Record<Exclude<BlendMode, "add">, string> = {
+  screen: "ld(0)+ld(1)-ld(0)*ld(1)",
+  lighten: "max(ld(0),ld(1))",
+  "color-dodge": "if(lte(ld(0),0),0,if(gte(ld(1),1),1,min(1,ld(0)/(1-ld(1)))))",
+  multiply: "ld(0)*ld(1)",
+  darken: "min(ld(0),ld(1))",
+  "color-burn":
+    "if(gte(ld(0),1),1,if(lte(ld(1),0),0,1-min(1,(1-ld(0))/ld(1))))",
+  overlay: "if(lte(ld(0),0.5),2*ld(0)*ld(1),1-2*(1-ld(0))*(1-ld(1)))",
+  "soft-light":
+    "if(lte(ld(1),0.5),ld(0)-(1-2*ld(1))*ld(0)*(1-ld(0)),ld(0)+(2*ld(1)-1)*(if(lte(ld(0),0.25),((16*ld(0)-12)*ld(0)+4)*ld(0),sqrt(ld(0)))-ld(0)))",
+  "hard-light": "if(lte(ld(1),0.5),2*ld(0)*ld(1),1-2*(1-ld(0))*(1-ld(1)))",
+  difference: "abs(ld(0)-ld(1))",
+};
+
+/**
+ * The lookup that mixes two RGB frames as the browser's `mix-blend-mode` does, faded by `opacity`:
+ * a table of every pair of 8-bit values, so its cost does not depend on the mode.
+ */
+function blendFilter(mode: BlendMode, opacity = 1) {
+  const mixed =
+    mode === "add"
+      ? `min(255,x+y*${opacity})`
+      : `x+(255*(${BLEND_CHANNEL[mode]})-x)*${opacity}`;
+  const channel = `'st(0,x/255);st(1,y/255);${mixed}+0.5'`;
+  return `lut2=c0=${channel}:c1=${channel}:c2=${channel}`;
+}
+
 /** Pixels of transparent margin around a placed picture, so resampling at its edges blends to nothing. */
 const MARGIN = 2;
 
@@ -523,8 +558,8 @@ const delivered = [deliveryMatrix, deliveryFormat, deliveryTags];
  * `after` continues from the composited RGB frame, so it delivers it like the plain parts or
  * composites more over it. The graph ends unlabelled, for the caller to name. An ungraded picture
  * reaches RGB as a graded one does, rounded and with chroma interpolated as the browser decodes
- * it. `hold` runs on the placed picture before it composites. Only numbers and validated colours
- * reach the graph.
+ * it. `hold` runs on the placed picture before it composites, and `blend` mixes it with `onto`.
+ * Only numbers, validated colours and Cutroom's own formulas reach the graph.
  */
 function placed({
   index,
@@ -540,6 +575,8 @@ function placed({
   hold = [],
   stream = "v",
   onto,
+  blend,
+  opaque = false,
 }: {
   index: number;
   fit: "contain" | "cover" | "fill";
@@ -554,6 +591,9 @@ function placed({
   hold?: string[];
   stream?: number | "v";
   onto?: string;
+  blend?: BlendMode;
+  /** The picture has no alpha of its own, as a video hasn't. */
+  opaque?: boolean;
 }) {
   const content = contentRect(fit, picture, frame);
   const shown = visibleRect(content, placement.crop, frame);
@@ -608,6 +648,34 @@ function placed({
   const [x2, y2] = corner(0, canvas.height);
   const [x3, y3] = corner(canvas.width, canvas.height);
   const beneath = (placement.beneath ?? "#000000").replace("#", "0x");
+  // A blend reads both pictures at the frame's size, so the placed one is cut and padded to it.
+  const blended = blend && onto ? { mode: blend, onto } : null;
+  const inside = target && {
+    left: Math.max(0, target.left),
+    top: Math.max(0, target.top),
+    right: Math.min(frame.width, target.left + target.width),
+    bottom: Math.min(frame.height, target.top + target.height),
+  };
+  if (
+    blended &&
+    inside &&
+    (inside.left >= inside.right || inside.top >= inside.bottom)
+  )
+    throw new Error("A blended clip outside the frame was planned.");
+  const fills =
+    !!inside &&
+    opaque &&
+    !inside.left &&
+    !inside.top &&
+    inside.right === frame.width &&
+    inside.bottom === frame.height;
+  const toFrame =
+    blended && target && inside
+      ? [
+          `crop=${inside.right - inside.left}:${inside.bottom - inside.top}:${inside.left - target.left}:${inside.top - target.top}`,
+          `pad=${frame.width}:${frame.height}:${inside.left}:${inside.top}:color=black@0`,
+        ]
+      : [];
   const picturePart = [
     ...before,
     ...(grading.length
@@ -633,11 +701,37 @@ function placed({
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
     ...adjustments,
-    ...(placement.opacity < 1
+    ...toFrame,
+    // The lookup fades a picture that fills the frame.
+    ...(placement.opacity < 1 && !(blended && fills)
       ? [`colorchannelmixer=aa=${placement.opacity}`]
       : []),
     ...hold,
   ];
+  if (blended) {
+    const picture = `[${index}:${stream}]${picturePart.join(",")}`;
+    if (fills || blended.mode === "add") {
+      // Add sums what each picture contributes, so its alpha multiplies in first.
+      const [flat, opacity] = fills
+        ? ["format=gbrp", placement.opacity]
+        : ["format=gbrap,premultiply=inplace=1,format=gbrp", 1];
+      return [
+        `${picture},${flat}[q${index}]`,
+        `[${blended.onto}][q${index}]${[blendFilter(blended.mode, opacity), ...after].join(",")}`,
+      ].join(";");
+    }
+    // The mix shows through the picture's own alpha. Naming the format keeps FFmpeg from choosing
+    // one without alpha for the filters before it.
+    return [
+      `${picture},format=gbrap,split[a${index}q][c${index}q]`,
+      `[a${index}q]alphaextract[a${index}k]`,
+      `[c${index}q]format=gbrp[c${index}k]`,
+      `[${blended.onto}]split[b${index}k][u${index}k]`,
+      `[b${index}k][c${index}k]${blendFilter(blended.mode)}[m${index}k]`,
+      `[m${index}k][a${index}k]alphamerge[q${index}]`,
+      `[u${index}k][q${index}]${["overlay=format=gbrp", ...after].join(",")}`,
+    ].join(";");
+  }
   return [
     `[${index}:${stream}]${picturePart.join(",")}[q${index}]`,
     ...(onto
@@ -677,6 +771,7 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     !placement ||
     piece.still ||
     piece.cutout ||
+    piece.blend ||
     piece.cubes.length ||
     placement.opacity < 1
   )
@@ -877,6 +972,7 @@ async function encodePartAttempt(
         adjustments,
         hold: onto ? hold : [],
         onto,
+        blend: piece.blend,
       });
     }
     // Resizing first can make older FFmpeg versions infer a different source matrix.
@@ -884,6 +980,7 @@ async function encodePartAttempt(
     if (!piece.video)
       throw new Error(`${piece.src} was planned without a presentation index.`);
     const { metadata, source } = piece.video;
+    const size = displaySize(metadata);
     const slots = picturesAt(
       directPiece(piece, fps, source),
       source,
@@ -935,13 +1032,13 @@ async function encodePartAttempt(
       `fps=${rate}:start_time=0`,
       ...sdrCanvasColourFilters(metadata),
     ];
-    const sampleSize = piece.placement ? frame : metadata;
+    const sampleSize = piece.placement ? frame : size;
     const fitted =
       piece.placement && fittedPicture(piece, piece.placement, frame);
     if (
       fitted &&
-      (metadata.width !== fitted.picture.width ||
-        metadata.height !== fitted.picture.height)
+      (size.width !== fitted.picture.width ||
+        size.height !== fitted.picture.height)
     )
       // Without the matrix, FFmpeg 7 drops the one the colour filters just set and converts twice.
       layer.push(
@@ -1001,6 +1098,8 @@ async function encodePartAttempt(
         adjustments,
         stream: source.stream,
         onto,
+        blend: piece.blend,
+        opaque: !piece.cutout,
       });
     if (onto) throw new Error(`${piece.src} was planned over another picture.`);
     return `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
@@ -1019,6 +1118,9 @@ async function encodePartAttempt(
     const [only] = layers;
     if (layers.length === 1)
       return draw(only!.piece, only!.input, adjustments, rgb, onto);
+    // A blend reads finished colours, so grades over the stack wait for the whole of it.
+    const over = layers.some(({ piece }) => piece.blend) ? adjustments : [];
+    const each = over.length ? [] : adjustments;
     const yuv =
       !rgb &&
       !adjustments.length &&
@@ -1027,14 +1129,13 @@ async function encodePartAttempt(
       );
     const composite = layers.reduce<string | undefined>(
       (below, { piece, input }) => {
-        if (below === undefined)
-          return draw(piece, input, adjustments, !yuv, onto);
+        if (below === undefined) return draw(piece, input, each, !yuv, onto);
         chains.push(`${below}[c${input}]`);
-        return draw(piece, input, adjustments, !yuv, `c${input}`);
+        return draw(piece, input, each, !yuv, `c${input}`);
       },
       undefined,
     )!;
-    return yuv || rgb ? composite : `${composite},${delivered.join(",")}`;
+    return [composite, ...over, ...(yuv || rgb ? [] : delivered)].join(",");
   };
   for (const [index, piece] of pieces.entries()) {
     const adjustments = piece.adjustmentCubes.map(gradeLookup);

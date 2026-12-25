@@ -104,6 +104,12 @@ function clipPiece(clip: Clip, fps: Timeline["fps"]) {
   return piece;
 }
 
+/** The frame a clip's element ends at, which runs on through its transition out. */
+const clipEnd = (clip: Clip) =>
+  clip.start +
+  clip.duration +
+  (clip.transitionOut ? framesAfter(clip.transitionOut) : 0);
+
 type FrameLayers = {
   pictures: Shown[];
   /**
@@ -170,6 +176,7 @@ function layerQuery(
   to: number,
   drawsHtml: boolean,
   draftClip?: string,
+  drafted?: (clip: Clip) => Clip,
 ) {
   const { fps } = timeline;
   const zooms = timelineZooms(timeline, plan);
@@ -195,11 +202,7 @@ function layerQuery(
       clip.start -
       (clip.transitionIn ? framesBefore(clip.transitionIn) : 0) -
       pad;
-    const end =
-      clip.start +
-      clip.duration +
-      (clip.transitionOut ? framesAfter(clip.transitionOut) : 0) +
-      pad;
+    const end = clipEnd(clip) + pad;
     if (end <= from || first > to) continue;
     if (clip.adjustment) {
       if (clip.grade || clip.id === draftClip) {
@@ -231,18 +234,19 @@ function layerQuery(
       const { first, end } = candidate;
       let { clip } = candidate;
       if (frame < first || frame >= end) continue;
-      // A blur, highlight or blend reads the pictures beneath it, which only HyperFrames composites.
+      // A blur or highlight reads the pictures beneath it, which only HyperFrames composites.
       if (
         clip.adjustment &&
         (clip.sourceRestrictions?.grade || clip.region?.effect !== "zoom")
       )
         return null;
-      if (clip.style.blend) return null;
       const level = plan.trackZ[String(clip.track)] ?? 0;
       const index = order.get(clip.id) ?? Infinity;
       const fit = clip.kind === "video" ? ownerOf(clip) : "hyperframes";
       if (!fit) return null;
       if (fit === "hyperframes") {
+        // What it blends with lies on the pipeline's canvas, which the preview cannot read.
+        if (clip.style.blend) return null;
         hyperframes.push({
           level,
           index,
@@ -261,6 +265,7 @@ function layerQuery(
         if (placed) clip = placed;
         else if (clip.sceneSteps) return null;
       }
+      if (drafted) clip = drafted(clip);
       const partner = (edge: "in" | "out") =>
         timeline.clips.find(
           (other) =>
@@ -349,11 +354,12 @@ function layerQuery(
       hyperframes.every((other) => below(layer, other)),
     );
     const upper = shown.filter((layer) => !lower.includes(layer));
-    // A picture between HyperFrames layers, or an uncut one above them, needs HyperFrames.
+    // A picture between HyperFrames layers, or an uncut or blended one above them, needs HyperFrames.
     if (
       upper.some(
         (layer) =>
           !layer.clip.background ||
+          layer.clip.style.blend ||
           hyperframes.some((other) => !below(other, layer)),
       )
     )
@@ -398,13 +404,19 @@ export function shownAt(timeline: Timeline, plan: Plan, frame: number) {
   );
 }
 
-/** An opaque picture with no exposed edges or removed background covers everything beneath it. */
-export function coversFrame({ clip, fit, opacity, brightness }: Shown) {
+/** An opaque, unblended picture with no exposed edges or removed background covers everything beneath it. */
+export function coversFrame({
+  clip,
+  fit,
+  opacity,
+  brightness,
+}: Pick<Shown, "clip" | "opacity" | "brightness"> & { fit?: Fit }) {
   return (
     opacity === 1 &&
     brightness === 1 &&
-    // A cutout shows what lies beneath it.
+    // A cutout or a blend shows what lies beneath it.
     !clip.background &&
+    !clip.style.blend &&
     fit !== "contain" &&
     !clip.x &&
     !clip.y &&
@@ -456,17 +468,72 @@ export function waitingForAngle(
   });
 }
 
-/** `drawsHtml`: whether the browser can draw HTML into a canvas, as `drawsHtml` in setting.ts. */
+/**
+ * `drawsHtml`: whether the browser can draw HTML into a canvas, as `drawsHtml` in setting.ts.
+ * `drafted`: a clip with the placement being dragged on it, which can uncover what lies beneath.
+ */
 export function frameLayersAt(
   timeline: Timeline,
   plan: Plan,
   frame: number,
   drawsHtml: boolean,
   draftClip?: string,
+  drafted?: (clip: Clip) => Clip,
 ) {
   return visible(
-    layerQuery(timeline, plan, frame, frame, drawsHtml, draftClip)(frame),
+    layerQuery(
+      timeline,
+      plan,
+      frame,
+      frame,
+      drawsHtml,
+      draftClip,
+      drafted,
+    )(frame),
   );
+}
+
+/** The page takes its video off up to this many frames before the canvas draws the next picture. */
+const HANDOVER = 2;
+
+/**
+ * What the canvas draws at a frame during Play. The page and the canvas reach the screen on their
+ * own, so beneath a HyperFrames video about to end, the picture that follows it is drawn already.
+ */
+export function playingLayersAt(
+  timeline: Timeline,
+  plan: Plan,
+  frame: number,
+  layersAt: (frame: number) => FrameLayers | null,
+) {
+  const shown = layersAt(frame);
+  if (!shown || shown.above) return shown;
+  const ending = timeline.clips.filter((clip) => {
+    if (clip.kind !== "video" || !clip.enabled || frame < clip.start)
+      return false;
+    const left = clipEnd(clip) - frame;
+    return left > 0 && left <= HANDOVER;
+  });
+  if (!ending.length) return shown;
+  const ownerOf = clipOwner(timeline, plan);
+  const last = ending.find(
+    (clip) =>
+      ownerOf(clip) === "hyperframes" &&
+      timeline.tracks.some(
+        ({ index, enabled }) => index === clip.track && enabled,
+      ) &&
+      (!shown.pictures.length ||
+        (!clip.keyframes &&
+          !clip.transitionOut &&
+          coversFrame({
+            clip,
+            opacity: clip.opacity ?? 1,
+            brightness: 1,
+          }))),
+  );
+  if (!last) return shown;
+  const next = layersAt(clipEnd(last));
+  return next && !next.above ? next : shown;
 }
 
 /** A clip that comes into view at `frame`: it starts there, or what covered it ends. */

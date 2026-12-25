@@ -100,7 +100,13 @@ import {
 import { newTrack, nextTrackIndex } from "./tracks";
 import { editTransform, hasTransformEdit } from "./transform";
 import { editStyle, takesStyleField } from "./elementStyle";
-import { FREEZE_DIR, localMediaPath, mediaKind, sourceUrl } from "../media";
+import {
+  FREEZE_DIR,
+  localMediaPath,
+  mediaKind,
+  mediaName,
+  sourceUrl,
+} from "../media";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import {
   fitSlowMoHit,
@@ -1219,8 +1225,13 @@ function run(
         clips,
         new Map(
           targets.flatMap((clip) =>
-            clip.sourceRestrictions?.copy
-              ? [[clip, clip.sourceRestrictions.copy] as const]
+            clip.sourceRestrictions?.split
+              ? [
+                  [
+                    clip,
+                    splitRefused(clip, clip.sourceRestrictions.split),
+                  ] as const,
+                ]
               : [],
           ),
         ),
@@ -1349,7 +1360,7 @@ function run(
         clips.filter((clip) => tracks.has(clip.track) && spans(clip)),
       ).filter(spans);
       for (const clip of cutting)
-        if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+        if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
       if (report)
         for (const track of new Set(cutting.map((clip) => clip.track)))
           report(track, 0);
@@ -1529,7 +1540,7 @@ function run(
           for (const clip of reached) {
             const reason =
               clip.start < from && clipEnd(clip) > to
-                ? clip.sourceRestrictions?.copy
+                ? clip.sourceRestrictions?.split
                 : clip.start >= from && clipEnd(clip) <= to
                   ? clip.sourceRestrictions?.remove
                   : undefined;
@@ -1789,7 +1800,7 @@ function run(
       )
         throw new TimelineError(
           "unsupported",
-          `${input.src.split("/").at(-1)} is ${fileKind === "video" ? "a video" : "an image"}. Insert it as ${fileKind}.`,
+          `${mediaName(input.src)} is ${fileKind === "video" ? "a video" : "an image"}. Insert it as ${fileKind}.`,
         );
       // A file name is quoted so it reads as written, never as a clip id.
       assertTrackKind(
@@ -1825,7 +1836,7 @@ function run(
           next.filter((clip) => tracks.has(clip.track) && spans(clip)),
         ).filter(spans);
         for (const clip of targets)
-          if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+          if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
         const report = rippleObserver(timeline, own, batch.onRippleCut);
         if (report)
           for (const track of new Set(targets.map((clip) => clip.track)))
@@ -2092,7 +2103,7 @@ function run(
         next.filter((clip) => tracks.has(clip.track) && spans(clip)),
       ).filter(spans);
       for (const clip of targets)
-        if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+        if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
       if (report)
         for (const track of new Set(targets.map((clip) => clip.track)))
@@ -2725,6 +2736,14 @@ function run(
             `${clipName(target)} has no background to remove. Only video clips do.`,
           );
         if (
+          editBackground(target.background, command.background) &&
+          hasRamp(target)
+        )
+          throw new TimelineError(
+            "unsupported",
+            `Clip ${target.id} has a speed ramp. Set a constant speed before removing its background.`,
+          );
+        if (
           command.background &&
           !command.background.mode &&
           !target.background
@@ -3300,7 +3319,7 @@ function run(
       if (role && !size && batch.mediaSizes)
         throw new TimelineError(
           "unsupported",
-          `${command.src.split("/").at(-1)} has no picture, so it cannot be the camera or the screen.`,
+          `${mediaName(command.src)} has no picture, so it cannot be the camera or the screen.`,
         );
       const sources =
         take || role
@@ -5366,16 +5385,21 @@ export function slideRange(timeline: Timeline, clips: Clip[]) {
   }
 }
 
+/** Names the clip a split was refused for, and what stops it. */
+export const splitRefused = (clip: Clip, reason: string) =>
+  `${clip.label ?? clip.id} can't be split. ${reason}`;
+
 function refuseRippleCut(
   clip: Clip,
   timeline: Timeline,
   edit: "ripple" | "lift" = "ripple",
 ): never {
   const track = trackLabel(timeline, clip.track);
-  const name = clip.label ?? clip.src?.split("/").at(-1) ?? clip.id;
+  const name =
+    clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
   throw new TimelineError(
     "unsupported",
-    `${name} on ${track} can't be cut here. Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
+    `${name} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
   );
 }
 
@@ -5636,6 +5660,78 @@ type RangeShortening = {
   report: (from: number, clip: Clip) => void;
 };
 
+/** The clips a range shortens at their tails, with the envelopes they are left with. */
+function shortenedTails(
+  clips: readonly Clip[],
+  tracks: ReadonlySet<number>,
+  from: (track: number) => number,
+  duration: number,
+  fps: Fps,
+  ids: ReadonlySet<string>,
+) {
+  const trim = new Map<string, Pick<Clip, "keyframes" | "automation">>();
+  const spliceLinks = new Set<string>();
+  for (const clip of clips) {
+    const at = from(clip.track);
+    const ripples = tracks.has(clip.track);
+    if (
+      ids.has(clip.id) &&
+      ripples &&
+      !hasRamp(clip) &&
+      clip.start < at &&
+      clipEnd(clip) > at + duration
+    ) {
+      const first = at - clip.start;
+      const keyframes = closeKeyframes(clip, first, first + duration);
+      const automation = closeAutomation(
+        clip.automation,
+        first,
+        first + duration,
+        fps,
+      );
+      if (keyframes !== undefined && automation !== undefined) {
+        trim.set(clip.id, { keyframes, automation });
+        continue;
+      }
+    }
+    if (
+      clip.link &&
+      clipEnd(clip) > at &&
+      (ripples || clip.start < at + duration)
+    )
+      spliceLinks.add(clip.link);
+  }
+  for (const clip of clips)
+    if (clip.link && spliceLinks.has(clip.link)) trim.delete(clip.id);
+  return trim;
+}
+
+/** The clips a ripple would cut in two to take out a range, rather than shorten. */
+export function cutInTwo(
+  clips: readonly Clip[],
+  { from, to }: { from: number; to: number },
+  timeline: Timeline,
+  tracks: ReadonlySet<number>,
+  shortenThrough: ReadonlySet<string>,
+) {
+  const trim = shortenedTails(
+    clips,
+    tracks,
+    () => from,
+    to - from,
+    timeline.fps,
+    shortenThrough,
+  );
+  return clips.filter(
+    (clip) =>
+      tracks.has(clip.track) &&
+      clip.start < from &&
+      clipEnd(clip) > to &&
+      !trim.has(clip.id) &&
+      !shortensThrough(clip, timeline.footageScenes),
+  );
+}
+
 /** Clips by end, latest first: a binary max-heap. */
 class EndHeap {
   private readonly items: Clip[] = [];
@@ -5836,42 +5932,16 @@ function cutTime(
   const spans = (clip: Clip) =>
     clip.start < from(clip.track) &&
     clipEnd(clip) > from(clip.track) + duration;
-  const trim = new Map<string, Pick<Clip, "keyframes" | "automation">>();
-  const spliceLinks = new Set<string>();
-  if (shortening) {
-    const { fps } = timeline;
-    for (const clip of clips) {
-      const at = from(clip.track);
-      const ripples = tracks.has(clip.track);
-      if (
-        shortening.ids.has(clip.id) &&
-        ripples &&
-        !hasRamp(clip) &&
-        spans(clip)
-      ) {
-        const first = at - clip.start;
-        const keyframes = closeKeyframes(clip, first, first + duration);
-        const automation = closeAutomation(
-          clip.automation,
-          first,
-          first + duration,
-          fps,
-        );
-        if (keyframes !== undefined && automation !== undefined) {
-          trim.set(clip.id, { keyframes, automation });
-          continue;
-        }
-      }
-      if (
-        clip.link &&
-        clipEnd(clip) > at &&
-        (ripples || clip.start < at + duration)
+  const trim: ReturnType<typeof shortenedTails> = shortening
+    ? shortenedTails(
+        clips,
+        tracks,
+        from,
+        duration,
+        timeline.fps,
+        shortening.ids,
       )
-        spliceLinks.add(clip.link);
-    }
-    for (const clip of clips)
-      if (clip.link && spliceLinks.has(clip.link)) trim.delete(clip.id);
-  }
+    : new Map();
   const shortened = new Set<string>();
   for (const clip of clips) {
     const start = from(clip.track),
@@ -5891,7 +5961,7 @@ function cutTime(
       continue;
     }
     const reason = spans(clip)
-      ? clip.sourceRestrictions?.copy
+      ? clip.sourceRestrictions?.split
       : clip.start >= start && clipEnd(clip) <= end
         ? clip.sourceRestrictions?.remove
         : undefined;
@@ -6338,10 +6408,11 @@ function rejoined(
         ? between
         : Math.min(between, unplayedSource(right, clips, fps))),
     automation: joinAutomation(
-      left.automation,
-      right.automation,
-      frameTime(left.duration, fps),
-      frameTime(right.start - left.start, fps),
+      left,
+      right,
+      left.duration,
+      right.start - left.start,
+      fps,
     ),
     keyframes: joinKeyframes(
       left,
@@ -6391,7 +6462,7 @@ function openTime(
         point < clipEnd(clip),
     );
     for (const clip of cut)
-      if (clip.sourceRestrictions?.copy) refuseRippleCut(clip, timeline);
+      if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
     if (cut.length) report?.(track, 0);
     next = splitClips(next, cut, point, timeline.fps, mint);
   }
@@ -6605,7 +6676,7 @@ function windowClip(
 }
 
 const clipName = (clip: Clip) =>
-  clip.label ?? clip.src?.split("/").at(-1) ?? clip.id;
+  clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
 
 const joinedClip = (from: Clip, to: Clip): Clip => ({
   ...from,
@@ -7155,8 +7226,11 @@ function splitClips(
 ): Clip[] {
   if (!targets.length) return clips;
   for (const clip of targets)
-    if (clip.sourceRestrictions?.copy)
-      throw new TimelineError("unsupported", clip.sourceRestrictions.copy);
+    if (clip.sourceRestrictions?.split)
+      throw new TimelineError(
+        "unsupported",
+        splitRefused(clip, clip.sourceRestrictions.split),
+      );
   const regionPiece = (clip: Clip, side: "left" | "right") => {
     const region = shownRegion(clip);
     if (!region) return null;

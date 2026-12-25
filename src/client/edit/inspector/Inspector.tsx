@@ -52,6 +52,7 @@ import { LayerTextFields } from "./LayerTextFields";
 import { TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
 import { clipName } from "../../../shared/timeline/labels";
+import { mediaName } from "../../../shared/media";
 import { BlendRow } from "./BlendRow";
 import { StyleSection } from "./StyleSection";
 import { canHaveGrade } from "../../../shared/timeline/grade";
@@ -92,6 +93,8 @@ import {
   useTextWarning,
   cancelPositionPreview,
   commitPositionPreview,
+  commitTextPreview,
+  previewText,
   usePictureMove,
   useTextEdit,
 } from "../preview";
@@ -568,7 +571,7 @@ export function Inspector({
   const name =
     clip &&
     (clip.label?.trim() ||
-      clip.src?.split("/").at(-1) ||
+      (clip.src && mediaName(clip.src)) ||
       (clip.title && clip.textPreview) ||
       (clip.adjustment && clipName(clip)) ||
       clip.id
@@ -623,10 +626,13 @@ export function Inspector({
       value={clip.text}
       disabled={track?.track.locked}
       reason={clip.sourceRestrictions?.text}
+      onDraft={(text) => previewText(clip.id, text)}
       onCommit={(text) => {
-        void editTimeline(projectId, "Edit text", () => [
-          { type: "setClip", clipId: clip.id, text },
-        ]);
+        void commitTextPreview(() =>
+          editTimeline(projectId, "Edit text", () => [
+            { type: "setClip", clipId: clip.id, text },
+          ]),
+        );
       }}
     />
   );

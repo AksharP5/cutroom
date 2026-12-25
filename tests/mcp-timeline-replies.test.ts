@@ -1336,6 +1336,64 @@ test("a client reading only text undoes its own timeline edit by the reply's his
   }
 });
 
+test("a field no tool knows refuses the whole edit and names the one that was meant", async () => {
+  const mcp = await connect();
+  try {
+    const before = await mcp.read();
+    const clip = before.timeline.clips[0]!;
+    const refusal = async (
+      commands: Record<string, unknown>[],
+      args: Record<string, unknown> = {},
+    ) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: mcp.project.id,
+          expectedRevision: before.revision,
+          commands,
+          ...args,
+        },
+      });
+      expect(reply.isError).toBe(true);
+      return z
+        .tuple([z.object({ text: z.string() })])
+        .parse(reply.content)[0]
+        .text.replace(/^.* for tool timeline_edit: /, "");
+    };
+    const set = { type: "setClip", clipId: clip.id };
+    expect(
+      await refusal([
+        { ...set, opacity: 0.5 },
+        { ...set, opacity: 0.5, fadein: 10 },
+      ]),
+    ).toBe("Unknown field at commands[1].fadein. Did you mean fadeIn?");
+    expect(
+      await refusal([{ ...set, opacity: 0.5 }], { Label: "Fade the title" }),
+    ).toBe("Unknown field at Label. Did you mean label?");
+    expect(await refusal([{ ...set, keyframes: { opacty: [] } }])).toBe(
+      "Unknown field at commands[0].keyframes.opacty. Did you mean opacity?",
+    );
+    expect(
+      await refusal([{ ...set, fx: [{ type: "limiter", enabeld: false }] }]),
+    ).toBe("Unknown field at commands[0].fx[0].enabeld. Did you mean enabled?");
+    expect(
+      await refusal(Array.from({ length: 30 }, () => ({ ...set, gain: 0.5 }))),
+    ).toMatch(
+      /^Unknown field at commands\[0\]\.gain, and 29 more like it\. The fields are type, clipId, .*volume/,
+    );
+    expect(
+      await refusal(
+        Array.from({ length: 30 }, () => ({ ...set, volume: "loud" })),
+      ),
+    ).toBe(
+      "Invalid input: expected number, received string at commands[0].volume, and 29 more like it",
+    );
+    expect((await mcp.read()).revision).toBe(before.revision);
+  } finally {
+    await mcp.close();
+  }
+});
+
 test("history_list pages back from the newest entries without changing session undo", async () => {
   const mcp = await connect();
   try {
@@ -1344,7 +1402,7 @@ test("history_list pages back from the newest entries without changing session u
       const result = z.object({ revision: z.string() }).parse(
         await mcp.result("timeline_edit", {
           expectedRevision: revision,
-          commands: [{ type: "setMarker", frame, label: `Cue ${frame}` }],
+          commands: [{ type: "setMarker", frame }],
         }),
       );
       revision = result.revision;

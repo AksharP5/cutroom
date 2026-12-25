@@ -1451,6 +1451,33 @@ test("Esc after setting or clearing a note end discards the note and keeps its t
   expect(await project.notes()).toHaveLength(0);
 });
 
+test("Esc while an input method is composing keeps the note", async ({
+  page,
+  request,
+}) => {
+  const project = await openProject(page, request, "Compose then escape");
+  const field = page.getByLabel("What should change?");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const point = await project.at(0.3, 0.5);
+  await page.mouse.click(point.x, point.y);
+  await field.fill("字幕を");
+  const input = await page.context().newCDPSession(page);
+  await input.send("Input.imeSetComposition", {
+    text: "おおきく",
+    selectionStart: 4,
+    selectionEnd: 4,
+  });
+  await expect(field).toHaveValue("字幕をおおきく");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveValue("字幕をおおきく");
+  await expect(field).toBeFocused();
+
+  await input.send("Input.insertText", { text: "大きく" });
+  await expect(field).toHaveValue("字幕を大きく");
+  await page.keyboard.press("Escape");
+  await expect(field).toBeHidden();
+});
+
 test("six notes capture the sandboxed picture with both strokes and no black frames", async ({
   page,
   request,

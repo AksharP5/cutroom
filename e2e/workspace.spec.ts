@@ -42,9 +42,17 @@ test("media panel follows project media and imports files into assets", async ({
 
   const outside = await mkdtemp(join(tmpdir(), "cutroom-media-"));
   await tone(join(outside, "narration.mp3"));
+  let finish = () => {};
+  const held = new Promise<void>((resolve) => (finish = resolve));
+  await page.route("**/upload?dir=assets", async (route) => {
+    await held;
+    await route.continue();
+  });
   await media
     .locator('input[type="file"]')
     .setInputFiles(join(outside, "narration.mp3"));
+  await expect(media.getByRole("status")).toHaveText("Importing media");
+  finish();
   await expect(
     media.getByRole("listitem").filter({ hasText: "narration" }),
   ).toBeVisible();
@@ -55,8 +63,26 @@ test("media panel follows project media and imports files into assets", async ({
     .locator('input[type="file"]')
     .setInputFiles(join(outside, "notes.txt"));
   await expect(media.getByRole("alert")).toContainText(
-    "notes.txt is not a supported",
+    "notes.txt is in a format Cutroom cannot use",
   );
+
+  const full = "Not saved: the disk is full. Free some space, then try again.";
+  await page.route(
+    "**/upload?dir=assets",
+    (route) => route.fulfill({ status: 507, json: { error: full } }),
+    { times: 1 },
+  );
+  await media
+    .locator('input[type="file"]')
+    .setInputFiles(join(outside, "narration.mp3"));
+  await expect(media.getByRole("alert")).toHaveText(full);
+
+  await media
+    .locator('input[type="file"]')
+    .setInputFiles("tests/fixtures/iphone-photo.heic");
+  await expect(
+    media.getByRole("listitem").filter({ hasText: "iphone-photo.jpg" }),
+  ).toBeVisible();
 
   // Moving a whole folder out reports only the folder, even when its name has a dot.
   const moved = `${project.path}-sound`;

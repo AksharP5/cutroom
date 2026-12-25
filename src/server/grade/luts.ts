@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, posix } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { bakeHfColorGradingCube } from "@hyperframes/core";
 import { CubeLutParseError, parseCubeLut } from "@hyperframes/core/color-luts";
 import type { CubeLut3D } from "@hyperframes/core/color-luts";
@@ -101,7 +102,7 @@ export async function chooseLutPath(
     allowMissing: true,
     sourceOnly: false,
   });
-  await mkdir(directory, { recursive: true });
+  await mkdirWithinProjectAsync(project.path, directory);
   for (let copy = 1; copy < 1000; copy++) {
     const path = `${LUT_DIRECTORY}/${stem}${copy === 1 ? "" : `-${copy}`}.cube`;
     const absolute = await projectWritePath(project, path, {

@@ -8,6 +8,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { afterPaint, seekFrame } from "./position-helpers";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { historyStep } from "./menus";
 
@@ -125,8 +126,8 @@ async function parity(
     await paint(page);
     await seekFrame(fresh, frame);
     await paint(fresh);
-    const patched = await page.locator("iframe[data-live]").screenshot();
-    const loaded = await fresh.locator("iframe[data-live]").screenshot();
+    const patched = await capture(page.locator("iframe[data-live]"));
+    const loaded = await capture(fresh.locator("iframe[data-live]"));
     if (!patched.equals(loaded)) {
       const rendered = (tab: Page) =>
         tab
@@ -200,6 +201,38 @@ async function parity(
   // Close the comparison document's SSE connection before the next edit.
   await fresh.goto("about:blank");
 }
+
+test("a title shows its words on the picture as they are typed, and Escape puts the saved ones back", async ({
+  page,
+  request,
+}) => {
+  const { read } = await fixture(request, page);
+  const { revision } = await read();
+  const field = page
+    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("textbox", { name: "Text", exact: true });
+  const shown = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#lower");
+  const words = () => shown.innerText();
+  await field.fill("Grace Hopper\nRear admiral");
+  await expect.poll(words).toBe("Grace Hopper\nRear admiral");
+  expect((await read()).revision).toBe(revision);
+  await field.press("Escape");
+  await expect.poll(words).toBe("Ada Lovelace\nFounder");
+  expect((await read()).revision).toBe(revision);
+
+  await field.fill("Grace Hopper");
+  await afterPaint(page, () => field.press("Enter"));
+  expect(await words()).toBe("Grace Hopper");
+  await field.fill("");
+  await expect.poll(words).toBe("");
+  await field.press("Escape");
+  await expect.poll(words).toBe("Grace Hopper");
+  await afterPaint(page, () => historyStep(page, "Undo"));
+  await expect.poll(words).toBe("Ada Lovelace\nFounder");
+});
 
 test("inspector title controls and supported motion retain the paused document and match fresh PNGs", async ({
   page,
@@ -581,7 +614,7 @@ for (const failure of [
       const path = join(project.path, "index.html");
       await afterPaint(page, () =>
         readFile(path, "utf8").then((html) =>
-          writeFile(path, html.replace("line-height:1.15", "line-height:2")),
+          writeFile(path, html.replace("background:#111}", "background:#222}")),
         ),
       );
     }
@@ -780,12 +813,12 @@ test("a title that needs a new track joins the paused document above the others,
   await writeFile(
     index,
     (await readFile(index, "utf8")).replace(
-      "</main>",
-      `<div id="subs" class="clip" data-composition-id="subs" data-composition-src="compositions/subs.html" data-start="0" data-duration="10" data-track-index="2" data-width="640" data-height="360" data-track-kind="captions"></div>\n</main>`,
+      '<div id="background"',
+      `<div id="subs" class="clip" data-composition-id="subs" data-composition-src="compositions/subs.html" data-start="0" data-duration="10" data-track-index="2" data-width="640" data-height="360"></div>\n<div id="background"`,
     ),
   );
   await edit([
-    { type: "setTrack", index: 2, name: "Captions", autoSelect: false },
+    { type: "setTrack", index: 2, name: "Scene", autoSelect: false },
   ]);
   await page.goto(`/#project/${project.id}`);
   await ready(page);

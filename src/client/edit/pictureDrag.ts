@@ -1,4 +1,8 @@
-import type { PictureBox, PictureHit } from "../../shared/preview";
+import type {
+  PictureBox,
+  PictureHit,
+  PicturePlane,
+} from "../../shared/preview";
 import { SAFE_INSET, captionInset } from "../../shared/safeZones";
 
 interface Point {
@@ -6,8 +10,57 @@ interface Point {
   y: number;
 }
 
-export const contains = (box: PictureBox, { x, y }: Point) =>
-  x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+/** The plane a box lies in. One the preview gives none for is upright. */
+export const planeOf = (box: PictureBox): PicturePlane =>
+  box.plane ?? {
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+    matrix: [1, 0, 0, 1],
+    width: box.width,
+    height: box.height,
+    bars: [0, 0],
+  };
+
+/** A step in the clip's own pixels, as a step across the picture. */
+const across = ({ matrix: [a, b, c, d] }: PicturePlane, { x, y }: Point) => ({
+  x: a * x + c * y,
+  y: b * x + d * y,
+});
+/** A step across the picture, in the clip's own pixels. */
+const within = ({ matrix: [a, b, c, d] }: PicturePlane, { x, y }: Point) => {
+  const size = a * d - b * c || 1;
+  return { x: (d * x - c * y) / size, y: (a * y - b * x) / size };
+};
+const minus = (a: Point, b: Point) => ({ x: a.x - b.x, y: a.y - b.y });
+const plus = (a: Point, b: Point) => ({ x: a.x + b.x, y: a.y + b.y });
+
+/** Which way each corner lies from the clip's centre, before it is turned. */
+export const CORNERS = {
+  nw: { x: -1, y: -1 },
+  ne: { x: 1, y: -1 },
+  sw: { x: -1, y: 1 },
+  se: { x: 1, y: 1 },
+} as const;
+export type Corner = keyof typeof CORNERS;
+
+const cornerStep = ({ width, height, bars }: PicturePlane, corner: Corner) => ({
+  x: CORNERS[corner].x * (width / 2 - bars[0]),
+  y: CORNERS[corner].y * (height / 2 - bars[1]),
+});
+/** A corner of the clip's picture, in composition pixels. */
+export const cornerAt = (plane: PicturePlane, corner: Corner) =>
+  plus(plane, across(plane, cornerStep(plane, corner)));
+
+export const isUpright = ({ matrix: [a, b, c, d] }: PicturePlane) =>
+  Math.abs(b) < 1e-6 && Math.abs(c) < 1e-6 && a > 0 && d > 0;
+
+/** Whether a point of the picture lies on a clip, however it is turned. */
+export function contains(box: PictureBox, point: Point) {
+  const plane = planeOf(box);
+  const { x, y } = within(plane, minus(point, plane));
+  const reach = cornerStep(plane, "se");
+  return x >= -reach.x && x < reach.x && y >= -reach.y && y < reach.y;
+}
 
 /**
  * What a press on the picture acts on: the topmost clip that paints there, unless the selected
@@ -156,4 +209,77 @@ export function cornerScale(press: Point, pointer: Point, free: boolean) {
     x: press.x ? pointer.x / press.x : 1,
     y: press.y ? pointer.y / press.y : 1,
   };
+}
+
+/**
+ * How a corner handle scales a clip: about its centre, or with `opposite` (Alt) about the far
+ * corner, which then stays put. The corner moves by the pointer's travel, so where in the handle it
+ * was pressed does not matter. While the clip is upright, its moving edges snap to `lines`.
+ */
+export function dragCorner(
+  plane: PicturePlane,
+  corner: Corner,
+  travel: Point,
+  {
+    free,
+    opposite,
+    lines,
+    reach,
+  }: { free: boolean; opposite: boolean; lines: Lines; reach: number },
+) {
+  const step = cornerStep(plane, corner);
+  const still = opposite ? { x: -step.x, y: -step.y } : { x: 0, y: 0 };
+  const press = across(plane, minus(step, still));
+  const pointer = plus(press, travel);
+  const by = free
+    ? cornerScale(minus(step, still), within(plane, pointer), true)
+    : cornerScale(press, pointer, false);
+  const guides: { x: number | null; y: number | null } = { x: null, y: null };
+  if (reach <= 0 || !isUpright(plane)) return { by, guides };
+
+  const anchor = plus(plane, across(plane, still));
+  const snap = (axis: "x" | "y") => {
+    let best: { gap: number; line: number; by: number } | null = null;
+    // The held corner's own edge comes first: about the centre, both edges can meet a line at once.
+    for (const side of opposite ? [1] : [1, -1])
+      for (const line of lines[axis]) {
+        const factor = ((line - anchor[axis]) * side) / press[axis];
+        const gap = Math.abs((factor - by[axis]) * press[axis]);
+        if (factor > 0 && gap <= reach && gap < (best?.gap ?? Infinity) - 1e-6)
+          best = { gap, line, by: factor };
+      }
+    return best;
+  };
+  const [x, y] = [snap("x"), snap("y")];
+  if (free)
+    return {
+      by: { x: x?.by ?? by.x, y: y?.by ?? by.y },
+      guides: { x: x?.line ?? null, y: y?.line ?? null },
+    };
+  // One factor moves both edges, so only the nearer line can hold it.
+  if (x && (!y || x.gap <= y.gap))
+    return { by: { x: x.by, y: x.by }, guides: { x: x.line, y: null } };
+  if (y) return { by: { x: y.by, y: y.by }, guides: { x: null, y: y.line } };
+  return { by, guides };
+}
+
+/** How far the clip's centre moves to hold the corner opposite `corner` still as it scales. */
+export function holdOpposite(plane: PicturePlane, corner: Corner, by: Point) {
+  const step = cornerStep(plane, corner);
+  return across(plane, { x: step.x * (by.x - 1), y: step.y * (by.y - 1) });
+}
+
+/** Degrees clockwise from one direction to another, the short way round. */
+export function turnBetween(from: Point, to: Point) {
+  const turn =
+    ((Math.atan2(to.y, to.x) - Math.atan2(from.y, from.x)) * 180) / Math.PI;
+  return turn > 180 ? turn - 360 : turn <= -180 ? turn + 360 : turn;
+}
+
+/** Shift turns in steps of 15°. Otherwise a turn holds at each 45° for 2° either side. */
+export function snapTurn(degrees: number, step: boolean, snapping: boolean) {
+  if (step) return Math.round(degrees / 15) * 15;
+  const eighth = Math.round(degrees / 45) * 45;
+  if (snapping && Math.abs(degrees - eighth) <= 2) return eighth;
+  return Number(degrees.toFixed(1));
 }

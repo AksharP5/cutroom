@@ -49,6 +49,7 @@ import {
   TimelineError,
   applyAll,
   animationOrigin,
+  frameTime,
   canonicalSeconds,
   canonicalTimeline,
   clipEnd,
@@ -361,6 +362,7 @@ function rippleDiff(
       .map(({ id }) => id),
   );
   const shiftedClipIds = new Set<string>();
+  const unchangedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
   const movement: Movement = { ripples, splits: [], removed: [] };
@@ -383,6 +385,13 @@ function rippleDiff(
       continue;
     }
     const delta = next.start - prev.start;
+    // Track mixing writes a route on every clip with sound, which is not a change to the clip.
+    if (
+      (prev.kind === "audio" || prev.kind === "voiceover") &&
+      !namedClipIds.has(prev.id) &&
+      (prev === next || Bun.deepEquals(prev, next))
+    )
+      unchangedClipIds.add(prev.id);
     if (
       delta !== 0 &&
       !namedClipIds.has(prev.id) &&
@@ -410,6 +419,7 @@ function rippleDiff(
 
   return {
     shiftedClipIds,
+    unchangedClipIds,
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
     movement:
@@ -781,6 +791,7 @@ export function createTimelineRoutes(
     const ripples: Ripple[] = [];
     const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
+    let last = current.parsed.timeline;
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
       : [];
@@ -855,6 +866,7 @@ export function createTimelineRoutes(
                 })
             : undefined,
           onApply: (before, after, command) => {
+            last = after;
             if (command.type === "join" && before === after) return;
             // A title or text clip given versions is lifted and replaced by a scene clip that
             // plays them. That reads as one change: the versions, not the lift and the insert.
@@ -933,6 +945,32 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
+    // How far each clip's content moved, so what is timed or animated inside it can move with it.
+    const contentShifts = new Map(shifts);
+    const splitClipIds = new Set<string>();
+    for (const clip of last.clips) {
+      const origin = origins.get(clip.id);
+      if (!origin || !("copyOf" in origin || "clipboardId" in origin)) continue;
+      const [from, id] =
+        "copyOf" in origin
+          ? [timelineBefore, origin.copyOf]
+          : [snapshots.get(origin.clipboardId)!.timeline, origin.clipId];
+      const source = from.clips.find((item) => item.id === id);
+      if (!source) continue;
+      if ("copyOf" in origin) splitClipIds.add(source.id);
+      contentShifts.set(
+        clip.id,
+        frameTime(
+          Math.round(
+            ((animationOrigin(clip, last.fps) -
+              animationOrigin(source, from.fps)) *
+              last.fps.num) /
+              last.fps.den,
+          ),
+          last.fps,
+        ),
+      );
+    }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
     // Captions follow where their words play now, in the same undo step. A Script edit names
@@ -1035,6 +1073,7 @@ export function createTimelineRoutes(
         freezeExports,
         format,
         readBack,
+        format ? undefined : contentShifts,
       ),
       resized,
       size ?? frame,
@@ -1230,6 +1269,8 @@ export function createTimelineRoutes(
     return {
       label,
       before: current.parsed,
+      shifts,
+      splitClipIds,
       history: {
         category: markers
           ? ("marker" as const)
@@ -1269,6 +1310,7 @@ export function createTimelineRoutes(
       shiftedClipIds: diff.shiftedClipIds.size
         ? diff.shiftedClipIds
         : undefined,
+      unchangedClipIds: diff.unchangedClipIds,
       // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
       cutClipIds: diff.cutClipIds,
       movement: diff.movement,
@@ -1390,6 +1432,16 @@ export function createTimelineRoutes(
     ripples: boolean,
     /** Clips a ripple range may take whole from a track that only follows through sync lock. */
     rippleTakes?: ReadonlySet<string>,
+    /** Throws to stop the edit. */
+    check?: (
+      before: ParsedComposition,
+      edit: {
+        /** The seconds each clip's content moves. */
+        shifts: ReadonlyMap<string, number>;
+        /** The clips it cuts in two. */
+        splitClipIds: ReadonlySet<string>;
+      },
+    ) => void,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1404,6 +1456,7 @@ export function createTimelineRoutes(
       current,
       rippleTakes,
     );
+    check?.(current.parsed, prepared);
     return {
       ...(await prepared.save()),
       shiftedClipIds: prepared.shiftedClipIds,
@@ -2060,6 +2113,7 @@ export function createTimelineRoutes(
               marks: prepared.marks,
               movement: prepared.movement,
               shiftedClipIds: prepared.shiftedClipIds,
+              unchangedClipIds: prepared.unchangedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
           };
@@ -2072,6 +2126,7 @@ export function createTimelineRoutes(
           marks: (result) => result.marks,
           movement: (result) => result.movement,
           shiftedClipIds: (result) => result.shiftedClipIds,
+          unchangedClipIds: (result) => result.unchangedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,
         },

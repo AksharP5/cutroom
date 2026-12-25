@@ -245,8 +245,25 @@ export async function alignRangeAudio(input: {
 }) {
   input.signal?.throwIfAborted();
   const source = planned?.pcmPath ?? input.audioPath;
+  // FFmpeg labels the joined parts "left" or "center", by what drew each, though all keep the
+  // footage's own chroma samples.
+  const relabel = input.outputPath.toLowerCase().endsWith(".mp4")
+    ? ["-bsf:v", "h264_metadata=chroma_sample_loc_type=0"]
+    : [];
   if (!source && !planned?.silent) {
-    await copyFile(input.videoPath, input.outputPath);
+    if (!relabel.length) {
+      await copyFile(input.videoPath, input.outputPath);
+      return;
+    }
+    const result = await runFfmpeg(
+      [
+        ...["-i", input.videoPath, "-map", "0:v:0", "-c", "copy", ...relabel],
+        ...["-movflags", "+faststart", "-y", input.outputPath],
+      ],
+      { signal: input.signal },
+    );
+    if (!result.success)
+      throw new Error(`Labelling the video failed: ${result.stderr}`);
     return;
   }
   const sample = (frame: number) =>
@@ -268,6 +285,7 @@ export async function alignRangeAudio(input: {
       "1:a:0",
       "-c:v",
       "copy",
+      ...relabel,
       // WebM carries Opus, as HyperFrames' own WebM exports do; MP4 and MOV carry AAC.
       ...(webm
         ? ["-c:a", "libopus", "-b:a", "128k"]

@@ -1,6 +1,7 @@
 import { renameSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, extname, join, posix, relative } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { isProjectIgnoredDir } from "@hyperframes/core/project-folders";
 import {
   affectsProjectSignature,
@@ -18,8 +19,13 @@ import {
   inMediaTrash,
   isFreezeExport,
   isMediaItem,
+  mediaKind,
 } from "../../shared/media";
-import type { MediaRemoveSchema, MediaRenameSchema } from "../../shared/media";
+import type {
+  MediaRelinkSchema,
+  MediaRemoveSchema,
+  MediaRenameSchema,
+} from "../../shared/media";
 import type { Project } from "../../shared/project";
 import { TimelineError } from "../../shared/timeline/errors";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
@@ -173,8 +179,11 @@ export async function referenceEdits(
   project: Project,
   names: Map<string, string>,
   freeze: boolean,
+  /** A renamed file that is gone from disk, whose references still follow. */
+  missing?: string,
 ) {
   const { sources, entries } = await projectSources(project);
+  if (missing) entries.set(missing, "file");
   const renameReferences = mediaReferenceRenamer(project, names, entries);
   const edits: FileMutationInput[] = [];
   for (const { path, absolute, before } of sources) {
@@ -332,6 +341,84 @@ export async function renameMedia(
 }
 
 /**
+ * Moves a Media item to where clips look for a missing file, so every reference finds it again.
+ * The missing file's name stays. Only a different extension changes it, and the references follow.
+ */
+export async function relinkMedia(
+  store: ProjectStore,
+  project: Project,
+  input: z.output<typeof MediaRelinkSchema>,
+  who?: HistoryWho,
+) {
+  const missing = posix.normalize(input.missing.replaceAll("\\", "/"));
+  const file = await mediaFile(project, input.path);
+  // A file imported under the missing name is already in its place.
+  if (file.path === missing)
+    return { path: missing, sources: [], historyId: undefined };
+  const wanted = isMediaItem(missing) && mediaKind(missing);
+  if (!wanted || inFreezeAssets(missing) || inFreezeAssets(file.path))
+    throw new HttpError(400, "Choose a missing video, audio, or image file.");
+  const name = posix.basename(missing);
+  const kindName = {
+    video: "a video",
+    audio: "an audio file",
+    image: "an image",
+  }[wanted.kind];
+  if (mediaKind(file.path)?.kind !== wanted.kind)
+    throw new HttpError(
+      400,
+      `${name} was ${kindName}. Choose ${kindName} to take its place.`,
+    );
+  if (
+    await exists(
+      await projectWritePath(project, missing, {
+        allowMissing: true,
+        sourceOnly: false,
+      }),
+    )
+  )
+    throw new HttpError(409, `${name} is not missing.`);
+  const extension = extname(name);
+  const path =
+    extension.toLowerCase() === extname(file.name).toLowerCase()
+      ? missing
+      : missing.slice(0, -extension.length) + extname(file.name);
+  const absolute = await projectWritePath(project, path, {
+    allowMissing: true,
+    sourceOnly: false,
+  });
+  if (path !== missing && path !== file.path && (await exists(absolute)))
+    throw new HttpError(
+      409,
+      `${posix.basename(path)} already exists beside ${name}. Rename it first.`,
+    );
+  const { value, entry } = await store.mutateWithEntry(
+    project,
+    `Relink ${name}`,
+    async () => {
+      // Clips that already play the picked file follow it to its new place.
+      const names = new Map(
+        [missing, file.canonical]
+          .filter((from) => from !== path)
+          .map((from) => [from, path]),
+      );
+      const edits = await referenceEdits(project, names, false, missing);
+      await mkdirWithinProjectAsync(project.path, dirname(absolute));
+      moveFiles(
+        path === file.path
+          ? []
+          : [{ absolute: file.absolute, destination: absolute }],
+        () => store.writeFiles(project, edits),
+      );
+      return { path, sources: edits.map((edit) => edit.sourceFile) };
+    },
+    who,
+    { moves: new Set([file.canonical, path]), category: "media" },
+  );
+  return { ...value, ...(entry && { historyId: entry.id }) };
+}
+
+/**
  * Moves a Media item into the project's trash in one history step, including its export PNG.
  */
 export async function removeMedia(
@@ -367,7 +454,7 @@ export async function removeMedia(
           moves.push({ absolute: file.companion.absolute, destination });
         }
         for (const { destination } of moves)
-          await mkdir(dirname(destination), { recursive: true });
+          await mkdirWithinProjectAsync(project.path, dirname(destination));
         historyPaths.add(trash);
         if (file.companion) {
           historyPaths.add(file.companion.path);

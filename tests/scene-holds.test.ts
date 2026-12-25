@@ -553,7 +553,7 @@ test("held layout changes export from the sources, one placement per interval, a
   // Keyframes whose layout was not read back as held, such as a label left behind by another
   // writer, are motion like any other.
   expect(planDirectExport(black(held.html), fps, take)).toMatchObject({
-    reason: "the motion on scr needs the browser",
+    reason: 'The motion on "scr" needs the browser',
   });
   const eased = save(held.html, held.timeline, [
     {
@@ -580,7 +580,7 @@ test("held layout changes export from the sources, one placement per interval, a
       undefined,
       layouts(eased.timeline),
     ),
-  ).toMatchObject({ reason: "the motion on cam needs the browser" });
+  ).toMatchObject({ reason: 'The motion on "cam" needs the browser' });
 });
 
 test("the footage pipeline draws the saved crop when a Side inset was edited in source", () => {
@@ -769,6 +769,39 @@ test("a piece with a picture dissolve still takes a layout change partway throug
     cam(dissolved.timeline).transitionOut,
   );
   expect(cam(held.timeline).transitionOut?.kind).toBe("dissolve");
+  // The piece with the layout change still fades at the cut when it exports from the sources.
+  const fades = (saved: typeof held) => {
+    const plan = planDirectExport(
+      saved.html.replace(
+        "<head>",
+        "<head><style>body { background: #000 }</style>",
+      ),
+      { num: 30, den: 1 },
+      { start: 0, end: 180 },
+      undefined,
+      undefined,
+      layouts(saved.timeline),
+    );
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.flatMap((run) => {
+      const fade =
+        run.kind === "capture"
+          ? run.reason
+          : [run, ...(run.under ?? [])].find(({ dissolve }) => dissolve)
+              ?.dissolve;
+      return fade ? [{ start: run.start, end: run.end, fade }] : [];
+    });
+  };
+  const fade = { start: 85, frames: 10, edge: "in" as const };
+  expect(fades(dissolved)).toEqual([
+    { start: 85, end: 90, fade },
+    { start: 90, end: 95, fade },
+  ]);
+  expect(fades(held)).toEqual(fades(dissolved));
+  const later = save(dissolved.html, dissolved.timeline, [
+    { type: "setScene", from: 120, to: 150, scene: "inset" },
+  ]);
+  expect(fades(later)).toEqual(fades(dissolved));
 });
 
 test("a layout released to None everywhere, or by clearing the role, takes the next manual move", () => {

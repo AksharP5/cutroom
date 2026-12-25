@@ -44,7 +44,7 @@ import {
   rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import {
   dirname,
   extname,
@@ -56,6 +56,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -111,6 +112,7 @@ import {
   createThumbnailRenderer,
   thumbnailRendererVersion,
 } from "./thumbnails";
+import { LIBRARY_RELEASE } from "../library/registry";
 import { STAGING_PREFIX, createRenderWorkers } from "./jobs";
 import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
@@ -121,7 +123,7 @@ import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
 import { nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
-import { captionCues, placedCaptions } from "../captions/project";
+import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
 import { createResolveJobs } from "../resolve/jobs";
@@ -210,6 +212,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
+import { convertHeicUploads } from "../media/heic";
 import type { MediaService, OriginalSounds, RampPins } from "../media/service";
 
 export interface FileChange {
@@ -269,6 +272,7 @@ export function createHyperframesApi(
       .update(
         JSON.stringify([
           thumbnailRendererVersion,
+          LIBRARY_RELEASE.version,
           url.searchParams.get("v") ?? "",
           Number.isFinite(time) ? time : 0.5,
         ]),
@@ -289,6 +293,7 @@ export function createHyperframesApi(
     const project = await store.get(c.req.param("id"));
     await resolveProject(project.id);
     const token = c.req.header(AGENT_HEADER);
+    const refused = await convertHeicUploads(await c.req.formData());
     await reviews.editAssets(project, token, () => {
       const paths = new Set<string>();
       return store
@@ -299,9 +304,17 @@ export function createHyperframesApi(
             await next();
             if (!c.res.ok) return;
             const result = z
-              .object({ files: z.array(z.string()) })
+              .looseObject({
+                files: z.array(z.string()),
+                invalid: z.array(z.unknown()),
+              })
               .parse(await c.res.clone().json());
             for (const path of result.files) paths.add(path);
+            if (refused.length)
+              c.res = c.json(
+                { ...result, invalid: [...result.invalid, ...refused] },
+                201,
+              );
           },
           historyActor(reviews, c, project).who,
           { moves: paths, category: "import" },
@@ -1038,7 +1051,7 @@ export function createHyperframesApi(
           .catch(() => frame.text())}`,
       );
     const directory = await projectStatePath(project, ".cutroom/renders", true);
-    await mkdir(directory, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, directory);
     const name = exportFilename(project.name).replace(
       /\.mp4$/,
       ` ${timecode.replaceAll(":", "-")}.png`,
@@ -1195,7 +1208,7 @@ export function createHyperframesApi(
       );
     const defaultDirectory = await projectStatePath(project, "renders", true);
     if (cutroom.directory === defaultDirectory)
-      await mkdir(defaultDirectory, { recursive: true });
+      await mkdirWithinProjectAsync(project.path, defaultDirectory);
     const directory = await realpath(cutroom.directory);
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
@@ -1223,8 +1236,16 @@ export function createHyperframesApi(
         start: toSeconds(frames.start, timeline.fps),
         end: toSeconds(frames.end, timeline.fps),
       };
-      const cues = placed
-        .flatMap((clip) => captionCues(clip, seconds))
+      const transcripts = new Set(
+        placed.map(({ captions }) => captions.transcriptId),
+      );
+      const cues = [...transcripts]
+        .flatMap((id) =>
+          transcriptCues(
+            placed.filter(({ captions }) => captions.transcriptId === id),
+            seconds,
+          ),
+        )
         .sort((a, b) => a.start - b.start);
       if (!cues.length) throw new HttpError(400, "No captions in this range.");
       sidecars.push({

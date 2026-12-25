@@ -18,6 +18,7 @@ import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   useGradeBypass,
   usePreviewGrade,
+  usePreviewPlacement,
   usePreviewRegion,
 } from "../edit/preview";
 import { acquireGrades } from "./grades";
@@ -43,6 +44,7 @@ import {
   clipOwner,
   coversFrame,
   frameLayersAt,
+  playingLayersAt,
   scenePlacements,
   waitingForAngle,
 } from "./layers";
@@ -104,6 +106,11 @@ const OPENING = 12;
 /** At rest, how far ahead the next clip to come into view is prepared: an edit often shows it. */
 const NEXT = 300;
 const PREPARED = 3;
+/**
+ * Without a GPU, how long a drag must rest before the footage follows it. Drawing every move there
+ * takes several frames each and holds back the clip's outline too.
+ */
+const REST_MS = 300;
 
 const mediaUrl = (projectId: string, path: string) =>
   `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/source?path=${encodeURIComponent(path)}`;
@@ -177,7 +184,11 @@ export function attachPipeline(
   /** Whether the canvas over the preview holds a picture to clear. */
   let aboveDrawn = false;
   let aboveContextLost = false;
+  /** The draw waiting for a drag to rest. */
+  let resting: number | undefined;
   const grades = acquireGrades(projectId);
+  /** LUT files the viewer has drawn with. */
+  const looks = new Set<string>();
   // A GPU under memory pressure can drop the context; HyperFrames draws until it comes back.
   canvas.addEventListener(
     "webglcontextlost",
@@ -930,6 +941,7 @@ export function attachPipeline(
       // The region tool sets every zoom aside while a box is aimed.
       zoom: usePreviewRegion.getState().zoomsAside ? null : layer.zoom,
       opacity: layer.opacity,
+      blend: clip.style.blend ?? null,
       brightness: layer.brightness,
       grade,
       matte: matte && clip.background ? matteLayer(clip, matte) : null,
@@ -951,13 +963,39 @@ export function attachPipeline(
     const alternate = prepareAudition(view, frame, state.kind === "playing");
     const { draft } = usePreviewGrade.getState();
     const { bypass } = useGradeBypass.getState();
-    const shown = frameLayersAt(
-      view.timeline,
-      drawingPlan,
-      frame,
-      drawsHtml,
-      draft?.clipId,
+    const placing = Object.values(usePreviewPlacement.getState()).filter(
+      (item) =>
+        item &&
+        // A held picture predates the saved edit, which Undo may have since taken back.
+        (!item.settled ||
+          current?.timeline.clips.some(
+            (clip) =>
+              clip.id === item.clipId &&
+              sameValue({ ...clip, ...item.fields }, clip),
+          )),
     );
+    const layersAt = (at: number) =>
+      frameLayersAt(
+        view.timeline,
+        drawingPlan,
+        at,
+        drawsHtml,
+        draft?.clipId,
+        placing.length
+          ? (clip) =>
+              placing.reduce(
+                (placed, item) =>
+                  item?.clipId === clip.id
+                    ? { ...placed, ...item.fields }
+                    : placed,
+                clip,
+              )
+          : undefined,
+      );
+    const shown =
+      state.kind === "playing"
+        ? playingLayersAt(view.timeline, drawingPlan, frame, layersAt)
+        : layersAt(frame);
     // Cutouts over HyperFrames' layers go on the canvas above the preview; the rest below it.
     const layers = shown && [...shown.pictures, ...(shown.above ?? [])];
     const lowerCount = shown?.pictures.length ?? 0;
@@ -1010,6 +1048,7 @@ export function attachPipeline(
           ? vignetteParameters(grade.details)
           : undefined;
       if (!key) return vignette ? { cube: null, vignette } : null;
+      if (key.lutPath) looks.add(key.lutPath);
       return grades.get(key).then((cube) => ({ cube, vignette }));
     };
     const textures = Promise.all(layers!.map(textureOf)).catch(
@@ -1214,7 +1253,7 @@ export function attachPipeline(
       // At rest, a draw of the same decoded frames, placed and graded the same, repeats the
       // picture on screen: an edit away from the playhead redraws it as its save and plan arrive.
       const picture =
-        decoded && state.kind === "stopped" && usePipeline.getState().active
+        decoded && state.kind === "stopped"
           ? JSON.stringify([
               lowerCount,
               drawingPlan.background,
@@ -1684,6 +1723,15 @@ export function attachPipeline(
     }),
     usePreviewGrade.subscribe(() => void draw()),
     usePreviewRegion.subscribe(() => void draw()),
+    usePreviewPlacement.subscribe((placing) => {
+      clearTimeout(resting);
+      const dragging = Object.values(placing).some(
+        (item) => item && !item.settled,
+      );
+      if (dragging && compositor.software)
+        resting = window.setTimeout(() => void draw(), REST_MS);
+      else void draw();
+    }),
     useMatteView.subscribe(() => void draw()),
     // A matte that becomes ready, or goes, changes the picture; progress alone does not.
     useMattes.subscribe((state, previous) => {
@@ -1716,6 +1764,13 @@ export function attachPipeline(
           replaced = true;
         }
         if (replaced) return void refresh();
+        // Drawn now, a look whose version just arrived or changed does not wait for the next edit.
+        if (
+          [...looks].some(
+            (path) => state.fileChanges[path] !== previous.fileChanges[path],
+          )
+        )
+          return void draw();
       }
       if (state.inspector !== previous.inspector && scopesShown()) void draw();
     }),
@@ -1929,6 +1984,7 @@ export function attachPipeline(
       aboveCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
+      clearTimeout(resting);
       usePipeline.setState({
         active: false,
         stopped: null,

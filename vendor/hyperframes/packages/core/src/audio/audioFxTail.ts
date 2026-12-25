@@ -19,6 +19,8 @@ import {
 import { truePeakLatencySamples } from "./audioFxTruePeak.js";
 import { DENOISE_LATENCY_SAMPLES } from "./audioFxWorkletDsp.js";
 
+export { DENOISE_WARMUP_SECONDS } from "./audioFxWorkletDsp.js";
+
 /**
  * Ceiling on the extension, in seconds.
  *

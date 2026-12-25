@@ -84,7 +84,7 @@ import {
 import type { Row, RowLayout, TrackClips } from "./math";
 import { addFromLibrary } from "../edit/library";
 import { clipEnd, toFrames } from "../../shared/timeline/apply";
-import { mediaKind } from "../../shared/media";
+import { mediaKind, mediaName } from "../../shared/media";
 import { useWorkspace } from "../workspace";
 import { MEDIA_DRAG_TYPE, hasFiles, mediaDrag } from "./mediaDrag";
 import type { MediaFormat } from "./mediaDrag";
@@ -2855,7 +2855,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       ? "false"
       : "true";
     box.style.width = `${Math.max(1, media.frames * ppf - CLIP_GAP)}px`;
-    box.textContent = `${mode === "insert" ? "Insert" : "Overwrite"}: ${box.dataset.newTrack === "true" ? `${row.id}: ` : ""}${media.src.split("/").at(-1) ?? ""}`;
+    box.textContent = `${mode === "insert" ? "Insert" : "Overwrite"}: ${box.dataset.newTrack === "true" ? `${row.id}: ` : ""}${mediaName(media.src)}`;
     const hint = readout.current;
     if (hint) {
       if (drop.limit) writeTravel(drop, latest.current.timeline.fps);

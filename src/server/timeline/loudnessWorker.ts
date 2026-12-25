@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  mkdir,
   mkdtemp,
   open,
   readFile,
@@ -15,6 +14,7 @@ import {
 import { setPriority } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
 import type { AudioElement } from "@hyperframes/engine";
@@ -108,7 +108,7 @@ async function scan() {
   } = await import("@hyperframes/engine");
 
   // Compiled as an export compiles it, so mounted compositions and their assets are heard.
-  await mkdir(input.cacheDir, { recursive: true });
+  await mkdirWithinProjectAsync(input.projectDir, input.cacheDir);
   const dir = await mkdtemp(join(input.cacheDir, ".work-"));
   work = dir;
   const compiled = await compileForRender(
@@ -237,7 +237,7 @@ async function scan() {
 
   const unitsDir = join(input.cacheDir, "units");
   progress("Rendering tracks", 10);
-  await mkdir(unitsDir, { recursive: true });
+  await mkdirWithinProjectAsync(input.projectDir, unitsDir);
   const signal = abort.signal;
   const unitPath = (key: string) => join(unitsDir, `${key}.wav`);
   const total = planned.reduce((n, unit) => n + unit.elements.length, 0);

@@ -12,8 +12,8 @@ import { studioRenderScripts } from "./render";
 import { isolateCapturePage } from "./isolation";
 import { launchCaptureBrowser } from "./captureBrowser";
 
-// Change this when old cached renderer output should be invalidated.
-export const thumbnailRendererVersion = "capture-provenance-v7";
+// Change this when Cutroom draws frames differently. A new HyperFrames release does it by itself.
+export const thumbnailRendererVersion = "capture-provenance-v8";
 
 type ThumbnailOptions = Parameters<
   NonNullable<StudioApiAdapter["generateThumbnail"]>

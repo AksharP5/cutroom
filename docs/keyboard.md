@@ -232,7 +232,7 @@ Shift+R holds the whole video clip under the playhead on the current frame, keep
 
 1, 2, 5, 6 and 7 set the Camera, Screen, Side by side, Inset and Camera half scenes of a synced take, while 3 and 4 still play reverse and forward. With synced pieces selected they set each run of them; otherwise they set the scene from the playhead to the next scene change. They work during playback without stopping it. [How scenes work](editing.md).
 
-Alt+Shift+T adds a five-second lower-left title at the playhead on the first unlocked video track above the video destination that is free for those five seconds, or on a new top track when none is. The timeline scrolls to show the whole title at the same zoom, and the inspector opens on its Text field, so type the words and press Enter. One undo removes the title and any track it added.
+Alt+Shift+T adds a five-second lower-left title at the playhead on the first unlocked video track above the video destination that is free for those five seconds and not hidden by a video or image on a higher track, or on a new top track when none is. Where captions show, it goes under them. The timeline scrolls to show the whole title at the same zoom, and the inspector opens on its Text field, so type the words and press Enter. One undo removes the title and any track it added.
 
 ## Copy and paste
 
@@ -301,7 +301,7 @@ Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click 
 
 In the timeline, Ctrl+wheel, Alt+wheel and a trackpad pinch zoom at the pointer, Shift+wheel scrolls through time, and the wheel scrolls tracks. Over the viewer's picture, Ctrl+wheel and a pinch zoom at the pointer, and Space-drag or a middle-button drag pans.
 
-On the picture, a Select click picks the topmost clip under the pointer, Alt-click the next one beneath, and Ctrl-click adds or removes a clip. Double-click a text clip to edit its words. Drag a clip to move it. Shift keeps one axis, and with snapping on it snaps to the frame, other clips, and the safe zones and grid while they show. Click a selected clip again to show its corner handles. The arrow keys then nudge it 1 px, or 10 px with Shift.
+On the picture, a Select click picks the topmost clip under the pointer, Alt-click the next one beneath, and Ctrl-click adds or removes a clip. Double-click a text clip to edit its words. Drag a clip to move it. Shift keeps one axis, and with snapping on it snaps to the frame, other clips, and the safe zones and grid while they show. Drag a corner handle to scale it (Shift for each axis alone, Alt to hold the opposite corner), or just outside a corner to rotate it (Shift for steps of 15°). Click a selected clip again to fill its handles: the arrow keys then nudge it 1 px, or 10 px with Shift.
 
 Drag a file from Media, or from your file manager, onto a track to add it, or drag the source viewer's picture or waveform to add its marked part. A drop overwrites only the frames it covers. Hold Ctrl+Shift, or Cmd+Shift on macOS, while dropping to insert instead. With snapping on, the first clip on an empty timeline starts at 0:00 wherever you drop it. Drop picture above the top video track or sound below the last audio track to add a track.
 

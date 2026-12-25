@@ -1,20 +1,14 @@
 import { randomUUID } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  open,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
   extractMediaMetadata,
   videoStartOnMediaTimeline,
 } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { hasCode } from "../../local/mediaImport.ts";
 import type { Project } from "../../shared/project.ts";
 import { HttpError } from "../../shared/errors.ts";
 import { mediaKind } from "../../shared/media.ts";
@@ -459,7 +453,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     const to = source.start + (job.first + job.frames) / source.rate;
     const name = basename(source.path, extname(source.path));
     const folder = await projectPath(project, MATTES_FOLDER, true);
-    await mkdir(folder, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, folder);
     // FFmpeg writes into a file this service just created, never through a name that may already
     // be a link; the finished matte is renamed to a free name.
     const output = join(folder, `.${randomUUID()}.part.mp4`);
@@ -791,7 +785,11 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           ? null
           : {
               status: "failed",
-              error: error instanceof Error ? error.message : String(error),
+              error: hasCode(error, "ENOSPC", "EDQUOT")
+                ? "The disk is full. Free some space, then try again."
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
             };
       } finally {
         download = null;

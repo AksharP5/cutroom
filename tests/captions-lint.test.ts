@@ -68,3 +68,39 @@ test("captions Cutroom writes for a long take are not flagged as too large, a cu
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("captions no timeline plays any more are not reported for a font only a timeline declares", async () => {
+  const page =
+    '<!doctype html><html><head><style>@font-face{font-family:"Instrument Sans";src:url(assets/fonts/InstrumentSans-var.woff2)}</style></head><body><main data-composition-id="main" data-width="1080" data-height="1920" data-duration="2"></main></body></html>';
+  const captions = renderCaptions(
+    {
+      style: "karaoke",
+      font: null,
+      transcriptId: "t",
+      groups: [
+        { start: 0, end: 1, words: [{ id: "w", text: "Hello", start: 0 }] },
+      ],
+      edits: {},
+      wordTransforms: {},
+    },
+    { id: "captions", width: 1080, height: 1920 },
+    2,
+    page,
+  );
+  const linter = createLinter();
+  const codes = async (projectFontFamilies?: string[]) =>
+    (
+      await linter.html(captions, {
+        compSrcPath: "compositions/captions.html",
+        isSubComposition: true,
+        projectFontFamilies,
+      })
+    ).findings.map(({ code }) => code);
+  try {
+    expect(await codes()).toEqual([]);
+    expect(await codes(["instrument sans"])).toEqual([]);
+    expect(await codes([])).toEqual(["font_family_without_font_face"]);
+  } finally {
+    await linter.close();
+  }
+});

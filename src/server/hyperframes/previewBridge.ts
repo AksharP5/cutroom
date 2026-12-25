@@ -136,6 +136,7 @@ interface PreviewWindow extends DiagnosticWindow {
       ): boolean;
       refresh(clip?: Element): number;
       redraw(): void;
+      waitForActiveLuts(): Promise<number>;
     };
   };
   __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
@@ -337,6 +338,8 @@ function installPreviewBridge(
    * watches the attribute and redraws the clip; the structure comparison reads the saved value.
    */
   const gradeSaved = new Map<Element, string | null>();
+  /** The saved words of each text clip whose field is being typed in. */
+  const savedWords = new Map<Element, ChildNode[]>();
   // Attribute writes made by the pinned runtime for a parent seek or playback may change
   // visibility. Remember their exact before/after values without cloning per frame. The
   // runtime can apply a seek after its images decode, so the record runs until it settles.
@@ -438,6 +441,9 @@ function installPreviewBridge(
       check();
     });
   const seekRuntime = (time: number) => {
+    // A seek must not take a second still of a video the bridge already holds.
+    for (const { canvas } of holds.values())
+      canvas.removeAttribute("data-cutroom-settled-hold");
     const generation = recordRuntime();
     try {
       const pending = win.__player?.seek(time);
@@ -509,13 +515,23 @@ function installPreviewBridge(
           after: null,
         }),
       );
-    return structure(document.documentElement, {
-      omit: lookStandIn,
-      grades: gradeSaved,
-      seeks,
-      gradeAttribute: GRADE_ATTRIBUTE,
-      maxGain,
+    // Words being typed are not saved, so the comparison reads the saved ones.
+    const typed = [...savedWords].map(([element, saved]) => {
+      const nodes = [...element.childNodes];
+      element.replaceChildren(...saved);
+      return () => element.replaceChildren(...nodes);
     });
+    try {
+      return structure(document.documentElement, {
+        omit: lookStandIn,
+        grades: gradeSaved,
+        seeks,
+        gradeAttribute: GRADE_ATTRIBUTE,
+        maxGain,
+      });
+    } finally {
+      for (const show of typed) show();
+    }
   };
   const sourceTexts = new Map(texts);
   const titleNodes = (element: Element) =>
@@ -824,6 +840,32 @@ function installPreviewBridge(
     if (!style) keyframeOriginals.delete(element);
     scheduleBox();
   };
+  const writeWords = (clipId: string, text: string | null) => {
+    const element = clipElement(clipId);
+    if (!element) return;
+    const saved = savedWords.get(element) ?? [...element.childNodes];
+    if (text === null) {
+      if (savedWords.delete(element)) element.replaceChildren(...saved);
+    } else {
+      // Words inside other markup are edited in the source, so their field is read-only.
+      if (
+        !saved.every(
+          (node) =>
+            node.nodeType === Node.TEXT_NODE || node instanceof HTMLBRElement,
+        )
+      )
+        return;
+      savedWords.set(element, saved);
+      element.replaceChildren(
+        ...text
+          .split("\n")
+          .flatMap((line, index) =>
+            index ? [document.createElement("br"), line] : [line],
+          ),
+      );
+    }
+    scheduleBox();
+  };
   /**
    * Region CSS the editor draws over the saved stylesheet while a box is dragged. It comes last in
    * the head, so its rules win over the saved ones they repeat.
@@ -989,7 +1031,7 @@ function installPreviewBridge(
     // against the document containing that source, never the held picture of an earlier edit.
     if (!sourceTexts.get(observedClip)?.includes(observedText)) return;
     const element = clipElement(observedClip);
-    if (!element) return;
+    if (!element || savedWords.has(element)) return;
     // Read the painted text nodes rather than innerText's CSS text-transform result: a
     // capitalized title still contains the committed words. Keep authored <br> boundaries.
     const preserveLines = /^(?:pre|pre-wrap|pre-line|break-spaces)$/.test(
@@ -1239,7 +1281,21 @@ function installPreviewBridge(
       scheduleObservation();
     }, 350);
   };
-  type Box = { x: number; y: number; width: number; height: number };
+  type Plane = {
+    x: number;
+    y: number;
+    matrix: [number, number, number, number];
+    width: number;
+    height: number;
+    bars: [number, number];
+  };
+  type Box = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    plane?: Plane;
+  };
   /** An element's transform with every ancestor's, without their origins: right but for its place. */
   const transformOf = (
     element: Element,
@@ -1280,11 +1336,8 @@ function installPreviewBridge(
     }
     return matrix;
   };
-  /** The part of a fitted video or image that its picture fills, without the bars beside it. */
-  const pictureIn = (
-    element: Element,
-    { left, top, right, bottom }: Omit<DOMRect, "toJSON">,
-  ) => {
+  /** The share of a fitted video or image that is empty at each side, and above and below. */
+  const barsOf = (element: HTMLElement): [number, number] => {
     const drawn =
       element instanceof HTMLVideoElement
         ? pipelineActive && drawnByPipeline(element)
@@ -1295,44 +1348,46 @@ function installPreviewBridge(
           : element instanceof HTMLCanvasElement
             ? element
             : null;
-    if (
-      !drawn?.width ||
-      !drawn.height ||
-      right <= left ||
-      bottom <= top ||
-      !(element instanceof HTMLElement)
-    )
-      return { left, top, right, bottom };
-    const style = getComputedStyle(element);
+    if (!drawn?.width || !drawn.height) return [0, 0];
+    const { objectFit, objectPosition } = getComputedStyle(element);
+    if (objectFit !== "contain" || objectPosition !== "50% 50%") return [0, 0];
     const { offsetWidth: width, offsetHeight: height } = element;
-    if (
-      style.objectFit !== "contain" ||
-      style.objectPosition !== "50% 50%" ||
-      !width ||
-      !height
-    )
-      return { left, top, right, bottom };
+    const scale = Math.min(width / drawn.width, height / drawn.height);
+    return [
+      Math.max(0, (width - drawn.width * scale) / 2),
+      Math.max(0, (height - drawn.height * scale) / 2),
+    ];
+  };
+  /**
+   * Null when the element has no box, is scaled to nothing, or its box is not where its CSS turns
+   * say it is.
+   */
+  const planeOf = (element: Element, rect: DOMRect): Plane | null => {
+    if (!(element instanceof HTMLElement)) return null;
+    const { offsetWidth: width, offsetHeight: height } = element;
+    if (!width || !height) return null;
     const { a, b, c, d, m13, m14, m23, m24 } = transformOf(
       element,
       getComputedStyle,
     );
     // Tilted out of the page, the picture and its box no longer share a centre.
-    if (m13 || m14 || m23 || m24) return { left, top, right, bottom };
-    const scale = Math.min(width / drawn.width, height / drawn.height);
-    const [w, h] = [drawn.width * scale, drawn.height * scale];
-    // The bounds of a turned rectangle take in part of its other side.
-    const bars = (along: number, across: number) =>
-      (1 -
-        (Math.abs(along) * w + Math.abs(across) * h) /
-          (Math.abs(along) * width + Math.abs(across) * height)) /
-      2;
-    const across = bars(a, c) * (right - left);
-    const down = bars(b, d) * (bottom - top);
+    if (m13 || m14 || m23 || m24) return null;
+    if (a * d === b * c) return null;
+    const across = Math.abs(a) * width + Math.abs(c) * height;
+    const down = Math.abs(b) * width + Math.abs(d) * height;
+    // Layout rounds offsetWidth and offsetHeight, by up to half of one of the clip's pixels.
+    if (
+      Math.abs(across - rect.width) > 1 + Math.abs(a) + Math.abs(c) ||
+      Math.abs(down - rect.height) > 1 + Math.abs(b) + Math.abs(d)
+    )
+      return null;
     return {
-      left: left + across,
-      top: top + down,
-      right: right - across,
-      bottom: bottom - down,
+      x: (rect.left + rect.right) / 2,
+      y: (rect.top + rect.bottom) / 2,
+      matrix: [a, b, c, d],
+      width,
+      height,
+      bars: barsOf(element),
     };
   };
   /** A clip's box in composition pixels: the iframe's viewport is the composition's frame. */
@@ -1348,10 +1403,25 @@ function installPreviewBridge(
       })
     )
       return null;
-    let { left, top, right, bottom } = pictureIn(
-      picture,
-      picture.getBoundingClientRect(),
-    );
+    const rect = picture.getBoundingClientRect();
+    const plane = planeOf(picture, rect);
+    if (plane) {
+      const [a, b, c, d] = plane.matrix.map(Math.abs) as Plane["matrix"];
+      const across = 2 * (a * plane.bars[0] + c * plane.bars[1]);
+      const down = 2 * (b * plane.bars[0] + d * plane.bars[1]);
+      const width = rect.width - across;
+      const height = rect.height - down;
+      // Layout rounds the bars, which can leave nothing of a picture under a pixel wide.
+      if (width > 0 && height > 0)
+        return {
+          x: rect.left + across / 2,
+          y: rect.top + down / 2,
+          width,
+          height,
+          plane,
+        };
+    }
+    let { left, top, right, bottom } = rect;
     if (right <= left || bottom <= top) {
       // A clip that only positions its children has no box of its own.
       left = top = Infinity;
@@ -1376,9 +1446,7 @@ function installPreviewBridge(
     const box = boxElement ? boxOf(boxElement) : null;
     performance.measure("cutroom:clip-box", { start, end: performance.now() });
     performance.clearMeasures("cutroom:clip-box");
-    const key = box
-      ? `${observedClip} ${box.x} ${box.y} ${box.width} ${box.height}`
-      : observedClip;
+    const key = box ? `${observedClip} ${JSON.stringify(box)}` : observedClip;
     if (key === postedBox) return;
     postedBox = key;
     parent.postMessage(
@@ -1686,13 +1754,17 @@ function installPreviewBridge(
         // The bars beside a fitted picture are not part of it, so what lies under them is hit.
         const media =
           clip instanceof HTMLVideoElement || clip instanceof HTMLImageElement;
+        const plane = media ? box?.plane : undefined;
+        const point =
+          plane &&
+          new DOMMatrix([...plane.matrix, plane.x, plane.y])
+            .inverse()
+            .transformPoint({ x, y });
         const inside =
-          box &&
-          x >= box.x &&
-          x < box.x + box.width &&
-          y >= box.y &&
-          y < box.y + box.height;
-        return box && (inside || !media)
+          !point ||
+          (Math.abs(point.x) < plane.width / 2 - plane.bars[0] &&
+            Math.abs(point.y) < plane.height / 2 - plane.bars[1]);
+        return box && inside
           ? [
               {
                 clipId: clip.getAttribute("data-hf-cutroom-clip-id")!,
@@ -2864,10 +2936,10 @@ function installPreviewBridge(
   };
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
-    // A hidden video can still report a new decoded frame while Chromium retains the
-    // old video layer. Mask it while playback submits the frame that will take over.
-    "video[data-cutroom-held]:has(+canvas[data-cutroom-playback-hold]) { mask-image: linear-gradient(transparent, transparent) !important; }" +
-    "video[data-cutroom-held]:not(:has(+canvas[data-cutroom-playback-hold])) { visibility: hidden !important; }" +
+    // Keep Chromium painting the video beneath the still. A hidden video can report
+    // a decoded frame before its layer is ready to take over on Play.
+    "video[data-cutroom-held]:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold])) { mask-image: linear-gradient(transparent, transparent) !important; }" +
+    "video[data-cutroom-held]:not(:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold]))) { visibility: hidden !important; }" +
     "video[data-cutroom-held][data-cutroom-flow] { position: absolute !important; }" +
     // While a video seeks, the runtime shows a still copy and sets the video to display:none,
     // which cancels its transition animations. Its CSS adapter keeps their handles and its next
@@ -2883,6 +2955,7 @@ function installPreviewBridge(
     delete hold.cancelPlayback;
     delete hold.timer;
     hold.canvas.removeAttribute("data-cutroom-playback-hold");
+    hold.canvas.removeAttribute("data-cutroom-settled-hold");
   };
   const removeHold = (video: HTMLVideoElement) => {
     cancelRelease(video);
@@ -3053,6 +3126,10 @@ function installPreviewBridge(
           proxy || captureFromSource(video) ? undefined : video.currentSrc,
       });
       canvas.toggleAttribute("data-cutroom-proxy", proxy);
+      canvas.toggleAttribute(
+        "data-cutroom-settled-hold",
+        !proxy && !capturePage,
+      );
     } finally {
       const hold = holds.get(video);
       if (hold) {
@@ -4360,6 +4437,8 @@ function installPreviewBridge(
     for (const video of holds.keys()) {
       if (!captureFromSource(video)) removeHold(video);
     }
+    if (await win.__hf?.colorGrading?.waitForActiveLuts())
+      await adjustment?.render(time);
     // A visible video with no decoded picture and no held one would screenshot as empty.
     const blank = visibleVideos(true).find(
       (video) =>
@@ -5289,6 +5368,17 @@ function installPreviewBridge(
           writeKeyframe(data.clipId, style);
           return;
         }
+        case "text": {
+          if (
+            !("clipId" in data) ||
+            typeof data.clipId !== "string" ||
+            !("text" in data) ||
+            !(data.text === null || typeof data.text === "string")
+          )
+            return;
+          writeWords(data.clipId, data.text);
+          return;
+        }
         case "region": {
           if (
             !("css" in data) ||
@@ -5853,6 +5943,7 @@ function installPreviewBridge(
               // Scaled titles can paint different pixels even when their computed
               // state matches a fresh load. Keep those edits on the canonical reload path.
               const changed =
+                savedWords.has(element) ||
                 values.some(
                   ([name, value]) => element.getAttribute(name) !== value,
                 ) ||
@@ -6020,6 +6111,7 @@ function installPreviewBridge(
                 if (write(element, name, value) && text)
                   reanimated.add(element);
               if (text) {
+                savedWords.delete(element);
                 const current = titleNodes(element);
                 if (JSON.stringify(current) !== JSON.stringify(text)) {
                   const old = [...element.childNodes];
