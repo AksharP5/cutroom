@@ -77,7 +77,12 @@ function selectionSnapshot(projectId: string) {
     }),
     currentTime,
     target: { id: clip.id, selector: `#${CSS.escape(clip.id)}` },
-    boundingBox: box ?? { x: 0, y: 0, width: 0, height: 0 },
+    boundingBox: {
+      x: box?.x ?? 0,
+      y: box?.y ?? 0,
+      width: box?.width ?? 0,
+      height: box?.height ?? 0,
+    },
     textContent: clip.text,
     dataAttributes: {},
     inlineStyles: {},

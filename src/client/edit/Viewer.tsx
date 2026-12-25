@@ -2358,6 +2358,11 @@ export function Viewer({
           box={box}
           frame={live}
           scale={{ x: width / live.width, y: height / live.height }}
+          stage={{
+            width: stageSize.width,
+            // The rail lies over what reaches below the picture.
+            height: Math.min(box.top + box.height, stageSize.height),
+          }}
           active={mode === "select"}
           onToggleFullscreen={onToggleFullscreen}
         />

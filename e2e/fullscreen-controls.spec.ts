@@ -374,7 +374,7 @@ test("double-click toggles fullscreen on picture and Source media, but ignores d
   // Grab the clip on the picture so corner transform handles appear, then double-click a handle.
   await page.mouse.click(...(await center()));
   await page.mouse.click(...(await center()));
-  const handle = page.locator('.edit-select-outline [data-corner="se"]');
+  const handle = page.locator('.edit-select-outline b[data-corner="se"]');
   await expect(handle).toBeVisible();
   const handleBox = (await handle.boundingBox())!;
   await page.mouse.dblclick(
