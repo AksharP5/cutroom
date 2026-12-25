@@ -1,4 +1,4 @@
-import { ClipBackgroundSchema } from "../../shared/matte";
+import { ClipBackgroundSchema, cutoutWait } from "../../shared/matte";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
   CallToolResult,
@@ -7,7 +7,12 @@ import type {
 import { z } from "zod";
 import { ProjectFormatSchema } from "../../shared/projectFormat";
 import type { AnimationFeedback } from "../../shared/timeline/schema";
-import { frameTime, planBatchTransitions } from "../../shared/timeline/apply";
+import {
+  frameTime,
+  planBatchTransitions,
+  trackLabel,
+} from "../../shared/timeline/apply";
+import { elementBounds } from "../../shared/timeline/clipTiming";
 import { TimelineDestinationsSchema } from "../../shared/timeline/view";
 import { OfflinePicturesSchema } from "../../shared/preview";
 import type { RequestOptions } from "./server";
@@ -692,7 +697,7 @@ export function registerTimelineTools(
   server.registerTool(
     "timeline_view",
     {
-      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
+      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. Captures use saved source pictures and work while editing proxies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. A clip with its background removed shows the cutout an export draws; until its matte is ready it shows the original picture, and a line after the frame says so. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
       inputSchema: {
         ...input,
         frame: z.number().int().nonnegative().optional(),
@@ -734,10 +739,21 @@ export function registerTimelineTools(
       if (!read.ok) return read.failure;
       const { timeline } = read.view;
       const content: CallToolResult["content"] = [];
+      const removed = timeline.clips.filter(
+        (clip) => clip.enabled && clip.background,
+      );
       // One at a time: captures share one renderer queue, and the first failure answers.
       for (const at of wanted) {
         // Full precision: the renderer floors seek times onto frames.
         const seconds = frameTime(at, timeline.fps);
+        const cutouts = removed.filter((clip) => {
+          const { start, end } = elementBounds(clip);
+          return start <= at && at < end;
+        });
+        // Read before the capture, so a matte finished meanwhile is never left unsaid.
+        const backgrounds = cutouts.length
+          ? await readBackgrounds(projectId, composition)
+          : undefined;
         const image = await fetchLocal(
           `/api/projects/${id(projectId)}/thumbnail/${composition.split("/").map(id).join("/")}?t=${seconds}&format=jpeg&output=source`,
           { signal: extra.signal },
@@ -775,6 +791,19 @@ export function registerTimelineTools(
               ? `Not downloaded on ${track}: ${path} is on the web and draws nothing in this frame. Get it with web_media_download.`
               : `Media offline on ${track}: ${path} is missing and draws nothing in this frame.`,
           })),
+          ...cutouts.flatMap((clip) => {
+            const background = backgrounds?.get(clip.id);
+            if (background?.state === "ready") return [];
+            const wait = background && cutoutWait(background);
+            return {
+              type: "text" as const,
+              text: `Background still shown on ${trackLabel(timeline, clip.track)}: ${clip.src} is not cut out in this frame. ${
+                wait
+                  ? `Not ready: ${wait}. Poll matte_status until ${clip.id} is ready, then view the frame again.`
+                  : (background?.error ?? "See matte_status.")
+              }`,
+            };
+          }),
         );
       }
       return { content };
