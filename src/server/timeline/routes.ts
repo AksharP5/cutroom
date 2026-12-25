@@ -296,6 +296,8 @@ function moveNotes(
   return notesMoved;
 }
 
+/** Copies that can still be pasted. */
+const CLIPBOARDS_KEPT = 32;
 /** The fields a split or trim rewrites on the piece it leaves; the rest stay the clip's own. */
 const CUT_FIELDS = [
   "start",
@@ -1835,6 +1837,9 @@ export function createTimelineRoutes(
         throw new HttpError(409, "The timeline changed. Copy the clips again.");
       const clips = copyClips(current.parsed.timeline, input.clipIds);
       const id = crypto.randomUUID();
+      // Each copy holds its whole timeline, so old ones go.
+      for (const old of [...clipboards.keys()].slice(0, 1 - CLIPBOARDS_KEPT))
+        clipboards.delete(old);
       clipboards.set(id, {
         projectId: project.id,
         composition: canonicalProjectPath(input.composition),
