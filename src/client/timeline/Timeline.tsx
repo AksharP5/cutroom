@@ -535,6 +535,9 @@ const ClipLabel = memo(function ClipLabel({
   );
 });
 
+/** Longer than any mark's fade, which ends only a mark on a track in view. */
+const MARK_MS = 1000;
+
 /**
  * A 3 px paper line where the last keyboard edit, Undo or Redo changed each lane, faded by CSS.
  * The marks go once their fade ends, so a later project or composition never shows them.
@@ -551,9 +554,12 @@ const SeamMarks = memo(function SeamMarks({
   const marks = useSeams((state) => state.marks);
   const shown =
     marks?.projectId === projectId && marks.composition === composition;
-  // Marks never wait for a timeline to come back.
+  // Marks never wait for a timeline to come back, nor for a track to scroll into view.
   useEffect(() => {
-    if (marks && !shown) endSeams(marks.edit);
+    if (!marks) return;
+    if (!shown) return endSeams(marks.edit);
+    const timer = setTimeout(() => endSeams(marks.edit), MARK_MS);
+    return () => clearTimeout(timer);
   }, [marks, shown]);
   useEffect(
     () => () => {
@@ -604,7 +610,10 @@ const RefusalMarks = memo(function RefusalMarks({
   const shown =
     refusal?.projectId === projectId && refusal.composition === composition;
   useEffect(() => {
-    if (refusal && !shown) endRefusal(refusal.id);
+    if (!refusal) return;
+    if (!shown) return endRefusal(refusal.id);
+    const timer = setTimeout(() => endRefusal(refusal.id), MARK_MS);
+    return () => clearTimeout(timer);
   }, [refusal, shown]);
   useEffect(
     () => () => {
