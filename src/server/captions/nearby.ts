@@ -6,8 +6,8 @@ import { frameTime } from "../../shared/timeline/time";
 import { readSource } from "../projects/store";
 import { CAPTIONS_ATTRIBUTE } from "./captions";
 
-/** A splice can land a pause away from the word it was asked for. */
-const REACH = 2;
+/** Seconds either way: enough to go on to the next words to cut before the preview has this edit. */
+const REACH = 30;
 const LINE =
   /<div id="[^"]*" class="caption-group clip" data-start="([\d.]+)" data-duration="([\d.]+)"[^>]*>.*?<\/div>/gs;
 

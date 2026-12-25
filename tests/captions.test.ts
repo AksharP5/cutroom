@@ -339,9 +339,9 @@ test("a Script cut and its Undo answer with the caption line to show at the play
 
     const back = await undo([4]);
     expect(await at(back, 4.5)).toEqual([["Cut this", 0.5]]);
-    // Between two lines there is no caption, and past the lines sent the answer cannot say.
+    // Between two lines there is no caption, and the next words are there to go on to.
     expect(await at(back, 3.5)).toEqual([[null, 0]]);
-    expect(await at(back, 7.5)).toBeUndefined();
+    expect(await at(back, 7.5)).toEqual([["Keep going", 0.5]]);
 
     // The preview draws one line per file, so captions split over two clips are left out.
     await json("/commands", "POST", {
