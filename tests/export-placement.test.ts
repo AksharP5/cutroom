@@ -29,6 +29,110 @@ import {
 import type { Drawn } from "./export-fixture";
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a see-through logo that pops in and fades out exports over footage and a photo as frame capture draws it",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-logo-"));
+    const scratchDir = `${root}-scratch`;
+    const direct = createRenderWorkers({ scratchDir });
+    const capture = createRenderWorkers({ scratchDir, directExport: false });
+    try {
+      await source(join(root, "a.mp4"), "640x360", "30", BT709, true);
+      await command([
+        "ffmpeg",
+        ...["-v", "error", "-i", join(root, "a.mp4")],
+        ...["-vf", `format=rgb24,${UNTAGGED_RGB}`, "-frames:v", "1"],
+        join(root, "photo.png"),
+      ]);
+      await command([
+        "ffmpeg",
+        ...["-v", "error", "-f", "lavfi", "-i"],
+        "color=c=0xe07020:s=300x300,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(hypot(X-150,Y-150),140),200,0)'",
+        ...["-frames:v", "1", join(root, "logo.png")],
+      ]);
+      const fps = { num: 30, den: 1 };
+      const motion = keyframesAttribute(
+        {
+          scale: [
+            { frame: 0, value: { x: 0.05, y: 0.05 }, ease: "ease-out" },
+            { frame: 6, value: { x: 0.3, y: 0.3 }, ease: "linear" },
+          ],
+        },
+        fps,
+      )!;
+      const fade = transitionAttributes(
+        "out",
+        { kind: "dissolve", duration: 4, alignment: "end" },
+        true,
+        fps,
+      )
+        .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+        .join("");
+      const box =
+        "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
+      const end = 50;
+      const html = `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${transitionStyle()}${keyframeStyle([motion], fps)}</head>
+<body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
+<video id="a" src="a.mp4" muted style="${box}" data-start="0" data-duration="${36 / 30}" data-media-start="0" data-track-index="0"></video>
+<img id="photo" class="clip" src="photo.png" style="${box}" data-start="${36 / 30}" data-duration="${14 / 30}" data-track-index="0">
+<img id="logo" class="clip" src="logo.png" style="${box}" data-x="180" data-y="90" data-hf-edit-base-x="0" data-hf-edit-base-y="0" data-start="${4 / 30}" data-duration="${46 / 30}" data-track-index="1" data-cutroom-keyframes="${motion}"${fade}>
+<audio id="voice" src="a.mp4" data-start="0" data-duration="${end / 30}" data-track-index="1"></audio>
+</main></body></html>`;
+      await writeFile(join(root, "index.html"), html);
+      const outputs = [];
+      for (const [workers, renderer] of [
+        [capture, "capture"],
+        [direct, "layered"],
+      ] as const) {
+        const filename = `${renderer}.mp4`;
+        const state = workers.start(
+          {
+            project: { id: "logo", dir: root },
+            outputPath: join(root, filename),
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: filename,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 90_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(50);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe(renderer);
+        outputs.push(state.outputPath);
+      }
+      await expectParity(outputs[1]!, outputs[0]!, end);
+      const [layered, captured] = await Promise.all(outputs.map(decode));
+      // The logo is a small part of the frame, so its middle is compared on its own.
+      const size = WIDTH * HEIGHT * 3;
+      for (let frame = 4; frame < end; frame++) {
+        let difference = 0;
+        for (let row = 250; row < 290; row++)
+          for (
+            let i = (row * WIDTH + 480) * 3;
+            i < (row * WIDTH + 520) * 3;
+            i++
+          )
+            difference += Math.abs(
+              layered![frame * size + i]! - captured![frame * size + i]!,
+            );
+        expect(difference / (40 * 40 * 3), `frame ${frame} logo`).toBeLessThan(
+          5,
+        );
+      }
+    } finally {
+      await Promise.all([direct.cancelAll(), capture.cancelAll()]);
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "two placed pictures, side by side or one inset over the other, export from the source as frame capture draws them",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-layout-"));

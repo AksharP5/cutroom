@@ -41,6 +41,8 @@ const SourceLayerSchema = z.object({
   /** A still image's fit and pixel size, which the server reads from the file once planned. */
   still: z
     .object({
+      /** The clip's id, when its image could draw on a layer of its own instead. */
+      id: z.string().optional(),
       fit: z.enum(["contain", "cover", "fill"]),
       width: z.number().int().positive().optional(),
       height: z.number().int().positive().optional(),
@@ -131,6 +133,8 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
 /** A run of frames the browser draws. */
 const CaptureSegmentSchema = ExportCaptureNoteSchema.extend({
   kind: z.literal("capture"),
+  /** The image clip FFmpeg can't draw here, by id. Planned on a layer of its own, it may not need these frames. */
+  image: z.string().optional(),
 });
 export const DirectPlanSchema = z.object({
   width: z.number().int().positive(),

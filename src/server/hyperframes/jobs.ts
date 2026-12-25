@@ -40,7 +40,7 @@ import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
 import { dropSilentVersions } from "./silentVersions";
 import { planWithShapes } from "./directShapes";
-import { placeStills } from "./directStill";
+import { holdsImage, imageMotion, placeStills } from "./directStill";
 import {
   createOwnedDirectory,
   sweepOwnedDirectories,
@@ -360,23 +360,48 @@ async function directPlan(
     options.fps,
   );
   const scenes = await sceneLayers(html, options.project.dir, sources);
-  const planned = await planWithShapes(
-    (shapes) =>
-      planDirectExport(
-        html,
-        options.fps,
-        output?.range ?? null,
-        libraries,
-        scenes.refusals,
-        output?.heldLayouts,
-        shapes,
-      ),
-    options.project.dir,
-  );
-  const plan =
-    "reason" in planned
+  // An image FFmpeg can't draw where it plays draws in the browser on its own layer instead, where
+  // it holds, before the browser draws whole frames for it.
+  const layeredImages = new Set<string>();
+  const planOnce = async () => {
+    const planned = await planWithShapes(
+      (shapes) =>
+        planDirectExport(
+          html,
+          options.fps,
+          output?.range ?? null,
+          libraries,
+          scenes.refusals,
+          output?.heldLayouts,
+          shapes,
+          layeredImages,
+        ),
+      options.project.dir,
+    );
+    return "reason" in planned
       ? planned
-      : await placeStills(planned, options.project.dir);
+      : placeStills(planned, options.project.dir);
+  };
+  let plan = await planOnce();
+  const considered = new Set<string>();
+  for (;;) {
+    const refused = (
+      "reason" in plan ? (plan.captures ?? []) : plan.segments
+    ).flatMap((run) =>
+      run.kind === "capture" && run.image && !considered.has(run.image)
+        ? [run.image]
+        : [],
+    );
+    const layered = layeredImages.size;
+    for (const image of refused) {
+      if (considered.has(image)) continue;
+      considered.add(image);
+      if (await holdsImage(html, image, options.project.dir, options.fps))
+        layeredImages.add(image);
+    }
+    if (layeredImages.size === layered) break;
+    plan = await planOnce();
+  }
   if ("reason" in plan) {
     console.info(`Exporting with frame capture: ${plan.reason}.`);
     return plan;
@@ -1057,8 +1082,8 @@ export function createRenderWorkers(configuration: {
               ),
             ]),
           );
-        // Captions change only between words and a managed title only while it enters and
-        // exits, so each holds one captured frame between those changes.
+        // Captions change only between words, and a managed title or an image only while it enters,
+        // exits or follows its keyframes, so each holds one captured frame between those changes.
         const holdLayers =
           direct &&
           layerPlan &&
@@ -1066,7 +1091,9 @@ export function createRenderWorkers(configuration: {
             overlays.flatMap((overlay) => {
               const caption = direct.captions?.hosts.get(overlay);
               const motion =
-                caption ?? titleMotion(direct.html, overlay, options.fps);
+                caption ??
+                titleMotion(direct.html, overlay, options.fps) ??
+                imageMotion(direct.html, overlay, options.fps);
               const holds =
                 motion &&
                 captionHolds([motion], direct.plan.frames, options.fps);

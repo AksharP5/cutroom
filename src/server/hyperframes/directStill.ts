@@ -1,5 +1,10 @@
 import { readFile } from "node:fs/promises";
+import { elementSpan } from "../../shared/timeline/regionStyle.ts";
+import { emptyTimelineSettings } from "../../shared/timeline/schema.ts";
+import type { Fps } from "../../shared/timeline/schema.ts";
+import { frameTime } from "../../shared/timeline/time.ts";
 import { projectPath } from "../projects/path.ts";
+import { parseComposition } from "../timeline/composition.ts";
 import {
   contentRect,
   coversFrame,
@@ -106,6 +111,68 @@ function jpeg(bytes: Buffer): Still | string {
   return "it has no frame header";
 }
 
+/** Whether an image file holds one picture: a PNG or WebP without animation, or a JPEG. */
+function isStill(bytes: Buffer) {
+  const text = (from: number, to: number) => bytes.toString("latin1", from, to);
+  if (text(0, 8) === "\x89PNG\r\n\x1a\n")
+    return !bytes.subarray(0, bytes.indexOf("IDAT")).includes("acTL");
+  if (text(0, 4) === "RIFF" && text(8, 12) === "WEBP")
+    return text(12, 16) !== "VP8X" || !(bytes[20]! & 2);
+  return bytes[0] === 0xff && bytes[1] === 0xd8;
+}
+
+/**
+ * An image clip's span and the times its picture changes, in composition seconds, once it is on a
+ * layer of its own. Undefined for any other clip.
+ */
+export function imageMotion(html: string, id: string, fps: Fps) {
+  const clip = parseComposition(
+    html,
+    emptyTimelineSettings(),
+  ).timeline.clips.find((clip) => clip.id === id);
+  if (clip?.kind !== "image" || clip.region) return;
+  const { start, end } = elementSpan(clip);
+  const moving: { from: number; to: number }[] = [];
+  for (const track of Object.values(clip.keyframes ?? {}))
+    moving.push({
+      from: clip.start + track[0]!.frame,
+      to: clip.start + track.at(-1)!.frame,
+    });
+  if (clip.transitionIn)
+    moving.push({ from: start, to: start + clip.transitionIn.duration });
+  if (clip.transitionOut)
+    moving.push({ from: end - clip.transitionOut.duration, to: end });
+  const edges = [];
+  for (let frame = start; frame < end; frame++)
+    if (moving.some(({ from, to }) => frame >= from && frame <= to))
+      edges.push(frameTime(frame, fps));
+  return {
+    start: frameTime(start, fps),
+    end: frameTime(end, fps),
+    edges,
+    src: clip.src,
+    frames: end - start,
+  };
+}
+
+/**
+ * Whether an image clip holds long enough to be worth a transparent layer. A held frame is captured
+ * once there, but one that moves costs about three times a whole frame.
+ */
+export async function holdsImage(
+  html: string,
+  id: string,
+  projectDir: string,
+  fps: Fps,
+) {
+  const motion = imageMotion(html, id, fps);
+  if (!motion?.src || motion.edges.length * 4 > motion.frames) return false;
+  return projectPath({ path: projectDir }, decodeURIComponent(motion.src))
+    .then((path) => readFile(path))
+    .then(isStill)
+    .catch(() => false);
+}
+
 async function readStill(path: string): Promise<Still | string> {
   const bytes = await readFile(path);
   if (bytes.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1")))
@@ -129,7 +196,13 @@ export async function placeStills(
   const size = async <Layer extends SourceLayer>(
     layer: Layer,
     lowest: boolean,
-  ): Promise<{ layer: Layer; covers: boolean } | string> => {
+  ): Promise<
+    { layer: Layer; covers: boolean } | { reason: string; image?: string }
+  > => {
+    const refuse = (reason: string) => ({
+      reason: `${layer.src}${reason}`,
+      image: layer.still?.id,
+    });
     if (!layer.still || !layer.placement) return { layer, covers: false };
     let still = stills.get(layer.src);
     if (still === undefined) {
@@ -143,12 +216,12 @@ export async function placeStills(
       stills.set(layer.src, still);
     }
     const { placement } = layer;
-    if (typeof still === "string") return `${layer.src}: ${still}`;
+    if (typeof still === "string") return refuse(`: ${still}`);
     const content = contentRect(layer.still.fit, still, frame);
     const shown = visibleRect(content, placement.crop, frame);
-    if (!shown) return `${layer.src} is cropped away`;
+    if (!shown) return refuse(" is cropped away");
     if (!cropsWholePixels(content, shown, still))
-      return `${layer.src} is cropped between its pixels`;
+      return refuse(" is cropped between its pixels");
     const covers =
       !still.translucent &&
       !layer.dissolve &&
@@ -158,7 +231,7 @@ export async function placeStills(
     if (
       lowest ? !placement.beneath && !covers : still.translucent && !layer.blend
     )
-      return `${layer.src} shows what lies beneath it`;
+      return refuse(" shows what lies beneath it");
     return {
       layer: {
         ...layer,
@@ -168,7 +241,7 @@ export async function placeStills(
     };
   };
   for (const segment of plan.segments) {
-    let refusal: string | undefined;
+    let refusal: { reason: string; image?: string } | undefined;
     let placed = segment;
     if (segment.kind === "source") {
       const { under = [], ...picture } = segment;
@@ -176,13 +249,13 @@ export async function placeStills(
       const beneath: { layer: (typeof under)[number]; covers: boolean }[] = [];
       for (const [index, layer] of under.entries()) {
         const sized = await size(layer, index === 0);
-        if (typeof sized === "string") {
+        if ("reason" in sized) {
           refusal = sized;
           break;
         }
         beneath.push(sized);
       }
-      if (typeof top === "string") refusal = top;
+      if ("reason" in top) refusal = top;
       else if (!refusal) {
         const shown = top.covers
           ? []
@@ -199,21 +272,22 @@ export async function placeStills(
     }
     if (refusal)
       console.info(
-        `Capturing frames ${segment.start} to ${segment.end}: ${refusal}.`,
+        `Capturing frames ${segment.start} to ${segment.end}: ${refusal.reason}.`,
       );
     const drawn = refusal
       ? {
           kind: "capture" as const,
           start: segment.start,
           end: segment.end,
-          reason: refusal,
+          ...refusal,
         }
       : placed;
     const previous = segments.at(-1);
     if (
       drawn.kind === "capture" &&
       previous?.kind === "capture" &&
-      previous.reason === drawn.reason
+      previous.reason === drawn.reason &&
+      previous.image === drawn.image
     )
       previous.end = drawn.end;
     else segments.push({ ...drawn });

@@ -71,6 +71,7 @@ import {
 } from "./directPlacement.ts";
 import type { Size } from "./directPlacement.ts";
 import type {
+  CaptureSegment,
   DirectPlan,
   DirectPlanRefusal,
   Placement,
@@ -82,7 +83,7 @@ type Frames = DirectPlan["frames"];
 type Element = DefaultTreeAdapterTypes.Element;
 
 /** Why the export needs the browser, for the logs; never shown as an error. */
-type Refusal = { reason: string };
+type Refusal = Pick<CaptureSegment, "reason" | "image">;
 
 /** Cutroom's starter page loads GSAP, which does nothing until a script uses it. */
 export const LIBRARY_SCRIPTS = new Set(["assets/vendor/gsap.min.js"]);
@@ -954,6 +955,8 @@ export function planDirectExport(
   held?: ReadonlyMap<string, SceneSteps>,
   /** The pixel size of each video whose shape differs from the frame's, by `src`. */
   shapes?: ReadonlyMap<string, Size>,
+  /** Images the browser draws, each on a transparent layer of its own like a title, by id. */
+  layeredImages?: ReadonlySet<string>,
 ): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -1025,7 +1028,8 @@ export function planDirectExport(
       (element) =>
         attribute(element, TITLE_ATTRIBUTE) !== undefined ||
         attribute(element, "data-composition-src") !== undefined ||
-        attribute(element, "data-composition-id") !== undefined,
+        attribute(element, "data-composition-id") !== undefined ||
+        layeredImages?.has(layerable(element) ?? ""),
     ),
   );
   const titleSheet = overlayClips.size
@@ -1263,6 +1267,7 @@ export function planDirectExport(
         start: first,
         end: last,
         reason: `The motion on "${name}" needs the browser`,
+        image: layerable(element),
       });
     for (const part of parts || whole)
       visual.push({
@@ -1278,7 +1283,8 @@ export function planDirectExport(
         overlay,
         cutout: cutouts.has(element),
       });
-    if (transitions) {
+    // An image on its own layer fades there.
+    if (transitions && !overlay) {
       for (const edge of ["in", "out"] as const) {
         const kind = attribute(element, `data-transition-${edge}`);
         if (kind !== "dissolve" && kind !== "dip") continue;
@@ -1524,7 +1530,8 @@ export function planDirectExport(
         if (layers.length === 4)
           return { reason: "More than four pictures show at once" };
         const drawn = place(clip);
-        if ("reason" in drawn) return drawn;
+        if ("reason" in drawn)
+          return { ...drawn, image: layerable(clip.element) };
         const region = zooming && regionZoom(clip);
         if (region && (drawn.placement || drawn.still || clip.punch))
           return { reason: `The zoom on "${clip.name}" needs the browser` };
@@ -1577,9 +1584,15 @@ export function planDirectExport(
       if (layers.length > 1)
         for (const layer of layers) {
           if (layer.placement?.rotation)
-            return { reason: `${id(layer)} is rotated over another picture` };
+            return {
+              reason: `${id(layer)} is rotated over another picture`,
+              image: layerable(layer.clip.element),
+            };
           if ((layer.placement?.opacity ?? 1) < 1 && !layer.blend)
-            return { reason: `${id(layer)} shows what lies beneath it` };
+            return {
+              reason: `${id(layer)} shows what lies beneath it`,
+              image: layerable(layer.clip.element),
+            };
         }
       // A blend reads finished pictures: a fade in the stack, or a grade that skips the page
       // colour, would have to be drawn before it.
@@ -1646,9 +1659,6 @@ export function planDirectExport(
         foregroundRefusal ??
         (backdrop && overlayRefusal(backdrop)) ??
         (foregrounds.some((clip) => !clip.id) ? "it has no id" : undefined) ??
-        (!("reason" in base) && base.some((layer) => layer.still)
-          ? "it sits over a still"
-          : undefined) ??
         (activeAdjustments.length &&
         ![underneathTrack, ...overlayTracks].every(Number.isInteger)
           ? "a colour adjustment has authored layer order"
@@ -1703,15 +1713,26 @@ export function planDirectExport(
       drawn = {
         reason: `The zoom on "${unzoomable.name}" needs the browser`,
       };
-    const capture = (why: string) => {
+    const capture = ({ reason: why, image }: Refusal) => {
       const previous = segments.at(-1);
       reason ??= why;
-      if (previous?.kind === "capture" && previous.reason === why)
+      if (
+        previous?.kind === "capture" &&
+        previous.reason === why &&
+        previous.image === image
+      )
         previous.end = end;
-      else segments.push({ kind: "capture", start, end, reason: why });
+      else
+        segments.push({
+          kind: "capture",
+          start,
+          end,
+          reason: why,
+          ...(image && { image }),
+        });
     };
     if ("reason" in drawn) {
-      capture(drawn.reason);
+      capture(drawn);
       continue;
     }
     const { clip: picture, ...layer } = drawn.at(-1)!;
@@ -1756,7 +1777,7 @@ export function planDirectExport(
           layer.still ||
           layer.cutout))
     ) {
-      capture("The vignette needs the composited picture");
+      capture({ reason: "The vignette needs the composited picture" });
       continue;
     }
     if (vignette && last) {
@@ -1789,6 +1810,14 @@ export function planDirectExport(
     };
   return { width, height, durationFrames, frames, segments };
 }
+
+/** The id of an image that can draw alone on a transparent layer. Its source grade is on another element. */
+const layerable = (element: Element) =>
+  element.tagName === "img" &&
+  attribute(element, GRADE_ATTRIBUTE) === undefined &&
+  attribute(element, "data-color-group") === undefined
+    ? attribute(element, "id")
+    : undefined;
 
 /** Whether `style` is Cutroom's keyframe sheet exactly as the root's clips generate it. */
 export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
@@ -2130,7 +2159,15 @@ export function placedClip(
   if (fitted && shown && !cropSize(content, shown, fitted, placement))
     return { reason: `${id} crops part of a pixel` };
   const mixed = blend && { blend };
-  if (image) return { still: { fit }, placement, ...mixed, ...grade };
+  if (image) {
+    const layer = layerable(element);
+    return {
+      still: { fit, ...(layer && { id: layer }) },
+      placement,
+      ...mixed,
+      ...grade,
+    };
+  }
   const plain =
     placement.x === 0 &&
     placement.y === 0 &&
