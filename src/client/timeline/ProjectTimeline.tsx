@@ -472,7 +472,10 @@ export function ProjectTimeline({
       forgetKeyframes();
       clipboard("cut");
     },
-    editRippleCut: () => clipboard("rippleCut"),
+    editRippleCut: () => {
+      forgetKeyframes();
+      clipboard("rippleCut");
+    },
     editPaste: () => {
       revealTimeline();
       if (!pastesKeyframes()) clipboard("overwrite");
