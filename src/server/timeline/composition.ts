@@ -6029,6 +6029,31 @@ export function historyComposition(markup: CompositionMarkup) {
 
 type HistoryComposition = NonNullable<ReturnType<typeof historyComposition>>;
 
+const rawClip = (parsed: HistoryComposition, element: SourceElement) =>
+  parsed.html.slice(element.start, element.end);
+const clipBody = (parsed: HistoryComposition, element: SourceElement) =>
+  parsed.html.slice(
+    element.openEnd,
+    parsed.nodes[element.index]?.own[1]?.[0] ?? element.end,
+  );
+
+/** The attributes an edit set on clips it kept, and whether it set their content. */
+export function changedFields(
+  before: HistoryComposition,
+  after: HistoryComposition,
+) {
+  return after.clips.flatMap((element) => {
+    const id = element.attrs.id ?? "";
+    const old = before.elements.get(id);
+    if (!old || rawClip(before, old) === rawClip(after, element)) return [];
+    const names = [
+      ...new Set([...Object.keys(old.attrs), ...Object.keys(element.attrs)]),
+    ].filter((name) => old.attrs[name] !== element.attrs[name]);
+    const body = clipBody(before, old) !== clipBody(after, element);
+    return [{ id, names, body, raw: rawClip(after, element) }];
+  });
+}
+
 /** Reverses independent changes to named clips directly in their authored source. */
 export function reverseComposition(
   before: HistoryComposition,
@@ -6054,13 +6079,6 @@ export function reverseComposition(
   )
     return null;
 
-  const raw = (parsed: HistoryComposition, element: SourceElement) =>
-    parsed.html.slice(element.start, element.end);
-  const body = (parsed: HistoryComposition, element: SourceElement) =>
-    parsed.html.slice(
-      element.openEnd,
-      parsed.nodes[element.index]?.own[1]?.[0] ?? element.end,
-    );
   const b = before.elements;
   const a = after.elements;
   const c = current.elements;
@@ -6126,12 +6144,13 @@ export function reverseComposition(
     const old = b.get(id);
     const edited = a.get(id);
     const now = c.get(id);
-    if (old && edited && raw(before, old) === raw(after, edited)) continue;
+    if (old && edited && rawClip(before, old) === rawClip(after, edited))
+      continue;
     if (!old && edited) {
       if (
         !now ||
         edited.tag !== now.tag ||
-        body(after, edited) !== body(current, now)
+        clipBody(after, edited) !== clipBody(current, now)
       )
         return null;
       const withoutStart = ({ attrs }: SourceElement) => {
@@ -6169,7 +6188,7 @@ export function reverseComposition(
           : actual.end
         : current.nodes[current.root.index]?.own[1]?.[0];
       if (at === undefined) return null;
-      edits.push({ start: at, end: at, text: `${raw(before, old)}\n` });
+      edits.push({ start: at, end: at, text: `${rawClip(before, old)}\n` });
       continue;
     }
     if (
@@ -6208,10 +6227,10 @@ export function reverseComposition(
       if (!attributes) return null;
       edits.push(...attributes);
     }
-    const originalBody = body(before, old);
-    const editedBody = body(after, edited);
+    const originalBody = clipBody(before, old);
+    const editedBody = clipBody(after, edited);
     if (originalBody !== editedBody) {
-      if (body(current, now) !== editedBody) return null;
+      if (clipBody(current, now) !== editedBody) return null;
       structural ||= originalBody.includes("<") || editedBody.includes("<");
       edits.push({
         start: now.openEnd,
@@ -6230,7 +6249,7 @@ export function reverseComposition(
         clip && {
           start: element.start,
           end: element.end,
-          text: raw(merged, clip),
+          text: rawClip(merged, clip),
         }
       );
     });
