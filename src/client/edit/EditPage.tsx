@@ -190,9 +190,17 @@ export function EditPage({
     });
     const beforeUnload = (event: BeforeUnloadEvent) => {
       finishHeldEdit();
-      if (!useCode.getState().edited && !hasPendingTimelineSaves()) return;
+      // A voiceover take has already held the page and said so.
+      if (event.defaultPrevented) return;
+      const codeHeld = !codeCanLeave();
+      if (!codeHeld && !hasPendingTimelineSaves()) return;
       event.preventDefault();
       event.returnValue = "";
+      void window.cutroomDesktop?.closeHeld(
+        codeHeld
+          ? `Save or discard your changes in ${useCode.getState().file?.path} before closing Cutroom.`
+          : "Your last edit is still saving. Close Cutroom again in a moment.",
+      );
     };
     const hide = () => finishHeldEdit();
     const visibility = () => {

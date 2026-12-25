@@ -230,11 +230,28 @@ test("the close button hides the code panel, keeps unsaved edits, and hands the 
   request,
 }) => {
   const { project } = await cardsProject(request);
+  await page.addInitScript(() => {
+    const held: string[] = [];
+    Object.assign(window, {
+      held,
+      cutroomDesktop: { closeHeld: async (why: string) => void held.push(why) },
+    });
+  });
   await page.goto(`/#project/${project.id}`);
   const code = await openCode(page);
   await find(page, code, "Card one");
   await page.keyboard.type("Card edited");
   await expect(code.getByText("Edited", { exact: true })).toBeVisible();
+
+  // The desktop window has no browser prompt, so the page says what holds it open.
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.close({ runBeforeUnload: true });
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "held")))
+    .toEqual([
+      "Save or discard your changes in index.html before closing Cutroom.",
+    ]);
+  await expect(page.locator(".toast")).toContainText("Unsaved changes");
 
   await code.getByRole("button", { name: "Close code" }).click();
   await expect(code).toBeHidden();
