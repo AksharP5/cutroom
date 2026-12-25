@@ -37,7 +37,7 @@ import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { diskFull, ExportRefusal, ExportStageError } from "./renderFailure.ts";
 import { lockFrameCache } from "./renderCache.ts";
-import { pngFrameBytes } from "./pngFrameBytes.ts";
+import { losslessFrames } from "./pngFrameBytes.ts";
 
 const Input = z.object({
   projectDir: z.string(),
@@ -825,7 +825,6 @@ try {
   // output file, which is written after the frames.
   const { bavail, bsize } = await statfs(cacheDir ?? input.scratchDir);
   const free = input.freeBytes ?? bavail * bsize;
-  let room = free / 2;
   const seconds = (frame: number) =>
     (frame * input.options.fps.den) / input.options.fps.num;
   // A colour adjustment counts only where it is exported.
@@ -834,7 +833,19 @@ try {
     const to = Math.min(end, range ? seconds(range.end) : end);
     return to > from ? [{ start: from, end: to }] : [];
   });
-  const frameBytes = new Map<string, Promise<number>>();
+  const size = (amount: number) =>
+    amount < 1024 ** 3
+      ? `${Math.round(amount / 1024 ** 2)} MB`
+      : `${(amount / 1024 ** 3).toFixed(1)} GB`;
+  const fits = losslessFrames(
+    free / 2,
+    (bytes, left) =>
+      send({
+        type: "note",
+        note: `Graded footage was exported from compressed frames, so its colours can be a few levels off. Exporting it exactly needs at least ${size(free - 2 * left + 2 * bytes)} free; ${size(free)} is free now.`,
+      }),
+    abort.signal,
+  );
   const videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = async (
     video,
     path,
@@ -847,26 +858,10 @@ try {
       !graded.some(({ start, end }) => start < video.end && video.start < end)
     )
       return undefined;
-    const key = `${path}\n${pictures.samples.join(",")}`;
-    const sampled =
-      frameBytes.get(key) ?? pngFrameBytes(path, metadata, pictures.samples);
-    frameBytes.set(key, sampled);
-    const bytes = pictures.count * (await sampled);
-    if (room === -Infinity) return undefined;
-    if (bytes <= room) {
-      room -= bytes;
-      return "png";
-    }
-    const size = (amount: number) =>
-      amount < 1024 ** 3
-        ? `${Math.round(amount / 1024 ** 2)} MB`
-        : `${(amount / 1024 ** 3).toFixed(1)} GB`;
-    send({
-      type: "note",
-      note: `Graded footage was exported from compressed frames, so its colours can be a few levels off. Exporting it exactly needs at least ${size(free - 2 * room + 2 * bytes)} free; ${size(free)} is free now.`,
-    });
-    room = -Infinity;
-    return undefined;
+    const { width, height } = metadata;
+    return (await fits({ path, width, height, ...pictures }))
+      ? "png"
+      : undefined;
   };
   let spanProgress = progress;
   // The span runs again when NVENC fails, so the last mix's gain is the delivered one.
