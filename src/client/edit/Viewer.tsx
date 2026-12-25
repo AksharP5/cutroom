@@ -58,7 +58,7 @@ import { useSource } from "./source";
 import { actionFor } from "../keymap";
 import { preparedAt, usePreparation } from "./preparation";
 import { recordPlayback } from "./playbackLog";
-import { connectPreview, usePreparing } from "./preview";
+import { connectPreview, usePreparing, usePreviewPlacement } from "./preview";
 import { previewRefresh } from "./previewRefresh";
 import { previewVariablesQuery, useVariables } from "./variables";
 import {
@@ -204,11 +204,8 @@ export function Viewer({
   useEffect(() => {
     let lastActivity = -Infinity;
     const closing = new AbortController();
-    const unsubscribe = useTransport.subscribe((state, previous) => {
-      if (state.frame === previous.frame && state.state === previous.state)
-        return;
-      if (state.state.kind === "stopped" && !usePipeline.getState().active)
-        return;
+    // Encoding previews waits while the viewer needs the processor.
+    const active = () => {
       const now = performance.now();
       if (now - lastActivity < 1000) return;
       lastActivity = now;
@@ -216,9 +213,22 @@ export function Viewer({
         method: "POST",
         signal: closing.signal,
       }).catch(() => {});
-    });
+    };
+    const unsubscribe = [
+      useTransport.subscribe((state, previous) => {
+        if (state.frame === previous.frame && state.state === previous.state)
+          return;
+        if (state.state.kind === "stopped" && !usePipeline.getState().active)
+          return;
+        active();
+      }),
+      usePreviewPlacement.subscribe(({ position, transform }) => {
+        if ([position, transform].some((draft) => draft && !draft.settled))
+          active();
+      }),
+    ];
     return () => {
-      unsubscribe();
+      for (const stop of unsubscribe) stop();
       closing.abort();
     };
   }, [projectId]);
