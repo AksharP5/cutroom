@@ -1150,11 +1150,6 @@ input.tl-track-gain {
 .tl-label {
   transform-origin: 0 0;
 }
-/* A resized outline is stretched; its brackets are stretched back. */
-.tl-selected::before,
-.tl-selected::after {
-  transform: scaleX(calc(1 / var(--k, 1)));
-}
 /* A held clip passes over the ones it crosses: its name strip covers theirs. */
 .tl-clip[data-held] {
   z-index: var(--z-clip-selected);
