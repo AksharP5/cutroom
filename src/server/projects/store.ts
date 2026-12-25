@@ -446,6 +446,8 @@ export async function createProjectStore(options: {
       category?: HistoryEntry["category"];
       /** The entry's label once the change is done, when what it did changes how it reads. */
       relabel?: () => string;
+      /** False for a change Undo cannot take back, so the editor never offers it next. */
+      step?: false;
     },
   ) => {
     const folder = pinProjectFolder(project.path);
@@ -542,7 +544,12 @@ export async function createProjectStore(options: {
       .then((result) => {
         const committed = editReceipt.getStore();
         // Ordinary Undo skips imports, so they never become the editor's next target.
-        if (committed && result.entry && result.entry.category !== "import")
+        if (
+          committed &&
+          result.entry &&
+          result.entry.category !== "import" &&
+          options?.step !== false
+        )
           committed.id = result.entry.id;
         return result;
       });

@@ -1079,6 +1079,17 @@ option {
   font-size: var(--type-xs);
   line-height: var(--leading-body);
 }
+.media-trash {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) calc(var(--panel-edge) - 8px) var(--space-1)
+    var(--panel-edge);
+  border-top: var(--stroke-hair) solid var(--line-subtle);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
 
 .workspace-tabs {
   position: relative;
