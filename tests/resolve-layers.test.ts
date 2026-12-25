@@ -118,9 +118,9 @@ test("titles minutes apart on one track render as separate layers", () => {
 
 test("a long layer takes as much of the export's progress as the frames it draws", () => {
   const drawn = [300, 300, 2400];
-  expect(layerProgress(drawn, 0, 0)).toBe(5);
-  expect(layerProgress(drawn, 2, 0)).toBe(23);
-  expect(layerProgress(drawn, 2, 50)).toBe(59);
+  expect(layerProgress(drawn, 0, 0)).toBe(0);
+  expect(layerProgress(drawn, 2, 0)).toBe(19);
+  expect(layerProgress(drawn, 2, 50)).toBe(57);
   expect(layerProgress(drawn, 2, 100)).toBe(95);
 });
 
@@ -327,6 +327,76 @@ test.skipIf(!Bun.which("ffmpeg"))(
     }
   },
   60_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a footage-only export says what it is doing, one sound at a time",
+  async () => {
+    const f = await projectFixture();
+    try {
+      const project = await f.store.create({
+        name: "Footage",
+        width: 320,
+        height: 240,
+        duration: 2,
+      });
+      const names = ["one.wav", "two.wav"];
+      for (const name of names) {
+        const child = Bun.spawn([
+          "ffmpeg",
+          ...["-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=d=2"],
+          ...["-ac", "1", join(project.path, name)],
+        ]);
+        expect(await child.exited).toBe(0);
+      }
+      const timeline = applyAll(
+        {
+          fps: { num: 30, den: 1 },
+          duration: 60,
+          tracks: [newTrack(0, "audio")],
+          clips: [],
+          markers: [],
+          range: { in: null, out: null },
+        },
+        names.map((src, index) =>
+          CommandSchema.parse({
+            type: "insert",
+            track: 0,
+            at: index * 30,
+            clip: { id: src, kind: "audio", src, duration: 30 },
+          }),
+        ),
+      );
+      const stages: string[] = [];
+      await exportResolve(
+        {
+          project,
+          composition: "index.html",
+          name: "Footage",
+          timeline,
+          size: { width: 320, height: 240 },
+          images: new Map(),
+        },
+        {
+          directory: f.directory,
+          copyMedia: true,
+          onStage: (stage) => stages.push(stage),
+          render: async () => {
+            throw new Error("There is no layer to render.");
+          },
+        },
+      );
+      expect(stages).toEqual([
+        "Converting sound 1 of 2",
+        "Converting sound 2 of 2",
+        "Copying media",
+        "Writing Resolve package",
+      ]);
+    } finally {
+      await f.close();
+    }
+  },
+  30_000,
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
