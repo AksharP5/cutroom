@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { createServer, type Socket } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import { createServer, type AddressInfo, type Socket } from "node:net";
 import {
   lstat,
   mkdir,
@@ -760,4 +761,70 @@ test("a settings folder that cannot be written fails the check and leaves the ne
     checked: true,
     error: null,
   });
+});
+
+test("a download that is cut off says so, and what to do next", async () => {
+  const root = await makeTempDir("cutroom-updater-cut-off-");
+  const dataHome = join(root, "share");
+  const binHome = join(root, "bin");
+  await installDesktop({
+    source: await createFakePackage(
+      join(root, "src-0.1.2"),
+      "0.1.2",
+      "#!/bin/sh\nexit 0\n",
+    ),
+    dataHome,
+    binHome,
+  });
+  const archiveName = `cutroom-0.1.3-linux-${process.arch}.tar.gz`;
+  let online = true;
+  const feedServer = createHttpServer((request, response) => {
+    const origin = `http://${request.headers.host}`;
+    if (!online) return void response.destroy();
+    if (request.url === "/latest")
+      return void response.end(
+        JSON.stringify({
+          tag_name: "v0.1.3",
+          assets: [
+            { name: archiveName, browser_download_url: `${origin}/archive` },
+            {
+              name: `${archiveName}.sha256`,
+              browser_download_url: `${origin}/sha`,
+            },
+          ],
+        }),
+      );
+    if (request.url === "/sha")
+      return void response.end(`${"0".repeat(64)}  ${archiveName}\n`);
+    response.writeHead(200, { "Content-Length": 1_000_000 });
+    response.write(Buffer.alloc(100_000), () => response.destroy());
+  });
+  await new Promise<void>((done) => feedServer.listen(0, "127.0.0.1", done));
+  try {
+    const { port } = feedServer.address() as AddressInfo;
+    const updater = createDesktopUpdater({
+      currentVersion: "0.1.2",
+      userDataDir: join(root, "desktop"),
+      dataHome,
+      binHome,
+      feedUrl: `http://127.0.0.1:${port}/latest`,
+      isPackaged: true,
+    });
+    await updater.init();
+    expect(await updater.checkNow()).toMatchObject({
+      status: "error",
+      availableVersion: "0.1.3",
+      error:
+        "The download stopped before it finished. Check your connection, then choose Check now to try again.",
+    });
+    online = false;
+    expect(await updater.checkNow()).toMatchObject({
+      status: "error",
+      availableVersion: null,
+      error:
+        "Cutroom could not reach the update server. Check your connection, then choose Check now to try again.",
+    });
+  } finally {
+    feedServer.close();
+  }
 });
