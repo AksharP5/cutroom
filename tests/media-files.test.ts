@@ -366,6 +366,73 @@ test("remove asks before taking a file the timeline still uses", async () => {
   expect(await readFile(at("assets/my clip.mp4"))).toEqual(VIDEO);
 });
 
+test("a stylesheet, script or scene is renamed and removed like media, each with its references and one undo step", async () => {
+  await writeFile(at("compositions/look.css"), "main { color: red }");
+  await writeFile(at("compositions/spin.js"), 'import("./ease.js");');
+  await writeFile(at("compositions/ease.js"), "export {};");
+  const page = (await readFile(at("index.html"), "utf8")).replace(
+    "</main>",
+    `<link rel="stylesheet" href="compositions/look.css"><script type="module" src="compositions/spin.js"></script><div id="scene" class="clip" data-composition-id="intro" data-composition-src="compositions/intro.html" data-start="0" data-duration="2" data-track-index="2"></div></main>`,
+  );
+  await writeFile(at("index.html"), page);
+  await (await fixture.store.history(project)).checkpoint();
+  const index = () => readFile(at("index.html"), "utf8");
+
+  expect(
+    await (
+      await post("rename", { path: "compositions/look.css", name: "Warm.css" })
+    ).json(),
+  ).toMatchObject({ path: "compositions/Warm.css", sources: ["index.html"] });
+  expect(await index()).toContain('href="compositions/Warm.css"');
+  expect(
+    (
+      await post("rename", {
+        path: "compositions/ease.js",
+        name: "curve.js",
+      })
+    ).status,
+  ).toBe(200);
+  expect(await readFile(at("compositions/spin.js"), "utf8")).toBe(
+    'import("./curve.js");',
+  );
+  expect(
+    await (
+      await post("rename", {
+        path: "compositions/intro.html",
+        name: "opening.html",
+      })
+    ).json(),
+  ).toMatchObject({ path: "compositions/opening.html" });
+  expect(await index()).toContain(
+    'data-composition-src="compositions/opening.html"',
+  );
+  for (let undone = 0; undone < 3; undone++)
+    expect((await step("undo")).status).toBe(200);
+  expect(await index()).toBe(page);
+  expect(await present("compositions/intro.html")).toBe(true);
+  expect(await present("compositions/ease.js")).toBe(true);
+
+  // A file something names asks first, and index.html always stays.
+  expect(
+    await (await post("remove", { path: "compositions/look.css" })).json(),
+  ).toMatchObject({ uses: 1 });
+  expect(await present("compositions/look.css")).toBe(true);
+  expect(
+    await (
+      await post("remove", { path: "compositions/look.css", confirmUsed: true })
+    ).json(),
+  ).toMatchObject({ trash: "trash/look.css" });
+  expect(await present("compositions/look.css")).toBe(false);
+  expect((await step("undo")).status).toBe(200);
+  expect(await readFile(at("compositions/look.css"), "utf8")).toBe(
+    "main { color: red }",
+  );
+  for (const path of ["index.html", "cutroom.json", "package.json"])
+    expect((await post("remove", { path, confirmUsed: true })).status).toBe(
+      400,
+    );
+});
+
 test("removed files leave the project listing and cannot be removed twice", async () => {
   const editor = createHyperframesApi(fixture.store, fixture.review);
   fixture.app.route("/api/editor", editor);

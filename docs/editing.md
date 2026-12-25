@@ -274,6 +274,14 @@ The code panel sits left of the viewer: the project's files, and the source of t
 
 **New file** and **New folder**, above the tree, add to the project folder; right-click a folder for the same two inside it. Type the name with its extension, such as `title.html`, and press Enter; Esc cancels. A name can include folders, as in `scenes/title.html`. New folder asks for the folder's name and then its first file, because a folder is kept by the files in it. The file starts blank and opens ready to type in. Clicking away from the field also makes the file, without opening it. Undo takes back the file. A folder left with no files is no longer listed, though it stays on disk. You can add HTML, CSS, JavaScript, TypeScript, SVG and JSON files. Hidden files, agent instructions and tool configuration are refused, and so is a name already in use.
 
+Right-click a file you can edit for three more items, each one undo step:
+
+- **Rename** keeps the extension and points every page, stylesheet and script that names the file at the new name. Unsaved edits in the file stay as they are.
+- **Duplicate** makes a copy beside it, such as `look copy.css`.
+- **Delete** moves the file to the project's `trash` folder, and asks first when something in the project uses it.
+
+`index.html` and `cutroom.json` keep their names and can't be deleted, because the project needs them.
+
 While the panel is open, selecting a clip on the timeline opens its composition and puts the cursor on the clip's element, scrolled into view, without taking the keyboard from the timeline. With nothing selected it opens the composition you are editing.
 
 Ctrl+S or Save writes the file as one undo step; Ctrl+Z in the editor undoes typing, and Undo in the project menu takes back the whole save. The viewer refreshes after a save. Changes to scripts or stylesheets can require a reload. A changed file shows Edited, and a white dot in the tree. When an agent, the timeline or another program changes the file while it has no unsaved edits, the panel takes the new text and keeps your place. If it has unsaved edits, the panel says the file changed outside it and Save is refused: Reload takes the new file and drops your edits, and Save mine writes yours over it. Opening another file while one has unsaved edits asks first, and so does leaving the project.

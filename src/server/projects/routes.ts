@@ -73,6 +73,7 @@ import {
   timelineReplayEffects,
   createTimeline,
   duplicateTimeline,
+  renameScene,
   renameTimeline,
   timelineName,
 } from "./timelines";
@@ -334,6 +335,15 @@ export function createProjectRoutes(
   api.post("/projects/:id/media/rename", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(MediaRenameSchema, await c.req.json());
+    if (/\.html?$/i.test(input.path)) {
+      const { composition, historyId } = await reviews.renameTimeline(
+        project,
+        c.req.header(AGENT_HEADER),
+        canonicalProjectPath(input.path),
+        () => renameScene(store, project, input, agentWho(c, project)),
+      );
+      return c.json({ path: composition, historyId });
+    }
     return c.json(
       await reviews.editAssets(
         project,
@@ -419,6 +429,11 @@ export function createProjectRoutes(
   api.post("/projects/:id/media/remove", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(MediaRemoveSchema, await c.req.json());
+    if (exporting(project) === canonicalProjectPath(input.path))
+      throw new HttpError(
+        409,
+        `${input.path} is exporting. Wait for the export to finish or cancel it, then remove it.`,
+      );
     const result = await reviews.editAssets(
       project,
       c.req.header(AGENT_HEADER),

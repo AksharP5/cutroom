@@ -2,17 +2,22 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent } from "react";
 import { CaretRight, FilePlus, FolderPlus, X } from "@phosphor-icons/react";
 import { z } from "zod";
+import { PROJECT_DOCUMENT_PATH } from "../../../shared/project";
 import { protectedPath } from "../../../shared/sourcePaths";
 import { subscribeProjectEvents } from "../../api";
 import { openContextMenu, revealRows } from "../../components/ContextMenu";
 import { RenameField } from "../../components/RenameField";
 import { focusPanel } from "../../keymap";
+import { ConfirmRemove } from "../../removeFile";
 import { showToast, useWorkspace } from "../../workspace";
 import { inspectorSubject } from "../inspector/fields";
 import { useTimeline } from "../timeline";
 import {
   createFile,
+  deleteFile,
+  duplicateFile,
   openFile,
+  renameFile,
   resolveOutside,
   revealClip,
   saveFile,
@@ -114,7 +119,9 @@ function FolderRows({
   edited,
   expanded,
   draft,
+  renaming,
   onName,
+  onRename,
   onCancel,
   onToggle,
   onMenu,
@@ -124,6 +131,9 @@ function FolderRows({
   edited: boolean;
   expanded: ReadonlySet<string>;
   draft: Draft | null;
+  /** The file whose name is being typed. */
+  renaming: string | null;
+  onRename(path: string, name: string, by: "key" | "blur"): Promise<boolean>;
   onName(name: string, by: "key" | "blur"): Promise<boolean>;
   onCancel(): void;
   onToggle(path: string, open: boolean): void;
@@ -159,7 +169,9 @@ function FolderRows({
                 edited={edited}
                 expanded={expanded}
                 draft={draft}
+                renaming={renaming}
                 onName={onName}
+                onRename={onRename}
                 onCancel={onCancel}
                 onToggle={onToggle}
                 onMenu={onMenu}
@@ -172,7 +184,13 @@ function FolderRows({
         const name = path.slice(path.lastIndexOf("/") + 1);
         return (
           <li key={path}>
-            {protectedPath(path) ? (
+            {path === renaming ? (
+              <RenameField
+                name={name}
+                onCommit={(typed, by) => onRename(path, typed, by)}
+                onCancel={onCancel}
+              />
+            ) : protectedPath(path) ? (
               <span
                 className="code-asset"
                 onContextMenu={(event) => onMenu(event, path)}
@@ -181,6 +199,7 @@ function FolderRows({
               </span>
             ) : (
               <button
+                data-path={path}
                 aria-current={path === current ? "true" : undefined}
                 data-edited={path === current && edited ? "" : undefined}
                 onClick={() => void openFile(path)}
@@ -223,6 +242,11 @@ export function CodePanel({
   const outside = useCode((state) => state.outside);
   const files = useProjectFiles(projectId, open);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /** A file something still uses, waiting for a reply. */
+  const [used, setUsed] = useState<{ path: string; uses: number } | null>(null);
+  /** The row that takes focus once the tree shows it under its new name. */
+  const focusNext = useRef<string | null>(null);
   const tree = useMemo(
     () => fileTree(draft?.parent ? [...files, `${draft.parent}/`] : files),
     [files, draft],
@@ -247,6 +271,15 @@ export function CodePanel({
   useEffect(() => {
     if (open) setLoaded(true);
   }, [open]);
+  useEffect(() => {
+    if (!focusNext.current || renaming) return;
+    const row = panel.current?.querySelector<HTMLElement>(
+      `[data-path="${CSS.escape(focusNext.current)}"]`,
+    );
+    if (!row) return;
+    focusNext.current = null;
+    row.focus();
+  }, [tree, renaming]);
   // The open file's folders unfold, so the tree shows where it is.
   useEffect(() => {
     if (file) unfold(file.path.split("/").slice(0, -1).join("/"));
@@ -306,11 +339,28 @@ export function CodePanel({
     return true;
   };
   const cancel = () => {
-    if (panel.current?.contains(document.activeElement))
-      newFile.current?.focus();
+    if (panel.current?.contains(document.activeElement)) {
+      if (renaming) focusNext.current = renaming;
+      else newFile.current?.focus();
+    }
     setDraft(null);
+    setRenaming(null);
+  };
+  const rename = async (path: string, typed: string, by: "key" | "blur") => {
+    const renamed = await renameFile(path, typed);
+    if (renamed === null && by === "key") return false;
+    if (by === "key") focusNext.current = renamed;
+    setRenaming(null);
+    return true;
+  };
+  const remove = async (path: string, confirmed = false) => {
+    const uses = await deleteFile(path, confirmed);
+    if (uses) setUsed({ path, uses });
   };
 
+  /** The project cannot open without these. */
+  const needed = (path: string) =>
+    path === "index.html" || path === PROJECT_DOCUMENT_PATH;
   const menu = (event: MouseEvent<HTMLElement>, path: string, folder = false) =>
     openContextMenu(
       event,
@@ -331,6 +381,18 @@ export function CodePanel({
               .catch(() => showToast("The path could not be copied.")),
         },
         ...revealRows(`${projectPath}/${path}`),
+        ...(folder || protectedPath(path)
+          ? []
+          : [
+              "separator" as const,
+              ...(needed(path)
+                ? []
+                : [{ label: "Rename", run: () => setRenaming(path) }]),
+              { label: "Duplicate", run: () => void duplicateFile(path) },
+              ...(needed(path)
+                ? []
+                : [{ label: "Delete", run: () => void remove(path) }]),
+            ]),
       ],
       event.currentTarget,
     );
@@ -383,7 +445,9 @@ export function CodePanel({
             edited={edited}
             expanded={expanded}
             draft={draft}
+            renaming={renaming}
             onName={name}
+            onRename={rename}
             onCancel={cancel}
             onToggle={(path, isOpen) =>
               setExpanded((current) => {
@@ -446,6 +510,13 @@ export function CodePanel({
         )}
         <LintFindings projectId={projectId} />
       </div>
+      {used && (
+        <ConfirmRemove
+          {...used}
+          onClose={() => setUsed(null)}
+          onRemove={() => void remove(used.path, true)}
+        />
+      )}
       <div
         className="code-split"
         role="separator"
