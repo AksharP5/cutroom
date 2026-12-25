@@ -70,6 +70,7 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 | `matte_status`, `matte_cancel`, `matte_download`                | Follow or stop background removal, or download its model.                      |
 | `history_list`, `history_undo`, `history_redo`                  | Read project history and undo or redo this MCP session's edits.                |
 | `timeline_read`, `timeline_edit`                                | Read the timeline in frames and apply a batch of commands.                     |
+| `timeline_commands`                                             | Read the fields and notes of `timeline_edit` commands before using them.       |
 | `timeline_duplicate`                                            | Copy a timeline beside it, as one undo step.                                   |
 | `timeline_rename`                                               | Rename a timeline other than `index.html`, as one undo step.                   |
 | `timeline_create`                                               | Add an empty timeline at the main timeline's format, as one undo step.         |
@@ -88,7 +89,7 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
 
-A call with a field its tool doesn't have is refused before anything runs, and the error names the field and the closest real one: `Unknown field at commands[0].fadein. Did you mean fadeIn?` One such field refuses the whole `timeline_edit`, so nothing in the batch is saved.
+A call with a field its tool doesn't have is refused before anything runs, and the error names the field and the closest real one: `Unknown field at commands[0].fadein. Did you mean fadeIn?` One such field refuses the whole `timeline_edit`, so nothing in the batch is saved. The reply then gives every field of each command that had a mistake, or lists the commands when one doesn't exist.
 
 If the file has Cutroom's `data-cutroom-track-stacking` stylesheet, `source_write` updates it for the picture tracks in the saved HTML. Authored `z-index` rules still win. A source edit also updates existing generated rules for title fonts, keyframes and regions. Use the returned `content` and `version` for your next edit.
 
@@ -190,7 +191,7 @@ Both tools take `replyFormat`. For reads, `"auto"` (the default) gives full clip
 
 Compact clips leave out null fields. Read a missing `playbackRate` as 1, `hasAudio` and `adjustment` as false, `enabled` as true, `fadeIn` and `fadeOut` as 0, `style` as `{}` and `fx` as `[]`. A `changed` entry always gives the new value, such as `opacity: null` or `fx: []`. Compact edits group 16 or more clips whose only change is the same shift: `changes.clips.shifted: [{ "by": -30, "ids": ["shot-2", "shot-3", "…"] }]` means each listed clip starts 30 frames earlier. Each ID is in `shifted` or `changed`, never both.
 
-A batch applies in order and atomically: if one command cannot apply exactly, the reply names its index and error code, and nothing is written. The commands are the `CommandSchema` union in `src/shared/timeline/schema.ts`. [Editing behavior](editing.md#timeline-commands) describes the ripple, link and lock rules.
+A batch applies in order and atomically: if one command cannot apply exactly, the reply names its index and error code, and nothing is written. `timeline_edit` names its commands, and `timeline_commands` gives their fields and notes. Name several in one call, such as `{"commands": ["insert", "trim"]}`. [Editing behavior](editing.md#timeline-commands) describes the ripple, link and lock rules.
 
 For example, this razors every unlocked auto-select track at frame 90 and ripple deletes the first half of a linked clip:
 
