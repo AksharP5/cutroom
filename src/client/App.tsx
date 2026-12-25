@@ -548,9 +548,15 @@ export function App() {
         Math.max(0, Math.min(100, deadline - now)),
       );
     });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => void refreshDocument().catch(() => {}),
+    );
     return () => {
       clearTimeout(timer);
       stop();
+      stopReconnected();
     };
   }, [projectId, refreshDocument, loadProjects]);
 

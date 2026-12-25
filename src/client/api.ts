@@ -21,6 +21,9 @@ export function subscribeProjectEvents(
     | "file-change"
     | "export"
     | "ready"
+    /** What the server sends between these two is lost. */
+    | "dropped"
+    | "reconnected"
     | "view"
     | "variables"
     | "matte"
@@ -46,6 +49,27 @@ export function subscribeProjectEvents(
     shared.source.close();
     projectStreams.delete(projectId);
   };
+}
+
+/** Tells this tab of a file that changed while its events were lost, as the server would have. */
+export function announceMissedChange(
+  projectId: string,
+  path: string,
+  version: string | null,
+  affectsPreview: boolean,
+) {
+  const source = projectStreams.get(projectId)?.source;
+  source?.announce("message", JSON.stringify({ changed: path, version }));
+  source?.announce(
+    "file-change",
+    JSON.stringify({
+      projectId,
+      path,
+      version,
+      affectsPreview,
+      affectedCompositions: null,
+    }),
+  );
 }
 
 export class ApiError extends Error {

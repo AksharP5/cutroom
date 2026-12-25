@@ -83,8 +83,14 @@ export function startCode(projectId: string) {
     if (change.success && change.data.changed === get().file?.path)
       void serial(refresh).catch(fail);
   });
+  const stopReconnected = subscribeProjectEvents(
+    projectId,
+    "reconnected",
+    () => void serial(refresh).catch(fail),
+  );
   return () => {
     stop();
+    stopReconnected();
     if (get().projectId === projectId) set({ projectId: null, file: null });
   };
 }
