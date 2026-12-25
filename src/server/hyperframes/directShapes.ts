@@ -1,4 +1,4 @@
-import { extractMediaMetadata } from "@hyperframes/engine";
+import { displaySize, extractMediaMetadata } from "@hyperframes/engine";
 import { pooled } from "../pooled.ts";
 import { projectPath } from "../projects/path.ts";
 import type { Size } from "./directPlacement.ts";
@@ -44,7 +44,7 @@ export async function planWithShapes(
         .then((path) => extractMediaMetadata(path))
         .catch(() => undefined);
       if (!metadata) return;
-      const { width, height } = metadata;
+      const { width, height } = displaySize(metadata);
       if (width * planned.height !== height * planned.width)
         shapes.set(src, { width, height });
     });
