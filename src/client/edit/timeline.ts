@@ -225,7 +225,7 @@ const HistoryConflictSchema = z.object({
 });
 const historyPictures = new Map<
   string,
-  { from: TimelineView; to: TimelineView }
+  { from: TimelineView; to: TimelineView; replay?: boolean }
 >();
 
 /** The commands of each keyboard edit, by history entry, so its Undo and Redo mark the same lanes. */
@@ -323,6 +323,8 @@ interface QueuedStep {
   step: "undo" | "redo";
   known: boolean;
   target?: string;
+  /** The edit it was pressed on while that saved, whose entry it takes. */
+  takes?: Edit;
 }
 let queuedSteps: QueuedStep[] = [];
 
@@ -342,18 +344,37 @@ function predictStep(projectId: string, step: "undo" | "redo") {
     )
   )
     return null;
-  const taken = new Set(ahead.map(({ target }) => target));
+  const taken = new Set(
+    ahead.map(({ target, takes }) => target ?? takes?.historyId),
+  );
   const { entries } = confirmedHistory;
   const own =
     unobservedTimelineHistory?.projectId === projectId
       ? unobservedTimelineHistory.entryId
       : undefined;
   // History read before this tab's newest edit misses it and may miss others saved just before
-  // it, so only that edit can be predicted.
-  if (own && !entries.some(({ id }) => id === own))
-    return step === "undo" && !taken.has(own) && historyPictures.has(own)
-      ? own
-      : null;
+  // it. Each of those starts from the revision the one before it saved.
+  // Walking only towards older edits ends even when an edit put back an earlier revision.
+  if (own && !entries.some(({ id }) => id === own)) {
+    if (step !== "undo") return null;
+    let later: TimelineView | undefined;
+    let listed = false;
+    for (const [id, { from, to, replay }] of [...historyPictures].reverse()) {
+      if (
+        later
+          ? replay ||
+            from.composition !== later.composition ||
+            from.revision !== later.revision
+          : id !== own
+      )
+        continue;
+      listed = entries.some((entry) => entry.id === id);
+      if (listed) break;
+      if (!taken.has(id)) return id;
+      later = to;
+    }
+    if (!listed) return null;
+  }
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   for (const entry of entries.toReversed()) {
     if (taken.has(entry.id) || entry.skipped) continue;
@@ -378,8 +399,9 @@ function rememberHistoryPicture(
   id: string,
   from: TimelineView,
   to: TimelineView,
+  replay = false,
 ) {
-  historyPictures.set(id, { from, to });
+  historyPictures.set(id, { from, to, replay });
   if (historyPictures.size > 50)
     historyPictures.delete(historyPictures.keys().next().value!);
 }
@@ -1534,11 +1556,14 @@ export function refreshTimeline(
           await refreshOpenTimeline(projectId, signal, true, next.onRead);
         })());
       const earlier = dueRead;
-      dueRead = async () => {
+      const due = async () => {
         await earlier?.();
         await read();
       };
-      await serialize(read);
+      dueRead = due;
+      await serialize(read).finally(() => {
+        if (dueRead === due) dueRead = null;
+      });
     }),
   };
   refresh = next;
@@ -1684,7 +1709,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * The engine's reason in the editor's terms: tracks as V1 and A1, frames as timecode, and clips by
  * the names the timeline shows. MCP clients keep the engine's own text.
  */
-function humanReason(message: string, timeline: Timeline) {
+export function humanReason(message: string, timeline: Timeline) {
   const text = message.replace(/^Command \d+ \(\w+\): /, "");
   const rows = trackRows(timeline.tracks, noSizes).rows;
   const tracksByName = new Map<string, Set<number>>();
@@ -1704,33 +1729,37 @@ function humanReason(message: string, timeline: Timeline) {
     }),
   );
   const ids = [...names.keys()].sort((a, b) => b.length - a.length);
+  // One pass, so nothing inside a name is read as an id, a track or a frame.
   const pattern = new RegExp(
-    `(?<![\\w.-])(${ids.map(escaped).join("|")})(?![\\w-]|\\.[\\w.-])( on track \\d+)?`,
+    `${
+      ids.length
+        ? `(?<![\\w.-])(?<id>${ids.map(escaped).join("|")})(?![\\w-]|\\.[\\w.-])(?: on track (?<on>\\d+))?|`
+        : ""
+    }\\b[Tt]rack (?<track>\\d+)\\b|\\bframe (?<frame>\\d+)\\b`,
     "g",
   );
-  // Quoted text is a file name as written: shown without its quotes, never searched for ids.
-  const withNames = text
+  const trackId = (index: string) =>
+    rows.find((row) => row.track.index === Number(index))?.id;
+  // Quoted text is a file name as written: shown without its quotes, never searched.
+  return text
     .split(/("[^"]*")/)
     .map((part) =>
       part.startsWith('"')
         ? part.slice(1, -1)
-        : ids.length
-          ? part.replace(pattern, (_, id: string, onTrack?: string) => {
+        : part.replace(pattern, (whole, ...match) => {
+            const { id, on, track, frame }: Record<string, string | undefined> =
+              match.at(-1);
+            if (id) {
               const { name, place } = names.get(id)!;
-              return name + (onTrack ?? place);
-            })
-          : part,
+              return (
+                name + (on ? ` on ${trackId(on) ?? `track ${on}`}` : place)
+              );
+            }
+            if (track) return trackId(track) ?? whole;
+            return frame ? formatTimecode(Number(frame), timeline.fps) : whole;
+          }),
     )
     .join("");
-  return withNames
-    .replace(
-      /\btrack (\d+)\b/gi,
-      (whole, index: string) =>
-        rows.find((row) => row.track.index === Number(index))?.id ?? whole,
-    )
-    .replace(/\bframe (\d+)\b/g, (_, frame: string) =>
-      formatTimecode(Number(frame), timeline.fps),
-    );
 }
 
 /** What a notice offers to put right in place of Undo. */
@@ -2224,12 +2253,15 @@ export function stepHistory(
   expectedHistoryId?: string,
   withEntries?: string[],
   skip?: true,
-) {
+): Promise<boolean | undefined> {
   if (
     useTimeline.getState().projectId === projectId &&
     confirmedHistory.historyUnavailable
   )
     return Promise.resolve(false);
+  // A cut or paste still waiting for its copy has made no edit yet, and this press follows it.
+  if (clipboardEditing?.projectId === projectId && !expectedHistoryId)
+    return clipboardEditing.made.then(() => stepHistory(projectId, step));
 
   const nextId = (history: typeof emptyHistory) =>
     (step === "undo" ? history.nextUndo : history.nextRedo)?.id ?? null;
@@ -2290,6 +2322,7 @@ export function stepHistory(
     step,
     known: !!takes || early !== null,
     ...(early && { target: early }),
+    ...(takes && { takes }),
   };
   queuedSteps = [...queuedSteps, press];
   let painted = early ? showStep(projectId, early, pressed) : null;
@@ -2515,7 +2548,7 @@ export function stepHistory(
                   },
                 }
               : standing;
-            rememberHistoryPicture(entry.id, view, before);
+            rememberHistoryPicture(entry.id, view, before, true);
           }
           settle(projectId, view, history);
           if (!painted)
@@ -2618,6 +2651,9 @@ export function stepHistory(
 /** Whether clips have been copied in this project, so a paste has something to place. */
 export const hasClipboard = (projectId: string) => clipboardIds.has(projectId);
 
+/** The last cut or paste, from its press until its edit is on screen or refused. */
+let clipboardEditing: { projectId: string; made: Promise<void> } | null = null;
+
 /** Clipboard keys serialize copy/cut/paste, including a paste pressed before copy has answered. */
 export function clipboardEdit(
   projectId: string,
@@ -2629,6 +2665,19 @@ export function clipboardEdit(
   const epoch = currentRefusalEpoch();
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
+  const made = Promise.withResolvers<void>();
+  if (action !== "copy") {
+    const editing = { projectId, made: made.promise };
+    clipboardEditing = editing;
+    void made.promise.then(() => {
+      if (clipboardEditing === editing) clipboardEditing = null;
+    });
+  }
+  const edit: typeof editTimeline = (...args) => {
+    const saved = editTimeline(...args);
+    made.resolve();
+    return saved;
+  };
   clipboardTask = clipboardTask
     .then(async () => {
       if (action === "copy" || action === "cut" || action === "rippleCut") {
@@ -2651,7 +2700,7 @@ export function clipboardEdit(
         } as const;
         const cut = async () =>
           stillOpen(composition) &&
-          editTimeline(
+          edit(
             projectId,
             action === "cut" ? "Cut clips" : "Ripple cut clips",
             () => [remove],
@@ -2728,7 +2777,7 @@ export function clipboardEdit(
         if (!copied || !source) return;
         let skippedSpeed = 0;
         let noChanges = false;
-        const accepted = await editTimeline(
+        const accepted = await edit(
           projectId,
           "Paste attributes",
           (timeline) => {
@@ -2767,7 +2816,7 @@ export function clipboardEdit(
           );
         return;
       }
-      await editTimeline(
+      await edit(
         projectId,
         "Pasted clips",
         () => [{ type: "paste", clipboardId, at, mode: action }],
@@ -2813,7 +2862,8 @@ export function clipboardEdit(
         return;
       }
       showToast(message);
-    });
+    })
+    .finally(made.resolve);
 }
 
 /** Only this tab's edits may show feedback through the live project event. */
