@@ -331,6 +331,8 @@ function installPreviewBridge(
    */
   const removedMedia = new Map<string, HTMLMediaElement>();
   let updatingTiming = false;
+  /** The moves of the playhead that arrived during a timing update, which finishes first. */
+  let heldMoves: MessageEvent<unknown>[] | null = null;
   let confirmedStructure: string | null = null;
   // The bridge runs inside the page, so it names HyperFrames' attribute itself.
   const GRADE_ATTRIBUTE = "data-color-grading";
@@ -4805,7 +4807,7 @@ function installPreviewBridge(
     );
   };
   const captionDraft = new CSSStyleSheet();
-  addEventListener("message", (event: MessageEvent<unknown>) => {
+  const receive = (event: MessageEvent<unknown>) => {
     if (
       retired ||
       event.source !== parent ||
@@ -4888,6 +4890,21 @@ function installPreviewBridge(
         win.__hf?.audioMeter?.fade(null, data.volume / saved);
       return;
     }
+    if (
+      heldMoves &&
+      (data.action === "seek" ||
+        (data.action === "pause" &&
+          !playRequested &&
+          !win.__player?.isPlaying()) ||
+        // What follows a held move waits behind it.
+        (heldMoves.length &&
+          (data.action === "pause" || data.action === "play")))
+    ) {
+      heldMoves.push(event);
+      return;
+    }
+    const updates = data.action === "timing" && !heldMoves;
+    if (updates) heldMoves = [];
     let resumeAdjustment: (() => boolean) | undefined;
     let releasedAudio = false;
     const scrub =
@@ -5481,7 +5498,6 @@ function installPreviewBridge(
             positionFrame = requestAnimationFrame(writePosition);
           return;
         case "timing": {
-          const seeksBefore = seeks;
           const playsBefore = plays;
           // A seek still settling belongs to its record, including its late writes.
           if (recording) {
@@ -6383,9 +6399,6 @@ function installPreviewBridge(
             pictureTable = pictures.readPictureTable(
               "pictures" in data ? data.pictures : null,
             );
-            // A seek that arrived during the update is newer than the time the update carries.
-            if (seeks !== seeksBefore)
-              throw new Error("The preview timing update was superseded.");
             // Play waits only so long for an update. One that has started takes the edit where it is.
             if (win.__player.isPlaying())
               win.__player.seek(win.__player.getTime(), { keepPlaying: true });
@@ -6808,12 +6821,20 @@ function installPreviewBridge(
       }
       if (releasedAudio) residentAudio(false);
       reply(id);
-    })().catch((error: unknown) => {
-      if (releasedAudio) residentAudio(false);
-      resumeAdjustment?.();
-      reply(id, error instanceof Error ? error.message : String(error));
-    });
-  });
+    })()
+      .catch((error: unknown) => {
+        if (releasedAudio) residentAudio(false);
+        resumeAdjustment?.();
+        reply(id, error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        if (!updates) return;
+        const moves = heldMoves ?? [];
+        heldMoves = null;
+        for (const move of moves) receive(move);
+      });
+  };
+  addEventListener("message", receive);
 }
 
 /** Bind the source timeline's identities before compilation's generated HF ids can rename them.

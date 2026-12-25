@@ -811,12 +811,13 @@ export function Viewer({
               PREVIEW_TIMING_TIMEOUT_MS,
             );
             let started = false;
-            const stop = useTransport.subscribe((state, previous) => {
+            const stop = useTransport.subscribe((state) => {
               // The page finishes an update it has started, even once Play stops waiting for it.
               if (started && state.state.kind === "playing") return;
+              // It finishes one before the playhead moves too.
               if (
-                state.state.kind !== "stopped" ||
-                state.frame !== previous.frame
+                state.state.kind !== "stopped" &&
+                state.state.kind !== "scrubbing"
               )
                 timing.abort();
             });
@@ -830,10 +831,12 @@ export function Viewer({
               return true;
             };
             try {
-              const { frame, fps } = useTransport.getState();
               if (
                 await preview.updateTiming(
-                  frameTime(frame, fps),
+                  () => {
+                    const { frame, fps } = useTransport.getState();
+                    return frameTime(frame, fps);
+                  },
                   timingSignal,
                   isLatest,
                   landed,

@@ -900,6 +900,78 @@ const clipNodes = (page: Page) =>
         }, []),
     );
 
+for (const when of ["while its timing is read", "as the page takes it"]) {
+  test(`stepping the playhead after an edit, ${when}, keeps the document and shows the new frame`, async ({
+    page,
+    request,
+  }) => {
+    await page.addInitScript(() => {
+      if (window === window.top)
+        addEventListener("message", ({ data }) => {
+          if (data === "timing started")
+            document.body.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "ArrowRight",
+                code: "ArrowRight",
+                bubbles: true,
+              }),
+            );
+        });
+      else
+        addEventListener("message", ({ data }) => {
+          if (data?.action === "timing" && Reflect.get(window, "stepOnTiming"))
+            parent.postMessage("timing started", "*");
+        });
+    });
+    const { project, edit } = await fixture(request, page);
+    await seek(page, 40);
+    const original = await live(page);
+    const previous = await token(page);
+    const picture = page.locator("iframe[data-live]").contentFrame();
+    const reading = Promise.withResolvers<void>();
+    const stepped = Promise.withResolvers<void>();
+    const early = when === "while its timing is read";
+    if (early)
+      await page.route(
+        /\/isolated-preview\?[^#]*\bcutroom-timing=1\b/,
+        async (route) => {
+          const response = await route.fetch();
+          reading.resolve();
+          await stepped.promise;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+    else
+      await picture
+        .locator("html")
+        .evaluate(() => Reflect.set(window, "stepOnTiming", true));
+    await edit([{ type: "remove", clipIds: ["v1"], ripple: true }]);
+    if (early) {
+      await reading.promise;
+      await page.keyboard.press("ArrowRight");
+      stepped.resolve();
+    }
+    await waitForPreview(page, { after: previous });
+    await waitForPreview(page);
+    await expect(
+      page.getByRole("button", { name: /^Current time/ }),
+    ).toHaveText(/01:11$/);
+    expect(await live(page)).toBe(original);
+    await expect(picture.locator("#v1, #a1")).toHaveCount(0);
+    expect(
+      await picture
+        .locator("main")
+        .evaluate(() =>
+          (
+            window as unknown as { __player: { getTime(): number } }
+          ).__player.getTime(),
+        ),
+    ).toBeCloseTo((41 * 1001) / 30000, 3);
+    await matchesFresh(page, project.id, [41, 100], "after a step");
+  });
+}
+
 test("Space pressed just after a razor or a ripple delete plays the edited cut in the same document, picture moving with the clock", async ({
   page,
   request,
