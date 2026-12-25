@@ -79,8 +79,8 @@ interface SourceFrames extends ReturnType<typeof matteSource> {
 
 interface Job extends MatteJob {
   project: MatteProject;
-  /** The composition whose clips asked for it, so a later read of that timeline can let it go. */
-  composition?: string;
+  /** The compositions whose clips need it. It is let go once none of their timelines does. */
+  compositions?: Set<string>;
   source: SourceFrames;
   startedAt?: number;
   endedAt?: number;
@@ -202,6 +202,8 @@ export function createMatteService(options: MatteServiceOptions = {}) {
   let model: MatteModelState | null = null;
   let download: AbortController | null = null;
   let running: Job | null = null;
+  /** Settles when the running job has ended. */
+  let ended = Promise.resolve();
   let closed = false;
 
   const modelState = async (): Promise<MatteModelState> => {
@@ -243,7 +245,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
         ({
           project: _p,
           source,
-          composition: _c,
+          compositions: _c,
           startedAt,
           endedAt,
           stop: _stop,
@@ -436,7 +438,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     }
     running = next;
     // Any failure, such as the project folder disappearing, ends as this job's error.
-    void run(next)
+    ended = run(next)
       .catch((error: unknown) =>
         fail(next, error instanceof Error ? error.message : String(error)),
       )
@@ -497,6 +499,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     let killer: ReturnType<typeof setTimeout> | undefined;
     job.stop = () => {
       stopped = true;
+      job.stopping = ended;
       child.kill("SIGTERM");
       killer ??= setTimeout(() => child.kill("SIGKILL"), STOP_TIMEOUT_MS);
     };
@@ -728,12 +731,18 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           !["done", "stopped"].includes(job.status) &&
           current(job),
       );
+      if (request.composition)
+        for (const job of busy)
+          if (job.first < end && job.first + job.frames > first)
+            job.compositions?.add(request.composition);
       const covered = [...fresh(await readManifest(project), source), ...busy];
       for (const [gapFirst, gapEnd] of missing(covered, first, end))
         jobs.push({
           id: randomUUID(),
           project,
-          composition: request.composition,
+          ...(request.composition && {
+            compositions: new Set([request.composition]),
+          }),
           source,
           src: source.path,
           start: source.start,
@@ -770,9 +779,10 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     },
 
     /**
-     * Stops the jobs a composition's clips asked for that none of `needed` covers any more: the
-     * clip went back to Keep, was deleted, or an undo took its Remove away. Frames already made
-     * are kept.
+     * Stops the jobs a composition's clips asked for that neither `needed` nor another
+     * composition covers any more: the clip went back to Keep, was deleted, or an undo took its
+     * Remove away. Frames already made are kept. A needed job that is stopping has ended when this
+     * returns, so asking again makes the frames it left.
      */
     async release(
       project: MatteProject,
@@ -794,7 +804,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
       for (const job of jobs.filter(
         (job) =>
           job.project.id === project.id &&
-          job.composition === composition &&
+          job.compositions?.has(composition) &&
           (job.status === "waiting" ||
             job.status === "needs-model" ||
             job.status === "running"),
@@ -806,7 +816,12 @@ export function createMatteService(options: MatteServiceOptions = {}) {
             job.first + job.frames >
               Math.floor((need.from - job.start) * job.rate + 1e-6),
         );
-        if (used) continue;
+        if (used) {
+          await job.stopping;
+          continue;
+        }
+        job.compositions!.delete(composition);
+        if (job.compositions!.size) continue;
         if (job.stop) job.stop();
         else jobs.splice(jobs.indexOf(job), 1);
         changed(project.id);
