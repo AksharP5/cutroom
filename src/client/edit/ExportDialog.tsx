@@ -102,6 +102,8 @@ function exportFailure(raw: string) {
     /This folder can't receive the export \(([A-Z]+)\)/.exec(raw)?.[1];
   if (code === "ENOSPC" || /no space left on device/i.test(raw))
     return "The disk is full. Free up space or choose another location.";
+  if (/^This (?:folder does not exist|is not a folder):/.test(raw))
+    return "This folder does not exist. Choose another location.";
   const folder =
     /, (?:realpath|mkdir) /.test(raw) ||
     (raw.includes("mkdtemp ") && raw.includes(".cutroom-render-")) ||

@@ -8,7 +8,6 @@ import { projectMutationGuard } from "./authorization";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { statSync, writeFileSync } from "node:fs";
-import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
@@ -61,7 +60,7 @@ import {
 } from "../../shared/media";
 import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
-import { nextExportName } from "../hyperframes/exportName";
+import { exportFolder, nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { listMedia } from "./media";
@@ -185,7 +184,7 @@ export function createProjectRoutes(
     const directory =
       !query.directory || query.directory === defaultDirectory
         ? defaultDirectory
-        : await realpath(query.directory);
+        : await exportFolder(query.directory);
     c.header("Cache-Control", "no-store");
     return c.json({
       directory,

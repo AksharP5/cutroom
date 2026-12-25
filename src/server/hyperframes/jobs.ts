@@ -848,19 +848,28 @@ export function createRenderWorkers(configuration: {
           });
           worker = mix.worker;
           let completed = false;
-          for await (const event of mix.events) {
-            if (isCancelling()) continue;
-            if (event.type === "progress") {
-              state.stage = event.stage;
-              job.transition({
-                status: "running",
-                progress: event.progress / 100,
-              });
+          try {
+            for await (const event of mix.events) {
+              if (isCancelling()) continue;
+              if (event.type === "progress") {
+                state.stage = event.stage;
+                job.transition({
+                  status: "running",
+                  progress: event.progress / 100,
+                });
+              }
+              if (event.type === "exported") {
+                state.loudness = event.loudness;
+                completed = true;
+              }
             }
-            if (event.type === "exported") {
-              state.loudness = event.loudness;
-              completed = true;
-            }
+          } catch (error) {
+            throw new Error(
+              renderFailure(
+                "process_audio",
+                error instanceof Error ? error.message : String(error),
+              ),
+            );
           }
           const code = await worker.exited;
           if (isCancelling()) return;
