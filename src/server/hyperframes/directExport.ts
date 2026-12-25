@@ -1819,25 +1819,35 @@ async function encodePartAttempt(
         continue;
       }
       const offset = piece.start - foreground.start;
-      // The layer is intra-frame. Seek to its packet, not a fractional frame that can round back.
+      // A held picture is stored once, so start from the one showing when this piece begins.
       inputs[layer] = [
         ...(offset > 0
-          ? ["-ss", `${Math.floor((offset * fps.den * 1e6) / fps.num)}us`]
+          ? [
+              ...["-noaccurate_seek", "-ss"],
+              `${Math.floor((offset * fps.den * 1e6) / fps.num)}us`,
+            ]
           : []),
         "-i",
         foreground.path,
       ];
-      const title = `[${layer}:v]trim=end_frame=${piece.end - piece.start},settb=1/${fps.num},setpts=N*${fps.den}`;
+      const title = `[${layer}:v]`;
+      const held = [
+        `fps=${rate}:start_time=${(offset * fps.den) / fps.num}`,
+        "tpad=stop=-1:stop_mode=clone",
+        `trim=end_frame=${piece.end - piece.start}`,
+        `settb=1/${fps.num}`,
+        `setpts=N*${fps.den}`,
+      ].join(",");
       // The title layer is limited-range BT.709 with straight alpha; naming the matrix keeps the
       // conversion from depending on how FFmpeg carries the tag.
       if (rgb)
         chains.push(
-          `${title},scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap[title${index}_${order}]`,
+          `${title}scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd,format=gbrap,${held}[title${index}_${order}]`,
           `[${below}][title${index}_${order}]overlay=shortest=1:format=gbrp:alpha=straight${above}`,
         );
       else
         chains.push(
-          `${title},${deliveryMatrix},format=yuva420p[title${index}_${order}]`,
+          `${title}${deliveryMatrix},format=yuva420p,${held}[title${index}_${order}]`,
           `[${below}][title${index}_${order}]overlay=shortest=1:format=yuv420:alpha=straight${above}`,
         );
     }

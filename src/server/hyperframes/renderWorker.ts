@@ -314,7 +314,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
     getEncoderPreset,
     initializeSession,
   } = await import("@hyperframes/engine");
-  const { holdProRes } = await import("./holdProRes.ts");
+  const { capturedFrames, holdProRes } = await import("./holdProRes.ts");
 
   const logger = createConsoleLogger("warn");
   const batchCompiledDir = join(batch.scratchDir, "compiled");
@@ -449,22 +449,8 @@ async function runOverlayBatch(batch: OverlayBatch) {
           throw new Error("Composition has no duration.");
         }
 
-        const heldFrames = item.holds
-          ? Array.from(
-              new Set([
-                item.start,
-                ...item.holds.filter(
-                  (frame) => frame > item.start && frame < item.end,
-                ),
-              ]),
-            ).sort((a, b) => a - b)
-          : undefined;
-        const useHolds = Boolean(
-          heldFrames && heldFrames.length < totalSpanFrames,
-        );
-        const framesToCapture = useHolds
-          ? heldFrames!
-          : Array.from({ length: totalSpanFrames }, (_, i) => item.start + i);
+        const framesToCapture = capturedFrames(item);
+        const useHolds = framesToCapture.length < totalSpanFrames;
 
         // Swap the compiled overlay HTML & sub-compositions in the shared compiledDir.
         await rm(batchCompiledDir, { recursive: true, force: true });
@@ -656,6 +642,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
                 frames: framesToCapture,
                 end: item.end,
                 fps: batch.fps,
+                repeat: false,
                 signal: abort.signal,
               });
             }
