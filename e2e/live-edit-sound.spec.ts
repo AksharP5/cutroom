@@ -23,7 +23,13 @@ interface Heard {
  * Opens five cuts of one tone at 3 s and never lets a second preview page load, so only the page
  * that plays can take an edit.
  */
-async function open(page: Page, request: APIRequestContext, gpu = true) {
+async function open(
+  page: Page,
+  request: APIRequestContext,
+  gpu = true,
+  /** Adds a second sound at 30 s that speeds up. */
+  speeds = false,
+) {
   // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
   await page.addInitScript((gpu) => {
     if (window === window.top) {
@@ -119,7 +125,9 @@ async function open(page: Page, request: APIRequestContext, gpu = true) {
         ([id, start, duration]) =>
           `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`,
       )
-      .join("")}</main></body></html>`,
+      .join(
+        "",
+      )}${speeds ? `<audio id="fast" src="tone.wav" data-start="30" data-duration="4" data-media-start="2" data-track-index="2" data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":1,"v":1},{"t":3,"v":2}]}]}'></audio>` : ""}</main></body></html>`,
   );
   /** Applies commands as an agent does. */
   const edit = async (...commands: object[]) => {
@@ -134,13 +142,15 @@ async function open(page: Page, request: APIRequestContext, gpu = true) {
   };
   // The first edit gives a hand-written file its track styles, which needs a page of its own.
   if (!gpu) await edit({ type: "trim", clipId: "e", edge: "end", to: 1190 });
+  await page.goto(`/#project/${project.id}`);
+  // A page that opens before its speed changes are prepared is replaced once they are.
+  await waitForPreview(page, { timing: true });
   // Every later page stays away, so only the playing page can take the edit.
   let laterPages = 0;
-  await page.route(/\/isolated-preview\?v=(?!1&)\d+&document=/, () => {
+  await page.route(/\/isolated-preview\?v=\d+&document=/, (route) => {
+    if (route.request().resourceType() !== "document") return route.fallback();
     laterPages += 1;
   });
-  await page.goto(`/#project/${project.id}`);
-  await waitForPreview(page, { timing: true });
   if (gpu)
     await expect(page.locator(".edit-stage")).toHaveAttribute(
       "data-pipeline",
@@ -460,7 +470,7 @@ const wrong = (
       Math.abs(picture - at(time)) > 0.3,
   );
 
-for (const { edit: name, commands, cuts, at } of [
+for (const { edit: name, commands, cuts, at, speeds } of [
   {
     edit: "two ripple deletes",
     commands: [
@@ -476,7 +486,20 @@ for (const { edit: name, commands, cuts, at } of [
     cuts: [6, 7],
     at: (time: number) => (time < 6 ? time : time + 1),
   },
-])
+  {
+    edit: "a ripple delete before a sound that changes speed",
+    commands: [[{ type: "removeRange", from: 240, to: 330, ripple: true }]],
+    cuts: [8],
+    at: (time: number) => (time < 8 ? time : time + 3),
+    speeds: true,
+  },
+] as {
+  edit: string;
+  commands: object[][];
+  cuts: number[];
+  at: (time: number) => number;
+  speeds?: boolean;
+}[])
   test(`without GPU playback the playing page takes ${name} from an agent`, async ({
     page,
     request,
@@ -486,6 +509,7 @@ for (const { edit: name, commands, cuts, at } of [
       page,
       request,
       false,
+      speeds,
     );
     await page.keyboard.press("Space");
     await playPast(3.1);
@@ -536,3 +560,24 @@ for (const { edit: name, command } of [
       "the page plays on unchanged",
     ).toEqual([]);
   });
+
+test("a stopped page takes edits around a sound that changes speed, and a cut inside it loads a fresh page", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { edit, laterPages } = await open(page, request, false, true);
+  const fast = page.frameLocator("iframe[data-live]").locator("#fast");
+  await expect(fast).toHaveAttribute("src", /\/ramp-audio\//);
+  const prepared = (await fast.getAttribute("src"))!;
+  await edit({ type: "removeRange", from: 240, to: 330, ripple: true });
+  await expect(fast).toHaveAttribute("data-start", "27");
+  await edit({ type: "trim", clipId: "a", edge: "end", to: 210 });
+  await expect(
+    page.frameLocator("iframe[data-live]").locator("#a-sound"),
+  ).toHaveAttribute("data-duration", "7");
+  await expect(fast).toHaveAttribute("src", prepared);
+  expect(laterPages()).toBe(0);
+  await edit({ type: "split", at: 870, clipIds: ["fast"] });
+  await expect.poll(laterPages).toBeGreaterThan(0);
+});
