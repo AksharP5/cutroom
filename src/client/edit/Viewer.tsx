@@ -895,6 +895,27 @@ export function Viewer({
             !usePipeline.getState().active &&
             change.path === ROOT_COMPOSITION;
           if (
+            preview &&
+            playing &&
+            documentCompositions.current.get(picture.gen) ===
+              ROOT_COMPOSITION &&
+            !owner.current.retained
+          ) {
+            const shown = await preview
+              .showScenes(change.version, signal)
+              .catch((reason: unknown) => {
+                console.debug("The scenes need a fresh document:", reason);
+                return false;
+              });
+            if (signal.aborted || !isLatest()) return;
+            if (shown) {
+              setMixedRevision(change.revision);
+              transition({ type: "mixed", revision: change.revision });
+              reportEditorError("viewer", null);
+              return;
+            }
+          }
+          if (
             picture &&
             unconfirmedClipPage.current !== picture.gen &&
             preview?.timingAllowed &&

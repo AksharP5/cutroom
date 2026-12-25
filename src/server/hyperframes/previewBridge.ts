@@ -2067,6 +2067,8 @@ function installPreviewBridge(
   /** Videos a live update added, hidden until their first frame is held or they play. */
   const pendingVideos = new Set<HTMLVideoElement>();
   const FRAME_TIMEOUT = 8_000;
+  /** How long an angle shown during playback may take to draw before the old one goes anyway. */
+  const REVEAL_TIMEOUT = 1_500;
   /** How long a paused picture waits for a source's picture index before holding without it. */
   const PICTURES_WAIT_MS = 400;
   /** How long a moving playhead must rest before the sources decode its exact frame. */
@@ -5398,46 +5400,62 @@ function installPreviewBridge(
           break;
         }
         case "layout": {
-          // Scene layouts change in place only on videos the footage pipeline draws: this page
-          // shows none of their pixels and plays none of their sound, so nothing audible moves.
+          // Scene layouts change in place only on silent videos, so nothing audible moves. The
+          // footage pipeline draws its own; without it this page moves the ones it shows.
           const clips =
             "clips" in data && data.clips && typeof data.clips === "object"
               ? Object.entries(data.clips)
               : [];
-          const writes: [Element, string, string | null][] = [];
+          const layouts = new Map<
+            HTMLVideoElement,
+            Map<string, string | null>
+          >();
           const names = [
             "data-cutroom-keyframes",
             "data-cutroom-scene",
             "data-cutroom-scene-steps",
             "data-hidden",
             "data-hf-id",
+            "data-x",
+            "data-y",
+            "data-hf-edit-base-x",
+            "data-hf-edit-base-y",
+            "style",
           ];
+          const native = !pipelineActive;
+          const applyPosition = win.__hfApplyPositionEdit;
           const allowed = (
             element: Element | null,
           ): element is HTMLVideoElement =>
             element instanceof HTMLVideoElement &&
-            parked.has(element) &&
-            drawnByPipeline(element) &&
+            (native || (parked.has(element) && drawnByPipeline(element))) &&
             element.hasAttribute("muted") &&
             !element.hasAttribute("data-cutroom-audio-muted");
           for (const [clipId, values] of clips) {
             const element = document.getElementById(clipId);
             if (!allowed(element) || !values || typeof values !== "object") {
-              writes.length = 0;
+              layouts.clear();
               break;
             }
-            for (const [name, value] of Object.entries(values))
-              if (
-                names.includes(name) &&
-                (value === null || typeof value === "string")
-              )
-                writes.push([element, name, value]);
+            layouts.set(
+              element,
+              new Map(
+                Object.entries(values).flatMap(
+                  ([name, value]): [string, string | null][] =>
+                    names.includes(name) &&
+                    (value === null || typeof value === "string")
+                      ? [[name, value]]
+                      : [],
+                ),
+              ),
+            );
           }
           if (
-            !pipelineActive ||
+            !applyPosition ||
+            updatingTiming ||
             transforms.size ||
             positions.size ||
-            !writes.length ||
+            !layouts.size ||
             !("shown" in data) ||
             data.shown !== state().mixSignature ||
             !("base" in data) ||
@@ -5456,9 +5474,123 @@ function installPreviewBridge(
           }
           for (const [value, rule] of Object.entries(data.rules))
             liveLayoutRules.set(value, String(rule));
-          for (const [element, name, value] of writes)
-            if (value === null) element.removeAttribute(name);
-            else element.setAttribute(name, value);
+          const place = (element: HTMLVideoElement) => {
+            for (const [name, value] of layouts.get(element)!)
+              if (name === "style") {
+                // The runtime adds its own inline values, and GSAP folds the placement into a
+                // transform. Put back the saved placement, for both to read as on a fresh page.
+                const saved = document.createElement("video");
+                saved.style.cssText = value ?? "";
+                for (const property of [
+                  "transform",
+                  "translate",
+                  "scale",
+                  "rotate",
+                  "clip-path",
+                ])
+                  element.style.setProperty(
+                    property,
+                    saved.style.getPropertyValue(property),
+                  );
+                element.removeAttribute("data-hf-edit-original-translate");
+                Reflect.deleteProperty(element, "_gsap");
+              } else if (value === null) element.removeAttribute(name);
+              else element.setAttribute(name, value);
+            if (element.hasAttribute("data-hf-edit-base-x"))
+              applyPosition(element);
+            // While playing, the runtime decides a clip again at its edges or once its visibility
+            // was changed, so the next tick shows the ones that were hidden.
+            element.style.removeProperty("visibility");
+          };
+          const writeSheet = () => {
+            liveLayoutSheet.replaceSync(
+              [liveLayoutBase, ...liveLayoutRules.values()].join("\n"),
+            );
+            if (!document.adoptedStyleSheets.includes(liveLayoutSheet))
+              document.adoptedStyleSheets = [
+                ...document.adoptedStyleSheets,
+                liveLayoutSheet,
+              ];
+          };
+          liveLayoutBase ||= data.base;
+          // The pipeline, or sounds that joined over it, can take the page while an angle loads
+          // or draws. A fresh page follows then.
+          const superseded = () =>
+            updatingTiming ||
+            pipelineActive === native ||
+            data.shown !== state().mixSignature;
+          // An angle this page starts to show draws unseen first, so the old one stays until
+          // the new one has a picture.
+          const time = win.__player?.getTime() ?? 0;
+          const revealed = native
+            ? [...layouts].flatMap(([element, values]) => {
+                const clip = win.__hf?.clipWindow?.(element);
+                return element.hasAttribute("data-hidden") &&
+                  values.get("data-hidden") === null &&
+                  clip &&
+                  clip.start <= time &&
+                  time < clip.end
+                  ? [element]
+                  : [];
+              })
+            : [];
+          if (revealed.length) {
+            const deadline = performance.now() + REVEAL_TIMEOUT;
+            // Loaded while still hidden, so playback never waits for them, and named as edit media
+            // so the runtime doesn't unload them again.
+            for (const element of revealed) {
+              editPreloads.set(element, element.getAttribute("preload"));
+              const at = element.readyState ? null : expectedMediaTime(element);
+              element.preload = "auto";
+              if (at !== null) element.currentTime = at;
+            }
+            while (
+              revealed.some((element) => element.readyState < 3) &&
+              performance.now() < deadline
+            )
+              await new Promise((resolve) => requestAnimationFrame(resolve));
+            if (superseded()) {
+              for (const element of revealed) {
+                const preload = editPreloads.get(element) ?? null;
+                if (preload === null) element.removeAttribute("preload");
+                else element.setAttribute("preload", preload);
+                editPreloads.delete(element);
+              }
+              reply(id, undefined, { mixApplied: false });
+              return;
+            }
+            writeSheet();
+            const masks = revealed.map((element) => {
+              const mask = element.style.getPropertyValue("mask-image");
+              element.style.setProperty(
+                "mask-image",
+                "linear-gradient(transparent, transparent)",
+              );
+              place(element);
+              editPreloads.delete(element);
+              return () => element.style.setProperty("mask-image", mask);
+            });
+            await Promise.race([
+              Promise.all(
+                revealed.map(
+                  (element) =>
+                    new Promise<void>((resolve) =>
+                      requestVideoFrame.call(element, () => resolve()),
+                    ),
+                ),
+              ),
+              new Promise((resolve) =>
+                setTimeout(resolve, deadline - performance.now()),
+              ),
+            ]);
+            for (const unmask of masks) unmask();
+            if (superseded()) {
+              reply(id, undefined, { mixApplied: false });
+              return;
+            }
+          }
+          for (const element of layouts.keys())
+            if (!revealed.includes(element)) place(element);
           // The sheet holds only the values clips show now; the page's own holds the loaded ones.
           const shown = new Set(
             [...document.querySelectorAll("[data-cutroom-keyframes]")].map(
@@ -5467,15 +5599,7 @@ function installPreviewBridge(
           );
           for (const value of liveLayoutRules.keys())
             if (!shown.has(value)) liveLayoutRules.delete(value);
-          liveLayoutBase ||= data.base;
-          liveLayoutSheet.replaceSync(
-            [liveLayoutBase, ...liveLayoutRules.values()].join("\n"),
-          );
-          if (!document.adoptedStyleSheets.includes(liveLayoutSheet))
-            document.adoptedStyleSheets = [
-              ...document.adoptedStyleSheets,
-              liveLayoutSheet,
-            ];
+          writeSheet();
           // Animations follow their new keyframes; media and their sound are left alone.
           win.__hfDiscoverAdapters?.();
           document
