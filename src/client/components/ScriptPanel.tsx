@@ -376,6 +376,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     { status: "unavailable" }
   > | null>(null);
   const [panelBusy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [pendingLayout, setPendingLayout] = useState<{
     transcriptId: string;
     change: CaptionLayout;
@@ -1085,6 +1086,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   async function transcribe() {
     if (!selectedClip || busy || job?.status === "running") return;
     setBusy(true);
+    setStarting(true);
     setError("");
     setPollError("");
     try {
@@ -1099,6 +1101,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       setError(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
+      setStarting(false);
     }
   }
 
@@ -1390,7 +1393,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             onClick={() => void transcribe()}
           >
             <Waveform />
-            {busy || job?.status === "running"
+            {starting || job?.status === "running"
               ? "Transcribing…"
               : "Transcribe locally"}
           </button>
