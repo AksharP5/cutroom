@@ -51,6 +51,7 @@ import {
   isMemoryExhaustionError,
   isTransientBrowserError,
   PageNotReadyError,
+  pageText,
   probeBeginFrameLiveness,
   resolveProjectRelativeSrc,
   videoAudioId,
@@ -639,6 +640,7 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
         preHeadScripts: [VIRTUAL_TIME_SHIM],
         fps: job.config.fps,
         captureOverrides: cfg.captureOverrides,
+        fileNamesInErrors: cfg.fileNamesInErrors,
         allowOutsideProjectAssets: job.config.allowOutsideProjectAssets,
         includeOutsideScripts: job.config.includeOutsideScripts,
         onMissingFile: input.onMissingFile,
@@ -1175,7 +1177,7 @@ export async function runProbeStage(input: ProbeStageInput): Promise<ProbeStageR
         }
         for (const line of probeSession.browserConsoleBuffer) {
           if (/\[Browser:ERROR\]|\[Browser:PAGEERROR\]|404|net::ERR_/i.test(line)) {
-            diagnostics.push(`Browser: ${line}`);
+            diagnostics.push(`Browser: ${pageText(cfg, line)}`);
           }
         }
       }

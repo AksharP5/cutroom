@@ -147,8 +147,10 @@ import {
   isPrivateUnderAssetRoots,
   NotMediaPayloadError,
   parseMasterFxChain,
+  FfprobeInterruptedError,
   probeMediaProfile,
   resolveRestrictPageNetwork,
+  RENDER_FOLDERS,
 } from "@hyperframes/engine";
 import {
   downloadToTemp,
@@ -927,7 +929,8 @@ async function resolveMediaDuration(
     // it in a bare Error drops all four, flipping a user-input bug to
     // generic/system/retryable: it pages ops and re-runs the render. Pass it
     // through untouched.
-    if (error instanceof NotMediaPayloadError) return error;
+    if (error instanceof NotMediaPayloadError || error instanceof FfprobeInterruptedError)
+      return error;
     const originalMessage = error instanceof Error ? error.message : String(error);
     const safeSrc = redactTelemetryString(src);
     const wrapped = new Error(`${originalMessage} [src=${safeSrc}]`);
@@ -2089,7 +2092,7 @@ export function collectExternalAssets(
   };
 }
 
-export const REMOTE_MEDIA_SUBDIR = "_remote_media";
+export const REMOTE_MEDIA_SUBDIR = RENDER_FOLDERS.remoteMedia;
 /**
  * Download a set of remote URLs in parallel into `remoteDir`, build the
  * `{ relPath → absPath }` asset map, and rewrite every occurrence of each

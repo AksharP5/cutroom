@@ -54,6 +54,7 @@ import {
 } from "@hyperframes/core";
 import { resolveReferencedStart, type RefResolverEl } from "./referenceResolver.js";
 import { isKnownInactiveTimelineWindow } from "./mediaTimelineWindow.js";
+import { FfprobeInterruptedError } from "../utils/ffprobeInterruption.js";
 import {
   extractFinalVideoFrameTimestamp,
   extractMediaMetadata,
@@ -724,6 +725,14 @@ export function classifyVideoExtractionError(error: unknown): VideoSourceExtract
       "download_transient",
       true,
       "Video source could not be read for now",
+      diagnostic,
+    );
+  }
+  if (error instanceof FfprobeInterruptedError) {
+    return new VideoSourceExtractionError(
+      "external_interruption",
+      true,
+      "Video inspection was interrupted by the machine",
       diagnostic,
     );
   }
