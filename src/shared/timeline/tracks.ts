@@ -118,8 +118,10 @@ export const clipVisible = (clip: Clip, mix: TrackMix) =>
 
 /**
  * The first enabled, unlocked track above the destination with `at` to `at + duration` free, or
- * a new track at the top when there is none. Placing there cuts nothing. `create` lists the
- * tracks to make first: the new one, and the destination too when the timeline lacks it.
+ * a new track at the top when there is none. Placing there cuts nothing. A picture never goes under
+ * footage or an image showing in that range, which would hide it, but can go under a cutout.
+ * `create` lists the tracks to make first: the new one, and the destination too when the timeline
+ * lacks it.
  */
 export function higherPlacementTrack(
   timeline: Pick<Timeline, "tracks" | "clips">,
@@ -127,18 +129,33 @@ export function higherPlacementTrack(
   at: number,
   duration: number,
 ) {
+  const during = timeline.clips.filter(
+    (clip) => clip.start < at + duration && clip.start + clip.duration > at,
+  );
+  const below =
+    destination.kind === "video"
+      ? Math.max(
+          destination.index,
+          ...during
+            .filter(
+              (clip) =>
+                clip.enabled &&
+                !clip.background &&
+                (clip.kind === "video" || clip.kind === "image") &&
+                timeline.tracks.some(
+                  ({ index, enabled }) => index === clip.track && enabled,
+                ),
+            )
+            .map((clip) => clip.track),
+        )
+      : destination.index;
   const free = shownTracks(timeline.tracks).find(
     (track) =>
       track.kind === destination.kind &&
-      track.index > destination.index &&
+      track.index > below &&
       track.enabled &&
       !track.locked &&
-      !timeline.clips.some(
-        (clip) =>
-          clip.track === track.index &&
-          clip.start < at + duration &&
-          clip.start + clip.duration > at,
-      ),
+      !during.some((clip) => clip.track === track.index),
   );
   if (free) return { track: free, create: [] };
   const existing = timeline.tracks.some(

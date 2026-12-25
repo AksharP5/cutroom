@@ -128,3 +128,25 @@ test("a title added at the playhead is visible there and skips a disabled track"
   const { title } = add(disabled);
   expect(title).toMatchObject({ track: 4, title: { in: { preset: "none" } } });
 });
+
+test("a title goes above footage on a higher track, unless that footage is off or a cutout", () => {
+  const covered = applyAll(layout([0, 1, 4]), [
+    CommandSchema.parse({
+      type: "insert",
+      track: 4,
+      at: 200,
+      clip: { kind: "video", id: "shot", src: "screen.mp4", duration: 60 },
+    }),
+  ]);
+  const shot = (change: Partial<Timeline["clips"][number]>): Timeline => ({
+    ...covered,
+    clips: covered.clips.map((clip) => ({ ...clip, ...change })),
+  });
+  expect(add(covered)).toMatchObject({ title: { track: 5 }, madeTrack: true });
+  // Footage that starts after the title ends hides nothing.
+  expect(add(covered, 0)).toMatchObject({ title: { track: 1 } });
+  expect(add(shot({ enabled: false }))).toMatchObject({ title: { track: 1 } });
+  expect(add(shot({ background: { shrink: 0, soften: 0 } }))).toMatchObject({
+    title: { track: 1 },
+  });
+});
