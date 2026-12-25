@@ -1362,67 +1362,91 @@ type MixConfig = Partial<Pick<EngineConfig, "ffmpegProcessTimeout" | "audioGain"
   onMixed?: () => void;
 };
 
-const mixPasses = (tracks: number) => 2 * Math.ceil(tracks / MAX_MIX_INPUTS) - 1;
+/** About as many tracks to a slice as there are slices, which keeps the delays of both passes short. */
+const sliceSize = (tracks: number) => Math.min(MAX_MIX_INPUTS, Math.ceil(Math.sqrt(tracks)));
+
+const mixPasses = (tracks: number): number => {
+  if (tracks <= MAX_MIX_INPUTS) return 1;
+  const slices = Math.ceil(tracks / sliceSize(tracks));
+  return slices + mixPasses(slices);
+};
 
 type GroupMixResult =
   | { success: true; degradedAutomation?: boolean }
   | { success: false; error: string; failure: AudioProcessingFailure };
 
-/** Unity-sum `tracks` (the group gain law) slice by slice into one float WAV, with few full-length files at once. */
-async function sumInSlices(
+/**
+ * Unity-sum neighbouring `tracks` (the group gain law) into few enough float WAVs for one graph.
+ * FFmpeg carries every clip's silence from the start of its file, so each covers only its own clips.
+ */
+async function sumNeighbours(
   tracks: AudioTrack[],
   scratchDir: string,
   totalDuration: number,
   signal?: AbortSignal,
   config?: MixConfig,
+  depth = 0,
 ): Promise<
-  | { success: true; track: AudioTrack; degradedAutomation: boolean }
+  | { success: true; tracks: AudioTrack[]; degradedAutomation: boolean }
   | Extract<GroupMixResult, { success: false }>
 > {
-  const wavTrack = (id: string, srcPath: string): AudioTrack => ({
-    id,
-    srcPath,
-    start: 0,
-    end: totalDuration,
-    mediaStart: 0,
-    duration: totalDuration,
-    volume: 1,
-  });
-  let running: AudioTrack | null = null;
+  const samplesPerMs = AUDIO_SAMPLE_RATE / 1000;
+  const ordered = [...tracks].sort((a, b) => a.start - b.start);
+  const size = sliceSize(tracks.length);
+  const slices: AudioTrack[] = [];
   let degradedAutomation = false;
-  for (let at = 0; at < tracks.length; at += MAX_MIX_INPUTS) {
-    const id = `sum-${at / MAX_MIX_INPUTS}`;
-    const slicePath = join(scratchDir, `${id}-slice.wav`);
-    const slice = await mixGroupMembersFlat(
-      tracks.slice(at, at + MAX_MIX_INPUTS),
-      slicePath,
-      totalDuration,
+  for (let at = 0; at < ordered.length; at += size) {
+    const members = ordered.slice(at, at + size);
+    // A whole millisecond, so a track placed by milliseconds and one placed by samples both land where they did.
+    const from = Math.max(
+      0,
+      Math.min(
+        ...members.map(({ start, samples }) =>
+          Math.floor(samples ? samples.start / samplesPerMs : start * 1000),
+        ),
+      ),
+    );
+    const last = Math.max(...members.map(({ end, tailSeconds }) => end + (tailSeconds ?? 0)));
+    const until = Math.max(from, Math.ceil(Math.min(totalDuration, last) * 1000)) + 1;
+    const start = from / 1000;
+    const shift = from * samplesPerMs;
+    const srcPath = join(scratchDir, `sum-${depth}-${at / size}.wav`);
+    const mixed = await mixGroupMembersFlat(
+      members.map((track) => ({
+        ...track,
+        start: track.start - start,
+        end: track.end - start,
+        samples: track.samples && {
+          start: track.samples.start - shift,
+          end: track.samples.end - shift,
+        },
+        volumeKeyframes: track.volumeKeyframes?.map((keyframe) => ({
+          ...keyframe,
+          time: keyframe.time - start,
+        })),
+      })),
+      srcPath,
+      (until - from) / 1000,
       signal,
       config,
     );
-    if (!slice.success) return slice;
+    if (!mixed.success) return mixed;
     config?.onMixed?.();
-    degradedAutomation ||= slice.degradedAutomation === true;
-    if (!running) {
-      running = wavTrack(id, slicePath);
-      continue;
-    }
-    const foldedPath = join(scratchDir, `${id}.wav`);
-    const folded = await mixGroupMembersFlat(
-      [running, wavTrack(`${id}-slice`, slicePath)],
-      foldedPath,
-      totalDuration,
-      signal,
-      config,
-    );
-    removeScratch(running.srcPath);
-    removeScratch(slicePath);
-    if (!folded.success) return folded;
-    config?.onMixed?.();
-    running = wavTrack(id, foldedPath);
+    degradedAutomation ||= mixed.degradedAutomation === true;
+    slices.push({
+      id: `sum-${depth}-${at / size}`,
+      srcPath,
+      start,
+      end: until / 1000,
+      mediaStart: 0,
+      duration: (until - from) / 1000,
+      volume: 1,
+      samples: { start: shift, end: until * samplesPerMs },
+    });
   }
-  if (!running) throw new Error("[audioMixer] sumInSlices needs at least one track");
-  return { success: true, track: running, degradedAutomation };
+  if (slices.length <= MAX_MIX_INPUTS) return { success: true, tracks: slices, degradedAutomation };
+  const summed = await sumNeighbours(slices, scratchDir, totalDuration, signal, config, depth + 1);
+  return summed.success ? { ...summed, degradedAutomation } : summed;
 }
 
 async function mixGroupMembers(
@@ -1440,9 +1464,17 @@ async function mixGroupMembers(
   mkdirSync(dirname(outputPath), { recursive: true });
   const scratchDir = createStagingDir(dirname(outputPath), ".mix-batches-");
   try {
-    const summed = await sumInSlices(memberTracks, scratchDir, totalDuration, signal, config);
+    const summed = await sumNeighbours(memberTracks, scratchDir, totalDuration, signal, config);
     if (!summed.success) return summed;
-    renameWithRetry(summed.track.srcPath, outputPath, { copyFallback: true });
+    const mixed = await mixGroupMembersFlat(
+      summed.tracks,
+      outputPath,
+      totalDuration,
+      signal,
+      config,
+    );
+    if (!mixed.success) return mixed;
+    config?.onMixed?.();
     return { success: true, degradedAutomation: summed.degradedAutomation };
   } finally {
     removeScratch(scratchDir);
@@ -1464,7 +1496,7 @@ async function mixAudioTracks(
   mkdirSync(dirname(outputPath), { recursive: true });
   const scratchDir = createStagingDir(dirname(outputPath), ".mix-batches-");
   try {
-    const summed = await sumInSlices(tracks, scratchDir, totalDuration, signal, config);
+    const summed = await sumNeighbours(tracks, scratchDir, totalDuration, signal, config);
     if (!summed.success) {
       return {
         success: false,
@@ -1476,7 +1508,7 @@ async function mixAudioTracks(
       };
     }
     const mixed = await mixAudioTracksFlat(
-      [summed.track],
+      summed.tracks,
       outputPath,
       totalDuration,
       signal,
@@ -2190,7 +2222,6 @@ export async function processCompositionAudio(
   const masterInputs = tracks.length + groupTracks.size;
   const totalPasses =
     Math.max(1, mixPasses(masterInputs)) +
-    Number(masterInputs > MAX_MIX_INPUTS) +
     [...groupTracks.values()].reduce((sum, members) => sum + mixPasses(members.length), 0);
   let mixed = 0;
   config?.onProgress?.("mix", mixed, totalPasses);

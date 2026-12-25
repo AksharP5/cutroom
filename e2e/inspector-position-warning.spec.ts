@@ -215,7 +215,10 @@ test("paused video observes the held picture when zoom reduces the Position offs
     .getByRole("status");
   for (const frame of [0, 30]) {
     await seekFrame(page, frame);
-    await expect(preview.locator("#picture")).toHaveCSS("visibility", "hidden");
+    await expect(preview.locator("#picture")).toHaveCSS(
+      "mask-image",
+      "linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0))",
+    );
     const held = preview.locator("canvas[data-cutroom-video-hold]");
     await expect(held).toBeVisible();
     expect(await held.evaluate((el) => el.getBoundingClientRect().left)).toBe(

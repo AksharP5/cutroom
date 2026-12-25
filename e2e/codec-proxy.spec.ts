@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { DuplicateJobSchema, ProjectSchema } from "../src/shared/project";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { menuRow } from "./menus";
 
@@ -125,12 +126,14 @@ for (const supersede of [false, true]) {
         },
       );
       try {
+        const restoreDeadlines = await hurryDeadlines(page);
         await save(1);
         await expect(stage).toHaveAttribute("data-handoff", "loading");
         await expect(stage).not.toHaveAttribute("data-preview-ready");
         expect(await shownFrame(page)).toBe(7);
-        await expect(preparing).toBeVisible({ timeout: 22_000 });
-        await expect.poll(() => navigations, { timeout: 22_000 }).toBe(2);
+        await expect(preparing).toBeVisible({ timeout: 10_000 });
+        await expect.poll(() => navigations, { timeout: 10_000 }).toBe(2);
+        await restoreDeadlines();
         if (supersede) {
           expect(await shownFrame(page)).toBe(7);
           await save(2);

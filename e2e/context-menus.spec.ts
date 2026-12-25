@@ -10,7 +10,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { createPositionProject } from "./position-helpers";
-import { menuRow, openMenuGroup } from "./menus";
+import { menuRow, openMenuGroup, readRow } from "./menus";
 
 /** Picture on V1 with its linked sound on A1, and a title on V2, from a 12 second source. */
 async function open(page: Page, request: APIRequestContext) {
@@ -73,6 +73,43 @@ const row = (list: Locator, action: Action) =>
 /** A row that opens a group of rows beside it. */
 const group = (list: Locator, name: string) =>
   list.getByRole("menuitem", { name, exact: true });
+
+test("a long name in a menu ends in an ellipsis and leaves the shortcuts in view", async ({
+  page,
+  request,
+}) => {
+  const { project } = await open(page, request);
+  const url = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${url}/timeline`)).json(),
+  );
+  const renamed = await request.post(`${url}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "setTrack",
+          index: 0,
+          name: "The wide camera from the back of the room, second take",
+        },
+      ],
+    },
+  });
+  expect(renamed.ok()).toBe(true);
+  // The rename came from outside, so the menu names it once the page has heard of it.
+  await expect
+    .poll(async () => (await readRow(page, "Project", /^Undo/)).label)
+    .toContain("The wide camera");
+  const undo = await menuRow(page, "Project", /^Undo/);
+  const box = (await menu(page, "Project").boundingBox())!;
+  const keys = (await undo.locator("kbd").boundingBox())!;
+  expect(keys.x + keys.width).toBeLessThan(box.x + box.width);
+  expect(
+    await menu(page, "Project").evaluate(
+      (list) => list.scrollWidth - list.clientWidth,
+    ),
+  ).toBe(0);
+});
 
 test("the clip menu acts on the selection through the same edits as the keys", async ({
   page,

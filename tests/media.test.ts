@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   symlink,
@@ -1382,4 +1383,55 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     }
   },
   30000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a project moved while its media is read does not come back at its old path",
+  async () => {
+    const fixture = await projectFixture();
+    const reading = join(fixture.directory, "reading");
+    const moved = join(fixture.directory, "moved");
+    const ffprobe = join(fixture.directory, "ffprobe");
+    await writeFile(
+      ffprobe,
+      `#!/bin/sh
+facts=$("${Bun.which("ffprobe")}" "$@")
+touch "${reading}"
+while [ ! -e "${moved}" ]; do sleep 0.02; done
+printf '%s' "$facts"
+`,
+      { mode: 0o755 },
+    );
+    const worker = join(fixture.directory, "worker.ts");
+    await writeFile(
+      worker,
+      `const task = { ...(await Bun.stdin.json()), ffprobe: ${JSON.stringify(ffprobe)} };
+const child = Bun.spawn(
+  [process.execPath, ${JSON.stringify(join(import.meta.dir, "../src/server/media/worker.ts"))}],
+  { stdin: new Blob([JSON.stringify(task)]), stdout: "inherit", stderr: "inherit" },
+);
+process.exit(await child.exited);
+`,
+    );
+    const media = createMediaService({ workerUrl: Bun.pathToFileURL(worker) });
+    try {
+      const project = await fixture.store.create({ name: "Moved" });
+      await ffmpeg([
+        ...["-f", "lavfi", "-i", "sine=duration=1"],
+        join(project.path, "voice.wav"),
+      ]);
+      await media.request(project, "voice.wav", "probe");
+      while (!(await Bun.file(reading).exists())) await Bun.sleep(5);
+      await rename(project.path, moved);
+      const deadline = performance.now() + 1000;
+      while (performance.now() < deadline) {
+        await expect(stat(project.path)).rejects.toThrow("ENOENT");
+        await Bun.sleep(5);
+      }
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  10_000,
 );

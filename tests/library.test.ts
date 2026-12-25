@@ -274,6 +274,37 @@ test("by default an item goes over the picture, on the first free track above, c
   }
 });
 
+test("on top, an item goes under captions showing there, and one undo puts their track back", async () => {
+  const { fixture, project, ok, read, timelineView } = await libraryFixture();
+  try {
+    // Captions straight over the footage, with no track between them.
+    await writeFile(
+      join(project.path, "index.html"),
+      index.replace(
+        "</main>",
+        `<div id="talk" class="clip" data-start="0" data-duration="12" data-track-index="0">Talk</div><div id="words" class="clip" data-composition-id="words" data-composition-src="words.html" data-track-kind="captions" data-start="0" data-duration="12" data-track-index="1"></div></main>`,
+      ),
+    );
+    const before = await read("index.html");
+    const { clipId } = LibraryAddedSchema.parse(
+      await ok(`/projects/${project.id}/library`, "POST", {
+        name: "lt-clean-bar",
+        track: 0,
+        at: 30,
+      }),
+    );
+    const { clips } = (await timelineView()).timeline;
+    const trackOf = (id: string) => clips.find((clip) => clip.id === id)?.track;
+    expect([trackOf("talk"), trackOf(clipId), trackOf("words")]).toEqual([
+      0, 1, 2,
+    ]);
+    await ok(`/projects/${project.id}/history/undo`, "POST");
+    expect(await read("index.html")).toBe(before);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a second use shares unchanged files; an edited scene stays and the new copy goes beside it", async () => {
   const { fixture, project, ok, read, timelineView } = await libraryFixture();
   try {

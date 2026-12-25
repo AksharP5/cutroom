@@ -9,6 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { ProjectDocumentSchema, ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { positionField, scrubHandle } from "./position-helpers";
 import { historyStep, openMenuGroup } from "./menus";
@@ -946,12 +947,14 @@ test("slow and blocked gain checks retain live audio and recover without a reloa
     await expect.poll(() => matches(0.5)).toBe(true);
     expect((await sample()).origin).toBe(initial.origin);
     const blocked = await hold();
+    const restoreDeadlines = await hurryDeadlines(page);
     await set(0.25);
     await blocked.requested;
     await expect(page.locator(".editor-error")).toContainText(
       "did not finish loading",
-      { timeout: 17_000 },
+      { timeout: 8_000 },
     );
+    await restoreDeadlines();
     await expect(
       page
         .locator(".toast:not(.editor-error)")

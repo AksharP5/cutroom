@@ -111,3 +111,56 @@ test.each([undefined, "previous-session"])(
     }
   },
 );
+
+test("Claude hears which field was wrong before the user is asked to approve the call", async () => {
+  const asked: string[] = [];
+  let ask: Options["canUseTool"];
+  const runtime = new ClaudeRuntime(
+    {
+      cwd: "/projects/harbor",
+      agentToken: "test-token",
+      emit: () => {},
+      request: async ({ id, title }) => {
+        asked.push(title);
+        return { requestId: id, decision: "allow" };
+      },
+    },
+    {},
+    ({ options }) => {
+      ask = options.canUseTool;
+      throw new Error("Only the permission callback is needed.");
+    },
+  );
+  try {
+    await runtime
+      .send({ text: "Fade it.", attachments: [], skills: [] })
+      .catch(() => {});
+    const edit = (fields: Record<string, unknown>) =>
+      ask!(
+        "mcp__cutroom_studio__timeline_edit",
+        {
+          projectId: "project",
+          expectedRevision: "revision",
+          commands: [{ type: "setClip", clipId: "title", ...fields }],
+        },
+        {
+          signal: new AbortController().signal,
+          requestId: "request",
+          toolUseID: "edit",
+        },
+      );
+    expect(await edit({ opacity: 0.5, fadein: 10 })).toEqual({
+      behavior: "deny",
+      message: expect.stringContaining(
+        "Unknown field at commands[0].fadein. Did you mean fadeIn?",
+      ),
+    });
+    expect(asked).toEqual([]);
+    expect(await edit({ opacity: 0.5, fadeIn: 10 })).toMatchObject({
+      behavior: "allow",
+    });
+    expect(asked).toEqual(["Edit a clip?"]);
+  } finally {
+    runtime.dispose();
+  }
+});

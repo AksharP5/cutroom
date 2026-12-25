@@ -460,7 +460,8 @@ test("a project whose folder moved asks where it went, and one that is gone come
   await expect(page.locator(".project-switcher")).toContainText(project.name);
 
   // A link to a project whose folder was deleted leads to the same question.
-  await rm(away, { recursive: true });
+  // Cutroom may still be saving files there, as it may when a file manager deletes a folder.
+  await rm(away, { recursive: true, maxRetries: 5 });
   await page.goto("/");
   await page.goto(`/#project/${project.id}`);
   await question.getByRole("button", { name: "Remove from list" }).click();

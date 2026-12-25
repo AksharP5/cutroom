@@ -10,7 +10,12 @@ import { ApiError, api, json } from "../api";
 import { freezeAt } from "./keys";
 import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
-import { editTimeline, hasClipboard, useTimeline } from "./timeline";
+import {
+  compositionName,
+  editTimeline,
+  hasClipboard,
+  useTimeline,
+} from "./timeline";
 import { copiedStyle, copyStyle, pasteStyle } from "./copyStyle";
 import { addClipVersion } from "./versions";
 import { useTransport } from "./transport";
@@ -89,12 +94,20 @@ async function measureBeds(
  */
 async function applyPlan(
   projectId: string,
+  composition: string,
   measured: () => Promise<z.infer<typeof PlanSchema>>,
   working: string,
 ) {
   const dismiss = showToast(working, null, { tone: "info" });
   try {
     const plan = await measured();
+    if (useTimeline.getState().view?.composition !== composition) {
+      dismiss();
+      showToast(
+        `Nothing changed because ${compositionName(composition)} is no longer open. Open it and try again.`,
+      );
+      return;
+    }
     if (
       plan.revision &&
       plan.revision !== useTimeline.getState().view?.revision
@@ -236,18 +249,21 @@ export function openClipMenu(
       onDuck: (beds, voices) =>
         void applyPlan(
           projectId,
+          view.composition,
           () => measureBeds(projectId, view.composition, "duck", beds, voices),
           `Ducking ${bedNames(beds)}…`,
         ),
       onCarve: (beds, voices) =>
         void applyPlan(
           projectId,
+          view.composition,
           () => measureBeds(projectId, view.composition, "carve", beds, voices),
           `Carving ${bedNames(beds)}…`,
         ),
       onSync: (clips) =>
         void applyPlan(
           projectId,
+          view.composition,
           () =>
             measure(projectId, view.composition, "sync", {
               clipIds: clips.map((clip) => clip.id),
@@ -257,6 +273,7 @@ export function openClipMenu(
       onNormalize: (clips, mode) =>
         void applyPlan(
           projectId,
+          view.composition,
           () =>
             measure(projectId, view.composition, "loudness", {
               clipIds: clips.map((clip) => clip.id),
