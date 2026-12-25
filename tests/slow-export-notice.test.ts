@@ -45,11 +45,14 @@ ${video("street", 10)}
       clipId,
       grade: { details: { vignette: 0.5 } },
     });
+    // The zoom magnifies the clip's own vignette, which only the browser draws.
     await edit({
-      type: "insert",
-      track: 1,
-      at: 30,
-      clip: { id: "name", kind: "title", text: "Ada", duration: 240 },
+      type: "setClip",
+      clipId: "talk",
+      region: {
+        effect: "zoom",
+        box: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+      },
     });
 
     expect(
@@ -62,7 +65,7 @@ ${video("street", 10)}
     expect(await edit(vignette("street"))).toBeUndefined();
     const [notice] = (await edit(vignette("talk")))!;
     expect(notice).toBe(
-      "This makes an MP4 export much slower: the browser now has to draw 240 of its 600 frames, 240 more than before. Reason: The vignette needs the composited picture.",
+      "This makes an MP4 export much slower: the browser now has to draw 300 of its 600 frames, 300 more than before. Reason: The vignette needs the composited picture.",
     );
     // The frames are already slow, so changing the vignette adds nothing to say.
     expect(

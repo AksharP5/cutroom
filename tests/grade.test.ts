@@ -384,7 +384,7 @@ test("a vignette edits and resets independently of grain and preset defaults", (
   expect(clip(reset, "shot").grade).toBeNull();
 });
 
-test("a final vignette uses the direct mask, but not before another grade or a crop", () => {
+test("a final vignette uses the direct mask, with a colour look graded over it, but not a crop", () => {
   const fps = { num: 30, den: 1 };
   const details = { vignette: 0.6, vignetteRoundness: 1 };
   const graded = edit(page(shot), [
@@ -414,16 +414,22 @@ test("a final vignette uses the direct mask, but not before another grade or a c
   const above = edit(graded, [
     { type: "setLook", grade: { adjust: { contrast: 0.2 } } },
   ]);
-  for (const html of [
-    above,
-    graded.replace(
-      "object-fit:contain",
-      "object-fit:contain;clip-path:inset(10px 0px 0px 0px)",
-    ),
-  ])
-    expect(planDirectExport(html, fps, null)).toMatchObject({
-      captures: [{ kind: "capture", start: 0, end: 300 }],
-    });
+  expect(planDirectExport(above, fps, null)).toMatchObject({
+    segments: [
+      {
+        kind: "source",
+        vignette: details,
+        finish: [{ grade: { adjust: { contrast: 0.2 } } }],
+      },
+    ],
+  });
+  const cropped = graded.replace(
+    "object-fit:contain",
+    "object-fit:contain;clip-path:inset(10px 0px 0px 0px)",
+  );
+  expect(planDirectExport(cropped, fps, null)).toMatchObject({
+    captures: [{ kind: "capture", start: 0, end: 300 }],
+  });
 });
 
 test("a whole-video look with grain stays in HyperFrames rather than silently losing its grade", () => {
