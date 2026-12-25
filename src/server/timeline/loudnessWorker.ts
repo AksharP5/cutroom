@@ -37,7 +37,7 @@ import {
 } from "../../shared/timeline/loudness.ts";
 
 /** Changes whenever the way a mix is rendered or measured changes. */
-const VERSION = 2;
+const VERSION = 3;
 /** Rendered group WAVs a project keeps, about eight 22-minute tracks. */
 const MAX_UNIT_BYTES = 4 * 1024 ** 3;
 const MAX_REPORTS = 100;
