@@ -167,6 +167,28 @@ test("an L-cut ripple that shortens the linked sound's tail is reported but sile
   expect(notice(before, [trim])).toBe("");
 });
 
+test("a ripple delete reports a cut on the track of one of its targets", () => {
+  // Closing the time of the whoosh cuts the talk, whose track also holds the other target.
+  const before = parsed(
+    '<audio id="talk" src="talk.wav" data-start="0" data-duration="10" data-track-index="0"></audio>' +
+      '<audio id="cough" src="cough.wav" data-start="12" data-duration="1" data-track-index="0"></audio>' +
+      '<audio id="whoosh" src="whoosh.wav" data-start="4" data-duration="1" data-track-index="1"></audio>',
+  );
+  const reports: unknown[] = [];
+  const remove = (clipIds: string[]) =>
+    applyAll(
+      before,
+      [CommandSchema.parse({ type: "remove", clipIds, ripple: true })],
+      { onRippleCut: (...report) => reports.push(report) },
+    );
+  remove(["whoosh", "cough"]);
+  expect(reports).toEqual([[0, "A1", 30, 0]]);
+  // The targets themselves are not cuts.
+  reports.length = 0;
+  remove(["cough"]);
+  expect(reports).toEqual([]);
+});
+
 test("ripple drops and Paste Insert open time without a notice", () => {
   const before = parsed(shot + title);
   const clipboards = new Map([["copy", [before.clips[0]!]]]);

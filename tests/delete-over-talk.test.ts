@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { editKeys } from "../src/client/edit/keys";
+import { closingTime } from "../src/client/edit/talk";
 import { parseComposition } from "../src/server/timeline/composition";
 import { applyAll } from "../src/shared/timeline/apply";
 import {
@@ -53,7 +54,7 @@ const closesTime = (timeline: Timeline, ...selected: string[]) => {
   const { commands, notice } = press(timeline, selected);
   const [command] = commands;
   if (command?.type !== "remove") throw new Error("Expected a remove");
-  expect(notice === "").toBe(command.ripple === true);
+  expect(notice.startsWith("Time not closed up")).toBe(!command.ripple);
   return command.ripple;
 };
 
@@ -154,4 +155,39 @@ test("footage with its own sound over the talk is removed alone", () => {
   // With no talk under it, it is the footage being cut.
   expect(over("")).toBe(true);
   expect(over(video("silent", at(0, 0, 20), "muted"))).toBe(true);
+});
+
+test("closing time over sound that may be the talk names its track", () => {
+  const silent = video("camera", at(0, 0, 20), "muted");
+  const mic = audio("mic", at(2, 0, 20));
+  const notice = (body: string, selected: string, tracks?: Partial<Track>[]) =>
+    press(timelineOf(body + whoosh, tracks), [selected]).notice;
+
+  expect(notice(silent + mic, "whoosh", [{ index: 2, name: "Mic" }])).toBe(
+    "Also cut Mic. If that is the talk, undo and set its track's Role.",
+  );
+  expect(notice(silent + mic + audio("song", at(3, 0, 20)), "whoosh")).toBe(
+    "Also cut A1, A2. If one is the talk, undo and set its track's Role.",
+  );
+  // Each track is named once while the project is open.
+  const both = timelineOf(silent + mic + audio("song", at(3, 0, 20)) + whoosh);
+  expect(closingTime(both, ["whoosh"], new Set([2]))).toEqual({
+    ripple: true,
+    tracks: [3],
+    notice: "Also cut A2. If that is the talk, undo and set its track's Role.",
+  });
+  expect(closingTime(both, ["whoosh"], new Set([2, 3]))).toEqual({
+    ripple: true,
+  });
+  // A role settles it, sound that isn't heard or isn't cut is no loss, and pictures aren't sound.
+  for (const track of [
+    { role: "music" },
+    { muted: true },
+    { locked: true },
+    { syncLock: false },
+  ] satisfies Partial<Track>[])
+    expect(notice(silent + mic, "whoosh", [{ index: 2, ...track }])).toBe("");
+  expect(notice(silent, "whoosh")).toBe("");
+  // Deleting the talk says nothing about the music under it.
+  expect(notice(camera + audio("song", at(3, 0, 20)), "camera")).toBe("");
 });
