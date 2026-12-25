@@ -145,6 +145,8 @@ export type PictureBox = z.infer<typeof PictureBoxSchema>;
 export const PictureHitSchema = z.object({
   clipId: z.string(),
   painted: z.boolean(),
+  /** The part of the clip drawn on top there, when it is not the clip itself. */
+  part: z.object({ id: z.string(), box: PictureBoxSchema }).optional(),
   box: PictureBoxSchema,
 });
 export type PictureHit = z.infer<typeof PictureHitSchema>;
@@ -322,6 +324,8 @@ export const ClipBoxSchema = z.object({
   source: z.literal("cutroom-preview"),
   type: z.literal("clip-box"),
   clipId: z.string(),
+  /** Set when the box is this part's, not the whole clip's. */
+  partId: z.string().nullable(),
   box: PictureBoxSchema.nullable(),
 });
 

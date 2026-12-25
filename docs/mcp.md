@@ -47,7 +47,7 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 | `source_marks`                                                  | Read a media file's saved In and Out marks.                                    |
 | `source_read`, `source_write`                                   | Read source and save with its exact expected version.                          |
 | `motion_read`, `motion_update`, `motion_add_fade`               | Inspect inline GSAP motion, edit one authored literal, or add a fade-in.       |
-| `layer_text_list`, `layer_text_update`                          | Edit one authored text layer inside a timed graphic.                           |
+| `layer_text_list`, `layer_text_update`                          | Edit the words and look of one part inside a timed graphic.                    |
 | `annotation_add`, `annotation_update`, `annotation_remove`      | Add a new timed note, edit its content, or remove an unsent note.              |
 | `review_list`, `review_add`                                     | Read the review queue or add a queued request.                                 |
 | `review_claim`, `review_complete`, `review_block`               | Start, finish, or ask a question about a queued note.                          |
@@ -1011,8 +1011,8 @@ Use `side: "from"` for a `from` tween's properties or a `fromTo` tween's startin
 
 When `motion_read` gives `fadeReason: null`, `motion_add_fade` adds a fade-in to the clip: pass `composition`, `clipId`, `expectedVersion` and a `frame` on the clip. It adds one linear opacity tween lasting half a second, or what remains of the clip, as one undo step.
 
-## Authored text layers
+## Parts of a graphic
 
-`layer_text_list` takes `projectId`, a timed graphic's `clipId` and its HTML `composition` (`index.html` by default). It returns the source `version` and each text layer's `id`, `text`, and `reason` when it can only be edited in Source. Nested timed elements and scenes are edited on their own.
+`layer_text_list` takes `projectId`, a timed graphic's `clipId` and its HTML `composition` (`index.html` by default). It returns the source `version` and `parts`: every element inside the graphic, in source order, with its `id`, `name`, `tag`, `depth`, own `text`, `style` and `opacity`. `reason` says why its words can only be edited in Source; its look always can. A part without an authored ID gets one such as `@2.0`, its place in the graphic, so list again after adding or removing elements. `layers` holds only the texts with an authored ID. Nested timed elements and scenes are edited on their own.
 
-`layer_text_update` takes the same fields with `layerId`, `expectedVersion` and the new `text`, and replaces that layer's words as one undo step. The clip must be on an unlocked track. List again after a conflict.
+`layer_text_update` takes the same fields with `layerId`, `expectedVersion` and any of `text`, `style` and `opacity`, and changes that part as one undo step. `layerId` is the `id` of a part or layer. `style` takes the same fields as `setClip.style`, written inline on the part, and `null` puts a field or the opacity back to the composition's styles. The clip must be on an unlocked track. List again after a conflict.

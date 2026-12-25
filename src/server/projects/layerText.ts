@@ -10,8 +10,15 @@ import type { LayerTextSnapshot } from "../../shared/layerText";
 import type { Project } from "../../shared/project";
 import { AGENT_HEADER } from "../../shared/review";
 import { TimelineError } from "../../shared/timeline/apply";
+import {
+  editStyle,
+  sameStyle,
+  takesStyleField,
+} from "../../shared/timeline/elementStyle";
 import { previewTimingPolicy } from "../hyperframes/previewTimingPolicy";
 import { inspectLayerText } from "../timeline/composition";
+import { compositionFonts } from "../timeline/read";
+import { undeclaredFontReason } from "../timeline/titles";
 import { projectMutationGuard } from "./authorization";
 import { lockedCompositionTracks } from "./lockedCompositionTracks";
 import { projectWritePath, resolveProjectPath } from "./path";
@@ -63,7 +70,7 @@ export function createLayerTextRoutes(
     const staticSource = policy.contract() === "attributes";
     const inspect = (content = source.content, version = source.version) => {
       try {
-        const { locked, layers, write } = inspectLayerText(
+        const { locked, layers, parts, write } = inspectLayerText(
           content,
           composition,
           lockedTracks,
@@ -76,6 +83,7 @@ export function createLayerTextRoutes(
           version,
           locked,
           layers,
+          parts,
         };
         return { snapshot, write };
       } catch (error) {
@@ -101,8 +109,10 @@ export function createLayerTextRoutes(
     const project = await store.get(c.req.param("id"));
     const file = await compositionFile(project, input.composition);
     const { path: composition } = file;
-    const { clipId, layerId } = input;
-    const label = "Edit layer text";
+    const { clipId, layerId, text, style, opacity } = input;
+    if (text === undefined && !style && opacity === undefined)
+      throw new HttpError(400, "Pass text, style or opacity to change.");
+    const label = text === undefined ? "Edit part style" : "Edit layer text";
     const result = await reviews.editComposition(
       project,
       composition,
@@ -122,7 +132,7 @@ export function createLayerTextRoutes(
             const current = inspect();
             if (current.snapshot.locked)
               throw new HttpError(422, "This graphic is on a locked track.");
-            const target = current.snapshot.layers.find(
+            const target = current.snapshot.parts.find(
               ({ id }) => id === layerId,
             );
             if (!target)
@@ -130,13 +140,45 @@ export function createLayerTextRoutes(
                 422,
                 "This layer cannot be edited here. Use Source.",
               );
-            if (target.reason) throw new HttpError(422, target.reason);
-            if (target.text === input.text) return current.snapshot;
+            if (text !== undefined && target.text === null)
+              throw new HttpError(422, "This part has no words of its own.");
+            if (text !== undefined && target.reason)
+              throw new HttpError(422, target.reason);
+            const kind =
+              target.tag === "img"
+                ? "image"
+                : target.tag === "video"
+                  ? "video"
+                  : "element";
+            const misplaced = Object.keys(style ?? {}).find(
+              (field) => !takesStyleField(kind, field),
+            );
+            if (misplaced)
+              throw new HttpError(422, `This part does not take ${misplaced}.`);
+            if (style?.fontFamily) {
+              const fonts = await compositionFonts(
+                project,
+                composition,
+                source.content,
+              );
+              if (!fonts.has(style.fontFamily))
+                throw new HttpError(
+                  422,
+                  undeclaredFontReason(style.fontFamily, fonts),
+                );
+            }
 
-            const after = current.write(layerId, input.text);
+            const after = current.write(layerId, { text, style, opacity });
+            if (after === source.content) return current.snapshot;
             const next = inspect(after, fileContentVersion(after)).snapshot;
-            const updated = next.layers.find(({ id }) => id === layerId);
-            if (updated?.text !== input.text || updated.reason)
+            const updated = next.parts.find(({ id }) => id === layerId);
+            if (
+              !updated ||
+              (text !== undefined &&
+                (updated.text !== text || updated.reason !== null)) ||
+              !sameStyle(updated.style, editStyle(target.style, style ?? {})) ||
+              (opacity !== undefined && updated.opacity !== opacity)
+            )
               throw new HttpError(
                 422,
                 "This edit could not preserve the layer's markup. Use Source.",

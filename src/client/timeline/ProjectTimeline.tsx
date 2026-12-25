@@ -218,6 +218,19 @@ export function ProjectTimeline({
     else return false;
     return true;
   };
+  /** A part can't be removed by itself, and removing its whole clip instead would surprise. */
+  const keepsPart = () => {
+    if (!useTimeline.getState().selection.part) return false;
+    showToast(
+      "Only whole clips can be removed. Press Esc to select the clip.",
+      null,
+      {
+        tone: "info",
+        transient: true,
+      },
+    );
+    return true;
+  };
   /** Pastes copied keyframes at the playhead onto the clip selected there. */
   const pastesKeyframes = () => {
     const { view, selection } = useTimeline.getState();
@@ -235,6 +248,11 @@ export function ProjectTimeline({
       (_binding: number, heldKey?: HeldKey) => {
         revealTimeline();
         if (editsKeyframes(action, heldKey)) return;
+        if (
+          (action === "editDelete" || action === "editBackspace") &&
+          keepsPart()
+        )
+          return;
         // The store's selection, not this render's: a click just before the key has not rendered.
         const {
           composition,
@@ -482,10 +500,12 @@ export function ProjectTimeline({
         copyKeyframes(picked.clip, picked.keys);
         return deleteKeyframes(projectId, picked.clip, picked.keys);
       }
+      if (keepsPart()) return;
       forgetKeyframes();
       clipboard("cut");
     },
     editRippleCut: () => {
+      if (keepsPart()) return;
       forgetKeyframes();
       clipboard("rippleCut");
     },
@@ -569,9 +589,9 @@ export function ProjectTimeline({
     },
     editDeselectAll: (key) => {
       // Esc with nothing selected steps out of a sub-composition, as in Studio.
-      const { ids, transition, gap, editPoint, keyframes, anchor } =
+      const { ids, transition, gap, editPoint, keyframes, part, anchor } =
         useTimeline.getState().selection;
-      if (keyframes) return setSelection({ ids, anchor });
+      if (keyframes || part) return setSelection({ ids, anchor });
       if (
         keymap.editDeselectAll.keys[key] === "Esc" &&
         !ids.size &&

@@ -15,6 +15,8 @@ export interface SelectedClip {
   kind: ClipKind;
   start: number;
   end: number;
+  /** The one part of it that is picked, as layer_text_list names it. */
+  part?: string;
 }
 
 export interface EditorContext {

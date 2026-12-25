@@ -151,7 +151,15 @@ import {
 import type { ClipTiming, HtmlOpeningTagSpan } from "@hyperframes/parsers";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import type { LayerTextSnapshot } from "../../shared/layerText";
+import type {
+  ClipPart,
+  LayerTextSnapshot,
+  LayerTextUpdate,
+} from "../../shared/layerText";
+import {
+  editStyle,
+  styleDeclarations,
+} from "../../shared/timeline/elementStyle";
 import {
   TimelineError,
   canonicalSeconds,
@@ -1218,10 +1226,104 @@ export function compositionClipLocations(
   scope: CompositionScope = "document",
   mediaLengths: ReadonlyMap<string, number> = new Map(),
 ) {
-  return new Map(
-    projectComposition(compositionMarkup(html, scope), {
-      mediaLengths,
-    }).rows.map(({ id, element }) => [element.start, id]),
+  const markup = compositionMarkup(html, scope);
+  const { rows } = projectComposition(markup, { mediaLengths });
+  const counts = idCounts(markup.all);
+  const parts = rows.flatMap(({ element }) =>
+    isGraphic(element) ? graphicParts(element, counts) : [],
+  );
+  return {
+    clips: new Map(rows.map(({ id, element }) => [element.start, id])),
+    parts: new Map(parts.map(({ id, element }) => [element.start, id])),
+  };
+}
+
+function idCounts(all: readonly SourceElement[]) {
+  const counts = new Map<string, number>();
+  for (const { attrs } of all)
+    if (attrs.id) counts.set(attrs.id, (counts.get(attrs.id) ?? 0) + 1);
+  return counts;
+}
+
+const isGraphic = (element: SourceElement) =>
+  clipKind(element) === "element" &&
+  element.attrs[ADJUSTMENT_ATTRIBUTE] === undefined;
+
+/** Elements that draw nothing of their own. */
+const UNDRAWN = new Set([
+  "template",
+  "script",
+  "style",
+  "noscript",
+  "noembed",
+  "noframes",
+  "xmp",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "audio",
+  "br",
+  "wbr",
+]);
+/** Elements drawn as one picture, whose insides are not HTML boxes. */
+const WHOLE = new Set(["svg", "math", "canvas", "iframe"]);
+
+/**
+ * The elements inside a graphic that are not clips or scenes of their own, in source order. One is
+ * addressed by its id when no other element has it, otherwise by its place in the graphic.
+ */
+function graphicParts(
+  graphic: SourceElement,
+  counts: ReadonlyMap<string, number>,
+) {
+  const parts: {
+    id: string;
+    element: SourceElement;
+    depth: number;
+    /** A variable writes the words. */
+    bound: boolean;
+  }[] = [];
+  const visit = (
+    parent: SourceElement,
+    place: string,
+    depth: number,
+    ancestorBound: boolean,
+  ) => {
+    for (const [index, element] of parent.children.entries()) {
+      if (
+        isSubCompositionHost(element) ||
+        ["data-start", "data-duration", "data-end"].some(
+          (timing) => element.attrs[timing] !== undefined,
+        ) ||
+        UNDRAWN.has(element.tag)
+      )
+        continue;
+      const at = `${place}${index}`;
+      const { id } = element.attrs;
+      const bound =
+        ancestorBound || element.attrs["data-var-text"] !== undefined;
+      parts.push({
+        id: id && counts.get(id) === 1 ? id : `@${at}`,
+        element,
+        depth,
+        bound,
+      });
+      if (!WHOLE.has(element.tag)) visit(element, `${at}.`, depth + 1, bound);
+    }
+  };
+  visit(graphic, "", 0, graphic.attrs["data-var-text"] !== undefined);
+  return parts;
+}
+
+/** What a part is called: its own words when it has a few, otherwise its id, class or kind. */
+function partName({ tag, attrs }: SourceElement, text: string | null) {
+  const words = text?.replace(/\s+/g, " ");
+  if (words && words.length <= 60) return words;
+  return (
+    attrs.id ||
+    attrs.class?.trim().split(/\s+/)[0] ||
+    (tag === "img" ? "Image" : tag === "svg" ? "Drawing" : "Box")
   );
 }
 
@@ -1241,61 +1343,47 @@ export function inspectLayerText(
   if (!owner) throw new TimelineError("not_found", `No clip ${clipId}.`);
   const locked = lockedTracks.has(owner.read.trackIndex);
   const layers: LayerTextSnapshot["layers"] = [];
-  const targets = new Map<string, SourceElement>();
-  const write = (id: string, text: string) => {
-    const target = targets.get(id);
-    if (!target)
+  const parts: ClipPart[] = [];
+  const elements = new Map<string, SourceElement>();
+  const write = (
+    id: string,
+    {
+      text,
+      style,
+      opacity,
+    }: Pick<LayerTextUpdate, "text" | "style" | "opacity">,
+  ) => {
+    const element = elements.get(id);
+    if (!element)
       throw new TimelineError(
         "unsupported",
-        "This layer's words stay in Source.",
+        "This part cannot be edited here. Use Source.",
       );
-    return applyEdits(html, [textEdit({ html, nodes }, target, text)]);
+    const read = readElementStyle(element.attrs.style);
+    const before: Record<string, string | null> = styleDeclarations(read);
+    const after = styleDeclarations(style ? editStyle(read, style) : read);
+    const changes = Object.fromEntries(
+      Object.entries({
+        ...after,
+        ...(opacity !== undefined && {
+          opacity: opacity === null ? null : String(opacity),
+        }),
+      }).filter(([name, value]) => value !== before[name]),
+    );
+    return applyEdits(html, [
+      ...(text === undefined ? [] : [textEdit({ html, nodes }, element, text)]),
+      ...(Object.keys(changes).length
+        ? openingTagEdits(html, element, id, [
+            ["style", writeClipStyle(element.attrs.style, changes)],
+          ])
+        : []),
+    ]);
   };
   const graphic = owner.element;
-  if (
-    owner.end === null ||
-    clipKind(graphic) !== "element" ||
-    graphic.attrs[ADJUSTMENT_ATTRIBUTE] !== undefined
-  )
-    return { locked, layers, write };
+  if (owner.end === null || !isGraphic(graphic))
+    return { locked, layers, parts, write };
 
-  const counts = new Map<string, number>();
-  for (const { attrs } of all)
-    if (attrs.id) counts.set(attrs.id, (counts.get(attrs.id) ?? 0) + 1);
-
-  const candidates: { element: SourceElement; bound: boolean }[] = [];
-  const visit = (parent: SourceElement, ancestorBound: boolean) => {
-    const bound = ancestorBound || parent.attrs["data-var-text"] !== undefined;
-    for (const element of parent.children) {
-      if (
-        isSubCompositionHost(element) ||
-        isTimedElement(element) ||
-        element.attrs["data-duration"] !== undefined ||
-        element.attrs["data-end"] !== undefined ||
-        [
-          "template",
-          "script",
-          "style",
-          "noscript",
-          "noembed",
-          "noframes",
-          "xmp",
-          "svg",
-          "math",
-          "canvas",
-          "iframe",
-        ].includes(element.tag)
-      )
-        continue;
-      if (element.attrs.id)
-        candidates.push({
-          element,
-          bound: bound || element.attrs["data-var-text"] !== undefined,
-        });
-      visit(element, bound);
-    }
-  };
-  visit(graphic, false);
+  const counts = idCounts(all);
   // HyperFrames can use declarations outside a scene's first template when it compiles it.
   const sourceElements =
     scope === "sub-composition"
@@ -1312,8 +1400,6 @@ export function inspectLayerText(
   ) => {
     if (graphic.attrs.id !== clipId || counts.get(clipId) !== 1)
       return "The graphic needs a unique authored ID. Edit it in Source.";
-    if (counts.get(id) !== 1)
-      return "This layer ID appears more than once. Edit it in Source.";
     if (bound) return "A variable controls this text. Edit it in Source.";
     if (!staticSource || hasCustomBase)
       return "This composition can change its contents at runtime. Edit layer text in Source.";
@@ -1341,16 +1427,43 @@ export function inspectLayerText(
     return null;
   };
   const seen = new Set<string>();
-  for (const { element, bound } of candidates) {
-    const id = element.attrs.id!;
-    const text = elementText(element)?.text;
-    if (!text || seen.has(id)) continue;
-    seen.add(id);
-    const reason = restriction(element, id, bound, text);
-    if (!reason) targets.set(id, element);
-    layers.push({ id, text, reason });
+  for (const { id, element, depth, bound } of graphicParts(graphic, counts)) {
+    const text = WHOLE.has(element.tag)
+      ? null
+      : (elementText(element)?.text ?? null);
+    const reason = text ? restriction(element, id, bound, text) : null;
+    // A box is not its own words when every one of them belongs to a part inside it.
+    const own =
+      text &&
+      element.nodes.some(
+        (node) => defaultTreeAdapter.isTextNode(node) && node.value.trim(),
+      )
+        ? text
+        : null;
+    elements.set(id, element);
+    parts.push({
+      id,
+      name: partName(element, own),
+      tag: element.tag,
+      depth,
+      text: own,
+      reason: own && reason,
+      style: readElementStyle(element.attrs.style),
+      opacity: readClipStyle(element.attrs.style).opacity,
+    });
+    const authored = element.attrs.id;
+    if (!text || !authored || seen.has(authored)) continue;
+    seen.add(authored);
+    layers.push({
+      id: authored,
+      text,
+      reason:
+        authored === id
+          ? reason
+          : "This layer ID appears more than once. Edit it in Source.",
+    });
   }
-  return { locked, layers, write };
+  return { locked, layers, parts, write };
 }
 
 /** Confirm that parsing placed exactly the text and bare line breaks inside these tags. */
