@@ -269,6 +269,20 @@ test("a seam stays with its project: another project opened at once shows none, 
   await page.evaluate((id) => (location.hash = `project/${id}`), project.id);
   await expect(page.locator('[data-clip="after"]')).toBeVisible();
   await expect(page.locator(".tl-seam")).toHaveCount(0);
+
+  // The undo notice stays with its project too, since its Redo would change that one.
+  const redo = page
+    .getByRole("status")
+    .getByRole("button", { name: "Redo", exact: true });
+  await page.keyboard.press("Control+n");
+  await expect(
+    page.getByRole("navigation", { name: "Composition" }),
+  ).toHaveText("Timeline 2");
+  await page.keyboard.press("Control+z");
+  await expect(redo).toBeVisible();
+  await page.evaluate((id) => (location.hash = `project/${id}`), other.id);
+  await expect(page.locator(".project-switcher")).toHaveText("Fresh project");
+  expect(await redo.count()).toBe(0);
 });
 
 test("a range delete that removes clips on other tracks names them, and its Undo restores the edit", async ({
