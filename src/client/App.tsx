@@ -178,6 +178,16 @@ function ProjectSwitcher({
   );
 }
 
+/** Gives the header's notices the width the project's name and its buttons really take. */
+function measureProjectCell(cell: HTMLElement) {
+  const workspace = cell.parentElement!;
+  const resized = new ResizeObserver(() =>
+    workspace.style.setProperty("--project-cell", `${cell.offsetWidth}px`),
+  );
+  resized.observe(cell);
+  return () => resized.disconnect();
+}
+
 /** Whether the server lists a project it can no longer find on disk. */
 const folderGone = (projectId: string) =>
   api(`/projects/${encodeURIComponent(projectId)}`, ProjectSchema).then(
@@ -889,7 +899,7 @@ export function App() {
           data-panel={leftPanel}
         >
           {/* The header's first cell sits over the left column; the editor draws the rest. */}
-          <header className="shell-head-left">
+          <header ref={measureProjectCell} className="shell-head-left">
             <button
               className="logo-button"
               aria-label={keymap.fileProjectManager.label}

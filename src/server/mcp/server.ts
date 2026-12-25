@@ -147,7 +147,10 @@ function checkToolInput(
           call.params.arguments ?? {},
         );
       return problem
-        ? { content: [{ type: "text", text: problem }], isError: true }
+        ? {
+            content: problem.map((text) => ({ type: "text", text })),
+            isError: true,
+          }
         : handler(request, extra);
     });
 }

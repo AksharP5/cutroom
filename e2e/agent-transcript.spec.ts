@@ -57,6 +57,54 @@ test("Enter and Space toggle a tool reached by Tab without playing the timeline"
   await expect(output).toBeVisible();
 });
 
+test("a crashed agent is one sentence, with its own output in a closed row", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Codex crash");
+  const turn = agentTurn(project.id);
+  const text = "Codex stopped unexpectedly. Try again.";
+  const detail = "ERROR codex_core: stream disconnected\n".repeat(200);
+  await playSession(page, [
+    turn.session(
+      [turn.ask, { ...turn.reply, id: "crash", role: "system", text, detail }],
+      "error",
+    ),
+  ]);
+  await page.route("**/capabilities?provider=codex**", (route) =>
+    route.fulfill({
+      json: {
+        provider: "codex",
+        available: false,
+        skills: [],
+        models: [],
+        error: text,
+        detail,
+      },
+    }),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const chat = page.getByRole("complementary", { name: "Agent chat" });
+  const message = chat.locator(".message-system");
+  await expect(message.getByText(text)).toBeVisible();
+  const output = message.locator("pre");
+  await expect(output).toBeHidden();
+  await message.getByText("Details").click();
+  await expect(output).toBeVisible();
+  await expect(output).toContainText("stream disconnected");
+  expect((await output.boundingBox())?.height).toBeLessThanOrEqual(220);
+
+  await chat.getByRole("button", { name: /^Model: / }).click();
+  const menu = page.getByRole("dialog", { name: "Model and effort" });
+  await expect(menu.getByText(text)).toBeVisible();
+  await expect(menu.locator("pre")).toBeHidden();
+  await menu.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(menu.locator("pre")).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(menu.locator("pre")).toBeHidden();
+});
+
 test("the chat composer queues a follow-up during work and lets you resume it after Stop", async ({
   page,
   request,

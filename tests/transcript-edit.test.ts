@@ -900,7 +900,7 @@ test("script cuts ripple implicit track zero without moving a nested scene's int
   try {
     const project = await fixture.store.create({ name: "Nested lane timing" });
     const html =
-      '<html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="15"><video id="speech" src="speech.mp4" class="clip" data-start="0" data-duration="4"></video><div id="later" class="clip" data-start="4" data-duration="1"></div><section id="scene" class="clip" data-start="10" data-duration="5"><div id="inside" class="clip" data-start="2" data-duration="2"></div></section></main></body></html>';
+      '<html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="15"><video id="speech" src="speech.mp4" class="clip" data-start="0" data-duration="4"></video><div id="later" class="clip" data-start="4" data-duration="1"></div><section id="scene" class="clip" data-composition-id="scene" data-start="10" data-duration="5"><div id="inside" class="clip" data-start="2" data-duration="2"></div></section></main></body></html>';
     await writeFile(join(project.path, "index.html"), html);
     await writeFile(join(project.path, "speech.mp4"), "unchanged source");
     const transcript = await service.importTranscript(project, {

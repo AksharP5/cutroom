@@ -8,7 +8,10 @@ import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { ReviewItemSchema } from "../src/shared/review";
 import { MediaListSchema } from "../src/shared/project";
-import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import {
+  CommandSchema,
+  TimelineViewSchema,
+} from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 import { addStarterClips } from "./starter-clips";
 
@@ -1356,7 +1359,7 @@ test("a field no tool knows refuses the whole edit and names the one that was me
       });
       expect(reply.isError).toBe(true);
       return z
-        .tuple([z.object({ text: z.string() })])
+        .tuple([z.object({ text: z.string() })], z.unknown())
         .parse(reply.content)[0]
         .text.replace(/^.* for tool timeline_edit: /, "");
     };
@@ -1389,6 +1392,90 @@ test("a field no tool knows refuses the whole edit and names the one that was me
       "Invalid input: expected number, received string at commands[0].volume, and 29 more like it",
     );
     expect((await mcp.read()).revision).toBe(before.revision);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("an agent can correct a mistaken or unknown command from the refusal alone", async () => {
+  const mcp = await connect();
+  try {
+    const { revision } = await mcp.read();
+    const help = async (...commands: Record<string, unknown>[]) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: mcp.project.id,
+          expectedRevision: revision,
+          commands,
+        },
+      });
+      expect(reply.isError).toBe(true);
+      return z
+        .array(z.object({ text: z.string() }))
+        .parse(reply.content)
+        .slice(1)
+        .map(({ text }) => text);
+    };
+    const [guide, ...more] = await help(
+      { type: "setMarker", frame: 0 },
+      { type: "remove", ripple: true },
+      { type: "remove", ripple: true },
+    );
+    expect(more).toEqual([]);
+    expect(guide).toContain("\nremove // Lift or ripple delete clips");
+    expect(guide).toContain('  type: "remove"\n  clipIds: [string, ...]');
+    expect(guide).not.toContain("setMarker");
+
+    const [list, closest] = await help({ type: "removeRangs", ranges: [] });
+    expect(list).toContain("\nsplit: Razor clips and their linked partners");
+    expect(closest).toContain('  type: "removeRange"');
+    expect(closest).toContain('  type: "removeRanges"');
+    expect(await help({ type: "blade", at: 30 })).toEqual([list!]);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("timeline_commands gives every field and note of the commands it is asked for", async () => {
+  const mcp = await connect();
+  try {
+    const read = async (args: object) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_commands",
+        arguments: { ...args },
+      });
+      return z.tuple([z.object({ text: z.string() })]).parse(reply.content)[0]
+        .text;
+    };
+    const guidance = (schema: unknown): string[] => {
+      if (typeof schema !== "object" || schema === null) return [];
+      return Object.entries(schema).flatMap(([key, value]) => {
+        if (key === "description") return [String(value)];
+        if (key === "properties")
+          return Object.entries(
+            z.record(z.string(), z.unknown()).parse(value),
+          ).flatMap(([field, item]) => [field, ...guidance(item)]);
+        return guidance(value);
+      });
+    };
+    for (const option of CommandSchema.options) {
+      const name = option.shape.type.value;
+      const text = await read({ commands: [name] });
+      expect(
+        guidance(z.toJSONSchema(option, { io: "input" })).filter(
+          (piece) => !text.includes(piece),
+        ),
+        name,
+      ).toEqual([]);
+    }
+    const several = await read({ commands: ["remove", "trim"] });
+    expect(several).toContain("\nremove // ");
+    expect(several).toContain("\ntrim // ");
+    expect(several).not.toContain("\nmove // ");
+    expect((await read({})).split("\n")).toHaveLength(
+      CommandSchema.options.length,
+    );
   } finally {
     await mcp.close();
   }

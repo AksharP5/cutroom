@@ -65,7 +65,7 @@ For a video named `Walk.mp4`, you can save two more files in the same folder. Bo
 
 An MP4 draws footage straight from its sources and lays titles, captions and Library blocks over it, each on its own transparent layer. [Remove background](#background-removal) can put a cutout above a title without capturing the whole frame. Up to four pictures placed with Position, Scale and Crop also draw directly, such as the screen beside the camera or the camera in a corner. So do footage and images with a [blend mode](#blend-modes) over other footage. Inset can use the camera directly even when the head box calls for a fractional crop, provided the camera scales down to whole pixel edges. The dialog lists any stretch that still captures the whole frame in the browser, and why: a block that blends with the picture beneath it, a dip, a blur or highlight, a picture rotated, faded or zoomed over another, or a clip whose keyframes do more than punch in or pan across it.
 
-If several ranges need whole-frame capture because a crop falls between pixels, expand **Crop edges fall between pixels** to see the timecodes and clip IDs. A single crop notice appears inline.
+If several ranges need whole-frame capture because a crop falls between pixels, expand **Crop edges fall between pixels** to see the timecodes and clip names. A single crop notice appears inline.
 
 MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or remove full-frame background clips to export a transparent title or overlay. MP4 and WebM offer Draft, Standard and High quality. Export at the composition's size or at a compatible 1080p or 4K size. Frame rate can match the composition or use 24, 25, 30 or 60 fps; changing it keeps the times set by In and Out.
 
@@ -177,7 +177,7 @@ With Select, you can pick and move clips on the picture. Clips on locked tracks 
 - **Undo and cancel:** releasing a handle saves one undo step, Esc puts the clip back, and Ctrl drags without snapping. A property with keyframes saves as a keyframe at the playhead. When a corner is out of view, its handle waits just inside the edge of the picture. A clip placed by its scene, or on a locked track, has no handles.
 - **Nudge:** a click that only selects leaves the arrow keys with the playhead. Click the selected clip again, or drag it or a handle, and the handles fill in: the arrows now move the clip by 1 px, or 10 px with Shift, and a held key is one undo step. A press anywhere else empties the handles and returns the arrows to the playhead.
 
-A text clip has a Text section above Transform. Double-click the clip on the picture to open the inspector on that field with the words selected, ready to type over. The picture shows the words as you type them. Enter or leaving the field saves the words as one undo step, Shift+Enter starts a new line, and Esc discards the typing. Line breaks are written as `<br>`; other whitespace collapses as HTML renders it by default. The field is shown but disabled, with the reason under it, when the text has markup inside it, keeps its exact spacing (`<pre>` or an inline `white-space: pre`), or a script writes it by id. Shapes and media have no Text section.
+A text clip has a Text section above Transform. Double-click the clip on the picture to open the inspector on that field with the words selected, ready to type over. The picture shows the words as you type them. Enter or leaving the field saves the words as one undo step, Shift+Enter starts a new line, and Esc discards the typing. Line breaks are written as `<br>`; other whitespace collapses as HTML renders it by default. A graphic with several texts inside it has a Layer menu instead: choose one by its ID and edit its words the same way. The field is shown but disabled, with the reason under it, when the text has markup inside it, keeps its exact spacing (`<pre>` or an inline `white-space: pre`), or a script writes it by id. Shapes and media have no Text section.
 
 ### Background removal
 
@@ -193,7 +193,7 @@ To put text behind a subject, place the clip on V1, the title on V2, and a copy 
 - Remove background also needs the ONNX runtime HyperFrames uses. If it is missing, the row says so. Run `npx hyperframes remove-background` on any picture once to install it.
 - A clip with no person in it says so and goes back to Keep, and a clip whose removal failed exports as shot. If the viewer can't draw the cutout, the row says so. A clip with a speed ramp cannot remove its background.
 - Mattes cover what the clip plays plus a second on each side, so small trims and slips need no new work; a longer trim or another version queues the frames it lacks. They are saved in the project's `mattes` folder, and stock HyperFrames shows the original picture.
-- Export waits for the mattes it needs. DaVinci Resolve export renders the cutout into `Layers` with transparency.
+- Export waits for the mattes it needs. Save Frame shows the cutout too, and says so if the matte is not done yet. DaVinci Resolve export renders the cutout into `Layers` with transparency.
 
 ### Blend modes
 
@@ -349,7 +349,7 @@ An agent's edit or an undo shows on the timeline as soon as the file changes. Vi
 - **A boxed switch** is a setting that costs you something: locked, disabled, muted, solo, and sync lock off, which lets a ripple pull the track out of sync. Auto-select off is a quiet, struck glyph, and FX goes quiet when every effect is bypassed.
 - **The destination track** of each kind, where Insert and Overwrite land, has its id on a paper chip.
 - **Gain and effects:** an audio track's gain plays on top of each clip's own. A clip's volume points ride its gain line; Alt-click adds one, and [Keys](keyboard.md) has the rest. An audio header shows FX when the track has effects; click it, or choose Effects... in the header's menu, to open the track's rack.
-- **During playback:** You may hear a level change at once or only after a fresh preview. On a long timeline you may hear it only on replay.
+- **During playback:** You hear gain, mute, solo and a clip's level within a second or two, and playback doesn't skip. Effects, speed and sound inside a scene wait for a fresh preview. On a long timeline you may hear those only on replay.
 - **On a compact lane**, hover over the name to read it in full and check Auto-select and Sync lock. Right-click the header or press Shift+F10 with the name focused to change them. On audio tracks, a struck **Auto** means Auto-select is off. When Sync lock is off, the crossed arrows stay visible and arming the track moves Lock to the menu. A padlock under the name means the track is locked.
 
 When a picture has several linked sounds, each Audio section shows the clip label or filename. When you select several clips, **Total length** counts overlapping time once and skips gaps. **Span** includes the gaps.
@@ -588,11 +588,19 @@ Select words in Script and choose **Transform words** from the Caption menu to s
 
 ## Timeline commands
 
-Timeline edits never change the lines of your animation scripts. A cut can add lines for the new piece, as [below](#cutting-clips-your-code-names). Root GSAP tween positions are absolute composition seconds. HyperFrames does not add a clip's `data-start`: a root tween at 4 seconds still plays at 4 seconds after its clip moves to 6.
+A GSAP animation in the page's own script starts at a time on the whole video: a tween at 4 seconds plays at 4 seconds wherever its clip is. So when an edit moves a clip, Cutroom moves the clip's animation by the same time. That covers drags, nudges, Inspector Start edits, ripples, Insert, closing gaps, Script cuts, restores and Tighten, and the same edits by an agent. The animation and the clip change in one undo step, and only the start times in your script are rewritten.
 
-An edit that changes a clip's animation origin can leave its animation behind. This includes moves, nudges, Inspector Start edits, ripples that both trim and displace a clip, and MCP batches. Origin is start minus source in-point at playback rate. Pure head and tail trims that preserve that origin do not trigger feedback. Pasted copies can also lose the original target relationship; Cutroom does not duplicate or retarget their root tweens.
+Cutroom moves an animation when it can be sure where it belongs:
 
-After the edit, Cutroom looks for root-script tweens on the affected clips. When it finds some, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops.
+- it can follow the whole script, by the same rules as [a cut](#cutting-clips-your-code-names)
+- the start is written as a plain number, as in `tl.to("#title", { x: 100 }, 4)`
+- everything it moves is in clips that went the same distance
+
+A start such as `"<"` or `"+=1"` is never rewritten, and follows when the animation before it moves. An animation that would have to start before 0, or would pull another clip's animation along with it, stays where it was. So does one timed from a label, or in a script with a loop, condition or function.
+
+Trimming a clip, slipping it or changing its speed leaves its animation at the same time in the video. Pasted copies aren't animated by the original's script when it finds the clip by its ID.
+
+When a clip moves and its animation can't, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops.
 
 ### Cutting clips your code names
 
@@ -604,7 +612,7 @@ A page's styles and scripts often name a clip by its ID. When a razor, a range d
 - IDs inside the clip are renamed in the second piece, along with what points at them.
 - If the page animates the clip, the second piece gets a `data-cutroom-cut-from` attribute with the first one's ID, so Script knows they belong together.
 
-Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together, and moving a piece later leaves its animation where it was, like any other clip.
+Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together. Moving a piece later moves its animation with it, like any other clip.
 
 Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. A clip your code names by ID can be cut when all of this holds:
 
@@ -635,7 +643,7 @@ Clips your code doesn't name by ID are cut as usual, unless a stylesheet animate
 
 ### Animation that follows its clip
 
-Prefer [file-based sub-composition titles](mcp.md#animated-titles). Their timeline is local to the host clip, so animation follows moves, ripples and copies without script edits. CSS transitions and CSS animations on the same properties are outside this feedback and can make a frame depend on seek history even before an edit. A CSS animation plays on its clip's time, counted from the clip's start, even when its rule only starts matching partway through, for example once a script sets a class or an earlier clip ends. To start it at that moment, give it an `animation-delay` equal to the time from the clip's start.
+Prefer [file-based sub-composition titles](mcp.md#animated-titles). Their timeline is local to the host clip, so animation follows every move, ripple and copy. CSS transitions and CSS animations on the same properties are outside this feedback and can make a frame depend on seek history even before an edit. A CSS animation plays on its clip's time, counted from the clip's start, even when its rule only starts matching partway through, for example once a script sets a class or an earlier clip ends. To start it at that moment, give it an `animation-delay` equal to the time from the clip's start.
 
 Elements inside a clip can have a `data-start` of their own, counted from the start of the page. When a move, a ripple, a cut or a paste moves the clip, those times move by the same amount, and so do the video and sound it holds. Anything that would begin before the page does is shortened. If all of it falls before that point, it gets `data-hidden`. A text clip or scene that a ripple shortens keeps its inner times.
 

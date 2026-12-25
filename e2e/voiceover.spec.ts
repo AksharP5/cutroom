@@ -1373,6 +1373,18 @@ for (const audio of ["occupied", "locked"] as const)
       },
     });
     expect(prepared.ok()).toBe(true);
+    await page.addInitScript(() => {
+      if (window !== top) return;
+      window.voiceoverStreams = [];
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(
+        navigator.mediaDevices,
+      );
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        const stream = await getUserMedia(constraints);
+        window.voiceoverStreams.push(stream);
+        return stream;
+      };
+    });
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator("iframe[data-live]")).toBeVisible();
     await page.route("**/upload?dir=assets/voiceover", (route) =>
@@ -1435,6 +1447,16 @@ for (const audio of ["occupied", "locked"] as const)
         .click();
       await expect(page.locator(".toast")).toContainText("discarded");
       expect(await takes()).toEqual([]);
+      // The new track was never made, so nothing on screen could disarm it.
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            window.voiceoverStreams.flatMap((stream) =>
+              stream.getTracks().map((track) => track.readyState),
+            ),
+          ),
+        )
+        .toEqual(["ended"]);
     }
     await expect(unsaved).toHaveCount(0);
     await projects.click();

@@ -32,7 +32,8 @@ const dataDir = resolve(
 const quietMs = process.env.CUTROOM_QUIET_MS
   ? Number(process.env.CUTROOM_QUIET_MS)
   : undefined;
-const install = managedInstall(resolve(import.meta.dir, "../.."));
+const root = resolve(import.meta.dir, "../..");
+const install = managedInstall(root);
 const startedOnTrial = onTrial();
 
 let runtime: Awaited<ReturnType<typeof createApp>> | undefined;
@@ -49,6 +50,7 @@ const lifetime = createLifetime({
     !rolledBack() && (server.pendingRequests > 0 || !!runtime?.mcpSessions()),
   quietMs: () =>
     quietMs !== undefined && (onTrial() || !isInstalled()) ? 0 : quietMs,
+  root: () => (isInstalled() ? root : undefined),
   adopt: adoptEnvironment,
   close: () => {
     void stop().catch((error: unknown) => {
