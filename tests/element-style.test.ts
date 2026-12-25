@@ -185,7 +185,7 @@ test("refuses style a clip cannot take", () => {
   ).toContain("is a Cutroom title. Change its look with setClip.title.");
 });
 
-test("a video's fit, corners and shadow keep the direct export; a blur sends it to the browser", () => {
+test("a video's fit, corners, shadow and blur keep the direct export", () => {
   const html = page(shot).replace(/<style>[^<]*<\/style>/, "");
   const fps = { num: 30, den: 1 };
   const covered = edit(html, [
@@ -211,16 +211,8 @@ test("a video's fit, corners and shadow keep the direct export; a blur sends it 
   expect(styled({ borderRadius: 40, shadow })).toMatchObject({
     segments: [{ kind: "source", placement: { radius: 40, shadow } }],
   });
-  expect(styled({ borderRadius: 40, blur: 4 })).toEqual({
-    reason: "shot is not placed in a box filling the frame",
-    captures: [
-      {
-        kind: "capture",
-        start: 0,
-        end: 300,
-        reason: "shot is not placed in a box filling the frame",
-      },
-    ],
+  expect(styled({ borderRadius: 40, blur: 4 })).toMatchObject({
+    segments: [{ kind: "source", placement: { radius: 40, blur: 4 } }],
   });
 });
 
