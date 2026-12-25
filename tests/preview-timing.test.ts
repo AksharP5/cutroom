@@ -757,6 +757,63 @@ test("scripted preview responses skip dependency and timing work, including forg
   }
 });
 
+test("the version many undos return to keeps its in-place updates, open or opened again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-many-undos-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  try {
+    const project = await store.create({
+      name: "Many undos",
+      width: 320,
+      height: 240,
+      duration: 4,
+    });
+    const path = join(project.path, "index.html");
+    // A second body child keeps this document on the compiler path.
+    const html =
+      '<html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4"><div id="title" class="clip" data-start="0" data-duration="2">Words</div></main><aside hidden></aside></body></html>';
+    const open = async (document: string) => {
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=${document}`,
+      );
+      const url = redirect.headers.get("location")!;
+      const headers = {
+        "sec-fetch-dest": "iframe",
+        "sec-fetch-site": "same-origin",
+      };
+      expect((await app.request(url, { headers })).status).toBe(200);
+      expect(
+        await (await app.request(`${url}&cutroom-status=1`)).json(),
+      ).toEqual({ allowed: true });
+      return url;
+    };
+    await writeFile(path, html);
+    const url = await open("first");
+    const live = async () =>
+      z
+        .object({ live: z.boolean(), timing: z.unknown() })
+        .parse(await (await app.request(`${url}&cutroom-timing=1`)).json());
+    for (let edit = 1; edit <= 66; edit++) {
+      await writeFile(
+        path,
+        html.replace('data-start="0"', `data-start="${edit / 100}"`),
+      );
+      expect((await live()).timing, `edit ${edit}`).not.toBeNull();
+      await writeFile(path, html);
+      expect((await live()).timing, `undo ${edit}`).not.toBeNull();
+      if (edit === 10) await open("again");
+    }
+  } finally {
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test("a compile whose source changes after signing cannot approve the signed version", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-stale-sign-"));
   const store = await createProjectStore({

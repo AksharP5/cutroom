@@ -487,6 +487,9 @@ export function createHyperframesApi(
   const timingBuild = new AsyncLocalStorage<TimingBuild>();
   const timingPolicies = new Set<string>();
   const eligiblePreviews = new Set<string>();
+  /** Each use renews an approval: the compiled cache keeps the pages it serves and never approves them again. */
+  const approved = (approvals: Set<string>, key: string) =>
+    approvals.delete(key) && !!approvals.add(key);
   const previewContext: MiddlewareHandler = (_c, next) =>
     timingBuild.getStore() ? next() : timingBuild.run({}, next);
   api.use("/projects/:id/preview", previewContext);
@@ -2502,6 +2505,7 @@ export function createHyperframesApi(
     // Reuse that build's source policy by input signature for guarded comparisons only.
     // Approval of an executing document still requires a finalized response.
     const audition = indexPage ? url.searchParams.get(AUDITION_PARAM) : null;
+    const eligiblePreview = approved(eligiblePreviews, compiled);
     // A document carrying a clip's other versions differs from the source, so it always reloads.
     const eligible =
       !audition &&
@@ -2510,8 +2514,11 @@ export function createHyperframesApi(
         ? timingRead.allowed === true ||
           (timingRead.allowed !== false &&
             !!timingRead.signature &&
-            timingPolicies.has(`${project.path}\0${timingRead.signature}`))
-        : eligiblePreviews.has(compiled));
+            approved(
+              timingPolicies,
+              `${project.path}\0${timingRead.signature}`,
+            ))
+        : eligiblePreview);
     const rewritten = rewriteIsolatedPreviewUrls(
       compiled,
       projectId,
@@ -2533,7 +2540,7 @@ export function createHyperframesApi(
       response.ok &&
       !audition &&
       !entry &&
-      eligiblePreviews.has(compiled) &&
+      eligiblePreview &&
       !timingOnly &&
       !url.searchParams.has("cutroom-native-ramp") &&
       !url.searchParams.has("hf-capture") &&
