@@ -2516,6 +2516,19 @@ function run(
         ),
       );
       if (!change) return { ...timeline, clips: retimed };
+      const overlay = liesOver(targets, clips);
+      const blocked =
+        overlay &&
+        change > 0 &&
+        [...changed.values()].find((clip) =>
+          retimed.some(
+            (other) =>
+              other !== clip &&
+              other.track === clip.track &&
+              overlaps(clip, other),
+          ),
+        );
+      if (overlay && !blocked) return { ...timeline, clips: retimed };
       batch.ripples.push({ at: clipEnd(target) + Math.min(0, change), change });
 
       const edges = new Map(targets.map((clip) => [clip.track, clipEnd(clip)]));
@@ -2579,6 +2592,21 @@ function run(
         command.linked === false ? target.id : undefined,
       );
       refuseWholeRemovals(timeline, whole, "trim");
+      if (blocked) {
+        const opened = timeline.tracks.filter(
+          ({ index }) =>
+            tracks.has(index) &&
+            !own.includes(index) &&
+            clips.some(
+              (clip) =>
+                clip.track === index && clipEnd(clip) > editPoint(index),
+            ),
+        );
+        if (opened.length)
+          batch.onNotice(
+            `${clipName(blocked)} had no room to grow on ${trackName(timeline, blocked.track)}, so this also opened ${Number(frameTime(change, fps).toFixed(1))} s on ${opened.map(({ index }) => trackName(timeline, index)).join(", ")}.`,
+          );
+      }
       return { ...timeline, clips: next };
     }
     case "setClip": {
@@ -4307,6 +4335,26 @@ function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
   return tracks;
 }
 
+/** Whether every picture among `targets` plays over another one, as B-roll does over a talking head. */
+function liesOver(targets: Clip[], clips: Clip[]): boolean {
+  const pictures = targets.filter((clip) => !isAudioKind(clip.kind));
+  return (
+    pictures.length > 0 &&
+    pictures.every((clip) =>
+      clips.some(
+        (under) =>
+          under.track < clip.track &&
+          !isAudioKind(under.kind) &&
+          !targets.includes(under) &&
+          overlaps(under, clip),
+      ),
+    )
+  );
+}
+
+const overlaps = (a: Clip, b: Clip) =>
+  a.start < clipEnd(b) && b.start < clipEnd(a);
+
 type ReportCut = (
   track: number,
   framesRemoved: number,
@@ -4566,6 +4614,10 @@ export function trackLabel(timeline: Pick<Timeline, "tracks">, index: number) {
   ).length;
   return `${kind === "audio" ? "A" : "V"}${number}`;
 }
+
+const trackName = (timeline: Timeline, index: number) =>
+  timeline.tracks.find((track) => track.index === index)?.name ||
+  trackLabel(timeline, index);
 
 const frameCount = (frames: number) =>
   `${frames} ${frames === 1 ? "frame" : "frames"}`;

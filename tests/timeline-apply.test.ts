@@ -1337,6 +1337,68 @@ test("a slower speed lengthens what plays across its old edge on other tracks wi
   }
 });
 
+test("changing B-roll's speed leaves the talking head under it alone, and names the tracks it opens when another clip is in the way", () => {
+  const face = { src: "face.mp4", sourceDuration: 600 };
+  const voice = { ...face, kind: "audio" as const };
+  const broll = { src: "broll.mp4", sourceDuration: 600, link: "b" };
+  const under = [
+    clip("face", 0, 0, 600, { ...face, link: "f" }),
+    clip("voice", 3, 0, 600, { ...voice, link: "f" }),
+  ];
+  const shot = [
+    clip("broll", 1, 120, 120, broll),
+    clip("broll-sound", 4, 120, 120, { ...broll, kind: "audio" }),
+  ];
+  const later = clip("later", 1, 400, 60, { src: "later.mp4" });
+  const change = (clips: Clip[], ...speeds: number[]) => {
+    const notices: string[] = [];
+    const result = applyAll(
+      timeline(clips),
+      speeds.map((speed) =>
+        CommandSchema.parse({ type: "setSpeed", clipId: "broll", speed }),
+      ),
+      { newId: countingIds, onNotice: (notice) => notices.push(notice) },
+    );
+    return { places: positions(result), notices };
+  };
+  const still = { face: [0, 0, 600], voice: [3, 0, 600], later: [1, 400, 60] };
+
+  expect(change([...under, ...shot, later], 0.5)).toMatchObject({
+    places: {
+      ...still,
+      broll: [1, 120, 240],
+      "broll-sound": [4, 120, 240],
+    },
+    notices: [],
+  });
+  const title = clip("title", 2, 190, 30, {
+    kind: "element",
+    src: null,
+    mediaStart: null,
+    text: "Name",
+  });
+  expect(change([...under, ...shot, later, title], 2)).toMatchObject({
+    places: {
+      ...still,
+      broll: [1, 120, 60],
+      "broll-sound": [4, 120, 60],
+      title: [2, 190, 30],
+    },
+    notices: [],
+  });
+  expect(change([...under, ...shot, later], 2, 1).places).toEqual(
+    positions(timeline([...under, ...shot, later])),
+  );
+
+  const near = { ...later, start: 300 };
+  expect(change([...under, ...shot, near], 0.5)).toMatchObject({
+    places: { broll: [1, 120, 240], later: [1, 420, 60] },
+    notices: [
+      "broll.mp4 had no room to grow on V2, so this also opened 4 s on V1, A1.",
+    ],
+  });
+});
+
 test("a slower speed plays a bed on only as far as its file and later pieces allow, shifts volume and keyframes, and names gaps", () => {
   const fps = { num: 30, den: 1 } as const;
   const fade = withVolumePoints(

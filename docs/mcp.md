@@ -283,6 +283,8 @@ A composition's own animation can override position, scale, rotation and crop. T
 
 `setTiming` sets a constant `playbackRate` or `mediaStart` in source seconds. A new rate keeps the source span, resizes linked clips unless `linked: false`, and ripples later time. Volume points, effect automation and keyframes move with the footage, so a muted word stays muted; fades keep their length in frames. Keyframes land on whole frames: faster and back can leave one a frame or so off, and keyframes that would share a frame are kept one frame apart. Undo restores them exactly. On a speed ramp (`setSpeed` with `points` or `preset`) they stay on their clip frames.
 
+A new constant speed on a video clip over another picture on a lower track, such as B-roll over a talking head, resizes it in place and moves nothing else. If a slower one would run into the next clip on its track or its linked sound's, it ripples, and `notices` names the tracks it opened.
+
 `setSpeed` sets a clip's speed with its linked partners unless `linked: false`. Give one of `speed`, `points` or `preset`:
 
 ```json
