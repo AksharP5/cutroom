@@ -860,6 +860,7 @@ async function playback(
   );
   // A picture stays up for whole display frames; the capture times jitter by a few ms.
   const display = median(gaps(composited.map((p) => p.time)))!;
+  const due = Math.max(1, Math.round(1000 / fps / display)) * display;
   const held = gaps(changes.map((p) => p.time)).map(
     (gap) => Math.max(1, Math.round(gap / display)) * display,
   );
@@ -875,8 +876,8 @@ async function playback(
     ),
     gapP95: quantile(held, 0.95),
     gapMax: held.length ? Math.max(...held) : null,
-    // A 30 fps picture held for a display frame longer than it should be.
-    lateGaps: held.filter((gap) => gap > 2 * display).length,
+    // A picture held for a display frame longer than it should be.
+    lateGaps: held.filter((gap) => gap > due).length,
     editorFrameP95: quantile(editor, 0.95),
     editorLateFrames: editor.filter((gap) => gap > 25).length,
   };
