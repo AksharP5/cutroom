@@ -235,7 +235,7 @@ test("auto-select razor cuts supported clips and reports the title it leaves who
     src: null,
     mediaStart: null,
     sourceRestrictions: {
-      copy: "Clip lower is animated by its id. Edit it in the source instead.",
+      split: "A script finds it by its ID.",
     },
   });
   const state = timeline([clip("picture", 0, 0, 180), title]);
@@ -254,7 +254,9 @@ test("auto-select razor cuts supported clips and reports the title it leaves who
       newId: countingIds,
       onSkip: (clip, reason) => {
         skipped.push(clip.id);
-        expect(reason).toContain("animated by its id");
+        expect(reason).toBe(
+          "Lower third can't be split. A script finds it by its ID.",
+        );
       },
     },
   );
@@ -267,7 +269,7 @@ test("auto-select razor cuts supported clips and reports the title it leaves who
   expect(skipped).toEqual(["lower"]);
   for (const clipIds of [["lower"], ["picture", "lower"]])
     expect(() => run(state, { type: "split", at: 90, clipIds })).toThrow(
-      "Edit it in the source instead.",
+      "Lower third can't be split. A script finds it by its ID.",
     );
   expect(run(timeline([title]), { type: "split", at: 90 }).clips).toEqual([
     title,
@@ -280,7 +282,7 @@ test("auto-select leaves a restricted clip's linked group whole", () => {
     clip("sound", 1, 0, 180, {
       kind: "audio",
       link: "pair",
-      sourceRestrictions: { copy: "Cannot copy sound." },
+      sourceRestrictions: { split: "Cannot split sound." },
     }),
     clip("other", 2, 0, 180),
   ]);
@@ -330,7 +332,7 @@ for (const [name, command, expected] of [
           clip("restricted", 1, 0, 300, {
             kind,
             label: kind === "audio" ? "Voiceover" : "Lower third",
-            sourceRestrictions: { copy: "Cannot copy restricted." },
+            sourceRestrictions: { split: "A script finds it by its ID." },
           }),
           clip("later-cue", 1, 420, 60, { kind }),
         ],
@@ -345,7 +347,7 @@ for (const [name, command, expected] of [
       expect(() =>
         applyAll(state, [CommandSchema.parse(command)], { onSkip }),
       ).toThrow(
-        `Command 1 (${command.type}): ${label} on ${track} can't be cut here. Turn off sync lock on ${track} to ripple without it.`,
+        `Command 1 (${command.type}): ${label} on ${track} can't be cut here. A script finds it by its ID. Turn off sync lock on ${track} to ripple without it.`,
       );
       expect(state).toEqual(before);
       const result = run(
@@ -1566,13 +1568,13 @@ test("a slower speed preserves #745 safety invariants: cuts ramps, keeps dissolv
           src: "ramp.mp4",
           label: "Ramped shot",
           automation: ramp,
-          sourceRestrictions: { copy: "Animated by id." },
+          sourceRestrictions: { split: "Animated by id." },
         }),
       ]),
       { type: "setSpeed", clipId: "edit", speed: 0.5 },
     ),
   ).toThrow(
-    "Ramped shot on V2 can't be cut here. Turn off sync lock on V2 to ripple without it.",
+    "Ramped shot on V2 can't be cut here. Animated by id. Turn off sync lock on V2 to ripple without it.",
   );
 });
 
@@ -3046,7 +3048,7 @@ test("paste overwrite clears each copied interval; insert opens the whole span o
 test("copy and paste refuse restricted clips by name, and insert gives the sync lock hint", () => {
   const restricted = clip("lower", 1, 0, 180, {
     label: "Lower third",
-    sourceRestrictions: { copy: "Styled by id." },
+    sourceRestrictions: { copy: "Styled by id.", split: "Styled by id." },
   });
   expect(() => copyClips(timeline([restricted]), ["lower"])).toThrow(
     "Lower third can't be copied",
@@ -3068,7 +3070,7 @@ test("copy and paste refuse restricted clips by name, and insert gives the sync 
     newId: countingIds,
   };
   expect(() => applyAll(state, [command], options)).toThrow(
-    "Lower third on V2 can't be cut here. Turn off sync lock on V2",
+    "Lower third on V2 can't be cut here. Styled by id. Turn off sync lock on V2",
   );
   const off = run(state, { type: "setTrack", index: 1, syncLock: false });
   expect(
@@ -3250,7 +3252,7 @@ test("removeRange takes a range off the auto-select tracks, as In and Out with n
         kind: "element",
         src: null,
         mediaStart: null,
-        sourceRestrictions: { copy: "Animated by id." },
+        sourceRestrictions: { split: "Animated by id." },
       }),
     ],
     [...avTracks, { index: 2, kind: "audio", name: "Music" }, { index: 3 }],
@@ -3259,7 +3261,7 @@ test("removeRange takes a range off the auto-select tracks, as In and Out with n
     expect(() =>
       run(animated, { type: "removeRange", from: 30, to: 45, ripple }),
     ).toThrow(
-      `anim on V2 can't be cut here. Turn off ${ripple ? "sync lock" : "auto-select"} on V2 to ${ripple ? "ripple" : "lift"} without it.`,
+      `anim on V2 can't be cut here. Animated by id. Turn off ${ripple ? "sync lock" : "auto-select"} on V2 to ${ripple ? "ripple" : "lift"} without it.`,
     );
 });
 
