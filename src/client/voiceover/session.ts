@@ -1,11 +1,14 @@
 import { createStore } from "zustand/vanilla";
 import { z } from "zod";
 import { frameTime } from "../../shared/timeline/apply";
-import type { Track } from "../../shared/timeline/schema";
+import type { Timeline, Track } from "../../shared/timeline/schema";
 import { newTrack, nextTrackIndex } from "../../shared/timeline/tracks";
 import { voiceoverCommands, voiceoverTrack } from "../../shared/voiceover";
+import { ApiError } from "../api";
 import {
   afterTimelineEdits,
+  compositionName,
+  editLeftTimeline,
   editTimeline,
   useTimeline,
 } from "../edit/timeline";
@@ -15,6 +18,7 @@ import { microphoneError, openMicrophone } from "./capture";
 
 type Take = {
   blob: Blob;
+  composition: string;
   start: number;
   duration: number;
   file: string | null;
@@ -25,6 +29,7 @@ type State =
   | { kind: "arming" | "armed" | "saving"; track: Track }
   | {
       kind: "recording";
+      composition: string;
       track: Track;
       start: number;
       loop: boolean;
@@ -225,7 +230,7 @@ export function createVoiceoverSession(projectId: string) {
     try {
       await afterTimelineEdits(projectId, async () => {
         if (disposed || get().state !== armed || !microphone) return;
-        const view = useTimeline.getState().view;
+        const { view, composition } = useTimeline.getState();
         const current =
           view?.timeline.tracks.find(
             (track) => track.index === armed.track.index,
@@ -242,6 +247,7 @@ export function createVoiceoverSession(projectId: string) {
         maxLength = duration - frame;
         transition("record", {
           kind: "recording",
+          composition,
           track: armed.track,
           start: frame,
           loop,
@@ -297,13 +303,21 @@ export function createVoiceoverSession(projectId: string) {
       }
       if (disposed) return;
       const src = take.file;
-      const placed = await editTimeline(
-        projectId,
-        "Record voiceover",
-        (timeline) =>
-          voiceoverCommands(timeline, track, take.start, take.duration, src),
-      );
-      if (!placed)
+      const label = "Record voiceover";
+      const place = (timeline: Timeline) =>
+        voiceoverCommands(timeline, track, take.start, take.duration, src);
+      const left = useTimeline.getState().composition !== take.composition;
+      if (left)
+        await editLeftTimeline(projectId, take.composition, label, place).catch(
+          (error: unknown) => {
+            if (!(error instanceof ApiError) || error.status !== 404)
+              throw error;
+            throw new Error(
+              `${compositionName(take.composition)} was renamed or removed, so the take could not be placed. Download it to keep it.`,
+            );
+          },
+        );
+      else if (!(await editTimeline(projectId, label, place)))
         throw new Error(
           "The take is saved, but could not be placed. Retry or download it.",
         );
@@ -312,6 +326,11 @@ export function createVoiceoverSession(projectId: string) {
         mediaRevision: state.mediaRevision + 1,
       }));
       clearMessage();
+      if (left)
+        notify(
+          `Voiceover saved to ${compositionName(take.composition)}.`,
+          "info",
+        );
       if (take.droppedMs)
         notify(`${take.droppedMs} ms of microphone audio dropped`);
     } catch (error) {
@@ -346,6 +365,7 @@ export function createVoiceoverSession(projectId: string) {
       if (disposed) return;
       await save(recording.track, {
         ...captured,
+        composition: recording.composition,
         duration,
         start: recording.start,
         file: null,
