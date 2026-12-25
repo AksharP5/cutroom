@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { sweepLeftovers } from "../src/server/projects/leftovers";
 import { ownerMark } from "../src/server/unfinished";
+import { browserExecutable } from "../src/server/hyperframes/render";
 
 async function until(what: string, done: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 15_000;
@@ -216,6 +217,98 @@ test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
           // It has ended.
         }
       await server.exited;
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(
+  !browserExecutable() || !Bun.which("ffmpeg") || process.platform === "win32",
+)(
+  "a loudness check left by a killed Cutroom closes its browser, and the next clears its profile",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cut-"));
+    const temporary = join(root, "t");
+    const project = join(root, "project");
+    await mkdir(temporary);
+    await mkdir(project);
+    // A server that has only started this check, so that nothing else opens a browser.
+    const script = join(root, "server.ts");
+    await writeFile(
+      script,
+      `import { startMixWorker } from ${JSON.stringify(join(import.meta.dir, "../src/server/timeline/loudness.ts"))};
+const { worker } = startMixWorker(JSON.parse(process.argv[2]));
+console.log(worker.pid);
+await worker.exited;`,
+    );
+    const scan = async (seconds: number) => {
+      await Bun.$`ffmpeg -v error -y -f lavfi -i sine=r=48000:d=${seconds} ${join(project, "a.wav")}`;
+      const chain = '{"version":1,"nodes":[{"type":"reverb","id":"r"}]}';
+      await writeFile(
+        join(project, "index.html"),
+        `<!doctype html><html><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="${seconds}"><audio id="a" class="clip" src="a.wav" data-start="0" data-duration="${seconds}" data-track-index="0" data-fx-chain='${chain}'></audio></main></body></html>`,
+      );
+      const server = Bun.spawn(
+        [
+          process.execPath,
+          script,
+          JSON.stringify({
+            projectDir: project,
+            entryFile: "index.html",
+            sources: {},
+            cacheDir: join(project, ".cutroom/cache/loudness"),
+            fps: { num: 30, den: 1 },
+            durationFrames: seconds * 30,
+            clips: { a: { stem: "dialogue", track: 0 } },
+          }),
+        ],
+        { stdout: "pipe", env: { ...process.env, TMPDIR: temporary } },
+      );
+      const { value } = await server.stdout.getReader().read();
+      return { server, worker: Number(new TextDecoder().decode(value)) };
+    };
+    const browsers = async () =>
+      (await Bun.$`ps -A -ww -o pid=,args=`.text())
+        .split("\n")
+        .filter((line) => line.includes(temporary));
+    const left = async () =>
+      (await readdir(temporary)).filter((name) =>
+        /puppeteer|cutroom-/.test(name),
+      );
+    let { server, worker } = await scan(600);
+    const drawn = () =>
+      until("the browser draws a page", async () =>
+        (await browsers()).some((line) => line.includes("--type=renderer")),
+      );
+    const closed = () =>
+      until("the browser closes", async () => !(await browsers()).length);
+    try {
+      await drawn();
+      server.kill("SIGKILL");
+      await server.exited;
+      const killed = Date.now();
+      await closed();
+      expect(Date.now() - killed).toBeLessThan(6000);
+
+      // Killed itself, the worker cannot remove what its browser wrote.
+      ({ server, worker } = await scan(600));
+      await drawn();
+      process.kill(worker, "SIGKILL");
+      await server.exited;
+      await closed();
+      expect(await left()).not.toEqual([]);
+
+      const next = await scan(1);
+      expect(await next.server.exited).toBe(0);
+      expect(await left()).toEqual([]);
+    } finally {
+      server.kill("SIGKILL");
+      try {
+        process.kill(worker, "SIGKILL");
+      } catch {
+        // It has ended.
+      }
       await rm(root, { recursive: true, force: true });
     }
   },

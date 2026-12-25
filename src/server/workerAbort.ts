@@ -7,7 +7,7 @@ export function workerAbort() {
   process.once("disconnect", () => {
     stop();
     // Nobody is left to force an end on work that does not stop.
-    setTimeout(() => process.exit(1), 10_000).unref();
+    setTimeout(() => process.exit(1), 2_000).unref();
   });
   process.channel?.unref();
   // Progress sent to a server that is gone fails; the worker must still stop its programs.
