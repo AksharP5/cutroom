@@ -8,7 +8,8 @@
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
 // A Play from where nothing has played yet waits for the media there to have data before the
-// clock starts. Saved sounds join a playing mix without restarting it.
+// clock starts, however long the player sat idle before it. Saved sounds join a playing mix without
+// restarting it.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
@@ -7128,11 +7129,13 @@ export function initSandboxRuntimeModular(): void {
 
   const WAKE_A_CLIP_SUSPENDED_WITH_DATA_AHEAD_AFTER_MS = 500;
   const A_SEEK_HANGS_AFTER_MS = 4000;
+  const LONGEST_TICK_THAT_COUNTS_AS_WAITING_MS = 2000;
   type HoldWithoutData = {
     src: string;
     buffered: number;
     sinceMs: number;
     checkedTick: number;
+    checkedMs: number;
     gaveUp?: boolean;
     wokenBySeek?: boolean;
   };
@@ -7147,17 +7150,21 @@ export function initSandboxRuntimeModular(): void {
       hold !== undefined &&
       hold.src === el.currentSrc &&
       buffered <= hold.buffered &&
-      (hold.gaveUp === true || hold.checkedTick >= transportTickCount - 1);
+      (hold.gaveUp === true ||
+        (hold.checkedTick >= transportTickCount - 1 &&
+          now - hold.checkedMs <= LONGEST_TICK_THAT_COUNTS_AS_WAITING_MS));
     if (!heldLastTick) {
       holdsWithoutData.set(el, {
         src: el.currentSrc,
         buffered,
         sinceMs: now,
         checkedTick: transportTickCount,
+        checkedMs: now,
       });
       return false;
     }
     hold.checkedTick = transportTickCount;
+    hold.checkedMs = now;
     hold.gaveUp ||= now - hold.sinceMs > STOP_HOLDING_FOR_A_CLIP_WITHOUT_NEW_DATA_MS;
     return hold.gaveUp;
   };
@@ -7178,7 +7185,6 @@ export function initSandboxRuntimeModular(): void {
   };
 
   const LONGEST_WAIT_WHILE_DATA_DRIPS_IN_MS = 20_000;
-  const LONGEST_TICK_THAT_COUNTS_AS_WAITING_MS = 2000;
   let waitedMs = 0;
   let waitCheckedAtMs: number | null = null;
   const startWaiting = () => {
