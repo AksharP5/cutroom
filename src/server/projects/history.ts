@@ -642,9 +642,9 @@ function replayPlan(
             text(file.after),
             text(standing),
           ]);
-          const since = cache.entries.findIndex(({ id }) => id === target.id);
-          const versions = cache.entries
-            .slice(since + 1)
+          const at = cache.entries.findIndex(({ id }) => id === target.id);
+          const editsSince = cache.entries
+            .slice(at + 1)
             .flatMap(({ files, undone, undoes }) => {
               const newer = files.find(({ path }) => path === file.path);
               return newer?.before && newer.after && !undone && !undoes
@@ -655,7 +655,7 @@ function replayPlan(
             cache.timeline,
             file.path,
             { after: written, current: now },
-            versions,
+            editsSince,
             text,
           );
           const key = JSON.stringify([
