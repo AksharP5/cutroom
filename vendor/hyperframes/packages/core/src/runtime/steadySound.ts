@@ -30,6 +30,7 @@ export function soundsSteady(
   from: number,
   until: number,
 ): boolean {
+  if (until <= from) return true;
   const heard = (el: Attributes | null) => {
     if (!el) return null;
     const window = windowOf(el);

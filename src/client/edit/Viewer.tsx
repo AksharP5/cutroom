@@ -1187,7 +1187,13 @@ export function Viewer({
       joining.current.revision === revision
     )
       return joining.current.done;
-    preview.dropLoadingSounds();
+    const played = beneathTimeline.current;
+    const undone =
+      preview.beneath &&
+      played?.preview === preview &&
+      sameValue(savedView()?.timeline, played.timeline);
+    // An Undo's sounds may be loading already.
+    if (!undone) preview.dropLoadingSounds();
     const join = async () => {
       const read = readSavedSounds(preview);
       await pipeline.current?.planning;

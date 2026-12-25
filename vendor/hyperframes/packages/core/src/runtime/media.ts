@@ -225,6 +225,15 @@ const lastRelativeTime = new WeakMap<HTMLMediaElement, number>();
 let lastPlayheadSeconds = 0;
 const lastClipWindow = new WeakMap<HTMLMediaElement, { start: number; end: number }>();
 
+/**
+ * Cutroom: takes a sound that already plays in step with the playhead as one that was active before.
+ * Its first sync then steers it, where a seek would hold playback until it has data again.
+ */
+export function joinInStep(el: HTMLMediaElement): void {
+  lastOffset.set(el, 0);
+  markMediaRestarted(el);
+}
+
 const strictDriftSamples = new WeakMap<HTMLMediaElement, number>();
 
 // Elements that had a seek past their buffered range (common with streaming
