@@ -86,6 +86,8 @@ interface PreviewWindow extends DiagnosticWindow {
     }[];
   };
   __hf?: Window["__hf"] & {
+    /** Fades all of the page's sound, heard from page time `at`; false when it cannot. */
+    fadePage?: (level: 0 | 1, at: number) => boolean;
     /** The runtime's resolved window of a clip, in composition seconds. */
     clipWindow?: (element: Element) => { start: number; end: number } | null;
     setAudioRun?: (run: AudioRun | null) => void;
@@ -2848,7 +2850,9 @@ function installPreviewBridge(
       }
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    return request === soundRequest ? loaded : null;
+    if (request === soundRequest) return loaded;
+    unload(loaded);
+    return null;
   };
   /** How far ahead of playback a restart's sounds first rest, which gives them time to load. */
   const RESTART_LEAD = 0.3;
@@ -5004,32 +5008,27 @@ function installPreviewBridge(
       media.load();
     }
   });
-  const setPlaybackVolume = (volume: number) => {
+  /** Sends the runtime a control and returns once it has acted. */
+  const control = (action: string, payload: object) =>
     win.dispatchEvent(
       new MessageEvent("message", {
         source: win,
-        data: {
-          source: "hf-parent",
-          type: "control",
-          action: "set-volume",
-          volume,
-        },
+        data: { source: "hf-parent", type: "control", action, ...payload },
       }),
     );
-  };
-  const mutePlayback = (muted: boolean) => {
-    // Acknowledge only after the runtime has muted both native and Web Audio.
-    win.dispatchEvent(
-      new MessageEvent("message", {
-        source: win,
-        data: {
-          source: "hf-parent",
-          type: "control",
-          action: "set-muted",
-          muted,
-        },
-      }),
-    );
+  const setPlaybackVolume = (volume: number) =>
+    control("set-volume", { volume });
+  const mutePlayback = (muted: boolean) => control("set-muted", { muted });
+  const pageTime = () => performance.timeOrigin + performance.now();
+  let fades = 0;
+  /** The change of speed that brings this page into step with the one it replaces. */
+  let nudging: { timer: number; reject: (reason: Error) => void } | null = null;
+  const endNudge = () => {
+    if (!nudging) return;
+    clearTimeout(nudging.timer);
+    nudging.reject(new Error("The replacement playback was cancelled."));
+    nudging = null;
+    control("set-playback-rate", { playbackRate: 1 });
   };
   const captionDraft = new CSSStyleSheet();
   const receive = (event: MessageEvent<unknown>) => {
@@ -6762,6 +6761,12 @@ function installPreviewBridge(
         }
         case "play": {
           scheduledStart?.abort();
+          endNudge();
+          if ("handoff" in data && data.handoff === true) {
+            fades += 1;
+            // Muted elements would play silence into the mix and misreport where they are.
+            if (!win.__hf?.fadePage?.(0, pageTime())) mutePlayback(true);
+          }
           const at = "at" in data ? data.at : undefined;
           if (typeof at === "number") {
             const scheduled = new AbortController();
@@ -6786,7 +6791,6 @@ function installPreviewBridge(
                   videos: visibleVideos(true),
                 }
               : null;
-          if (startup) mutePlayback(true);
           clearEditPicture();
           pictureVersion += 1;
           plays += 1;
@@ -6812,6 +6816,7 @@ function installPreviewBridge(
         }
         case "pause":
           scheduledStart?.abort();
+          endNudge();
           playRequested = false;
           win.__player?.pause();
           syncAudioResidency();
@@ -6834,6 +6839,7 @@ function installPreviewBridge(
             return;
           seeks += 1;
           scheduledStart?.abort();
+          endNudge();
           for (const [video, hold] of holds)
             if (hold.canvas.hasAttribute("data-cutroom-playback-hold"))
               cancelRelease(video);
@@ -6948,6 +6954,51 @@ function installPreviewBridge(
               for (const name of events)
                 document.addEventListener(name, changed, true);
             });
+          break;
+        }
+        case "fade": {
+          if (
+            !("level" in data) ||
+            (data.level !== 0 && data.level !== 1) ||
+            !("at" in data) ||
+            typeof data.at !== "number" ||
+            !Number.isFinite(data.at) ||
+            !("muted" in data) ||
+            typeof data.muted !== "boolean"
+          )
+            return;
+          const { level, at, muted } = data;
+          const fade = (fades += 1);
+          const faded = win.__hf?.fadePage?.(level, at);
+          // Nothing is heard before `at`, so the monitor may take its level now.
+          if (faded && level === 1) mutePlayback(muted);
+          await new Promise((resolve) => setTimeout(resolve, at - pageTime()));
+          if (!faded && fade === fades) mutePlayback(level === 0 || muted);
+          break;
+        }
+        case "nudge": {
+          if (
+            !("seconds" in data) ||
+            typeof data.seconds !== "number" ||
+            !(Math.abs(data.seconds) < 1)
+          )
+            return;
+          const { seconds } = data;
+          endNudge();
+          control("set-playback-rate", {
+            playbackRate: seconds < 0 ? 0.5 : 1.5,
+          });
+          await new Promise<void>((resolve, reject) => {
+            const timer = window.setTimeout(
+              () => {
+                resolve();
+                endNudge();
+              },
+              Math.abs(seconds) * 2000,
+            );
+            nudging = { timer, reject };
+          });
+          await new Promise((resolve) => setTimeout(resolve, 50));
           break;
         }
         case "mute":

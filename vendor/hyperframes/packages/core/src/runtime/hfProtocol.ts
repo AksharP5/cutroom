@@ -73,6 +73,8 @@ export interface HfProtocol {
   /** Lets media play while the transport is paused, out of the runtime's reach; always release. */
   leasePausedMedia?: (el: HTMLMediaElement) => void;
   releasePausedMedia?: (el: HTMLMediaElement) => void;
+  /** Cutroom: fades all of the page's sound, heard from page time `at`; false when it cannot. */
+  fadePage?: (level: 0 | 1, at: number) => boolean;
   setPausedVideoFrameProvider?: (provider: PausedVideoFrameProvider | null) => void;
   setLoopStart?: (seconds: number | null) => void;
   redraws?: number;
