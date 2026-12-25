@@ -5,6 +5,7 @@ import { HttpError } from "../../shared/errors";
 import {
   CAPTION_WORD_TRANSFORM_DEFAULTS,
   CaptionsEditSchema,
+  CaptionsRangeSchema,
   SubtitleFormatSchema,
   SubtitleImportSchema,
   handEditsText,
@@ -16,6 +17,7 @@ import type {
   Captions,
   CaptionsEdit,
   CaptionsFiles,
+  CaptionsRange,
   CaptionsView,
 } from "../../shared/captions";
 import { TranscriptImportSchema } from "../../shared/project";
@@ -108,6 +110,25 @@ function changedLayout(
   };
 }
 
+/** The captions' whole list of lines, with `sent` in place of the lines its words were on. */
+function withLines(current: string[][], sent: string[][]) {
+  const words = sent.flat();
+  const all = current.flat();
+  const from = all.indexOf(words[0]!);
+  const to = from + words.length;
+  if (from < 0 || !Bun.deepEquals(all.slice(from, to), words))
+    throw new HttpError(
+      422,
+      "Keep every caption word in its original order: lines must hold each word ID between the first and the last you send, as captions_list gives them.",
+    );
+  const index = new Map(all.map((id, at) => [id, at]));
+  const keep = (kept: (at: number) => boolean) =>
+    current
+      .map((line) => line.filter((id) => kept(index.get(id)!)))
+      .filter((line) => line.length);
+  return [...keep((at) => at < from), ...sent, ...keep((at) => at >= to)];
+}
+
 export function createCaptionRoutes(
   store: ProjectStore,
   reviews: ReviewService,
@@ -137,7 +158,11 @@ export function createCaptionRoutes(
     ).parsed;
 
   /** A transcript's captions as placed in its composition, or null when it has none. */
-  const viewOf = async (project: Project, transcript: Transcript) => {
+  const viewOf = async (
+    project: Project,
+    transcript: Transcript,
+    range?: CaptionsRange,
+  ) => {
     const { content } = await readSource(project, transcript.sourceFile);
     const parsed = await played(project, transcript.sourceFile, content);
     const [placed, ...pieces] = (
@@ -151,6 +176,7 @@ export function createCaptionRoutes(
       await playedTranscript(project, transcript, parsed.timeline.clips),
       transcript.sourceFile,
       parsed,
+      range,
     );
   };
 
@@ -453,27 +479,25 @@ export function createCaptionRoutes(
           input.hold !== undefined ||
           input.wordsPerLine !== undefined))
     ) {
-      if (
-        input.action === "layout" &&
-        input.lines &&
-        !Bun.deepEquals(
-          input.lines.flat(),
-          captionLayout(placed.captions, placed.frame).lines.flat(),
-        )
-      )
-        throw new HttpError(
-          422,
-          "Keep every caption word in its original order.",
-        );
+      const relaid =
+        input.action === "layout" && input.lines
+          ? {
+              ...input,
+              lines: withLines(
+                captionLayout(placed.captions, placed.frame).lines,
+                input.lines,
+              ),
+            }
+          : input;
       const followed = await followTranscript(
         project,
         transcript,
         sourceFile,
         source.content,
         await trackSettings(project, sourceFile),
-        input.action === "generate"
-          ? { style: input.style }
-          : { layout: changedLayout(placed.captions, input) },
+        relaid.action === "generate"
+          ? { style: relaid.style }
+          : { layout: changedLayout(placed.captions, relaid) },
       );
       if (
         followed!.handEdits.length &&
@@ -528,17 +552,24 @@ export function createCaptionRoutes(
   api.use("/projects/:id/*", projectMutationGuard(reviews));
   api.get("/projects/:id/captions", async (c) => {
     const project = await store.get(c.req.param("id"));
+    const { transcriptId, ...range } = parseInput(
+      CaptionsRangeSchema,
+      c.req.query(),
+    );
     const views: CaptionsView[] = [];
     for (const transcript of (await store.document(project)).transcripts) {
-      const view = await viewOf(project, transcript).catch((error: unknown) => {
-        // A composition that is gone or unreadable has no captions to show.
-        if (
-          isMissing(error) ||
-          (error instanceof HttpError && error.status < 500)
-        )
-          return null;
-        throw error;
-      });
+      if (transcriptId && transcript.id !== transcriptId) continue;
+      const view = await viewOf(project, transcript, range).catch(
+        (error: unknown) => {
+          // A composition that is gone or unreadable has no captions to show.
+          if (
+            isMissing(error) ||
+            (error instanceof HttpError && error.status < 500)
+          )
+            return null;
+          throw error;
+        },
+      );
       if (view) views.push(view);
     }
     return c.json({ captions: views });

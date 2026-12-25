@@ -675,6 +675,67 @@ test("a split captions clip exports every piece, one cue where its pieces meet a
   }
 });
 
+test("captions read for a stretch give its lines across a split clip, and sending some lines back leaves the others", async () => {
+  const { fixture, json, project } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/subtitles", "POST", {
+        mediaPath: "talk.mp4",
+        format: "srt",
+        text: "1\n00:00:00,500 --> 00:00:02,000\nMake room\n\n2\n00:00:02,500 --> 00:00:04,000\nCut these words\n\n3\n00:00:04,500 --> 00:00:06,000\nKeep the ending\n",
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const read = async (query = "") =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json(`/captions${query}`)).captions[0]!;
+    const texts = async (query?: string) =>
+      (await read(query)).cues.map(({ text }) => text);
+    const layout = (lines: string[][]) => ({
+      action: "layout",
+      transcriptId: transcript.id,
+      lines,
+    });
+    const whole = await read();
+    const { lines } = whole.layout;
+
+    await json("/captions", "POST", layout([lines[1]!.slice(0, 1)]));
+    expect(await texts()).toEqual([
+      "Make room",
+      "Cut",
+      "these words",
+      "Keep the ending",
+    ]);
+    await json("/captions", "POST", layout([lines[1]!]));
+    expect((await read()).layout).toEqual(whole.layout);
+    const skipped = await fixture.request(
+      `/projects/${project.id}/captions`,
+      "POST",
+      layout([lines[0]!, lines[2]!]),
+    );
+    expect(skipped.status).toBe(422);
+
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", at: 90, clipIds: [clipId] }],
+    });
+    expect(await texts()).toEqual(whole.cues.map(({ text }) => text));
+    const ending = await read("?from=4.6&to=6");
+    expect(ending.cues.map(({ text }) => text)).toEqual(["Keep the ending"]);
+    expect(ending.layout.lines).toEqual([lines[2]!]);
+    expect((await read("?from=2.2&to=2.4")).layout.lines).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("a razor alone leaves exported subtitles as they were, at 29.97 fps and between repeated lines", async () => {
   const { project, fixture, json } = await captionsFixture();
   try {
