@@ -205,7 +205,7 @@ Lower Opacity to weaken the effect. Normal, or the section's Reset button, turns
 
 The Composite section's Mask row shows only part of a clip, such as a round camera over a screen recording. Titles have no Mask row.
 
-1. Select the clip and pick Rectangle or Ellipse. The mask starts as a centred square or circle with a soft edge.
+1. Select the clip and pick Rectangle or Ellipse. The mask starts in the middle of the clip with a soft edge.
 2. Set Mask box. X and Y are its left and top edges, W and H its size, all as percentages of the clip's own box. Changing W or H keeps the mask centred where it was.
 3. Set Soft edge to how far the edge fades, in pixels, inward from the box. 0 is a hard edge.
 

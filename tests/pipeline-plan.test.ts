@@ -460,6 +460,29 @@ test("a frame showing one of HyperFrames' videos still draws the pipeline's bene
   expect(shownAt(cut, plan, 20)!.map(({ clip }) => clip.id)).toEqual(["a"]);
 });
 
+test("the pipeline draws masked footage, with the picture beneath it", () => {
+  const html = edit(page(), [
+    {
+      type: "setClip",
+      clipId: "broll",
+      style: {
+        mask: {
+          shape: "rectangle",
+          box: { x: 0, y: 0, width: 1, height: 1 },
+          feather: 40,
+        },
+      },
+    },
+  ]);
+  const plan = drawable(html);
+  expect(plan.drawable).toEqual({ a: "fill", b: "cover", broll: "fill" });
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(visibleAt(timeline, plan, 45)!.map(({ clip }) => clip.id)).toEqual([
+    "a",
+    "broll",
+  ]);
+});
+
 test("the pipeline draws blended footage, and HyperFrames the frames a blended title shows in", () => {
   const html = edit(page(), [
     { type: "setClip", clipId: "b", style: { blend: "screen" } },
