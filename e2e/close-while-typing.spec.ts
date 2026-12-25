@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import { ReviewItemSchema } from "../src/shared/review";
 import { createPositionProject, positionField } from "./position-helpers";
 import { readTimeline } from "./timeline-picks";
 
@@ -70,6 +71,45 @@ test("closing the page while writing a note warns and keeps the note open", asyn
   await page.close({ runBeforeUnload: true });
   await (await warning).dismiss();
   await expect(note).toHaveValue("Make the title");
+});
+
+test("closing the page while answering an agent warns and keeps the answer", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    const held: string[] = [];
+    Object.assign(window, {
+      held,
+      cutroomDesktop: { closeHeld: async (why: string) => void held.push(why) },
+    });
+  });
+  const project = await open(page, request);
+  const review = `/api/cutroom/projects/${project.id}/review`;
+  const { id } = ReviewItemSchema.parse(
+    await (
+      await request.post(review, { data: { body: "Swap the logo", time: 1 } })
+    ).json(),
+  );
+  await request.post(`${review}/${id}/agent`, {
+    data: { type: "block", question: "Which logo file should I use?" },
+  });
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  const answer = page.getByLabel("Answer the agent");
+  await answer.fill("Use the white");
+  const warning = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  await (await warning).dismiss();
+  await expect(answer).toHaveValue("Use the white");
+  expect(await page.evaluate(() => Reflect.get(window, "held"))).toEqual([
+    "Send or cancel your answer to the agent before closing Cutroom.",
+  ]);
+
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
 });
 
 test("closing the page while typing a file name leaves the file alone", async ({
