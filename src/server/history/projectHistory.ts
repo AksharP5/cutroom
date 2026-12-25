@@ -1841,10 +1841,13 @@ class Engine {
         throw error;
       }
       if (journal) rmSync(journal, { force: true });
+      const written = new Set(changes.map(({ after }) => after));
       await this.blobs.release(
-        changes.flatMap(({ path, after }) =>
-          after ? [[after, path] as const] : [],
-        ),
+        changes.flatMap(({ path, before, after }) => {
+          if (after) return [[after, path] as const];
+          // A moved file's bytes stand at its other path, so its old path needs no copy of them.
+          return before && written.has(before) ? [[before, path] as const] : [];
+        }),
       );
       return entry;
     } finally {
