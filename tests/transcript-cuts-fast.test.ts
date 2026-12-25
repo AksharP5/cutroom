@@ -853,6 +853,62 @@ test("a cut in a tightened take leaves no scraps of silence, and restoring the w
   expect(lines(cut(whole, ["w4"], []))).toEqual([[0, 1, 2, 3], []]);
 });
 
+test("restored words bring back only the pauses their cut took, and a last word running past the file ends with it", () => {
+  const transcript: PlayedTranscript = {
+    id: "t1",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words: [
+      { id: "so", text: "So", start: 0.5, end: 1 },
+      { id: "thanks", text: "thanks", start: 2, end: 3 },
+      { id: "bye", text: "bye.", start: 4, end: 6.7 },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["take.mp4", "take.mp4"]]),
+  };
+  const part = (start: number, duration: number, mediaStart: number) => ({
+    kind: "video" as const,
+    track: 0,
+    src: "take.mp4",
+    sourceDuration: 6.5,
+    start,
+    duration,
+    mediaStart,
+  });
+  const parts = [part(0, 30, 0), part(30, 30, 2), part(60, 75, 4)];
+  const tightened = makeTimeline(
+    135,
+    parts.map((clip, index) => makeClip({ ...clip, id: `part${index}` })),
+  );
+  const notes: CutNote[] = [];
+  const short = ["bye", "thanks"].reduce((state, id) => {
+    const cut = cutCommands(transcript, state, new Set([id]));
+    const after = applyAll(state, cut.commands);
+    notes.push(
+      ...cut.silences,
+      ...cutEdges(state, after, cut.removed, new Set()),
+    );
+    return after;
+  }, tightened);
+  expect(short.clips).toMatchObject(parts.slice(0, 1));
+  const restore = (state: Timeline, id: string) =>
+    applyAll(
+      state,
+      restoreCommands(
+        transcript,
+        state,
+        new Set([id]),
+        (name) => `${name}-${id}`,
+        undefined,
+        notes,
+      ),
+    );
+  const thanks = restore(short, "thanks");
+  expect(thanks.clips).toMatchObject(parts.slice(0, 2));
+  expect(restore(thanks, "bye").clips).toMatchObject(parts);
+});
+
 test("cutCommands and tightenCommands enforce locked linked tracks and sourceRestrictions", () => {
   const words = [
     { id: "w0", text: "hello", start: 0.2, end: 0.6 },

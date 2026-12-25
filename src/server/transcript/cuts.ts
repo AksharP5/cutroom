@@ -17,7 +17,7 @@ import {
   toSeconds,
   trackLabel,
 } from "../../shared/timeline/apply";
-import { resolveClip } from "../../shared/timeline/clipTiming";
+import { framesAfterOut, resolveClip } from "../../shared/timeline/clipTiming";
 import { clipName } from "../../shared/timeline/labels";
 import {
   decimalFraction,
@@ -1244,11 +1244,17 @@ export function cutCommands(
   }
   const covered = (frame: number) => hasOverlap(removed, frame, frame + 1);
   const silences = [...taken].flatMap(([whole, { first, last }]): CutNote[] => [
-    ...(whole.from < first.start - NEAR && covered(whole.start)
-      ? [{ words: [first.id], edges: [], from: whole.from }]
+    ...(covered(whole.start)
+      ? [
+          {
+            words: [first.id],
+            edges: [],
+            from: Math.min(whole.from, first.start),
+          },
+        ]
       : []),
-    ...(whole.to > last.end + NEAR && covered(whole.end - 1)
-      ? [{ words: [last.id], edges: [], to: whole.to }]
+    ...(covered(whole.end - 1)
+      ? [{ words: [last.id], edges: [], to: Math.max(whole.to, last.end) }]
       : []),
   ]);
   const commands = scriptRanges(transcript, timeline, removed);
@@ -2157,16 +2163,17 @@ export function restoreCommands(
     // So does silence that was not playing when the cut took them.
     const startAt = startsAt.get(first.id);
     const endAt = endsAt.get(last.id);
-    const halfFrame = toSeconds(1, fps) / 2;
+    const halfFrame = (piece: LightPiece) =>
+      (toSeconds(1, fps) / 2) * piece.clip.playbackRate;
     const touchesEarlier =
       earlier &&
-      (startAt === undefined || earlier.to >= startAt - halfFrame) &&
+      (startAt === undefined || earlier.to > startAt - halfFrame(earlier)) &&
       !apart(earlier.to, first.start, stretchSet)
         ? earlier
         : undefined;
     const touchesLater =
       later &&
-      (endAt === undefined || later.from <= endAt + halfFrame) &&
+      (endAt === undefined || later.from < endAt + halfFrame(later)) &&
       !apart(last.end, later.from, stretchSet)
         ? later
         : undefined;
@@ -2304,8 +2311,11 @@ export function restoreCommands(
               edge.clipId === clip.id &&
               edge.edge === (touchesEarlier ? "end" : "start"),
           );
+    // A transcript can end its last word after the file does.
+    const mediaEnd = clipEnd(clip) + framesAfterOut(clip, fps);
     const length =
-      own?.frames ?? frameOn(clip, to, fps) - frameOn(clip, from, fps);
+      own?.frames ??
+      Math.min(frameOn(clip, to, fps), mediaEnd) - frameOn(clip, from, fps);
     if (length < 1) continue;
     /** Gives back the edges the cut noted on other media, such as a title that started inside it. */
     const lengths = new Map(
