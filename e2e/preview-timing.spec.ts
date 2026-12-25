@@ -639,6 +639,92 @@ test("a timing edit after the playhead crosses a cut keeps the document", async 
   await matchesFresh(page, project.id, [31, 40, 100], "after a seek");
 });
 
+test("a timing edit after Play held the old picture over a slow seek keeps the document", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    const time = Object.getOwnPropertyDescriptor(
+      HTMLMediaElement.prototype,
+      "currentTime",
+    )!;
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      ...time,
+      set(value: number) {
+        const land = () => time.set!.call(this, value);
+        if (Reflect.get(window, "slowSeeks")) setTimeout(land, 300);
+        else land();
+      },
+    });
+  });
+  const { edit } = await fixture(request, page);
+  const original = await live(page);
+  const preview = page.locator("iframe[data-live]").contentFrame();
+  const holds = () =>
+    preview
+      .locator("head > style")
+      .evaluateAll(
+        (styles) =>
+          styles.filter(({ textContent }) =>
+            textContent.includes("hf-seek-hold"),
+          ).length,
+      );
+  const slow = (on: boolean) =>
+    preview
+      .locator("html")
+      .evaluate((_, on) => Reflect.set(window, "slowSeeks", on), on);
+  expect(await holds()).toBe(0);
+  await slow(true);
+  const play = page.locator('.shell-transport [aria-label="Play"]');
+  for (let frame = 40; (await holds()) === 0; frame += 5) {
+    await seek(page, frame);
+    await play.click();
+    await expect(play).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(600);
+    await play.click();
+    await expect(play).toHaveAttribute("aria-pressed", "false");
+  }
+  await slow(false);
+  await waitForPreview(page, { timing: true });
+  const previous = await token(page);
+  await edit([{ type: "move", clipIds: ["title"], by: 1, mode: "overwrite" }]);
+  await waitForPreview(page, { after: previous });
+  await waitForPreview(page);
+  expect(await live(page)).toBe(original);
+});
+
+test("a timing edit after the playhead first reaches a graded clip keeps the document", async ({
+  page,
+  request,
+}) => {
+  const { project, edit } = await fixture(request, page);
+  const path = join(project.path, "index.html");
+  const ungraded = await token(page);
+  await replaceIndex(
+    project.path,
+    (await readFile(path, "utf8")).replace(
+      'id="v2"',
+      `id="v2" data-color-grading='{"adjust":{"exposure":1}}'`,
+    ),
+  );
+  await waitForPreview(page, { after: ungraded });
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  const original = await live(page);
+  const hidden = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#v2[data-hf-color-grading-source-hidden]");
+  await expect(hidden).toHaveCount(0);
+  await seek(page, 100);
+  await expect(hidden).toHaveCount(1);
+  const previous = await token(page);
+  await edit([{ type: "move", clipIds: ["title"], by: 1, mode: "overwrite" }]);
+  await waitForPreview(page, { after: previous });
+  await waitForPreview(page);
+  expect(await live(page)).toBe(original);
+});
+
 test("a video whose seek lands late as it comes back into view is not confirmed at its old frame", async ({
   page,
   request,
