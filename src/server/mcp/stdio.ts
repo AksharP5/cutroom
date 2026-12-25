@@ -5,7 +5,7 @@ import { z } from "zod";
 import { connectLocalServer, NO_ENV_FILE } from "../../local/server";
 import type { LocalServer } from "../../local/server";
 import { externalHistoryCredential } from "../projects/historyActor";
-import { installedApp, serverUrl } from "./local";
+import { appAt, installedApp, serverUrl } from "./local";
 
 /*
  * What an outside agent runs. It keeps the agent's connection and hands each message to a bridge of
@@ -169,7 +169,12 @@ async function serve() {
     ...app,
     baseUrl,
     expectedVersion: app.version,
+    joinNewer: true,
   });
+  const serving =
+    joined.root && joined.version !== app.version
+      ? await appAt(joined.root)
+      : app;
   if (joined.closed) {
     server = joined;
     void joined.closed.then(() => {
@@ -181,10 +186,10 @@ async function serve() {
         });
     });
   }
-  if (bridge.version === app.version) return;
+  if (bridge.version === serving.version) return;
   while (unanswered.size) await drained.promise;
   const outdated: Bridge = bridge;
-  bridge = startBridge(app);
+  bridge = startBridge(serving);
   outdated.replace();
   await bridge.open();
   send({ method: "notifications/tools/list_changed" });

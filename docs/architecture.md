@@ -14,7 +14,7 @@ The window and each `cutroom mcp` keep a request open on a Unix socket in the da
 
 Chats run in the environment of the window that connected last, so they use the account you chose for them even when an outside agent started the server. All Codex chats share one process. If a Codex turn is running when a window opens with a different environment, Codex chats keep the earlier window's environment until no Codex turn is running.
 
-A request to stop goes over the same socket. The public port has no way to stop the server, so pages, previews and MCP tools cannot. The server refuses while anything is running and says what it is. When you open a version that differs from the server's, the window replaces the server, or waits for its work to finish first.
+A request to stop goes over the same socket. The public port has no way to stop the server, so pages, previews and MCP tools cannot. The server refuses while anything is running and says what it is. When you open a version that differs from the server's, the window replaces the server, or waits for its work to finish first. An agent replaces only an older server. When a newer version is serving, such as an installed copy beside a source checkout, the agent uses that version's tools instead.
 
 An update downloads beside the installed version. When you restart or close the window with nothing running, the old server stops, `app/current` moves to the new version, and the next start uses it. If the new version's window does not open, the launcher goes back to the previous one.
 
