@@ -3776,3 +3776,28 @@ ${clip('<video src="talk.mp4" muted></video>', 1)}
     await fixture.close();
   }
 });
+
+test("times inside a clip move with it on a page without a script", async () => {
+  const fixture = await timelineFixture();
+  try {
+    const file = join(fixture.project.path, "index.html");
+    const base = `/projects/${fixture.project.id}`;
+    const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="10">
+<div id="card" class="clip" data-start="0" data-duration="4" data-track-index="0"><p data-start="1" data-duration="2"></p></div>
+</main></body></html>`;
+    await writeFile(file, html);
+    const { revision } = TimelineViewSchema.parse(
+      await (await fixture.request(`${base}/timeline`)).json(),
+    );
+    const moved = await fixture.request(`${base}/commands`, "POST", {
+      expectedRevision: revision,
+      commands: [{ type: "move", clipIds: ["card"], by: 30 }],
+    });
+    expect(moved.status, await moved.clone().text()).toBe(200);
+    expect(await readFile(file, "utf8")).toContain(
+      '<p data-start="2" data-duration="2">',
+    );
+  } finally {
+    await fixture.close();
+  }
+});
