@@ -647,9 +647,15 @@ test("an MCP agent reads and edits the timeline through the batch endpoint", asy
       (tool) => tool.name === "timeline_edit",
     );
     expect(JSON.stringify(edit?.inputSchema)).toContain("insert");
-    expect(JSON.stringify(edit?.inputSchema)).toContain("linkedAudio");
-    expect(JSON.stringify(edit?.inputSchema)).toContain("solo");
-    expect(JSON.stringify(edit?.inputSchema)).not.toContain("sourceDuration");
+    const fields = JSON.stringify(
+      await client.callTool({
+        name: "timeline_commands",
+        arguments: { commands: ["insert", "setTrack"] },
+      }),
+    );
+    expect(fields).toContain("linkedAudio");
+    expect(fields).toContain("solo");
+    expect(fields).not.toContain("sourceDuration");
     const read = result.parse(
       await client.callTool({
         name: "timeline_read",

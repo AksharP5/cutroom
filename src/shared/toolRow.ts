@@ -358,6 +358,11 @@ const cutroomTools: Record<
     kind: "project",
     object: () => "the project format change",
   },
+  timeline_commands: {
+    verb: read,
+    kind: "project",
+    object: () => "the timeline commands",
+  },
   timeline_edit: {
     verb: edited,
     kind: "edit",
