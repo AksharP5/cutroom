@@ -514,6 +514,11 @@ export class ClaudeRuntime implements AgentRuntime {
         );
         return;
       }
+      // Claude reports a run that Stop ended as an error.
+      if (this.stopRequested) {
+        this.active?.resolve();
+        return;
+      }
       if (!this.hasAssistantText && message.result)
         this.options.emit({
           type: "message",
