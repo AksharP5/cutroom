@@ -98,6 +98,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
             index: z.number().int(),
             timelineStart: z.number(),
             timelineEnd: z.number(),
+            scrap: z.boolean().optional(),
           }),
         ]),
       ),
@@ -109,6 +110,8 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
       timelineStart: z.number().nullable(),
       /** Where the word stops on the timeline; null with `timelineStart`. */
       timelineEnd: z.number().nullable(),
+      /** Under a quarter of the word plays: what a cut beside it left, at any speed. */
+      scrap: z.boolean().optional(),
       /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
       afterInsert: z.boolean().optional(),
       /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */

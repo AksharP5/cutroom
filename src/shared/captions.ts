@@ -397,7 +397,7 @@ export function captionedWords({
       continue;
     reached = last;
     for (const { index, ...play } of plays)
-      repeats.push({ ...words[index]!, ...play });
+      repeats.push({ ...words[index]!, scrap: undefined, ...play });
   }
   return repeats.length ? [...words, ...repeats] : words;
 }
