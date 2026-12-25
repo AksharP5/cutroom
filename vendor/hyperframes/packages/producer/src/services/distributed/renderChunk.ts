@@ -21,7 +21,8 @@
  *     controller.
  *   - Browser is launched with `browserGpuMode: "software"` and verified
  *     against `chrome://gpu` via `assertSwiftShader` — a non-SwiftShader
- *     backend trips a non-retryable `BROWSER_GPU_NOT_SOFTWARE`.
+ *     backend trips a non-retryable `BROWSER_GPU_NOT_SOFTWARE`. A host's own span may draw on
+ *     the GPU instead, since one machine draws all of it.
  *   - The file server serves `VIRTUAL_TIME_SHIM`, as every render path does, so any
  *     composition that uses `Math.random` / `crypto.getRandomValues`
  *     produces byte-identical pixels per `(planDir, chunkIndex)`.
@@ -403,7 +404,8 @@ export async function createVerifiedDistributedCaptureSession(
     cfg,
   );
   try {
-    await dependencies.assertSwiftShader(session.page, dependencies.readWebGlVendorInfo);
+    if (cfg.browserGpuMode === "software")
+      await dependencies.assertSwiftShader(session.page, dependencies.readWebGlVendorInfo);
     await dependencies.initializeSession(session);
     return session;
   } catch (error) {
@@ -659,7 +661,8 @@ export function chunkEngineConfig(
     ...(encoder.capturePlan
       ? withCapturePlan(base, encoder.capturePlan)
       : legacyChunkConfig(encoder, base)),
-    browserGpuMode: "software",
+    // Chunks from different machines must match, but a host's span draws all its frames on this one.
+    browserGpuMode: renderHost().span ? base.browserGpuMode : "software",
     forceScreenshot: encoder.forceScreenshot,
     // `encoder.forceScreenshot=false` is a locked distributed-render
     // decision, not the engine default. Carry that explicit opt-out through

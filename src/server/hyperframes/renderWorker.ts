@@ -35,7 +35,7 @@ import type { ExportDeliveryGain } from "../../shared/export.ts";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
-import { ExportStageError } from "./renderFailure.ts";
+import { diskFull, ExportStageError } from "./renderFailure.ts";
 import { lockFrameCache } from "./renderCache.ts";
 import { pngFrameBytes } from "./pngFrameBytes.ts";
 
@@ -1085,6 +1085,11 @@ try {
     process.env.PRODUCER_MAX_WORKERS = String(browsers);
     process.env.PRODUCER_MIN_PARALLEL_FRAMES = String(Number.MAX_SAFE_INTEGER);
   }
+  // The browser grades a page with a colour adjustment in WebGL, several times faster on a GPU.
+  // HyperFrames checks that the GPU works, and spans read its mode from the environment.
+  const triesGpu =
+    adjustment && process.env.PRODUCER_BROWSER_GPU_MODE === undefined;
+  if (triesGpu) process.env.PRODUCER_BROWSER_GPU_MODE = "auto";
   const engineConfig = resolveConfig({
     ...(adjustment && { forceScreenshot: true, useDrawElement: false }),
     ...(browsers && {
@@ -1109,6 +1114,28 @@ try {
       engineConfig,
     },
   });
+  /**
+   * Renders pages, once more in software when a GPU that passed its check fails to draw them. A
+   * full disk, and the sound, encode and assembly that `ExportStageError` marks, would fail again.
+   */
+  const drawPages = async (render: () => Promise<void>) => {
+    await render().catch(async (error: unknown) => {
+      if (
+        !triesGpu ||
+        abort.signal.aborted ||
+        error instanceof ExportStageError ||
+        diskFull(String(error))
+      )
+        throw error;
+      const { probedHardwareGpu } = await import("@hyperframes/engine");
+      if (!(await probedHardwareGpu())) throw error;
+      console.warn("The GPU could not draw this export:", error);
+      process.env.PRODUCER_BROWSER_GPU_MODE = "software";
+      if (request.options.engineConfig)
+        request.options.engineConfig.browserGpuMode = "software";
+      await render();
+    });
+  };
   const entryFile = request.options.entryFile ?? "index.html";
   if (request.options.variables) {
     // Its compiler import must see the render isolation hooks registered above.
@@ -1316,32 +1343,38 @@ try {
       encoding && capture && encoding.gpu && encoding.crf === undefined
         ? NVENC[encoding.quality]
         : undefined;
-    await captureSpan(nvenc).catch(async (error: unknown) => {
-      if (
-        !nvenc ||
-        abort.signal.aborted ||
-        !(
-          error instanceof ExportStageError && error.cause instanceof NvencError
+    await drawPages(() =>
+      captureSpan(nvenc).catch(async (error: unknown) => {
+        if (
+          !nvenc ||
+          abort.signal.aborted ||
+          !(
+            error instanceof ExportStageError &&
+            error.cause instanceof NvencError
+          ) ||
+          diskFull(error.message)
         )
-      )
-        throw error;
-      gpuFailure = nvencReason(error.cause);
-      console.warn(
-        "NVENC could not encode this export, so libx264 encodes it:",
-        error.message,
-      );
-      await captureSpan();
-    });
-  } else {
-    const job = createRenderJob(renderConfigFromRequest(request, { logger }));
-    await executeRenderJob(
-      job,
-      request.projectDir,
-      request.outputPath,
-      progress,
-      abort.signal,
+          throw error;
+        gpuFailure = nvencReason(error.cause);
+        console.warn(
+          "NVENC could not encode this export, so libx264 encodes it:",
+          error.message,
+        );
+        await captureSpan();
+      }),
     );
-    audioLoweredDb = job.audioLoweredDb;
+  } else {
+    await drawPages(async () => {
+      const job = createRenderJob(renderConfigFromRequest(request, { logger }));
+      await executeRenderJob(
+        job,
+        request.projectDir,
+        request.outputPath,
+        progress,
+        abort.signal,
+      );
+      audioLoweredDb = job.audioLoweredDb;
+    });
   }
   if (gif) {
     send({
