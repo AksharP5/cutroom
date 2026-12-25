@@ -441,6 +441,9 @@ function installPreviewBridge(
       check();
     });
   const seekRuntime = (time: number) => {
+    // A seek must not take a second still of a video the bridge already holds.
+    for (const { canvas } of holds.values())
+      canvas.removeAttribute("data-cutroom-settled-hold");
     const generation = recordRuntime();
     try {
       const pending = win.__player?.seek(time);
@@ -2933,10 +2936,10 @@ function installPreviewBridge(
   };
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
-    // A hidden video can still report a new decoded frame while Chromium retains the
-    // old video layer. Mask it while playback submits the frame that will take over.
-    "video[data-cutroom-held]:has(+canvas[data-cutroom-playback-hold]) { mask-image: linear-gradient(transparent, transparent) !important; }" +
-    "video[data-cutroom-held]:not(:has(+canvas[data-cutroom-playback-hold])) { visibility: hidden !important; }" +
+    // Keep Chromium painting the video beneath the still. A hidden video can report
+    // a decoded frame before its layer is ready to take over on Play.
+    "video[data-cutroom-held]:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold])) { mask-image: linear-gradient(transparent, transparent) !important; }" +
+    "video[data-cutroom-held]:not(:has(+canvas:is([data-cutroom-playback-hold], [data-cutroom-settled-hold]))) { visibility: hidden !important; }" +
     "video[data-cutroom-held][data-cutroom-flow] { position: absolute !important; }" +
     // While a video seeks, the runtime shows a still copy and sets the video to display:none,
     // which cancels its transition animations. Its CSS adapter keeps their handles and its next
@@ -2952,6 +2955,7 @@ function installPreviewBridge(
     delete hold.cancelPlayback;
     delete hold.timer;
     hold.canvas.removeAttribute("data-cutroom-playback-hold");
+    hold.canvas.removeAttribute("data-cutroom-settled-hold");
   };
   const removeHold = (video: HTMLVideoElement) => {
     cancelRelease(video);
@@ -3122,6 +3126,10 @@ function installPreviewBridge(
           proxy || captureFromSource(video) ? undefined : video.currentSrc,
       });
       canvas.toggleAttribute("data-cutroom-proxy", proxy);
+      canvas.toggleAttribute(
+        "data-cutroom-settled-hold",
+        !proxy && !capturePage,
+      );
     } finally {
       const hold = holds.get(video);
       if (hold) {
