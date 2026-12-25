@@ -329,6 +329,7 @@ function RefineRow({
           onReset={reset}
         />
         <output>{draft ?? background[edge]} px</output>
+          onCancel={() => useMatteView.setState({ draft: null })}
       </div>
     </div>
   );
