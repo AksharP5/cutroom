@@ -13,6 +13,8 @@ import { MEDIA_DRAG_TYPE } from "./mediaDrag";
 
 /** The most one wheel event zooms, in wheel pixels. */
 const WHEEL_STEP = 24;
+/** Pixels left clear on each side of a range zoomed to. */
+const RANGE_MARGIN = 24;
 
 interface Extent {
   frames: number;
@@ -164,10 +166,12 @@ export function createViewport(
     scroll = scroller.scrollLeft;
     exact = settledScroll(left, scroll);
   };
+  /** Zooms with `frame` under pixel `anchor` of the lanes, by default the frame there now. */
   function zoom(
     target: number,
     anchor: number,
     source: "key" | "wheel" | "direct",
+    frame = (exact + anchor) / ppf,
   ) {
     if (source !== "wheel") onZoomGesture?.();
     // Fit is the widest zoom asked for. An edit that shortened the timeline can leave the
@@ -176,7 +180,6 @@ export function createViewport(
     fitted = next === fit;
     if (next === ppf && (next !== fit || scroll === 0)) return;
     const at = scroller.scrollLeft;
-    const frame = (exact + anchor) / ppf;
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
     const leaving =
       fittedScale ||
@@ -435,6 +438,13 @@ export function createViewport(
         beforeFit = ppf;
         zoom(fit, anchorNear(playhead), "key");
       } else if (beforeFit) zoom(beforeFit, anchorNear(playhead), "key");
+    },
+    /** Fills the view with a range of frames, short of its edges, and centres it. */
+    zoomToRange({ from, to }: FrameRange) {
+      const target = (width - 2 * RANGE_MARGIN) / (to - from);
+      const middle = (from + to) / 2;
+      if (clampPpf(target, Math.min(fit, ppf)) === ppf) centre(middle);
+      else zoom(target, width / 2, "key", middle);
     },
     /** Keeps the zoom and scroll through the next change of width, so the frames stay put. */
     hold() {
