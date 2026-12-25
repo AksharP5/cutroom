@@ -43,7 +43,7 @@ import {
   captionEdits,
   captionsView,
   captionsChange,
-  compositionFrame,
+  captionsFrame,
   followTranscript,
   layoutCaptions,
   placedCaptions,
@@ -163,9 +163,12 @@ export function createCaptionRoutes(
     agent: boolean,
   ) => {
     const { sourceFile } = transcript;
-    const composition = compositionFrame(html);
     const parsed = await played(project, sourceFile, html);
     const { timeline } = parsed;
+    const composition = {
+      fps: timeline.fps,
+      ...captionsFrame(parsed, timeline),
+    };
     const captioned = await placedCaptions(project, sourceFile, parsed);
     const layout = layoutCaptions(
       transcriptView(

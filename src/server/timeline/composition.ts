@@ -2804,6 +2804,16 @@ function textEdit(
   return { start, end, text: textMarkup(text) };
 }
 
+/** The element with an id, in the page itself or else in a template, as a scene's content can be. */
+function elementById(html: string, id: string) {
+  const { roots } = parseElements(html);
+  const named = (item: SourceElement) => item.attrs.id === id;
+  return (
+    [...descendants(roots)].find(named) ??
+    [...descendants(roots, true)].find(named)
+  );
+}
+
 /**
  * Sets or removes attributes on the element with `id`, rewriting only those attributes' bytes so
  * every other byte of the file stays as written. Null when no element has that id.
@@ -2813,9 +2823,7 @@ export function setElementAttributes(
   id: string,
   changes: readonly AttributeChange[],
 ): string | null {
-  const element = [...descendants(parseElements(html).roots)].find(
-    (item) => item.attrs.id === id,
-  );
+  const element = elementById(html, id);
   if (!element) return null;
   return rewriteAttributes(html, element, id, changes);
 }
@@ -2945,11 +2953,7 @@ export function elementAttributes(
   html: string,
   id: string,
 ): Readonly<Record<string, string>> | null {
-  return (
-    [...descendants(parseElements(html).roots)].find(
-      (item) => item.attrs.id === id,
-    )?.attrs ?? null
-  );
+  return elementById(html, id)?.attrs ?? null;
 }
 
 const INSTANCE_VALUES_ATTRIBUTE = "data-variable-values";

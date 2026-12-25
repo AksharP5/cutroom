@@ -107,6 +107,37 @@ test("captions placed after another clip use its exact end in the SRT", async ()
   }
 });
 
+test("captions go in a scene whose content is inside a template", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    await writeFile(
+      join(project.path, "scene.html"),
+      `<template>${source.slice(source.indexOf("<main"), source.indexOf("</body>")).replace('data-width="1920" data-height="1080"', 'data-width="1080" data-height="1920" data-fps="24"')}</template>`,
+    );
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        sourceFile: "scene.html",
+        words,
+      }),
+    );
+    const { file, cues, stale } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", { action: "generate", transcriptId }),
+    );
+    expect(cues.map(({ text }) => text)).toEqual([
+      "Make room now.",
+      "Cut this",
+      "Keep going",
+    ]);
+    expect(stale).toBe(false);
+    expect(await readFile(join(project.path, file), "utf8")).toContain(
+      'data-width="1080"',
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("adding captions is named for the step in Changes, not as a composition edit", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
@@ -629,6 +660,16 @@ test("a split captions clip exports every piece, one cue where its pieces meet a
         "4\n00:00:05,500 --> 00:00:07,000\nKeep the ending\n",
       ].join("\n"),
     );
+    // An agent listing the captions reads the same lines.
+    const { captions } = z
+      .object({ captions: z.array(CaptionsViewSchema) })
+      .parse(await json("/captions"));
+    expect(captions[0]!.cues.map(({ text }) => text)).toEqual([
+      "Make room",
+      "Cut these words",
+      "Cut these words",
+      "Keep the ending",
+    ]);
   } finally {
     await fixture.close();
   }

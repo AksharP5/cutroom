@@ -15,7 +15,7 @@ import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { HttpError } from "../../shared/errors";
-import { localMediaPath, mediaKind } from "../../shared/media";
+import { localMediaPath, mediaKind, mediaName } from "../../shared/media";
 import type { ResolveExport } from "../../shared/export";
 import type { Project } from "../../shared/project";
 import { isAudioKind } from "../../shared/timeline/schema";
@@ -131,6 +131,15 @@ async function clipMedia(source: ResolveSource) {
   return { media, offline: [...offline].sort(), unreachable };
 }
 
+/** Takes a name no other file in the folder has. Mac and Windows disks ignore capitals in names. */
+function freeName(taken: Set<string>, stem: string, extension: string) {
+  let name = `${stem}${extension}`;
+  for (let number = 2; taken.has(name.toLowerCase()); number++)
+    name = `${stem} ${number}${extension}`;
+  taken.add(name.toLowerCase());
+  return name;
+}
+
 /**
  * Copies each file once into `folder`, keeping its name unless another file took it. Clips in
  * `rendered` play from a render or WAV in the package, so their originals stay where they are.
@@ -148,11 +157,7 @@ async function copyMedia(
     if (copied) return copied;
     const extension = extname(path);
     const stem = safeName(basename(path, extension), "Media");
-    let name = `${stem}${extension}`;
-    for (let number = 2; taken.has(name); number++)
-      name = `${stem} ${number}${extension}`;
-    taken.add(name);
-    const target = join(folder, name);
+    const target = join(folder, freeName(taken, stem, extension));
     copied = copyFile(
       path,
       target,
@@ -211,16 +216,14 @@ async function prepareSound(
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg) throw new Error("FFmpeg is needed to read media.");
   await mkdirWithinProjectAsync(dirname(folder), folder);
-  const taken = new Set<string>(await readdir(folder));
+  const taken = new Set(
+    (await readdir(folder)).map((name) => name.toLowerCase()),
+  );
   const decoded = new Map<string, MediaFacts>();
   for (const [path, audio] of files) {
     // Resolve swaps a WAV named like its video (a.wav, a.mp4) back to the video's silent sound.
     const stem = `${safeName(basename(path, extname(path)), "Media")} sound`;
-    let name = `${stem}.wav`;
-    for (let number = 2; taken.has(name); number++)
-      name = `${stem} ${number}.wav`;
-    taken.add(name);
-    const target = join(folder, name);
+    const target = join(folder, freeName(taken, stem, ".wav"));
     // Cutroom's MP4 plays mono at full level on both sides. Resolve's mono pan reduces each side by 3 dB.
     const filters = ["aresample=async=1:first_pts=0"];
     if (audio.channels === 1) filters.push("pan=stereo|FL=c0|FR=c0");
@@ -440,13 +443,9 @@ async function rampSound(
   const taken = new Set<string>();
   const files = new Map<string, string>();
   for (const { clip } of sounds) {
-    const extension = extname(clip.src!);
-    const stem = `${safeName(basename(clip.src!, extension), "Media")} ramp`;
-    let name = `${stem}.wav`;
-    for (let number = 2; taken.has(name); number++)
-      name = `${stem} ${number}.wav`;
-    taken.add(name);
-    files.set(clip.id, join(folder, name));
+    const name = mediaName(clip.src!);
+    const stem = `${safeName(basename(name, extname(name)), "Media")} ramp`;
+    files.set(clip.id, join(folder, freeName(taken, stem, ".wav")));
   }
   const runFile = (
     { clip, path }: (typeof sounds)[number],

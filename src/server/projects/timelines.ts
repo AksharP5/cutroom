@@ -23,12 +23,12 @@ import type { HistoryFileChange, HistoryWho } from "../history/historyLog";
 import type { ProjectHistory } from "../history/projectHistory";
 import { copyCaptions } from "../captions/captions";
 import { readCutNotes, writeCutNotes } from "../transcript/cutNotes";
+import { createCaptionsFile, placedCaptions } from "../captions/project";
 import {
-  compositionFrame,
-  createCaptionsFile,
-  placedCaptions,
-} from "../captions/project";
-import { rewriteElements } from "../timeline/composition";
+  compositionSize,
+  parseComposition,
+  rewriteElements,
+} from "../timeline/composition";
 import type { AttributeChange } from "../timeline/composition";
 import { moveFiles, referenceEdits } from "./mediaFiles";
 import {
@@ -285,8 +285,9 @@ export async function createTimeline(
     project,
     `Create ${candidates[first]!.replace(/\.html$/, "")}`,
     async () => {
-      const { fps, width, height } = compositionFrame(
+      const { root, timeline } = parseComposition(
         (await readSource(project, "index.html")).content,
+        emptyTimelineSettings(),
       );
       const path = await store.createFile(
         project,
@@ -294,9 +295,8 @@ export async function createTimeline(
         (file) =>
           timelinePage({
             name: file.replace(/\.html$/, ""),
-            width,
-            height,
-            fps,
+            ...compositionSize(root),
+            fps: timeline.fps,
             duration: NEW_TIMELINE_SECONDS,
           }),
       );
