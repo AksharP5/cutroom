@@ -70,6 +70,7 @@ import {
   ExportDeliveryGainSchema,
   ExportStageSchema,
   compositionExportName,
+  retimeFrames,
 } from "../../shared/export";
 import {
   estimateExportStage,
@@ -995,17 +996,13 @@ export function createRenderWorkers(configuration: {
           sourcePixels?: number,
         ) => {
           if (!workload) return;
-          const { num, den } = options.fps;
           const frames = ranges
             ? ranges.reduce((total, { start, end }) => total + end - start, 0)
-            : Math.ceil(
-                (frameTime(
-                  workload.durationFrames,
-                  workload.fps ?? options.fps,
-                ) *
-                  num) /
-                  den,
-              );
+            : retimeFrames(
+                { start: 0, end: workload.durationFrames },
+                workload.fps ?? options.fps,
+                options.fps,
+              ).end;
           return planCaptureBrowsers({
             available,
             frames,
@@ -1099,17 +1096,13 @@ export function createRenderWorkers(configuration: {
               ({ start, end, reason }) => ({ start, end, reason }),
             );
           else {
-            const frames = output?.range ?? {
-              start: 0,
-              end: Math.ceil(
-                (frameTime(
-                  workload?.durationFrames ?? 0,
-                  workload?.fps ?? options.fps,
-                ) *
-                  options.fps.num) /
-                  options.fps.den,
-              ),
-            };
+            const frames =
+              output?.range ??
+              retimeFrames(
+                { start: 0, end: workload?.durationFrames ?? 0 },
+                workload?.fps ?? options.fps,
+                options.fps,
+              );
             state.captureNotes = [{ ...frames, reason: planned.reason }];
           }
         }
