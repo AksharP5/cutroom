@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import type {
   Options,
+  SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk/core";
 import { ClaudeRuntime } from "../src/server/agents/claude";
+import type { AgentEvent } from "../src/shared/agent";
 
 test.each([undefined, "previous-session"])(
   "Claude sends standing instructions and keeps turn content separate (resume: %s)",
@@ -160,6 +162,89 @@ test("Claude hears which field was wrong before the user is asked to approve the
       behavior: "allow",
     });
     expect(asked).toEqual(["Edit a clip?"]);
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test("a stopped Claude turn ends quietly and keeps every paragraph of its message", async () => {
+  const events: AgentEvent[] = [];
+  const stopped = Promise.withResolvers<void>();
+  const stream = (event: object) => ({ type: "stream_event", event });
+  const write = (text: string) => [
+    stream({ type: "content_block_start", content_block: { type: "text" } }),
+    stream({
+      type: "content_block_delta",
+      delta: { type: "text_delta", text },
+    }),
+    {
+      type: "assistant",
+      message: { id: "reply", content: [{ type: "text", text }] },
+    },
+  ];
+  // Only the fields Cutroom reads, as Claude Code writes them.
+  const output: SDKMessage[] = JSON.parse(
+    JSON.stringify([
+      stream({ type: "message_start", message: { id: "reply" } }),
+      ...write("The intro is slow."),
+      ...write("I will trim it."),
+    ]),
+  );
+  const interrupted: SDKMessage = JSON.parse(
+    JSON.stringify({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: ["[ede_diagnostic] result_type=user last_content_type=n/a"],
+    }),
+  );
+  const runtime = new ClaudeRuntime(
+    {
+      cwd: "/projects/harbor",
+      agentToken: "test-token",
+      emit: (event) => events.push(event),
+      request: async ({ id }) => ({ requestId: id, decision: "deny" }),
+    },
+    {},
+    () => ({
+      initializationResult: async () => ({
+        commands: [],
+        agents: [],
+        output_style: "",
+        available_output_styles: [],
+        models: [],
+        account: {},
+      }),
+      close: () => {},
+      interrupt: async () => {
+        stopped.resolve();
+        return undefined;
+      },
+      async *[Symbol.asyncIterator]() {
+        yield* output;
+        await stopped.promise;
+        yield interrupted;
+        await new Promise(() => {});
+      },
+    }),
+  );
+  try {
+    const turn = runtime.send({
+      text: "Tighten it.",
+      attachments: [],
+      skills: [],
+    });
+    await Bun.sleep(5);
+    await runtime.interrupt();
+    await turn;
+    const reply = "The intro is slow.\n\nI will trim it.";
+    expect(
+      events.flatMap((event) => (event.type === "delta" ? event.text : [])),
+    ).toEqual(["The intro is slow.", "\n\n", "I will trim it."]);
+    expect(
+      events.findLast((event) => event.type === "message")?.message,
+    ).toMatchObject({ id: "reply", text: reply, status: "complete" });
+    expect(events.some((event) => event.type === "error")).toBe(false);
   } finally {
     runtime.dispose();
   }
