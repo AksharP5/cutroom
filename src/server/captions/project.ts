@@ -12,6 +12,7 @@ import type {
   CaptionLayout,
   CaptionStyle,
   Captions,
+  CaptionsRange,
   CaptionsView,
 } from "../../shared/captions";
 import type { Project, Transcript, TranscriptView } from "../../shared/project";
@@ -691,7 +692,7 @@ const cue = ({
  * start. A line a split divides stays one cue while its pieces still meet; moved apart, each part
  * keeps its own time.
  */
-export function transcriptCues(
+function transcriptLines(
   pieces: readonly PlacedCaptions[],
   range = { start: 0, end: Infinity },
 ) {
@@ -712,15 +713,22 @@ export function transcriptCues(
     else if (first) lines.push(first);
     lines.push(...rest);
   }
-  return lines.toSorted((a, b) => a.start - b.start).map(cue);
+  return lines.toSorted((a, b) => a.start - b.start);
 }
 
-/** The editor's and agents' view of a transcript's captions, with lines in composition time. */
+export const transcriptCues = (...placed: Parameters<typeof transcriptLines>) =>
+  transcriptLines(...placed).map(cue);
+
+/**
+ * The editor's and agents' view of a transcript's captions, with lines in composition time. A
+ * `range` in seconds leaves out the lines that show outside it.
+ */
 export function captionsView(
   [placed, ...rest]: readonly [PlacedCaptions, ...PlacedCaptions[]],
   transcript: PlayedTranscript,
   sourceFile: string,
   parsed: ParsedComposition,
+  { from = -Infinity, to = Infinity }: CaptionsRange = {},
 ): CaptionsView {
   const { html, timeline } = parsed;
   const composition = { fps: timeline.fps, ...captionsFrame(parsed, timeline) };
@@ -735,6 +743,21 @@ export function captionsView(
     // A transcript whose clip left the timeline has nothing to follow; its captions stay as written.
     if (!(error instanceof HttpError)) throw error;
   }
+  const layout = captionLayout(placed.captions, placed.frame);
+  const lines = transcriptLines(pieces);
+  const shown = lines.filter(({ start, end }) => start < to && end > from);
+  // Lines whose words are all cut show nowhere, so only a range leaves them out.
+  if (shown.length < lines.length) {
+    const ids = new Set(
+      shown.flatMap(({ group }) => group.words.map(({ id }) => id)),
+    );
+    const inRange = (line: string[]) => line.some((id) => ids.has(id));
+    const first = layout.lines.findIndex(inRange);
+    layout.lines =
+      first < 0
+        ? []
+        : layout.lines.slice(first, layout.lines.findLastIndex(inRange) + 1);
+  }
   return {
     transcriptId: transcript.id,
     sourceFile,
@@ -743,10 +766,10 @@ export function captionsView(
     style: placed.captions.style,
     font: placed.captions.font,
     fonts: timeline.fonts ?? [],
-    layout: captionLayout(placed.captions, placed.frame),
+    layout,
     stale,
     handEdits: handEdits(pieces, transcript, timeline, composition, html),
-    cues: transcriptCues([placed]),
+    cues: shown.map(cue),
     edits: Object.fromEntries(edits),
     wordTransforms: placed.captions.wordTransforms,
   };
