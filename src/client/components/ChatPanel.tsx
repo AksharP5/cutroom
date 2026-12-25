@@ -344,16 +344,14 @@ export function ChatPanel({
   pendingDraft.current = { version: 1, text: draft, attachments, skillChoices };
 
   useEffect(() => {
-    setSkillChoices((previous) => {
-      const named = Object.entries(previous);
-      if (!named.length) return previous;
-      const mentions = skillMentions(draft);
-      const remaining = named.filter(([name]) => mentions.has(name));
-      return remaining.length === named.length
-        ? previous
-        : Object.fromEntries(remaining);
-    });
-  }, [draft]);
+    const named = Object.entries(skillChoices);
+    const mentions = skillMentions(draft);
+    const remaining = named.filter(([name]) => mentions.has(name));
+    // An update that changes nothing still counts towards React's limit, and a fast burst of
+    // typing that reaches it loses a letter.
+    if (remaining.length !== named.length)
+      setSkillChoices(Object.fromEntries(remaining));
+  }, [draft, skillChoices]);
 
   const saveDraft = useCallback(() => {
     try {
