@@ -9,6 +9,7 @@ import {
   rename,
   rm,
   stat,
+  symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -323,6 +324,38 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     }
   },
 );
+
+test("starting leaves the cutouts another running Cutroom is exporting", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-cutouts-"));
+  const folders = {
+    dataDir: join(root, "data"),
+    projectsDir: join(root, "projects"),
+  };
+  const outside = join(root, "outside");
+  const ended = Bun.spawn(["true"]);
+  await ended.exited;
+  try {
+    const before = await createApp(folders);
+    const project = await before.projects.create({ name: "Exporting" });
+    const linked = await before.projects.create({ name: "Linked" });
+    await before.dispose();
+    const cutouts = join(project.path, "mattes/.export");
+    for (const folder of [
+      join(cutouts, `export-${process.pid}-running`),
+      join(cutouts, `export-${ended.pid}-closed`),
+      join(cutouts, "9796b8fa-3967-42a2-b295-23c525b1e04c"),
+      join(outside, "kept"),
+      join(linked.path, "mattes"),
+    ])
+      await mkdir(folder, { recursive: true });
+    await symlink(outside, join(linked.path, "mattes/.export"));
+    await (await createApp(folders)).dispose();
+    expect(await readdir(cutouts)).toEqual([`export-${process.pid}-running`]);
+    expect(await readdir(outside)).toEqual(["kept"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("agents cannot remove a project", async () => {
   const fixture = await projectFixture();

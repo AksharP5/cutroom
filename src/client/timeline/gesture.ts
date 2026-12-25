@@ -1,5 +1,6 @@
 import { audioGainToDb } from "@hyperframes/core/audio-gain";
 import { gainFromDrag, laneFromLevel } from "./mix";
+import type { BeatsOf } from "../../shared/timeline/beats";
 import type { GainDrag } from "./mix";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { z } from "zod";
@@ -319,16 +320,23 @@ export function cursorForIntent(intent: Intent | null): LaneCursor | undefined {
 export interface SnapTarget {
   frame: number;
   name: string;
+  /** A beat in a clip's music, which gives way to every other target in reach. */
+  beat?: true;
 }
 
 const defaultSnapTargetsCache = new WeakMap<
   Timeline,
-  { playhead: number; targets: readonly SnapTarget[] }
+  {
+    playhead: number;
+    beats: BeatsOf | null;
+    targets: readonly SnapTarget[];
+  }
 >();
 
 function computeSnapTargets(
   timeline: Timeline,
   playhead: number,
+  beats: BeatsOf | null,
   moving?: ReadonlySet<string>,
   until = Infinity,
   movingEdges?: ReadonlyMap<string, "start" | "end">,
@@ -370,23 +378,36 @@ function computeSnapTargets(
   }
   const targets: SnapTarget[] = [];
   for (const [frame, name] of named) targets.push({ frame, name });
+  if (beats)
+    for (const clip of timeline.clips) {
+      if (moving?.has(clip.id)) continue;
+      const cutoff = trackUntil?.get(clip.track) ?? until;
+      for (const { frame } of beats(clip)) {
+        if (frame >= cutoff) break;
+        if (named.has(frame)) continue;
+        named.set(frame, "Beat");
+        targets.push({ frame, name: "Beat", beat: true });
+      }
+    }
   return targets.sort((a, b) => a.frame - b.frame);
 }
 
 function defaultSnapTargets(
   timeline: Timeline,
   playhead: number,
+  beats: BeatsOf | null,
 ): readonly SnapTarget[] {
   const cached = defaultSnapTargetsCache.get(timeline);
-  if (cached && cached.playhead === playhead) return cached.targets;
-  const targets = computeSnapTargets(timeline, playhead);
-  defaultSnapTargetsCache.set(timeline, { playhead, targets });
+  if (cached && cached.playhead === playhead && cached.beats === beats)
+    return cached.targets;
+  const targets = computeSnapTargets(timeline, playhead, beats);
+  defaultSnapTargetsCache.set(timeline, { playhead, beats, targets });
   return targets;
 }
 
 /**
- * Frames a dragged edge snaps to, sorted, one name each: the playhead, in and out, markers, and
- * the edges of clips that stay put, in that order when they share a frame. `moving` clips are
+ * Frames a dragged edge snaps to, sorted, one name each: the playhead, in and out, markers, the
+ * edges of clips that stay put, and their beats, in that order when they share a frame. `moving` clips are
  * left out, and with `until`, so is every edge after that frame, which a ripple is about to move.
  */
 export function snapTargets(
@@ -396,6 +417,7 @@ export function snapTargets(
   until = Infinity,
   movingEdges?: ReadonlyMap<string, "start" | "end">,
   trackUntil?: ReadonlyMap<number, number>,
+  beats: BeatsOf | null = null,
 ): SnapTarget[] {
   if (
     (!moving || moving.size === 0) &&
@@ -403,10 +425,11 @@ export function snapTargets(
     (!movingEdges || movingEdges.size === 0) &&
     (!trackUntil || trackUntil.size === 0)
   )
-    return defaultSnapTargets(timeline, playhead).slice();
+    return defaultSnapTargets(timeline, playhead, beats).slice();
   return computeSnapTargets(
     timeline,
     playhead,
+    beats,
     moving,
     until,
     movingEdges,
@@ -416,7 +439,8 @@ export function snapTargets(
 
 /**
  * The smallest shift that puts one of `edges` on a target no more than `reach` frames away,
- * and the target it lands on. `targets` are sorted. Null when nothing is in reach.
+ * and the target it lands on. `targets` are sorted. Null when nothing is in reach. A beat is
+ * chosen only when nothing else is, so music never pulls a clip off the cut beside it.
  *
  * `held` is the frame the drag snapped to last time. It keeps the edge until every edge is more
  * than `SNAP_RELEASE_PX` away, half again `reach`, so a hand held at the edge of reach does not
@@ -430,18 +454,17 @@ export function snap(
 ): { by: number; at: SnapTarget } | null {
   if (reach <= 0) return null;
   let best: { by: number; at: SnapTarget } | null = null;
-  const consider = (
-    at: SnapTarget | undefined,
-    edge: number,
-    within: number,
-  ) => {
-    if (!at) return;
+  let holding = false;
+  const consider = (at: SnapTarget, edge: number, within: number) => {
     const by = at.frame - edge;
+    if (Math.abs(by) > within + 1e-9) return false;
     if (
-      Math.abs(by) <= within + 1e-9 &&
-      (!best || Math.abs(by) < Math.abs(best.by))
+      !best ||
+      (best.at.beat && !at.beat) ||
+      (best.at.beat === at.beat && !holding && Math.abs(by) < Math.abs(best.by))
     )
       best = { by, at };
+    return true;
   };
   const index = (frame: number) => {
     let low = 0;
@@ -458,12 +481,18 @@ export function snap(
     if (target?.frame === held)
       for (const edge of edges)
         consider(target, edge, (reach * SNAP_RELEASE_PX) / SNAP_PX);
-    if (best) return best;
+    if (best && !target?.beat) return best;
+    holding = best !== null;
   }
   for (const edge of edges) {
     const low = index(edge);
-    consider(targets[low - 1], edge, reach);
-    consider(targets[low], edge, reach);
+    // Past the beats on each side, to the nearest other target.
+    for (const step of [-1, 1])
+      for (
+        let at = step < 0 ? low - 1 : low;
+        targets[at] && consider(targets[at]!, edge, reach) && targets[at]!.beat;
+        at += step
+      );
   }
   return best;
 }
@@ -794,6 +823,7 @@ export function beginDrag(
   selection: ReadonlySet<string>,
   origin: number,
   playhead: number,
+  beats: BeatsOf | null = null,
 ): Drag {
   const named = selection.size
     ? timeline.clips.filter((clip) => selection.has(clip.id))
@@ -894,10 +924,11 @@ export function beginDrag(
       until === undefined &&
       movingEdges.size === 0 &&
       !trackUntil
-        ? defaultSnapTargets(timeline, playhead)
+        ? defaultSnapTargets(timeline, playhead, beats)
         : computeSnapTargets(
             timeline,
             playhead,
+            beats,
             moving,
             until,
             movingEdges,
@@ -1647,12 +1678,14 @@ export const snapDrop = (
   frame: number,
   playhead: number,
   reach: number,
+  beats: BeatsOf | null = null,
 ) =>
   Math.max(
     0,
     Math.round(
       frame +
-        (snap([frame], defaultSnapTargets(timeline, playhead), reach)?.by ?? 0),
+        (snap([frame], defaultSnapTargets(timeline, playhead, beats), reach)
+          ?.by ?? 0),
     ),
   );
 
@@ -1704,10 +1737,11 @@ export function dropPreview(
   reach: number,
   create: readonly Track[] = [],
   mode: "overwrite" | "insert" = "overwrite",
+  beats: BeatsOf | null = null,
 ): Preview {
   const hit = snap(
     [frame, frame + media.frames],
-    defaultSnapTargets(timeline, playhead),
+    defaultSnapTargets(timeline, playhead, beats),
     reach,
   );
   const targetAt = Math.round(frame + (hit?.by ?? 0));

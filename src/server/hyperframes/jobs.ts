@@ -283,7 +283,7 @@ async function processGroupExited(pid: number, timeoutMs: number) {
   );
 }
 
-async function pinnedLibraries(
+export async function pinnedLibraries(
   html: string,
   projectDir: string,
   sources: Record<string, string> | undefined,
@@ -362,7 +362,12 @@ async function directPlan(
     libraries,
     options.fps,
   );
-  const scenes = await sceneLayers(html, options.project.dir, sources);
+  const scenes = await sceneLayers(
+    html,
+    options.project.dir,
+    sources,
+    captions?.hosts,
+  );
   const planned = await planWithShapes(
     (shapes) =>
       planDirectExport(
@@ -853,19 +858,28 @@ export function createRenderWorkers(configuration: {
           });
           worker = mix.worker;
           let completed = false;
-          for await (const event of mix.events) {
-            if (isCancelling()) continue;
-            if (event.type === "progress") {
-              state.stage = event.stage;
-              job.transition({
-                status: "running",
-                progress: event.progress / 100,
-              });
+          try {
+            for await (const event of mix.events) {
+              if (isCancelling()) continue;
+              if (event.type === "progress") {
+                state.stage = event.stage;
+                job.transition({
+                  status: "running",
+                  progress: event.progress / 100,
+                });
+              }
+              if (event.type === "exported") {
+                state.loudness = event.loudness;
+                completed = true;
+              }
             }
-            if (event.type === "exported") {
-              state.loudness = event.loudness;
-              completed = true;
-            }
+          } catch (error) {
+            throw new Error(
+              renderFailure(
+                "process_audio",
+                error instanceof Error ? error.message : String(error),
+              ),
+            );
           }
           const code = await worker.exited;
           if (isCancelling()) return;

@@ -28,13 +28,14 @@ const automationFrame = (seconds: number, fps: Fps) =>
   Math.round(((seconds * fps.num) / fps.den) * 1e3) / 1e3;
 
 /**
- * Straight runs from `start` to `end` that follow `value` within a ten-thousandth, ending on `end`.
+ * Straight runs from `start` to `end` that follow `value` within `tolerance`, ending on `end`.
  * The point at `start` is the caller's.
  */
-function linearRun(
+export function linearRun(
   value: (time: number) => number,
   start: number,
   end: number,
+  tolerance = 0.0001,
   depth = 0,
 ): HfAutomationLane["points"] {
   const middle = (start + end) / 2;
@@ -45,12 +46,12 @@ function linearRun(
         Math.abs(
           value(start + (end - start) * fraction) -
             (value(start) + (value(end) - value(start)) * fraction),
-        ) > 0.0001,
+        ) > tolerance,
     )
   )
     return [
-      ...linearRun(value, start, middle, depth + 1),
-      ...linearRun(value, middle, end, depth + 1),
+      ...linearRun(value, start, middle, tolerance, depth + 1),
+      ...linearRun(value, middle, end, tolerance, depth + 1),
     ];
   return [{ t: end, v: value(end) }];
 }
@@ -102,13 +103,11 @@ export function offsetAutomation(automation: string, seconds: number) {
 }
 
 /**
- * Automation for the same media at another constant speed: each point's time is scaled by `scale`,
- * then moved `by` seconds later.
+ * Automation for the same media at another speed: `timeOf` gives each point's new time in seconds.
  */
 export function retimeAutomation(
   automation: string | null,
-  scale: number,
-  by: number,
+  timeOf: (seconds: number) => number,
 ) {
   if (!automation) return automation;
   const parsed = parseAutomation(automation);
@@ -122,10 +121,10 @@ export function retimeAutomation(
               ...lane,
               points: lane.points.map((point) => ({
                 ...point,
-                t: microseconds(point.t * scale),
+                t: microseconds(timeOf(point.t)),
               })),
             },
-            -by,
+            0,
           ),
     ),
   });
@@ -156,13 +155,32 @@ export function openAutomation(
       const before = lane.points.filter((point) => point.t < at);
       const after = lane.points.filter((point) => point.t >= at);
       if (lane.target === RATE_TARGET || !after.length) return lane;
-      const v = sampleAutomationLane(lane, at);
+      const value = (time: number) => sampleAutomationLane(lane, time);
+      const v = value(at);
+      const last = before.at(-1);
+      const next = after[0]!;
+      if (last && next.t > at && last.ease !== "hold" && isBentSegment(last)) {
+        // Cut inside a curve: straight runs keep the shape of both parts.
+        const points = [
+          ...before.slice(0, -1),
+          { t: last.t, v: last.v },
+          ...linearRun(value, last.t, at),
+          { t: microseconds(at + by), v },
+          ...[...linearRun(value, at, next.t).slice(0, -1), ...after].map(
+            (point) => ({ ...point, t: microseconds(point.t + by) }),
+          ),
+        ];
+        if (points.length > MAX_AUTOMATION_POINTS)
+          throw new TimelineError(
+            "unsupported",
+            "The edit would exceed HyperFrames' automation limit.",
+          );
+        return { ...lane, points };
+      }
       const held = before.length
         ? [
             { t: at, v },
-            ...(after[0]!.t === at
-              ? []
-              : [{ ...levelInto(lane, at), t: at + by }]),
+            ...(next.t === at ? [] : [{ ...levelInto(lane, at), t: at + by }]),
           ]
         : [];
       return {

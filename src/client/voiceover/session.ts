@@ -23,6 +23,7 @@ type Take = {
   duration: number;
   file: string | null;
   droppedMs: number;
+  notice: string;
 };
 type State =
   | { kind: "idle" }
@@ -75,8 +76,15 @@ type Transition = {
   [Kind in keyof typeof transitions]: keyof (typeof transitions)[Kind];
 }[keyof typeof transitions];
 
+const trackName = ({ tracks }: Timeline, index: number) => {
+  const audio = tracks.filter((track) => track.kind === "audio");
+  const at = audio.findIndex((track) => track.index === index);
+  return at < 0 ? "a new audio track" : `A${at + 1}`;
+};
+
 const UploadSchema = z.object({ files: z.array(z.string()).length(1) });
 const DEVICE_KEY = "cutroom.voiceover.input";
+const NOTICED_LAG_SECONDS = 0.3;
 
 /** One project owns one armed microphone. Audio samples and meter updates stay outside React. */
 export function createVoiceoverSession(projectId: string) {
@@ -254,6 +262,7 @@ export function createVoiceoverSession(projectId: string) {
         const take = { composition, track: armed.track, start: frame, loop };
         transition("start", { kind: "starting", ...take });
         clearMessage();
+        let landing = armed.track.index;
         stopTransport = useTransport.subscribe((next, previous) => {
           if (next.state.kind !== "playing") {
             const reachedEnd =
@@ -261,15 +270,34 @@ export function createVoiceoverSession(projectId: string) {
             void stop(false, reachedEnd ? duration : previous.frame);
             return;
           }
-          if (get().state.kind !== "starting" || next.frame <= frame) return;
-          const clock = transport.clock();
-          if (!clock || clock.time <= frameTime(frame, fps)) return;
-          microphone?.alignToPlayback(
-            clock.time - frameTime(frame, fps),
-            clock.at,
-          );
-          transition("record", { kind: "recording", ...take });
-          onRecording();
+          if (get().state.kind === "starting") {
+            if (next.frame <= frame) return;
+            const clock = transport.clock();
+            if (!clock || clock.time <= frameTime(frame, fps)) return;
+            microphone?.alignToPlayback(
+              clock.time - frameTime(frame, fps),
+              clock.at,
+            );
+            transition("record", { kind: "recording", ...take });
+            onRecording();
+          }
+          const { view, composition: open } = useTimeline.getState();
+          if (view && open === composition && next.frame > frame) {
+            // A clip the take has reached moves it off the track it began on.
+            const { index } = voiceoverTrack(
+              view.timeline,
+              armed.track,
+              frame,
+              next.frame - frame,
+            );
+            if (index !== landing) {
+              landing = index;
+              notify(
+                `Recording on ${trackName(view.timeline, index)}.`,
+                "info",
+              );
+            }
+          }
         });
         // Bound memory and upload size even on very long timelines: at most 173 MB of mono PCM.
         limit = window.setTimeout(() => void stop(), 1800 * 1000);
@@ -303,8 +331,22 @@ export function createVoiceoverSession(projectId: string) {
       if (disposed) return;
       const src = take.file;
       const label = "Record voiceover";
-      const place = (timeline: Timeline) =>
-        voiceoverCommands(timeline, track, take.start, take.duration, src);
+      let landed = track.index;
+      const place = (timeline: Timeline) => {
+        landed = voiceoverTrack(
+          timeline,
+          track,
+          take.start,
+          take.duration,
+        ).index;
+        return voiceoverCommands(
+          timeline,
+          track,
+          take.start,
+          take.duration,
+          src,
+        );
+      };
       const left = useTimeline.getState().composition !== take.composition;
       if (left)
         await editLeftTimeline(projectId, take.composition, label, place).catch(
@@ -325,13 +367,18 @@ export function createVoiceoverSession(projectId: string) {
         mediaRevision: state.mediaRevision + 1,
       }));
       clearMessage();
-      if (left)
-        notify(
-          `Voiceover saved to ${compositionName(take.composition)}.`,
-          "info",
-        );
-      if (take.droppedMs)
-        notify(`${take.droppedMs} ms of microphone audio dropped`);
+      const timeline = useTimeline.getState().view?.timeline;
+      const notices = [
+        left && `Voiceover saved to ${compositionName(take.composition)}.`,
+        !left &&
+          timeline &&
+          landed !== track.index &&
+          `Voiceover saved on ${trackName(timeline, landed)}, because ${trackName(timeline, track.index)} had no room for the whole take.`,
+        take.notice,
+        take.droppedMs && `${take.droppedMs} ms of microphone audio dropped`,
+      ].filter(Boolean);
+      if (notices.length)
+        notify(notices.join(" "), take.droppedMs ? "error" : "info");
     } catch (error) {
       if (disposed) return;
       transition("failed", { kind: "save-failed", track, take });
@@ -358,13 +405,18 @@ export function createVoiceoverSession(projectId: string) {
     transition("stop", { kind: "saving", track: recording.track });
     transport.dispatch({ type: "stop" });
     const { frame, fps } = useTransport.getState();
-    const duration = Math.min(
-      maxLength,
-      Math.max(1, (playedThrough ?? frame) - recording.start),
-    );
+    const played = (playedThrough ?? frame) - recording.start;
     useTransport.setState({ loop: recording.loop });
     try {
-      const captured = await microphone.finish(frameTime(duration, fps));
+      // The microphone times the take: playback can fall behind while the person keeps talking.
+      const heard = microphone.heard();
+      const duration = Math.min(
+        maxLength,
+        Math.max(1, played, Math.floor((heard * fps.num) / fps.den)),
+      );
+      const placed = frameTime(duration, fps);
+      const behind = heard - frameTime(played, fps);
+      const captured = await microphone.finish(Math.max(heard, placed));
       if (disposed) return;
       if (discard && (await confirmDiscard("recording"))) {
         if (disposed) return;
@@ -380,6 +432,12 @@ export function createVoiceoverSession(projectId: string) {
         duration,
         start: recording.start,
         file: null,
+        notice:
+          behind <= NOTICED_LAG_SECONDS
+            ? ""
+            : heard - placed > NOTICED_LAG_SECONDS
+              ? `Playback fell ${behind.toFixed(1)} s behind while you recorded, so the timeline ended before you did. The last ${(heard - placed).toFixed(1)} s are in the take's file, past the end of its clip.`
+              : `Playback fell ${behind.toFixed(1)} s behind while you recorded, so later words may sit late against the picture.`,
       });
     } catch (error) {
       if (!disposed) {
@@ -399,16 +457,9 @@ export function createVoiceoverSession(projectId: string) {
         (track) => track.kind === "audio" && !track.locked,
       ) ?? newTrack(nextTrackIndex(timeline.tracks), "audio");
     const track = voiceoverTrack(timeline, first, frame, 1);
-    const audio = timeline.tracks.filter((track) => track.kind === "audio");
-    const index = audio.findIndex((current) => current.index === track.index);
     await arm(track);
     await start(() =>
-      notify(
-        index < 0
-          ? "Recording on a new audio track."
-          : `Recording on A${index + 1}.`,
-        "info",
-      ),
+      notify(`Recording on ${trackName(timeline, track.index)}.`, "info"),
     );
   }
 

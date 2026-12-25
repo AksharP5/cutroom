@@ -110,6 +110,8 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
       timelineEnd: z.number().nullable(),
       /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
       afterInsert: z.boolean().optional(),
+      /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */
+      cutAwayAt: z.number().optional(),
     }),
   ),
   duration: z.number().nonnegative(),
@@ -426,7 +428,7 @@ export const MediaClipSchema = z.object({
   uses: z.number().int().positive(),
   /**
    * The editing proxy the preview plays for a video the browser cannot decode, such as HEVC or
-   * ProRes. Absent for a video that plays as it is.
+   * ProRes. Absent for a video that plays as it is, or that the open timeline does not play.
    */
   proxy: JobStateSchema.optional(),
   /** A video's timeline filmstrip, done once every tile is made. */

@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
+import { writeFileAtomically } from "../atomicWrite";
 import type { Project } from "../../shared/project";
 import { ExportLoudnessSchema } from "../../shared/export";
 import type { ExportLoudness } from "../../shared/export";
@@ -135,11 +135,11 @@ export function createProjectViewStore() {
           await projectStatePath(project, ".cutroom", true),
         );
         const path = await projectStatePath(project, VIEW_PATH, true);
-        const temporary = `${path}.${randomUUID()}.tmp`;
-        await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
-          mode: 0o600,
-        });
-        await rename(temporary, path);
+        await writeFileAtomically(
+          path,
+          `${JSON.stringify(value, null, 2)}\n`,
+          0o600,
+        );
       });
     writes.set(project.id, completion);
     const finished = () => {
@@ -201,6 +201,25 @@ export function createProjectViewStore() {
         sources: {},
         places: {},
       });
+    },
+    /** Changes a timeline's settings in the write queue, so changes made at once all land. */
+    async update(
+      project: Project,
+      composition: string,
+      change: (current: TimelineViewSettings) => TimelineViewSettings,
+    ) {
+      flush(project);
+      let settings = emptyTimelineViewSettings();
+      await write(project, (current) => {
+        settings = change(
+          preferenceAt(current.timelines, composition) ?? settings,
+        );
+        return {
+          ...current,
+          timelines: { ...current.timelines, [composition]: settings },
+        };
+      });
+      return settings;
     },
     /** Where each timeline was left, including places still waiting to be written. */
     async readPlaces(project: Project) {

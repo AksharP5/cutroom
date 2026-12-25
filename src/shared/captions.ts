@@ -124,6 +124,8 @@ export const CaptionGroupSchema = z
   .object({
     start: seconds,
     end: seconds,
+    /** The line ends early, where the timeline cuts away to another clip. */
+    cutAway: z.boolean().optional(),
     words: z.array(CaptionWordSchema).min(1).max(100),
   })
   .refine(
@@ -192,6 +194,26 @@ export const CaptionsViewSchema = z.object({
   edits: z.record(z.string(), z.string()),
   /** Geometry overrides by transcript word ID. */
   wordTransforms: wordTransforms.default({}),
+  /** What an agent should know about how these captions sit on the picture. */
+  notices: z.array(z.string()).optional(),
+});
+
+/** The captions to read, and the seconds of the composition to read their lines from. */
+export const CaptionsRangeSchema = z.object({
+  transcriptId: z
+    .string()
+    .optional()
+    .describe("One transcript's captions; omit for all"),
+  from: z.coerce
+    .number()
+    .nonnegative()
+    .optional()
+    .describe("Composition seconds; lines ending after it are returned"),
+  to: z.coerce
+    .number()
+    .positive()
+    .optional()
+    .describe("Composition seconds; lines starting before it are returned"),
 });
 
 const noteId = z.string().min(1).optional();
@@ -225,7 +247,7 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       .nullable()
       .optional()
       .describe(
-        "layout.lines from captions_list, split or joined: the same word IDs in the same order, including temporarily cut words.",
+        "Lines from captions_list, split or joined: every word ID between the first and last, in order, cut words too. Other lines stay.",
       ),
     noteId,
   }),
@@ -338,6 +360,7 @@ export type CaptionWord = z.infer<typeof CaptionWordSchema>;
 export type CaptionGroup = z.infer<typeof CaptionGroupSchema>;
 export type Captions = z.infer<typeof CaptionsSchema>;
 export type CaptionsView = z.infer<typeof CaptionsViewSchema>;
+export type CaptionsRange = z.infer<typeof CaptionsRangeSchema>;
 export type CaptionsEdit = z.infer<typeof CaptionsEditSchema>;
 export type SubtitleFormat = z.infer<typeof SubtitleFormatSchema>;
 export type SubtitleImport = z.infer<typeof SubtitleImportSchema>;

@@ -21,7 +21,7 @@ import { createMatteService } from "../src/server/matte/service";
 import type { MatteRequest, MatteService } from "../src/server/matte/service";
 import { mattedVideos, prepareMatteExport } from "../src/server/matte/export";
 import type { MatteJob, MatteStatus } from "../src/shared/matte";
-import { MatteManifestSchema } from "../src/shared/matte";
+import { clipMatte, MatteManifestSchema } from "../src/shared/matte";
 
 const tools = !!Bun.which("ffmpeg") && !!Bun.which("ffprobe");
 const segmenter = new URL("./fixtures/stub-segmenter.ts", import.meta.url);
@@ -1048,3 +1048,60 @@ test.skipIf(!tools)(
     expect((await manifest(project)).mattes).toHaveLength(1);
   },
 );
+
+test.skipIf(!tools)(
+  "a job two timelines need runs until both let it go",
+  async () => {
+    const { project, model, modelFile } = await setup();
+    await alternating(join(project.path, "talk.mp4"));
+    process.env.STUB_SEGMENTER_DELAY_MS = "20";
+    cleanup.push(async () => delete process.env.STUB_SEGMENTER_DELAY_MS);
+    const service = createMatteService({ model, segmenter, modelFile });
+    cleanup.push(() => service.close());
+    const talk = { src: "talk.mp4", from: 0, to: 3 };
+    const running = settled(service, project, ({ jobs }) => jobs[0]!.done > 2);
+    await service.request(project, { ...talk, composition: "index.html" });
+    await service.request(project, { ...talk, composition: "promo.html" });
+    await running;
+    await service.release(project, "index.html", []);
+    const later = await settled(
+      service,
+      project,
+      ({ jobs }) => jobs[0]!.done > 12 || jobs[0]!.status === "stopped",
+    );
+    expect(later.jobs).toMatchObject([{ status: "running" }]);
+    // Remove, Keep and Remove again: the frames the stopping job leaves are asked for afresh.
+    const again = { ...talk, composition: "promo.html" };
+    const [job] = (await service.status(project)).jobs;
+    service.stop(project.id, job!.id);
+    await service.release(project, "promo.html", [again]);
+    const [kept] = (await service.status(project)).jobs;
+    expect(kept!.done).toBeGreaterThan(2);
+    expect((await service.request(project, again)).jobs).toMatchObject([
+      { first: kept!.done, frames: 90 - kept!.done, status: "waiting" },
+    ]);
+    await service.release(project, "promo.html", []);
+    expect(
+      (await service.status(project)).jobs.filter(busy).map(({ id }) => id),
+    ).toEqual([]);
+  },
+);
+
+test("a source that cannot be read says why until it can", async () => {
+  const { project, model, modelFile } = await setup();
+  const service = createMatteService({ model, segmenter, modelFile });
+  cleanup.push(() => service.close());
+  const talk = { src: "talk.jpg", from: 0, to: 1 };
+  const shown = async () =>
+    clipMatte(await service.status(project), talk.src, talk.from, talk.to);
+  for (let tries = 0; tries < 2; tries++)
+    await expect(service.request(project, talk)).rejects.toThrow("not found");
+  expect((await service.status(project)).jobs).toHaveLength(1);
+  expect(await shown()).toMatchObject({
+    state: "failed",
+    error: "Project file not found.",
+  });
+  await writeFile(join(project.path, talk.src), "picture");
+  await service.request(project, talk);
+  expect((await shown()).state).not.toBe("failed");
+});

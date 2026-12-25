@@ -43,7 +43,7 @@ import {
 import { sceneElements } from "./sceneSources";
 import { mediaRemoveLabel } from "./mediaTrash";
 import { projectPath, projectWritePath } from "./path";
-import { readHistorySkips, recordHistorySkip } from "./historySkips";
+import { readHistorySkips, recordHistorySkips } from "./historySkips";
 import type { ReviewService } from "./review";
 import { HISTORY_UNAVAILABLE } from "./store";
 
@@ -420,6 +420,7 @@ function relatedEdits(
     const category = root.category;
     const files = entry.files.filter(({ path, before, after }) => {
       if (paths.has(path)) return true;
+      if (inMediaTrash(path)) return false;
       if (category === "marker")
         return (
           structural &&
@@ -1011,7 +1012,7 @@ export async function replayHistory(
             skipEntryId = ordinaryOwnerUndo ? target.id : undefined;
             const skip = skipEntryId ? { skipEntryId } : {};
             if (input.skip) {
-              await recordHistorySkip(project, skipped, target.id, entries);
+              await recordHistorySkips(project, skipped, [target.id], entries);
               skipped.add(target.id);
               const after = historyCandidate(entries, "undo", who, skipped);
               skippedEdit = {

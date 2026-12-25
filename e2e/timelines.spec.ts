@@ -266,10 +266,23 @@ test("Ctrl+N adds an empty timeline and opens it, Rename keeps it open under its
   await page.getByRole("menuitem", { name: "Rename" }).click();
   const field = list.getByRole("textbox", { name: "Rename Timeline 2" });
   await field.fill("B-roll");
+  // A second Enter while the name saves is not a second rename.
+  let renames = 0;
+  await page.route("**/timelines/rename", async (route) => {
+    renames++;
+    if (renames === 1) await page.keyboard.press("Enter");
+    await route.continue();
+  });
   await field.press("Enter");
   await expect(row("B-roll.html")).toHaveAttribute("aria-current", "true");
   await expect(path).toHaveText("B-roll");
   await expect(row("Timeline 2.html")).toHaveCount(0);
+  expect(renames).toBe(1);
+
+  // After a click, the arrows are the playhead's; after a key, they walk the list.
+  await row("index.html").click();
+  await page.keyboard.press("ArrowDown");
+  await expect(row("B-roll.html")).not.toBeFocused();
 
   await timeline.click({ position: { x: 400, y: 10 } });
   await page.keyboard.press("Control+z");

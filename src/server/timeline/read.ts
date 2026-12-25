@@ -21,7 +21,14 @@ import {
 import type { CompositionMarkup } from "./composition";
 import { generatedTimelineStyles } from "./joinSource";
 import { mediaFacts } from "./media";
-import { hostCode, linkedAddress, linkedFile, linkedIds } from "./splitPage";
+import {
+  hostCode,
+  importedSheets,
+  linkedAddress,
+  linkedFile,
+  linkedIds,
+  missingSheet,
+} from "./splitPage";
 import type { LinkedFile, LinkedUses } from "./splitPage";
 import { declaredFonts } from "./titles";
 
@@ -130,7 +137,66 @@ async function linkedUses(
       }),
     ),
   );
-  if (!versions.length && !links.length) return;
+  interface Sheet {
+    path: string;
+    css: string;
+    own: boolean;
+    applied: (text: string) => string;
+  }
+  const sheets: Sheet[] = [
+    ...pages.flatMap((page) =>
+      authoredCode(page.markup).flatMap(({ element, text }) =>
+        element.tag === "style"
+          ? [
+              {
+                path: page.path,
+                css: text,
+                own: page.path === composition,
+                applied: (css: string) => css,
+              },
+            ]
+          : [],
+      ),
+    ),
+    ...links.flatMap(({ source, own = false }) =>
+      source && /\.css$/i.test(source.path)
+        ? [
+            {
+              path: source.path,
+              css: source.content,
+              own,
+              applied: (css: string) => css,
+            },
+          ]
+        : [],
+    ),
+  ];
+  const imported: (Sheet & { version: string })[] = [];
+  const seen = new Set<string>();
+  // Sheets a loop adds are read in turn, so what an imported one imports is followed too.
+  for (const sheet of sheets)
+    for (const { src, applied } of importedSheets(sheet.css)) {
+      const path = localMediaPath(sheet.path, src);
+      const key = `${path ?? src} ${sheet.own} ${applied("")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const source = path === null ? null : await load(path);
+      if (!source) {
+        versions.push(`${path ?? src} unreadable`);
+        files.push(missingSheet(path ?? src));
+        continue;
+      }
+      const next = {
+        path: source.path,
+        css: source.content,
+        own: sheet.own,
+        applied: (css: string) => sheet.applied(applied(css)),
+        version: source.version,
+      };
+      sheets.push(next);
+      imported.push(next);
+    }
+  if (!versions.length && !links.length && !imported.length) return;
   const own = new Set(markup.all.flatMap(({ attrs }) => attrs.id ?? []));
   const ids = new Map<string, string>();
   for (const link of links) {
@@ -151,6 +217,14 @@ async function linkedUses(
     files.push(file);
     if (!link.own || source.path !== path) continue;
     for (const id of linkedIds(file, source.content, own))
+      if (!ids.has(id)) ids.set(id, path);
+  }
+  for (const { path, css, own: ofPage, applied, version } of imported) {
+    versions.push(`${path} ${version}`);
+    const file = linkedFile(path, applied(css));
+    files.push(file);
+    if (!ofPage) continue;
+    for (const id of linkedIds(file, css, own))
       if (!ids.has(id)) ids.set(id, path);
   }
   return { files, ids, version: versions.join() };

@@ -385,6 +385,35 @@ test("a constant speed change shows each held layout and keyframe on the source 
   }
 });
 
+test("a speed ramp shows each held layout on the source frames it was set on", () => {
+  const base = setup(true);
+  const held = save(base.html, base.timeline, [
+    { type: "setScene", from: 60, to: 120, scene: "inset" },
+  ]);
+  const ramped = save(held.html, held.timeline, [
+    {
+      type: "setSpeed",
+      clipId: "cam",
+      points: [
+        { frame: 0, speed: 2, ease: "hold" },
+        { frame: 45, speed: 1 },
+      ],
+    },
+  ]);
+  for (const id of ["cam", "scr"]) {
+    const clip = ramped.timeline.clips.find((c) => c.id === id)!;
+    // Source frame 60 plays at 30, and 120 at 75: 90 frames by 45, then 30 more.
+    expect([0, 29, 30, 74, 75, 89].map((f) => sceneAt(clip, f))).toEqual([
+      "side",
+      "side",
+      "inset",
+      "inset",
+      "side",
+      "side",
+    ]);
+  }
+});
+
 test("a title or zoom inserted into a held take keeps later edits possible and the zoom drawn", () => {
   const base = setup();
   const titled = save(base.html, base.timeline, [

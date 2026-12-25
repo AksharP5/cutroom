@@ -1448,6 +1448,26 @@ test("Esc after setting or clearing a note end discards the note and keeps its t
       }),
     ).toHaveAttribute("aria-pressed", "true");
   }
+
+  // Esc in the middle of a stroke takes the stroke with the tool.
+  const from = await project.at(0.2, 0.2);
+  const to = await project.at(0.4, 0.4);
+  const live = page.locator("path[data-live]").first();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  await expect(live).toHaveAttribute("d", /^M/);
+  await page.keyboard.press("Escape");
+  await expect(live).toHaveAttribute("d", "");
+  await page.mouse.up();
+
+  // Space presses the button that has the keyboard instead of typing in the note.
+  await page.keyboard.press("c");
+  await page.mouse.click(from.x, from.y);
+  await field.fill("Discard this too");
+  await page.getByRole("button", { name: "Discard note" }).focus();
+  await page.keyboard.press("Space");
+  await expect(field).toBeHidden();
   expect(await project.notes()).toHaveLength(0);
 });
 

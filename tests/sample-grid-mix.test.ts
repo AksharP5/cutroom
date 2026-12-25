@@ -25,6 +25,7 @@ async function mixed(
   totalFrames: number,
   html: string,
   marks?: readonly [number, number],
+  gain = 1,
 ) {
   await writeFile(
     join(dir, `${name}.html`),
@@ -38,17 +39,16 @@ async function mixed(
     name,
     ...[...fps, totalFrames, ...(marks ?? [])].map(String),
   ]);
-  const pcmPath = marks
-    ? join(dir, name, "cutroom-range-audio.wav")
-    : join(dir, name, "plan", "work", "audio-source.wav");
-  const pcm = await readFile(pcmPath);
+  const pcm = await readFile(
+    join(dir, name, "plan", "work", "audio-source.wav"),
+  );
   const data = pcm.indexOf("data", 12);
   const count = pcm.readUInt32LE(data + 4) / 8;
   return Int16Array.from(
     { length: count },
     (_, i) =>
       // The 16-bit input is converted losslessly to the mixer's stereo float WAV.
-      pcm.readFloatLE(data + 8 + i * 8) * 32768,
+      pcm.readFloatLE(data + 8 + i * 8) * 32768 * gain,
   );
 }
 
@@ -452,3 +452,69 @@ for (const [codec, scale] of [
     },
     60_000,
   );
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "a slowed clip's sound stays with its picture and keeps a 24-bit recording's quietest detail",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "slowed-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "<template></template>");
+      // A tenth of a second of noise every half second, too quiet for 16 bits.
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.00001*lt(mod(t\\,0.5)\\,0.1)*(2*random(0)-1):s=48000:d=4",
+        "-c:a",
+        "pcm_s24le",
+        join(dir, "source.wav"),
+      ]);
+      const clips = [
+        { speed: 0.25, start: 0, seconds: 8 },
+        { speed: 0.5, start: 8, seconds: 4 },
+      ];
+      const pcm = await mixed(
+        dir,
+        "slowed",
+        [30, 1],
+        360,
+        clips
+          .map(({ speed, start, seconds }) =>
+            audio(
+              `at-${start}`,
+              String(start),
+              `data-playback-rate="${speed}" data-duration="${seconds}"`,
+              "0.25",
+            ),
+          )
+          .join(""),
+        undefined,
+        50_000,
+      );
+      for (const { speed, start } of clips)
+        for (const burst of [0.5, 1, 1.5]) {
+          const expected = start + (burst + 0.05 - 0.25) / speed;
+          const from = Math.round((expected - 0.2 / speed) * 48_000);
+          let energy = 0;
+          let moment = 0;
+          pcm
+            .subarray(from, Math.round((expected + 0.2 / speed) * 48_000))
+            .forEach((sample, i) => {
+              energy += sample ** 2;
+              moment += sample ** 2 * (from + i);
+            });
+          expect(energy).toBeGreaterThan(0);
+          expect(
+            Math.abs(moment / energy / 48_000 - expected),
+            `${burst} s at ${speed}x`,
+          ).toBeLessThan(0.005);
+        }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);

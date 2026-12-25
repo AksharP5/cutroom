@@ -647,6 +647,18 @@ test("a sub-composition edits its first template even when a later one is named 
   );
 });
 
+test("a sub-composition edits its scene's template when a helper template comes first", () => {
+  const helper = `<template id="row"><p id="cell">Row</p></template>`;
+  const scene = `<template><div data-composition-id="scene" data-duration="4"><video id="v" src="v.mp4" data-start="0" data-duration="2"></video></div></template>`;
+  const html = `${helper}\n${scene}\n`;
+  expect(mediaSources(html, "sub-composition")).toEqual(["v.mp4"]);
+  expect(
+    parseComposition(html, emptyTimelineSettings(), {
+      scope: "sub-composition",
+    }).timeline.clips.map(({ id }) => id),
+  ).toEqual(["v"]);
+});
+
 test("text the browser fosters out of a table row is never cut with the row", () => {
   for (const html of [
     composition(

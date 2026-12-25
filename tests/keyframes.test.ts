@@ -281,7 +281,7 @@ test("keyframe commands refuse frames outside the clip and values of another pro
       frame: 5,
       value: { x: 1 },
     }),
-  ).toThrow("not a opacity value");
+  ).toThrow("not an opacity value");
   expect(
     run({
       type: "moveKeyframe",
@@ -324,7 +324,7 @@ test("keyframed eases follow CSS: hold keeps the value, ease-in starts slow", ()
   expect(valueAt(eased, "opacity", 15)).toBeCloseTo(0.315357, 5);
 });
 
-test("a keyframed video keeps the footage pipeline and the direct export on HyperFrames, which draws the keyframes", () => {
+test("the viewer leaves a keyframed video to HyperFrames, and the export draws its fade from the source", () => {
   const fps = { num: 30, den: 1 };
   // An opaque shot filling the frame, which both draw from its source.
   const sized = page(shot.replace(";opacity:0.5", "")).replace(
@@ -332,13 +332,16 @@ test("a keyframed video keeps the footage pipeline and the direct export on Hype
     'data-fps="30" data-width="1920" data-height="1080"',
   );
   const { html } = edit(sized, fadeUp);
-  for (const [document, keyed] of [
-    [sized, false],
-    [html, true],
-  ] as const) {
-    expect("reason" in planPreviewPipeline(document, fps)).toBe(keyed);
-    expect(
-      "reason" in planDirectExport(document, fps, { start: 30, end: 120 }),
-    ).toBe(keyed);
-  }
+  expect(planPreviewPipeline(sized, fps)).not.toHaveProperty("reason");
+  expect(planPreviewPipeline(html, fps)).toHaveProperty("reason");
+  const plan = planDirectExport(
+    html.replace("</head>", "<style>body{background:#000}</style></head>"),
+    fps,
+    { start: 30, end: 120 },
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  const [fade] = plan.segments;
+  if (fade?.kind !== "source") throw new Error(fade?.reason);
+  // Halfway through the 30-frame fade.
+  expect(fade.moves![15]).toMatchObject({ start: 45, opacity: 0.5 });
 });
