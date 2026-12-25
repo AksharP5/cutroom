@@ -77,6 +77,8 @@ export const MediaTaskSchema = z.object({
   projectDir: z.string().optional(),
   ffmpeg: z.string(),
   ffprobe: z.string(),
+  /** The source's header as the server read it; a probe without one runs ffprobe itself. */
+  header: z.string().optional(),
   info: MediaInfoSchema.optional(),
   time: z.number().nonnegative().optional(),
   ramp: RampTaskSchema.optional(),
