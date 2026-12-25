@@ -825,7 +825,9 @@
   inset: calc(50% - 1px) 0;
   height: 2px;
 }
-.cutroom-app > .workspace > :is(.workspace-divider, .media-divider)::before,
+.cutroom-app
+  > .workspace
+  > :is(.workspace-divider, .media-divider):not(:focus-visible)::before,
 .edit-page > .edit-split::before {
   background: var(--line-strong);
 }
