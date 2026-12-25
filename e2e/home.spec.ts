@@ -439,6 +439,16 @@ test("a project whose folder moved asks where it went, and one that is gone come
   const question = page.getByRole("dialog", {
     name: `Where did ${project.name} go?`,
   });
+  // Closing the question leaves the rest of Home working.
+  await expect(question).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  await page.getByLabel("Project name").fill(`Next ${Date.now()}`);
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page).toHaveURL(/#project\//);
+  await page.goto("/");
+  await tile(page, project.name).click();
+
   const choose = async (path: string) => {
     await question.getByRole("button", { name: "Choose folder" }).click();
     const open = page.getByRole("button", { name: "Open this folder" });
