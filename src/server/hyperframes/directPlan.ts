@@ -1156,6 +1156,8 @@ export function planDirectExport(
   const visual: Clip[] = [];
   const dissolves: (Frames &
     Refusal & { element: Element; edge: "in" | "out" })[] = [];
+  /** `middle` is the first frame of a dip's second half, where one clip hides and the other shows. */
+  const dips: ((typeof dissolves)[number] & { middle: number })[] = [];
   const adjustments: (Frames & { track: number; grade: Grade })[] = [];
   const pictures: Element[] = [];
   const cutouts = new Set<Element>();
@@ -1374,7 +1376,20 @@ export function planDirectExport(
               ? { start: first, end: first + count, reason }
               : { start: last - count, end: last, reason };
           if (kind === "dissolve") dissolves.push({ ...span, element, edge });
-          else effects.push(span);
+          else if (overlay || cutouts.has(element)) effects.push(span);
+          else {
+            // The browser reads times the page rounds to a microsecond, so its middle frame can
+            // still fall in the first half.
+            const from = edge === "in" ? start : start + duration - length!;
+            const half = span.start + Math.ceil(count / 2);
+            const past = (half * fps.den) / fps.num - from >= length! / 2;
+            dips.push({
+              ...span,
+              element,
+              edge,
+              middle: past ? half : half + 1,
+            });
+          }
         }
       }
     }
@@ -1456,6 +1471,12 @@ export function planDirectExport(
   addBoundaries(zoomSpans);
   addBoundaries(adjustments);
   addBoundaries(dissolves);
+  addBoundaries(
+    dips.flatMap(({ start, middle, end }) => [
+      { start, end: middle },
+      { start: middle, end },
+    ]),
+  );
   const boundaries = [...boundarySet].sort((a, b) => a - b);
 
   const advanceVisual = createIntervalSweep(
@@ -1475,6 +1496,7 @@ export function planDirectExport(
     frames.start,
     frames.end,
   );
+  const advanceDips = createIntervalSweep(dips, frames.start, frames.end);
   const advanceZooms = createIntervalSweep(zoomSpans, frames.start, frames.end);
 
   type PlacedClipResult =
@@ -1562,6 +1584,7 @@ export function planDirectExport(
     const underneathTrack = underneath ? underneath.track : Number.NaN;
     const effect = advanceEffects(start)[0];
     const fading = advanceDissolves(start);
+    const dipping = advanceDips(start);
     const place = (clip: Clip): PlacedClipResult => {
       if (clip.cutout && fading.length > 0) {
         const fade = fading.find((span) => span.element === clip.source);
@@ -1606,10 +1629,25 @@ export function planDirectExport(
       let covered = false;
       for (let position = count - 1; position >= 0; position--) {
         const clip = clips[position]!;
+        const dip = dipping.find(({ element }) => element === clip.source);
+        if (dip) {
+          // Two transitions on one clip share its opacity, and the browser runs whichever comes last.
+          if (
+            [...dipping, ...fading].some(
+              (span) => span !== dip && span.element === clip.source,
+            )
+          )
+            return dip;
+          if (dip.edge === "in" ? start < dip.middle : start >= dip.middle)
+            continue;
+        }
         if (layers.length === 4)
           return { reason: "More than four pictures show at once" };
         const drawn = place(clip);
         if ("reason" in drawn) return drawn;
+        // The dip animates the opacity of a see-through clip as well.
+        if (dip && (drawn.blend || (drawn.placement?.opacity ?? 1) < 1))
+          return dip;
         const region = zooming && regionZoom(clip);
         if (region && (drawn.placement || drawn.still || clip.punch))
           return { reason: `The zoom on "${clip.name}" needs the browser` };
@@ -1634,6 +1672,13 @@ export function planDirectExport(
               start: fade.start,
               frames: fade.end - fade.start,
               edge: fade.edge,
+            },
+          }),
+          ...(dip && {
+            dip: {
+              start: dip.start,
+              frames: dip.end - dip.start,
+              edge: dip.edge,
             },
           }),
         });
@@ -1809,9 +1854,8 @@ export function planDirectExport(
           byTrack.set(layer.track, layer.grade);
       return [...byTrack].sort(([a], [b]) => a - b).map(([, grade]) => grade);
     };
-    const pictureTrack = overlays ? underneathTrack : track;
     const grades = gradesBetween(
-      pictureTrack,
+      picture.track,
       overlays ? Math.min(...overlayTracks) : Infinity,
     );
     const overTitle = overlays ? gradesBetween(track, Infinity) : [];
@@ -1831,6 +1875,7 @@ export function planDirectExport(
           layer.shape ||
           layer.zoom ||
           layer.dissolve ||
+          layer.dip ||
           layer.still ||
           layer.cutout))
     ) {
