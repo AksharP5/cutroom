@@ -644,6 +644,7 @@ describe.each(disks)("on $base", ({ base, clones }) => {
       expect(current.state.status).toBe("cancelled");
       expect(existsSync(stagedPath)).toBe(false);
       expect(await listed()).toEqual([original.id]);
+      expect((await begin(original)).name).toBe("Cancelled copy copy");
     } finally {
       gate.resolve();
       await held;

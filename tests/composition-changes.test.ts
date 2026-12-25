@@ -357,6 +357,21 @@ test("linked sound fingerprints reach every member, including voiceover", async 
   }
 });
 
+test("a script string too long to be a file name does not stop edits to its composition", async () => {
+  const f = await setup();
+  try {
+    const long = source.replace(
+      "</script>",
+      `const name="${"x".repeat(300)}.mp4";</script>`,
+    );
+    await f.save(long);
+    await f.save(long.replace("Cloned text", "Other text"));
+    expect((await f.read()).clipEdits).not.toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("source review caches identical HTML separately by its composition scope", () => {
   const html = `<html><body>
     <main data-composition-id="entry">${clip("entry-clip")}</main>
