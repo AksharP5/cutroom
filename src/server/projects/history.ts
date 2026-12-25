@@ -668,7 +668,7 @@ function replayPlan(
               cache.timeline,
               file.path,
               { before: old, after: written },
-              { before, after },
+              after,
               versions,
               text,
             ))

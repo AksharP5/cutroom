@@ -64,6 +64,27 @@ function timingConflict(before: Timeline, after: Timeline, current: Timeline) {
   );
 }
 
+/** Clips that only moved along with a ripple on their track. */
+function slidClips(before: readonly Clip[], after: readonly Clip[]) {
+  const later = new Map(after.map((clip) => [clip.id, clip]));
+  const shifts = tailShifts(before, after);
+  return new Set(
+    before
+      .filter((clip) => {
+        const shift = shifts.get(clip.track);
+        const next = later.get(clip.id);
+        return (
+          shift &&
+          next &&
+          clip.start >= shift.from &&
+          next.track === clip.track &&
+          next.start - clip.start === shift.delta
+        );
+      })
+      .map((clip) => clip.id),
+  );
+}
+
 /** Only violations newly introduced by the inverse are unsafe. */
 function timingProblems(timeline: Timeline) {
   const problems = new Set<string>();
@@ -176,27 +197,10 @@ export function reverseTimeline(
       cache.project(path, sources[state], settings[state]);
     let moved: Set<string> | undefined;
     const slid = (id: string) => {
-      if (!moved) {
-        const after = project("after").timeline.clips;
-        const current = project("current").timeline.clips;
-        const later = new Map(current.map((clip) => [clip.id, clip]));
-        const shifts = tailShifts(after, current);
-        moved = new Set(
-          after
-            .filter((clip) => {
-              const shift = shifts.get(clip.track);
-              const next = later.get(clip.id);
-              return (
-                shift &&
-                next &&
-                clip.start >= shift.from &&
-                next.track === clip.track &&
-                next.start - clip.start === shift.delta
-              );
-            })
-            .map((clip) => clip.id),
-        );
-      }
+      moved ??= slidClips(
+        project("after").timeline.clips,
+        project("current").timeline.clips,
+      );
       return moved.has(id);
     };
     if (
@@ -244,23 +248,27 @@ export async function setAgain(
   cache: ReturnType<typeof timelineReplayCache>,
   path: string,
   sources: { before: string; after: string },
-  settings: { before: TimelineSettings; after: TimelineSettings },
+  settings: TimelineSettings,
   later: readonly { before: string; after: string }[],
   text: (hash: string) => Promise<string>,
 ) {
   const before = cache.structure(path, sources.before);
   const after = cache.structure(path, sources.after);
   if (!before || !after) return false;
+  /** A ripple moves the clips after it along, which doesn't set their place. */
+  const slidBetween = (from: string, to: string) =>
+    slidClips(
+      cache.project(path, from, settings).timeline.clips,
+      cache.project(path, to, settings).timeline.clips,
+    );
   let fields = changedFields(before, after);
   if (fields.some(({ names }) => names.includes("data-start"))) {
-    const clips = (state: "before" | "after") =>
-      cache.project(path, sources[state], settings[state]).timeline.clips;
-    // A ripple moves clips along with it, so moving one of them again isn't the same change.
-    if (tailShift(clips("before"), clips("after")) !== Infinity)
-      fields = fields.map((field) => ({
-        ...field,
-        names: field.names.filter((name) => name !== "data-start"),
-      }));
+    const slid = slidBetween(sources.before, sources.after);
+    fields = fields.map((field) =>
+      slid.has(field.id)
+        ? { ...field, names: field.names.filter((n) => n !== "data-start") }
+        : field,
+    );
   }
   fields = fields.filter(({ names, body }) => names.length || body);
   if (!fields.length) return false;
@@ -281,12 +289,16 @@ export async function setAgain(
     const changes = new Map(
       changedFields(was, now).map((change) => [change.id, change]),
     );
+    let slid: Set<string> | undefined;
     for (const { id, names, body } of fields) {
       if (was.elements.has(id) !== now.elements.has(id)) return true;
       const change = changes.get(id);
       if (!change) continue;
       if (body && change.body) return true;
-      if (names.some((name) => change.names.includes(name))) return true;
+      const again = names.filter((name) => change.names.includes(name));
+      if (again.some((name) => name !== "data-start")) return true;
+      if (again.length && !(slid ??= slidBetween(old, written)).has(id))
+        return true;
     }
     clips = fields.flatMap(({ id }) => {
       const element = now.elements.get(id);

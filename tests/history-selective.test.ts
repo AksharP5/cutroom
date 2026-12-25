@@ -432,6 +432,44 @@ test.each<{ field: string; commands: CommandInput[] }>([
   },
 );
 
+test.each<{ edit: string; command: CommandInput }>([
+  { edit: "a move", command: { type: "move", clipIds: ["t3"], by: 30 } },
+  {
+    edit: "a left trim",
+    command: { type: "trim", clipId: "t3", edge: "start", to: 200 },
+  },
+])(
+  "Undo of $edit goes through after an agent's ripples slid the clip away and back",
+  async ({ command }) => {
+    const { fixture, agent, edit, step, clip } = await projectWithHistory();
+    try {
+      const original = await clip("t3");
+      const owner = await edit([command]);
+      const standing = await clip("t3");
+      await edit([{ ...cut, clipIds: ["t0"] }], agent);
+      await edit(
+        [
+          {
+            type: "insert",
+            track: 0,
+            at: 0,
+            mode: "insert",
+            clip: { kind: "title", id: "intro", text: "Intro", duration: 60 },
+          },
+        ],
+        agent,
+      );
+      expect(await clip("t3")).toEqual(standing);
+      expect(await step("undo", { entryId: owner })).toMatchObject({
+        status: 200,
+      });
+      expect(await clip("t3")).toEqual(original);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 test("an agent's blocked undo names who made the edit in its way", async () => {
   const { fixture, agent, edit, step, read } = await projectWithHistory();
   try {
