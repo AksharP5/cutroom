@@ -1471,8 +1471,11 @@ export function connectPreview(
     showCaptionLines: (lines: readonly ShownCaptionLine[]) =>
       void send("caption-lines", { lines }),
     async updateTiming(
-      /** The playhead, read as the page starts the update: it can move while that is prepared. */
-      time: () => number,
+      /**
+       * The stopped playhead, read as the page starts the update: it can move while that is
+       * prepared. Null for a playing page, which plays on.
+       */
+      time: (() => number) | null,
       signal: AbortSignal,
       latest: () => boolean,
       /** Waits for edits on their way; true when there were any. */
@@ -1492,7 +1495,7 @@ export function connectPreview(
         : "";
       const read = async () => {
         const response = await fetch(
-          `${frame.src}&cutroom-timing=1${shown}${revision}`,
+          `${frame.src}&cutroom-timing=1${shown}${revision}${time === null ? "&cutroom-playing=1" : ""}`,
           { signal },
         );
         if (!response.ok)
@@ -1506,6 +1509,8 @@ export function connectPreview(
             // The preview reads the table of resting pictures itself.
             pictures: z.unknown(),
             mix: TrackGainPreviewSchema,
+            /** For a playing page: the saved sounds, unless only a fresh one can play them. */
+            sounds: PreviewSoundsSchema.shape.sounds.nullish(),
             live: z.boolean(),
           })
           .or(
@@ -1529,6 +1534,8 @@ export function connectPreview(
       while (await landed()) snapshot = await read();
       signal.throwIfAborted();
       if (!latest()) return false;
+      if (time === null && ("caption" in snapshot || !snapshot.sounds))
+        throw new Error("A playing preview cannot take this edit.");
       if ("caption" in snapshot) {
         const { preload, ...caption } = snapshot.caption;
         // A font load can outlive its edit. Keep it separate from the write.
@@ -1540,7 +1547,7 @@ export function connectPreview(
             caption,
             keepCaptionDraft: savedDraft !== captionDraft,
             expectedRevision: timingRevision,
-            time: time(),
+            time: time && time(),
           },
           signal,
           started,
@@ -1569,7 +1576,8 @@ export function connectPreview(
           mixSignature: snapshot.mix.signature,
           gains: snapshot.mix.gains,
           expectedRevision: timingRevision,
-          time: time(),
+          time: time && time(),
+          sounds: snapshot.sounds,
         },
         signal,
         started,

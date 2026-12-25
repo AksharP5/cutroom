@@ -2302,6 +2302,8 @@ export function createHyperframesApi(
     url.searchParams.delete("cutroom-scene");
     const revision = url.searchParams.get("cutroom-revision");
     url.searchParams.delete("cutroom-revision");
+    const playing = url.searchParams.has("cutroom-playing");
+    url.searchParams.delete("cutroom-playing");
     const changedScenes = (
       timing: PreviewTiming,
       parts: ReadonlyMap<string, string>,
@@ -2333,6 +2335,15 @@ export function createHyperframesApi(
     const prior = !url.searchParams.has("variables")
       ? sourceTimings.get(documentId ?? "")
       : undefined;
+    // A playing page takes an edit's picture and sound together, so both answer in one reply.
+    const soundRead =
+      timingOnly && playing && prior && !loaded?.ramp
+        ? playedSounds(project, prior).catch(() => null)
+        : null;
+    const soundsOf = async (version: string) => {
+      const read = await soundRead;
+      return read?.version === version ? read.sounds : null;
+    };
     const readEntry = () =>
       readSource(project, "index.html").catch((error: unknown) => {
         if (
@@ -2490,6 +2501,7 @@ export function createHyperframesApi(
             scenes: changedScenes(timing, parts),
             pictures: livePictureTable(prior.served, timing),
             mix,
+            sounds: await soundsOf(sourceBefore.version),
             live: true,
           });
         }
@@ -3035,6 +3047,7 @@ export function createHyperframesApi(
         scenes: changedScenes(document.timing, document.sceneParts),
         pictures: document.pictures,
         mix,
+        sounds: await soundsOf(sourceBefore.version),
         live:
           timingDocuments.get(documentId ?? "")?.projectId === projectId &&
           timingDocuments.get(documentId ?? "")?.allowed === true,

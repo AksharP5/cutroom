@@ -15,17 +15,19 @@ interface Heard {
   at: number;
   time: number;
   source: number;
+  /** Where in the footage the one video HyperFrames shows is, or null without exactly one. */
+  picture: number | null;
 }
 
 /**
  * Opens five cuts of one tone at 3 s and never lets a second preview page load, so only the page
  * that plays can take an edit.
  */
-async function open(page: Page, request: APIRequestContext) {
+async function open(page: Page, request: APIRequestContext, gpu = true) {
   // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
-  await page.addInitScript(() => {
+  await page.addInitScript((gpu) => {
     if (window === window.top) {
-      localStorage.setItem("cutroom.footagePipeline", "true");
+      localStorage.setItem("cutroom.footagePipeline", String(gpu));
       const heard: object[] = [];
       Object.assign(window, { heard });
       addEventListener("message", ({ data, source }) => {
@@ -38,6 +40,7 @@ async function open(page: Page, request: APIRequestContext) {
             at: performance.now(),
             time: data.time,
             source: data.heardSource,
+            picture: data.picture,
           });
       });
       return;
@@ -68,18 +71,25 @@ async function open(page: Page, request: APIRequestContext) {
         }
       ).__player;
       if (!player?.isPlaying()) return;
+      const shown = [...document.querySelectorAll("video")].filter(
+        (video) =>
+          getComputedStyle(video).visibility !== "hidden" &&
+          // The next video paints behind a mask before its cut.
+          !video.hasAttribute("data-hf-paints-early"),
+      );
+      const picture = shown.length === 1 ? shown[0]!.currentTime : null;
       for (const tap of taps) {
         tap.getFloatFrequencyData(levels);
         const peak = levels.indexOf(Math.max(...levels));
         if (levels[peak]! < -60) continue;
         const hertz = (peak * tap.context.sampleRate) / tap.fftSize;
         parent.postMessage(
-          { heardSource: (hertz - 400) / 100, time: player.getTime() },
+          { heardSource: (hertz - 400) / 100, picture, time: player.getTime() },
           "*",
         );
       }
     }, 50);
-  });
+  }, gpu);
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -107,18 +117,35 @@ async function open(page: Page, request: APIRequestContext) {
     `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="40">${cuts
       .map(
         ([id, start, duration]) =>
-          `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0"></video><audio id="${id}-sound" src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1"></audio>`,
+          `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`,
       )
       .join("")}</main></body></html>`,
   );
+  /** Applies commands as an agent does. */
+  const edit = async (...commands: object[]) => {
+    const base = `/api/cutroom/projects/${project.id}`;
+    const { revision } = TimelineViewSchema.parse(
+      await (await request.get(`${base}/timeline`)).json(),
+    );
+    const edited = await request.post(`${base}/commands`, {
+      data: { expectedRevision: revision, commands },
+    });
+    expect(edited.ok(), await edited.text()).toBe(true);
+  };
+  // The first edit gives a hand-written file its track styles, which needs a page of its own.
+  if (!gpu) await edit({ type: "trim", clipId: "e", edge: "end", to: 1190 });
   // Every later page stays away, so only the playing page can take the edit.
-  await page.route(/\/isolated-preview\?v=(?!1&)\d+&document=/, () => {});
+  let laterPages = 0;
+  await page.route(/\/isolated-preview\?v=(?!1&)\d+&document=/, () => {
+    laterPages += 1;
+  });
   await page.goto(`/#project/${project.id}`);
   await waitForPreview(page, { timing: true });
-  await expect(page.locator(".edit-stage")).toHaveAttribute(
-    "data-pipeline",
-    "on",
-  );
+  if (gpu)
+    await expect(page.locator(".edit-stage")).toHaveAttribute(
+      "data-pipeline",
+      "on",
+    );
   const seek = async (digits: string) => {
     await page.getByRole("button", { name: /^Current time/ }).click();
     await page.getByLabel("Go to time").pressSequentially(digits);
@@ -131,20 +158,11 @@ async function open(page: Page, request: APIRequestContext) {
   return {
     seek,
     heard,
+    edit,
+    laterPages: () => laterPages,
     /** Cuts 5 s to 6 s out of the first sound as an agent does, which leaves a new piece at 5 s. */
-    async cutInside() {
-      const base = `/api/cutroom/projects/${project.id}`;
-      const { revision } = TimelineViewSchema.parse(
-        await (await request.get(`${base}/timeline`)).json(),
-      );
-      const edited = await request.post(`${base}/commands`, {
-        data: {
-          expectedRevision: revision,
-          commands: [{ type: "removeRange", from: 150, to: 180, ripple: true }],
-        },
-      });
-      expect(edited.ok(), await edited.text()).toBe(true);
-    },
+    cutInside: () =>
+      edit({ type: "removeRange", from: 150, to: 180, ripple: true }),
     /** Holds back every read of the sound file from now until the returned function runs. */
     async holdSound() {
       const held = Promise.withResolvers<void>();
@@ -425,3 +443,96 @@ test("an Undo while a cut's sound still loads keeps the sound on the restored ed
   await playPast(6.5);
   expect(misplaced(await next(0), () => 0)).toEqual([]);
 });
+
+const sources = (samples: Heard[], cuts: number[]) =>
+  samples
+    .filter(({ time }) => cuts.every((cut) => Math.abs(time - cut) > 0.2))
+    .map(({ time, source, picture }) => ({ time, source, picture }));
+/** Readings where the picture or the sound is not from `at` in the footage. */
+const wrong = (
+  samples: ReturnType<typeof sources>,
+  at: (time: number) => number,
+) =>
+  samples.filter(
+    ({ time, source, picture }) =>
+      Math.abs(source - at(time)) > 0.3 ||
+      picture === null ||
+      Math.abs(picture - at(time)) > 0.3,
+  );
+
+for (const { edit: name, commands, cuts, at } of [
+  {
+    edit: "two ripple deletes",
+    commands: [
+      [{ type: "removeRange", from: 240, to: 330, ripple: true }],
+      [{ type: "removeRange", from: 270, to: 330, ripple: true }],
+    ],
+    cuts: [8, 9],
+    at: (time: number) => (time < 8 ? time : time < 9 ? time + 3 : time + 5),
+  },
+  {
+    edit: "a cut inside the clip that plays",
+    commands: [[{ type: "removeRange", from: 180, to: 210, ripple: true }]],
+    cuts: [6, 7],
+    at: (time: number) => (time < 6 ? time : time + 1),
+  },
+])
+  test(`without GPU playback the playing page takes ${name} from an agent`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const { edit, heard, laterPages, playPast } = await open(
+      page,
+      request,
+      false,
+    );
+    await page.keyboard.press("Space");
+    await playPast(3.1);
+    for (const list of commands) await edit(...list);
+    await playPast(10.5);
+    const samples = await heard();
+    expect(wrong(sources(samples, [3, ...cuts]), at)).toEqual([]);
+    expect(
+      Math.max(
+        ...samples.slice(1).map(({ at }, index) => at - samples[index]!.at),
+      ),
+      "ms without sound",
+    ).toBeLessThan(400);
+    expect(laterPages()).toBe(0);
+  });
+
+for (const { edit: name, command } of [
+  {
+    edit: "a ripple delete behind the playhead",
+    command: { type: "removeRange", from: 30, to: 60, ripple: true },
+  },
+  {
+    edit: "a new look for the clip that plays",
+    command: { type: "setClip", clipId: "a", opacity: 0.5 },
+  },
+  {
+    edit: "a new speed for a clip and its sound",
+    command: { type: "setSpeed", clipId: "b", speed: 2 },
+  },
+])
+  test(`without GPU playback ${name} waits for a fresh page`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const { edit, heard, laterPages, next, playPast } = await open(
+      page,
+      request,
+      false,
+    );
+    await page.keyboard.press("Space");
+    await playPast(3.1);
+    await edit(command);
+    await expect.poll(laterPages).toBeGreaterThan(0);
+    await next(500);
+    expect(
+      wrong(sources(await heard(), [3]), (time) => time),
+      "the page plays on unchanged",
+    ).toEqual([]);
+  });
