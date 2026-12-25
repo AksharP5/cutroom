@@ -1405,7 +1405,7 @@ printf '%s' "$facts"
     const worker = join(fixture.directory, "worker.ts");
     await writeFile(
       worker,
-      `const task = { ...(await Bun.stdin.json()), ffprobe: ${JSON.stringify(ffprobe)} };
+      `const task = { ...(await Bun.stdin.json()), header: undefined, ffprobe: ${JSON.stringify(ffprobe)} };
 const child = Bun.spawn(
   [process.execPath, ${JSON.stringify(join(import.meta.dir, "../src/server/media/worker.ts"))}],
   { stdin: new Blob([JSON.stringify(task)]), stdout: "inherit", stderr: "inherit" },
