@@ -60,11 +60,17 @@ const authoredFamilies = (html: string) =>
     ),
   );
 
-/** Whether index.html already loads this face from the file Cutroom would give it. */
-export const hasFontFile = (html: string, face: FontFace) =>
-  (FONT_BLOCK.exec(html)?.[1] ?? "").includes(
-    `url("${PROJECT_FONT_DIR}/${fontFileStem(face)}.${face.extension}")`,
+/** Whether index.html already loads this face from a file Cutroom gave it. */
+export function hasFontFile(html: string, face: FontFace) {
+  const family = `font-family: "${face.family}";`.toLowerCase();
+  const file = new RegExp(
+    `url\\("${PROJECT_FONT_DIR}/${fontFileStem(face)}(?:-\\d+)?\\.${face.extension}"\\)`,
+    "i",
   );
+  return (FONT_BLOCK.exec(html)?.[1] ?? "")
+    .split("@font-face")
+    .some((rule) => rule.toLowerCase().includes(family) && file.test(rule));
+}
 
 /**
  * Copies each face into the project's font folder under a new name and declares it in index.html,

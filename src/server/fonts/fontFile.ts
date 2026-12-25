@@ -194,10 +194,13 @@ function familyName(name: Buffer | undefined): string | undefined {
     const start = strings + name.readUInt16BE(at + 10);
     const raw = name.subarray(start, start + name.readUInt16BE(at + 8));
     // Windows (3) and Unicode (0) names are UTF-16BE; Macintosh (1) names are single-byte.
+    // A malformed odd length loses its last half character.
     const text =
       platform === 1
         ? raw.toString("latin1")
-        : Buffer.from(raw).swap16().toString("utf16le");
+        : Buffer.from(raw.subarray(0, raw.length & ~1))
+            .swap16()
+            .toString("utf16le");
     const rank =
       platform === 3 && language === 0x409 ? 0 : platform === 1 ? 2 : 1;
     found.push({ id, rank, text });
