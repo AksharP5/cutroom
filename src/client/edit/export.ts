@@ -12,6 +12,7 @@ import type {
   ExportFormat,
   ExportOptions,
   ExportQuality,
+  ResolveExport,
 } from "../../shared/export";
 import { useWorkspace } from "../workspace";
 import { trackRows } from "../timeline/math";
@@ -61,6 +62,11 @@ export interface ExportJob {
 export const useExport = create(() => ({
   job: null as ExportJob | null,
   controlError: "",
+  /** Each project's Resolve export: running, its result or why it failed. */
+  resolveExports: {} as Record<
+    string,
+    "working" | ResolveExport | Error | null | undefined
+  >,
 }));
 export const exportActive = (job: ExportJob | null) =>
   job !== null && ["starting", "rendering", "cancelling"].includes(job.status);
