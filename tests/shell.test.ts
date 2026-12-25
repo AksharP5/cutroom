@@ -152,6 +152,11 @@ test("mistakes print an error, nothing on stdout, and a failing exit code", asyn
     [["call", "timeline_read", "[]"], 2, "must be a JSON object"],
     [["call", "timeline_read", "{}"], 1, "projectId"],
     [["call", "timeline_read", '{"projectId":"none"}'], 1, "404"],
+    [
+      ["call", "timeline_read", '{"projectId":"none","form":0}'],
+      1,
+      "Unknown field at form. Did you mean from?",
+    ],
   ] satisfies Array<[string[], number, string]>)
     expect({ args, ...(await run(args)) }).toEqual({
       args,
