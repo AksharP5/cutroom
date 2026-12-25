@@ -148,6 +148,17 @@ for (const [name, script] of Object.entries({
     }
   });
 
+test("a clip takes its animation along from any frame", async () => {
+  const f = await fixture('      tl.to("#two", { x: 9, duration: 1 }, 4);');
+  try {
+    for (const by of [1, 1, 10, 20, -5])
+      expect((await f.edit(move(by, "two"))).behind).toEqual([]);
+    expect(await f.source()).toContain("duration: 1 }, 4.9);");
+  } finally {
+    await f.close();
+  }
+});
+
 test("a piece cut earlier carries its animation when it moves, however far in it begins", async () => {
   const f = await fixture(
     '      tl.to("#two", { x: 90, duration: 4, ease: "none" }, 4);',
