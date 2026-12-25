@@ -275,7 +275,7 @@ const items: Record<string, unknown> = {
     type: "hyperframes:block",
     title: "eased",
     description: "A fixture block",
-    tags: [],
+    tags: ["transition"],
     dimensions: { width: 1920, height: 1080 },
     duration: 3,
     files: [
