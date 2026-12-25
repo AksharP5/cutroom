@@ -1500,6 +1500,43 @@ test("Always allow is saved per project, rejects other tools, and revocation can
   ).toBe(false);
 });
 
+test("Always allow chosen while the run fails leaves the chat stopped", async () => {
+  const run = Promise.withResolvers<void>();
+  const { service, project } = await setup(
+    factory(async (options) => {
+      void options.request({
+        id: "edit",
+        kind: "approval",
+        tool: "mcp__cutroom_studio__timeline_edit",
+        title: "Edit the timeline?",
+        input: {},
+        canAllowCutroomEdits: true,
+      });
+      await run.promise;
+    }),
+  );
+  const { id } = await service.create({
+    projectId: project.id,
+    provider: "codex",
+  });
+  await service.send(id, { text: "Edit", skills: [], attachments: [] });
+  await idle(service, id, "waiting");
+  const save = service.setPermissions.bind(service);
+  service.setPermissions = async (...permission) => {
+    run.reject(new Error("Codex stopped."));
+    await idle(service, id, "error");
+    return save(...permission);
+  };
+  await expect(
+    service.respond(id, {
+      requestId: "edit",
+      decision: "allow",
+      alwaysAllowCutroomEdits: true,
+    }),
+  ).rejects.toThrow("cancelled");
+  expect(service.get(id).status).toBe("error");
+});
+
 test("Codex uses privileged MCP approval metadata, honors explicit prompt rules, and never auto-answers server forms or other tools", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cutroom-mcp-permissions-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));

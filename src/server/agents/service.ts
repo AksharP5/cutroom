@@ -998,7 +998,7 @@ export class AgentService {
         );
       await this.setPermissions(session.projectId, true);
       if (
-        queue[0] !== current ||
+        this.pendingRequests.get(id)?.[0] !== current ||
         operation?.kind !== "turn" ||
         operation.controller.signal.aborted
       )
