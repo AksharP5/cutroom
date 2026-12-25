@@ -843,8 +843,11 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   };
   // Stopped before the screen has caught up, the words are still in place.
   await goTo("0000");
-  await startAndFreeze(1500);
+  const frozen = startAndFreeze(1500);
+  await expect(recordingMark(page)).toBeVisible();
+  await page.waitForTimeout(1000);
   await page.keyboard.press("Space");
+  await frozen;
   await expect.poll(async () => (await takes()).length).toBe(2);
   await page.waitForTimeout(500);
   await expect(toast).toHaveCount(0);
