@@ -1841,6 +1841,83 @@ for (const pipeline of [false, true])
     }
   });
 
+test("undoing a razor keeps the document when the footage canvas hands the clip back while the page draws the undo", async ({
+  page,
+  request,
+}) => {
+  // Deliver the canvas's hand-over once the page has written the undo and is drawing it.
+  await page.addInitScript(() => {
+    if (window === window.top) return;
+    const held = new Map<string, MessageEvent>();
+    const deliver = (action: string) => {
+      const { data, origin, source } = held.get(action)!;
+      held.delete(action);
+      dispatchEvent(new MessageEvent("message", { data, origin, source }));
+    };
+    addEventListener("message", (event) => {
+      const action = event.data?.action;
+      if (
+        !("holdHandover" in window) ||
+        event.data?.source !== "cutroom-viewer" ||
+        !["timing", "pipeline"].includes(action)
+      )
+        return;
+      event.stopImmediatePropagation();
+      held.set(action, event);
+      if (held.size < 2) return;
+      Reflect.deleteProperty(window, "holdHandover");
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        deliver("pipeline");
+        Object.assign(window, { handedOver: true });
+      });
+      observer.observe(
+        document.querySelector('meta[name="cutroom-mix-signature"]')!,
+        { attributes: true },
+      );
+      deliver("timing");
+    });
+  });
+  const { project, edit } = await fixture(request, page, "", "", {
+    pipeline: true,
+  });
+  await edit([
+    {
+      type: "setClip",
+      clipId: "v2",
+      region: {
+        effect: "zoom",
+        box: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 },
+        in: 15,
+        out: 15,
+      },
+    },
+  ]);
+  // The first punch-in adds the zoom stylesheet, which needs a fresh document.
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  await seek(page, 200);
+  const original = await live(page);
+  let previous = await token(page);
+  await edit([{ type: "split", at: 200, clipIds: ["v2"] }]);
+  await waitForPreview(page, { after: previous });
+  await waitForPreview(page);
+  expect(await live(page), "razor").toBe(original);
+  const root = page.locator("iframe[data-live]").contentFrame().locator("html");
+  await root.evaluate(() => Object.assign(window, { holdHandover: true }));
+  previous = await token(page);
+  const priorCorrections = await corrections(page);
+  await page.getByRole("button", { name: /^Current time/ }).focus();
+  await page.keyboard.press("Control+z");
+  await waitForPreview(page, { after: previous });
+  await waitForPreview(page);
+  expect(await live(page), "undo razor").toBe(original);
+  expect(await root.evaluate(() => "handedOver" in window)).toBe(true);
+  await matchesFresh(page, project.id, [199, 200, 201], "undo razor", {
+    priorCorrections,
+  });
+});
+
 test("a razor through a title, its undo and its redo keep the document and match fresh pictures through its entrance, the cut and its exit", async ({
   page,
   request,

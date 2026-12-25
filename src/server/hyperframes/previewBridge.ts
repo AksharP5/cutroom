@@ -6397,17 +6397,21 @@ function installPreviewBridge(
               .querySelector('meta[name="cutroom-mix-signature"]')
               ?.setAttribute("content", data.mixSignature);
             const expectedStructure = liveStructure();
-            const restored = win.__player.isPlaying()
+            let drawing = win.__player.isPlaying()
               ? undefined
               : refreshPicture();
-            const version = pictureVersion;
-            await restored;
-            await paint();
+            for (;;) {
+              await drawing;
+              await paint();
+              // Handing a clip to or from the footage canvas draws this same frame again.
+              if (!drawing || drawing === picture) break;
+              drawing = picture;
+            }
             if (
               retired ||
               // Playback draws its own picture of an edit the page already has.
               (plays === playsBefore &&
-                (version !== pictureVersion || win.__player.isPlaying()))
+                (seeks !== seeksBefore || win.__player.isPlaying()))
             )
               throw new Error("The preview timing update was superseded.");
             clearEditPicture();
