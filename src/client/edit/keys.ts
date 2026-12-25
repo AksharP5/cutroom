@@ -11,9 +11,15 @@ import { SOUND_FADES, takesTransition } from "../../shared/timeline/transition";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import { TimelineError } from "../../shared/timeline/errors";
+import { clipVisible, trackMix } from "../../shared/timeline/tracks";
 import { activeVersion } from "../../shared/timeline/versions";
 import { hasRamp } from "../../shared/timeline/speed";
-import { angleOf, sceneAt } from "../../shared/timeline/scene";
+import {
+  SCENE_LAYOUT,
+  angleOf,
+  sceneAt,
+  shownScenes,
+} from "../../shared/timeline/scene";
 import type { Scene } from "../../shared/timeline/scene";
 import type {
   Clip,
@@ -21,6 +27,7 @@ import type {
   Timeline,
 } from "../../shared/timeline/schema";
 import type { Action } from "../keymap";
+import { coversFrame } from "../pipeline/layers";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { autoSelectAt, clipsAtEditPoint } from "../timeline/selection";
 import type { EditPoint, Gap } from "../timeline/selection";
@@ -588,6 +595,36 @@ const moveTrack =
       }));
   };
 
+/** How many sides of a picture cut can be seen: not hidden by the scene, nor under a full-frame video. */
+function sidesOnShow(timeline: Timeline) {
+  const mix = trackMix(timeline);
+  const scenes = shownScenes(timeline);
+  const shownAt = (clip: Clip, frame: number) => {
+    if (!clipVisible(clip, mix)) return null;
+    const layout = scenes(clip).find(
+      ({ from, to }) => from <= frame && frame < to,
+    );
+    const box = layout && SCENE_LAYOUT[layout.scene][layout.role];
+    if (box === null) return null;
+    return {
+      covers:
+        clip.kind === "video" &&
+        (!box || (box.width === 1 && box.height === 1)) &&
+        coversFrame({ clip, opacity: clip.opacity ?? 1, brightness: 1 }),
+    };
+  };
+  const onShow = (clip: Clip, frame: number) =>
+    !!shownAt(clip, frame) &&
+    !timeline.clips.some(
+      (over) =>
+        over.track > clip.track &&
+        spans(over, frame) &&
+        shownAt(over, frame)?.covers,
+    );
+  return ({ from, to }: { from: Clip; to: Clip }) =>
+    Number(onShow(from, to.start - 1)) + Number(onShow(to, to.start));
+}
+
 /**
  * Whether Ctrl+T, Alt+T and Shift+T take every cut between the selected clips instead of the one
  * nearest the playhead: the selection holds more than one clip or linked group, or for Shift+T
@@ -609,7 +646,7 @@ export function batchesTransitions(
 /**
  * Ctrl+T, Alt+T and Shift+T: a one-second cross dissolve, centred on the cut nearest the playhead
  * between two clips on unlocked auto-select tracks, or touching the selected clips when there are
- * some. Ctrl+T takes a picture cut first and its linked sound with it; Alt+T only picture, Shift+T
+ * some. Where picture cuts share that frame, the one on show takes it. Ctrl+T takes a picture cut first and its linked sound with it; Alt+T only picture, Shift+T
  * only sound, as a 2-frame crossfade. Multiple selected clips take every cut between them, and
  * selected sound fades in and out where it touches nothing. Where the media runs short it takes the longest that fits and says so.
  */
@@ -682,13 +719,21 @@ export function addTransition(
       return [];
     return [{ from, to, video: track.kind === "video" }];
   });
-  const [cut] = cuts.toSorted(
+  const [nearest, ...others] = cuts.toSorted(
     (a, b) =>
       Math.abs(a.to.start - target.frame) -
         Math.abs(b.to.start - target.frame) ||
       Number(b.video) - Number(a.video) ||
       a.to.track - b.to.track,
   );
+  const sharing = others.filter(
+    ({ to, video }) => video && to.start === nearest?.to.start,
+  );
+  let cut = nearest;
+  if (nearest?.video && sharing.length) {
+    const sides = sidesOnShow(timeline);
+    [cut] = [nearest, ...sharing].toSorted((a, b) => sides(b) - sides(a));
+  }
   if (!cut)
     throw new TimelineError(
       "not_found",
