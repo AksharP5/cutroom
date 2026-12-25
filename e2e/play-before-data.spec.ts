@@ -30,7 +30,7 @@ test("Play before the sound has loaded starts it from the playhead", async ({
     "-f",
     "lavfi",
     "-i",
-    "anoisesrc=duration=120:seed=1",
+    "anoisesrc=duration=300:seed=1",
     "-c:a",
     "aac",
     "-b:a",
@@ -41,11 +41,12 @@ test("Play before the sound has loaded starts it from the playhead", async ({
   ]);
   await writeFile(
     join(project.path, "index.html"),
-    '<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio id="voice" src="voice.m4a" data-start="0" data-duration="2" data-media-start="100" data-track-index="0"></audio></main></body></html>',
+    '<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio id="voice" src="voice.m4a" data-start="0" data-duration="2" data-media-start="250" data-track-index="0"></audio></main></body></html>',
   );
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  // The file opens, so the clip knows its length, but the sound at its start is still on the way.
+  // The file opens, so the clip knows its length, but the sound at its start is still on the way:
+  // it lies past what the server sends in its first answer.
   await page.route("**/voice.m4a*", async (route) => {
     if (!/^bytes=0-/.test((await route.request().headerValue("range")) ?? ""))
       await held;
@@ -86,6 +87,12 @@ test("Play before the sound has loaded starts it from the playhead", async ({
     const now = performance.now.bind(performance);
     performance.now = () => now() + 9_000;
   });
+  expect(
+    await voice.evaluate(
+      (voice: HTMLMediaElement) =>
+        voice.readyState < HTMLMediaElement.HAVE_FUTURE_DATA,
+    ),
+  ).toBe(true);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   // Nothing can sound yet, so the playhead waits where Play was pressed.
   await page.waitForTimeout(300);
@@ -99,7 +106,7 @@ test("Play before the sound has loaded starts it from the playhead", async ({
       const frame: Window & { startedFrom?: number } = window;
       return frame.startedFrom;
     }),
-  ).toBeLessThan(100.01);
+  ).toBeLessThan(250.01);
 });
 
 const silent = (script = "") =>
