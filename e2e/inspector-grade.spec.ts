@@ -715,6 +715,40 @@ test("Colour drafts a grade into the viewer while a slider moves and saves one u
   expect(await grade("b")).toEqual(await grade("a"));
 });
 
+test("an undo pressed as soon as an image's colour saves puts the picture back too", async ({
+  page,
+  request,
+}) => {
+  const { project, grade } = await gradeProject(request);
+  const index = join(project.path, "index.html");
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-i", join(project.path, "grey.mp4")],
+    ...["-frames:v", "1", join(project.path, "grey.png")],
+  ]);
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      /<video id="a" class="clip" muted src="grey.mp4"([^>]*)><\/video>/,
+      '<img id="a" class="clip" src="grey.png"$1>',
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  await page.locator('.tl-lanes [data-clip="a"]').click();
+  const section = page.locator(".inspector-color");
+  await section.locator("summary").click();
+  await section.getByRole("radio", { name: "This clip" }).click();
+  const neutral = await warmth(page);
+  const temperature = section.getByRole("slider", { name: "Temperature" });
+  await temperature.focus();
+  await temperature.press("End");
+  await expect.poll(() => warmth(page)).toBeGreaterThan(neutral + 20);
+  await expect.poll(() => grade("a")).not.toBeNull();
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => grade("a")).toBeNull();
+  await expect.poll(() => warmth(page)).toBeLessThan(neutral + 6);
+});
+
 test("a vignette darkens edges while dragging, then copies and resets as one grade", async ({
   page,
   request,

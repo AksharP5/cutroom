@@ -314,6 +314,11 @@ test("a scene opened on its own plays the scene inside it without a load warning
 }) => {
   const { project } = await scenes(request);
   await wrapIntro(project.path);
+  // A helper template before the scene's own is not the scene.
+  await writeFile(
+    join(project.path, "compositions", "intro.html"),
+    `<template id="row"><p>Helper row</p></template>\n${scene}`,
+  );
   const thumbnail = (time: number) =>
     request.get(
       `/api/projects/${project.id}/thumbnail/compositions/wrap.html?t=${time}&format=png&output=source`,

@@ -8,7 +8,7 @@ import {
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { DiagnosticWindow } from "./diagnostics";
 import type { Page } from "puppeteer-core";
-import { studioRenderScripts } from "./render";
+import { studioMotionScript } from "./render";
 import { isolateCapturePage } from "./isolation";
 import { launchCaptureBrowser } from "./captureBrowser";
 
@@ -23,7 +23,6 @@ interface PreviewWindow extends DiagnosticWindow {
   __cutroomSeekFrame?: (time: number) => Promise<void>;
   __renderReady?: boolean;
   __hfStartupError?: string;
-  __hfStudioManualEditsApply?: () => number;
   __hfStudioMotionApply?: () => number;
 }
 
@@ -225,19 +224,16 @@ export function createThumbnailRenderer() {
         );
         if ("failure" in seeked) throw new Error(seeked.failure);
         const { signature } = seeked;
-        // The render scripts wrap seeking and expose re-apply hooks, so a loaded page keeps them.
-        if (!loaded)
-          for (const content of await studioRenderScripts(
-            options.project.dir,
-            options.compPath,
-          ))
-            await page.addScriptTag({ content });
+        // The motion script wraps seeking and exposes a re-apply hook, so a loaded page keeps it.
+        const content = loaded
+          ? null
+          : await studioMotionScript(options.project.dir, options.compPath);
+        if (content) await page.addScriptTag({ content });
         await page.evaluate(async () => {
           const preview = window as PreviewWindow;
           await new Promise<void>((done) =>
             requestAnimationFrame(() => requestAnimationFrame(() => done())),
           );
-          preview.__hfStudioManualEditsApply?.();
           preview.__hfStudioMotionApply?.();
           const diagnostics = preview.__cutroomReadDiagnostics?.() ?? [];
           if (diagnostics.length)

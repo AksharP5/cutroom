@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 
 /**
  * NVENC settings for each quality, chosen to match or beat libx264's quality at that tier on
@@ -25,14 +26,14 @@ export function nvencReason(error: unknown) {
 }
 
 /**
- * Whether this machine's FFmpeg can encode a 1080p frame with NVENC at Standard's settings. False
+ * Whether the FFmpeg exports run can encode a 1080p frame with NVENC at Standard's settings. False
  * without an NVIDIA GPU, its driver, or an FFmpeg built with NVENC; about 0.4 s when it works.
  */
 export function probeNvenc() {
   const { preset, quality } = NVENC.standard;
   return new Promise<boolean>((resolve) =>
     execFile(
-      "ffmpeg",
+      findFfBinary("ffmpeg") ?? "ffmpeg",
       [
         ...["-v", "error", "-nostdin", "-f", "lavfi", "-i"],
         "color=size=1920x1080:rate=30,format=yuv420p",

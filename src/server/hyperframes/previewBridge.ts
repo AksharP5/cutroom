@@ -959,6 +959,22 @@ function installPreviewBridge(
       });
     }
   };
+  const drawGradeDraft = (
+    clipId: string,
+    attribute: string | null,
+    restore: boolean,
+    extras: unknown,
+  ) => {
+    const target = gradeElement(clipId);
+    writeGradeDraft(clipId, attribute, restore, extras);
+    if (
+      adjustment &&
+      (target ?? gradeElement(clipId))?.hasAttribute("data-cutroom-adjustment")
+    )
+      adjustment.changed();
+    if (target instanceof HTMLVideoElement && parked.has(target)) return;
+    if (gradeBypass) writeGradeBypass();
+  };
   let observedClip: string | null = null;
   let observedText: string | null = null;
   /** The clip's saved transform longhands, which the warning compares while no draft shows. */
@@ -2032,6 +2048,7 @@ function installPreviewBridge(
           }
           // With the runtime's media-element lead, at the place export's frame shows.
           await loadPictures(element);
+          if (retired || version !== pictureVersion) return element;
           sourceSeeks.add(element);
           element.currentTime = edge.time + 0.00001;
         }
@@ -3150,9 +3167,14 @@ function installPreviewBridge(
     }
   };
   const browserHostile = (video: HTMLVideoElement) => {
-    const path = decodeURIComponent(
-      new URL(video.currentSrc || video.src, location.href).pathname,
-    );
+    let path = new URL(video.currentSrc || video.src, location.href).pathname;
+    try {
+      path = decodeURIComponent(
+        path.replace(/%(?![\da-f]{2})/gi, encodeURIComponent),
+      );
+    } catch {
+      // An address that is not UTF-8 is compared as written.
+    }
     return Object.entries(win.__HF_MEDIA_CODEC_MAP__ ?? {}).some(
       ([media, facts]) => facts.browserHostile && path.endsWith(media),
     );
@@ -5278,6 +5300,15 @@ function installPreviewBridge(
             unkeyed = true;
           }
           if (unkeyed) await paint();
+          const gradeDraft =
+            "gradeDraftClipId" in data ? data.gradeDraftClipId : null;
+          for (const element of [...gradeSaved.keys()]) {
+            const clipId = element.hasAttribute("data-cutroom-look")
+              ? "cutroom-look"
+              : element.getAttribute("data-hf-cutroom-clip-id");
+            if (clipId && clipId !== gradeDraft)
+              drawGradeDraft(clipId, null, true, null);
+          }
           if (positions.size) {
             if (positionDraft?.clipId !== data.positionDraftClipId) {
               cancelAnimationFrame(positionFrame);
@@ -5385,22 +5416,12 @@ function installPreviewBridge(
             typeof data.restore !== "boolean"
           )
             return;
-          const target = gradeElement(data.clipId);
-          writeGradeDraft(
+          drawGradeDraft(
             data.clipId,
             data.attribute,
             data.restore,
             "extras" in data && data.extras,
           );
-          if (
-            adjustment &&
-            (target ?? gradeElement(data.clipId))?.hasAttribute(
-              "data-cutroom-adjustment",
-            )
-          )
-            adjustment.changed();
-          if (target instanceof HTMLVideoElement && parked.has(target)) return;
-          if (gradeBypass) writeGradeBypass();
           return;
         }
         case "grade-bypass": {

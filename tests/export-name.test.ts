@@ -7,6 +7,7 @@ import {
   ExportStartSchema,
   compositionExportName,
 } from "../src/shared/export";
+import { nextExportName } from "../src/server/hyperframes/exportName";
 import { projectFixture } from "./project-fixture";
 
 test("export defaults read the chosen folder, fill numbering gaps and never reserve a file", async () => {
@@ -36,6 +37,10 @@ test("export defaults read the chosen folder, fill numbering gaps and never rese
     await mkdir(join(initial.directory, "Cut 2.mp4"));
     await symlink("missing", join(initial.directory, "Cut 4.mp4"));
     expect((await defaults()).filename).toBe("Cut 3.mp4");
+    // On a Mac or Windows disk, a name in other capitals is the same file.
+    expect(await nextExportName(initial.directory, "CUT.mp4")).toBe(
+      "CUT 3.mp4",
+    );
     expect(existsSync(join(initial.directory, "Cut 3.mp4"))).toBe(false);
 
     const chosen = join(fixture.directory, "chosen");
