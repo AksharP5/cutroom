@@ -22,6 +22,8 @@ import { editLabel } from "../src/shared/timeline/labels";
 import { countingIds } from "./clip-ids";
 import {
   silenceUnderRecording,
+  syncCommands,
+  syncFiles,
   syncOffsets,
 } from "../src/shared/timeline/sync";
 import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
@@ -5812,4 +5814,56 @@ test("an agent hears once that a scene change misses a cut, on either side of it
       placeIn(missed, { type: "setClip", clipId: "scr-a", opacity: 0.5 }),
     ),
   ).toBeUndefined();
+});
+
+test("a video track drops the solo it had as an audio track", () => {
+  const soloed = timeline([], [{ index: 1, kind: "audio", solo: true }]);
+  expect(
+    run(soloed, { type: "setTrack", index: 1, kind: "video" }).tracks,
+  ).toMatchObject([{ index: 1, kind: "video", solo: false }]);
+});
+
+const syncBySound = (state: Timeline, ids: string[], offsets: number[]) =>
+  run(state, ...syncCommands(state, syncFiles(state, ids), offsets));
+
+test("Sync by sound takes a clip with volume points, and refuses one with a speed ramp", () => {
+  const lanes = (target: string) =>
+    JSON.stringify({
+      version: 1,
+      lanes: [{ target, points: [{ t: 0, v: 1 }] }],
+    });
+  const state = (automation: string) =>
+    timeline([
+      clip("cam", 0, 0, 90, { src: "camera.mp4", automation }),
+      clip("mic", 1, 0, 90, { kind: "audio", src: "mic.wav" }),
+    ]);
+  const synced = syncBySound(state(lanes("volume")), ["cam", "mic"], [1]);
+  expect(positions(synced).mic).toEqual([1, 30, 60]);
+  expect(() => syncBySound(state(lanes("rate")), ["cam", "mic"], [1])).toThrow(
+    "camera.mp4 is retimed.",
+  );
+});
+
+test("syncing a mic to a synced camera leaves the take's screen in sync", () => {
+  const state = take([
+    clip("cam", 1, 150, 60, { src: "camera.mp4", link: "g" }),
+    clip("cam-sound", 2, 150, 60, {
+      kind: "audio",
+      src: "camera.mp4",
+      link: "g",
+    }),
+    clip("mic", 4, 150, 60, { kind: "audio", src: "mic.wav" }),
+  ]);
+  state.sources["camera.mp4"].take.offset = 5;
+  expect(syncBySound(state, ["cam", "mic"], [0]).sources).toMatchObject({
+    "camera.mp4": { take: { id: "take1", offset: 5 } },
+    "screen.mp4": { take: { id: "take1", offset: 0 } },
+    "mic.wav": { take: { id: "take1", offset: 5 } },
+  });
+  // A mic that started before the whole take moves the take's start for every file.
+  expect(syncBySound(state, ["cam", "mic"], [-7]).sources).toMatchObject({
+    "camera.mp4": { take: { offset: 7 } },
+    "screen.mp4": { take: { offset: 2 } },
+    "mic.wav": { take: { offset: 0 } },
+  });
 });

@@ -156,13 +156,32 @@ export function openAutomation(
       const before = lane.points.filter((point) => point.t < at);
       const after = lane.points.filter((point) => point.t >= at);
       if (lane.target === RATE_TARGET || !after.length) return lane;
-      const v = sampleAutomationLane(lane, at);
+      const value = (time: number) => sampleAutomationLane(lane, time);
+      const v = value(at);
+      const last = before.at(-1);
+      const next = after[0]!;
+      if (last && next.t > at && last.ease !== "hold" && isBentSegment(last)) {
+        // Cut inside a curve: straight runs keep the shape of both parts.
+        const points = [
+          ...before.slice(0, -1),
+          { t: last.t, v: last.v },
+          ...linearRun(value, last.t, at),
+          { t: microseconds(at + by), v },
+          ...[...linearRun(value, at, next.t).slice(0, -1), ...after].map(
+            (point) => ({ ...point, t: microseconds(point.t + by) }),
+          ),
+        ];
+        if (points.length > MAX_AUTOMATION_POINTS)
+          throw new TimelineError(
+            "unsupported",
+            "The edit would exceed HyperFrames' automation limit.",
+          );
+        return { ...lane, points };
+      }
       const held = before.length
         ? [
             { t: at, v },
-            ...(after[0]!.t === at
-              ? []
-              : [{ ...levelInto(lane, at), t: at + by }]),
+            ...(next.t === at ? [] : [{ ...levelInto(lane, at), t: at + by }]),
           ]
         : [];
       return {
