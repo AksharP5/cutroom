@@ -1,3 +1,4 @@
+// Modified by Cutroom to report a page whose process died.
 import type { CDPSession, Page, Protocol } from "puppeteer-core";
 import { HF_PAGE_PROGRESS_BINDING } from "@hyperframes/core/page-progress";
 import { createStallClock } from "../utils/stallClock.js";
@@ -27,12 +28,12 @@ export class PageScriptBusyError extends Error {
   }
 }
 
-/** The session's own verdict when the watchdog closed its page, else `error` (pending calls get "Target closed"). */
+/** The session's own verdict when its page died or the watchdog closed it, else `error` (pending calls get "Target closed"). */
 export function sessionFailure(
-  session: { pageUnresponsive?: PageScriptBusyError } | null | undefined,
+  session: { pageCrash?: Error; pageUnresponsive?: PageScriptBusyError } | null | undefined,
   error: unknown,
 ): unknown {
-  return session?.pageUnresponsive ?? error;
+  return session?.pageCrash ?? session?.pageUnresponsive ?? error;
 }
 
 export function isPageScriptBusyError(err: unknown): boolean {
