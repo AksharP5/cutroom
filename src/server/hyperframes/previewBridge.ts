@@ -3190,6 +3190,12 @@ function installPreviewBridge(
       `[data-cutroom-offline="${id}"]{background:url("data:image/svg+xml,${encodeURIComponent(svg)}") center/min(90%,${Math.max(width, height) / 2}px) auto no-repeat ${offlineSign.body}!important;}`,
     );
   };
+  /** Whether a video is one of the open timeline's own clips, not a mounted scene's. */
+  const timelineClip = (video: HTMLVideoElement) =>
+    video.hasAttribute("data-hf-cutroom-clip-id") &&
+    video.parentElement?.closest("[data-composition-id]") ===
+      (document.querySelector('[data-composition-id][data-root="true"]') ??
+        document.querySelector("[data-composition-id]"));
   /**
    * Sets failed videos aside when their file is gone, and rejects for any other failure, such as
    * a file that is present but cannot be decoded. A capture sets aside only the open timeline's
@@ -3204,12 +3210,7 @@ function installPreviewBridge(
       const response = web
         ? null
         : await fetch(video.currentSrc, { method: "HEAD" }).catch(() => null);
-      const root =
-        document.querySelector('[data-composition-id][data-root="true"]') ??
-        document.querySelector("[data-composition-id]");
-      const named =
-        video.hasAttribute("data-hf-cutroom-clip-id") &&
-        video.parentElement?.closest("[data-composition-id]") === root;
+      const named = timelineClip(video);
       if (web && capturePage && !named)
         throw new Error(
           `${failure(video.getAttribute("src"))} It is on the web, which the preview never loads. Download it into the project first.`,
@@ -3351,8 +3352,13 @@ function installPreviewBridge(
     unmade.has(video) ||
     (!!(video.error || (video.readyState && !video.videoWidth)) &&
       browserHostile(video));
+  /** An export cuts out the open timeline's own clips. */
+  const cutsOut = (video: HTMLVideoElement) =>
+    video.hasAttribute("data-cutroom-matte") && timelineClip(video);
   const captureFromSource = (video: HTMLVideoElement) =>
-    capturePage && browserHostile(video) && scrubPath(video) !== null;
+    capturePage &&
+    (browserHostile(video) || cutsOut(video)) &&
+    scrubPath(video) !== null;
   const canCaptureVideo = (video: HTMLVideoElement) =>
     captureFromSource(video) || !awaitingProxy(video);
   document.addEventListener(
@@ -4162,6 +4168,16 @@ function installPreviewBridge(
         "The preview could not find the source picture to capture.",
       );
     const query = new URLSearchParams({ path, ordinal: String(ordinal) });
+    if (cutsOut(video)) {
+      const from = Number(video.dataset.mediaStart ?? 0) || 0;
+      const played =
+        Number(video.dataset.duration) *
+        Number(video.dataset.playbackRate ?? 1);
+      query.set("background", video.dataset.cutroomMatte!);
+      query.set("at", String(rest?.at ?? mediaTime.get.call(video)));
+      query.set("from", String(from));
+      query.set("to", String(from + played));
+    }
     const response = await fetch(`${capability}capture-picture?${query}`, {
       signal: AbortSignal.timeout(FRAME_TIMEOUT),
     });
