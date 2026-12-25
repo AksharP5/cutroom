@@ -4335,7 +4335,10 @@ function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
   return tracks;
 }
 
-/** Whether every picture among `targets` plays over another one, as B-roll does over a talking head. */
+/**
+ * Whether every picture among `targets` plays over a video or a scene, as B-roll does over a
+ * talking head. A still, title or shape under main footage is only its background.
+ */
 function liesOver(targets: Clip[], clips: Clip[]): boolean {
   const pictures = targets.filter((clip) => !isAudioKind(clip.kind));
   return (
@@ -4344,7 +4347,7 @@ function liesOver(targets: Clip[], clips: Clip[]): boolean {
       clips.some(
         (under) =>
           under.track < clip.track &&
-          !isAudioKind(under.kind) &&
+          (under.kind === "video" || under.kind === "composition") &&
           !targets.includes(under) &&
           overlaps(under, clip),
       ),

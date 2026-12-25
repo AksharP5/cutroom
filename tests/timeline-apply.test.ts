@@ -1399,6 +1399,54 @@ test("changing B-roll's speed leaves the talking head under it alone, and names 
   });
 });
 
+test("a camera and screen over a still background ripple as main footage, while B-roll over them changes in place", () => {
+  const take = (id: string, start: number, mediaStart: number) => {
+    const media = { mediaStart, sourceDuration: 600, link: id };
+    return [
+      clip(`camera-${id}`, 1, start, 120, { ...media, src: "camera.mp4" }),
+      clip(`screen-${id}`, 2, start, 120, { ...media, src: "screen.mp4" }),
+      clip(`voice-${id}`, 4, start, 120, {
+        ...media,
+        src: "camera.mp4",
+        kind: "audio",
+      }),
+    ];
+  };
+  const broll = clip("broll", 3, 30, 40, {
+    src: "broll.mp4",
+    sourceDuration: 600,
+  });
+  for (const kind of ["image", "element"] as const) {
+    const background = clip("background", 0, 0, 240, {
+      kind,
+      src: kind === "image" ? "paper.png" : null,
+      mediaStart: null,
+    });
+    const shots = [background, ...take("a", 0, 0), ...take("b", 120, 20)];
+    for (const [speed, length] of [
+      [2, 60],
+      [0.5, 240],
+    ] as const) {
+      expect(
+        positions(
+          run(timeline(shots), { type: "setSpeed", clipId: "camera-a", speed }),
+        ),
+      ).toMatchObject({
+        "camera-a": [1, 0, length],
+        "screen-a": [2, 0, length],
+        "voice-a": [4, 0, length],
+        "camera-b": [1, length, 120],
+        "screen-b": [2, length, 120],
+        "voice-b": [4, length, 120],
+      });
+      const covered = timeline([...shots, broll]);
+      expect(
+        positions(run(covered, { type: "setSpeed", clipId: "broll", speed })),
+      ).toEqual({ ...positions(covered), broll: [3, 30, 40 / speed] });
+    }
+  }
+});
+
 test("a slower speed plays a bed on only as far as its file and later pieces allow, shifts volume and keyframes, and names gaps", () => {
   const fps = { num: 30, den: 1 } as const;
   const fade = withVolumePoints(
