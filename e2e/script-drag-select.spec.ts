@@ -585,6 +585,33 @@ test("the script reads in timed sentences and marks the word under the playhead"
   await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
 });
 
+test("the script's tools share one row with Media above", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (index) => NAMES[index]!,
+    12,
+    0.5,
+  );
+  await expect(
+    page.getByRole("button", { name: "Media above" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  // The browser hides scrollbars here; a long script's takes this much of the panel.
+  await page.addStyleTag({
+    content: ".notebook-content { padding-right: 8px }",
+  });
+  const middle = async (name: string) => {
+    const box = await panel
+      .getByRole("button", { name, exact: true })
+      .boundingBox();
+    return box && box.y + box.height / 2;
+  };
+  expect(await middle("Find in script")).toBe(await middle("Cuts"));
+});
+
 test("a razor starts a new timed line, even for one word, until Undo", async ({
   page,
   request,
