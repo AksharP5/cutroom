@@ -394,14 +394,16 @@ test("a Script cut and its Undo answer with the caption line to show at the play
     expect(await at(back, 3.5)).toEqual([[null, 0]]);
     expect(await at(back, 7.5)).toEqual([["Keep going", 0.5]]);
 
-    // The preview draws one line per file, so captions split over two clips are left out.
+    // Razored in two, each clip shows its own part of the file.
     await json("/commands", "POST", {
       expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
         .revision,
       commands: [{ type: "split", clipIds: [clipId], at: 150 }],
     });
     const split = TranscriptEditSchema.parse(await cutWords(["w6"], [4]));
-    expect(split.nearbyCaptions).toEqual([]);
+    expect(await at(split.nearbyCaptions!, 4.5)).toEqual([["Cut this", 0.5]]);
+    expect(await at(split.nearbyCaptions!, 5.5)).toEqual([["Cut this", 1.5]]);
+    expect(await at(split.nearbyCaptions!, 7.5)).toEqual([["going", 0.4]]);
   } finally {
     await fixture.close();
   }

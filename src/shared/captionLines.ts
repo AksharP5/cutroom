@@ -10,6 +10,8 @@ export const CaptionTimesSchema = z
 export const NearbyCaptionsSchema = z.array(
   z.object({
     file: z.string(),
+    /** The seconds of the file, from and to, whose lines are all here. */
+    spans: z.array(z.tuple([z.number(), z.number()])),
     lines: z.array(
       z.object({
         /** Seconds of the captions file. */
