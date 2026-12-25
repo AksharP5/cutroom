@@ -957,3 +957,49 @@ test("non-adjacent ripple deletes record every post-ripple cut frame, and swap o
     await fixture.close();
   }
 });
+
+test("an agent's track volume does not list the clips on other tracks as changed", async () => {
+  const fixture = await projectFixture();
+  const { app, store, review } = fixture;
+  app.route("/api/cutroom", createTimelineRoutes(store, review));
+  const project = await store.create({ name: "Track volume" });
+  const file = join(project.path, "index.html");
+  await writeFile(
+    file,
+    `<!doctype html><html><body><main data-composition-id="main" data-fps="30" data-duration="10">
+<audio id="voice" src="voice.wav" data-start="0" data-duration="10" data-track-index="0"></audio>
+<audio id="whoosh" src="whoosh.wav" data-start="2" data-duration="1" data-track-index="1"></audio>
+</main></body></html>`,
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const edit = async (commands: unknown[]) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (await app.request(`${path}/timeline`)).json(),
+    );
+    const response = await app.request(`${path}/commands`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [AGENT_HEADER]: "external",
+      },
+      body: JSON.stringify({ expectedRevision: revision, commands }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return TimelineViewSchema.parse(await response.json()).agentChanges;
+  };
+  try {
+    const changed = await edit([
+      { type: "setTrack", index: 1, volume: 0.35 },
+      { type: "setClip", clipId: "whoosh", volume: 0.5 },
+    ]);
+    expect(await readFile(file, "utf8")).toMatch(
+      /id="voice"[^>]*data-audio-group="cutroom-main-track-0"/,
+    );
+    expect(changed).toEqual(["whoosh"]);
+    expect(
+      await edit([{ type: "setClip", clipId: "voice", volume: 0.8 }]),
+    ).toEqual(["whoosh", "voice"]);
+  } finally {
+    await fixture.close();
+  }
+});
