@@ -1406,6 +1406,17 @@ export function Viewer({
       }),
     [],
   );
+  // The browser's Back button can bring this page back from memory with its preview shut down.
+  useEffect(() => {
+    const show = ({ persisted }: PageTransitionEvent) => {
+      if (!persisted) return;
+      transport.dispatch({ type: "stop" });
+      checking.current?.abort();
+      reload(shownRevision.current);
+    };
+    window.addEventListener("pageshow", show);
+    return () => window.removeEventListener("pageshow", show);
+  }, []);
   // A clip's versions load with a new document, over the last picture, when its list opens or
   // it is selected; switching between them afterwards needs no load.
   useEffect(() => {
