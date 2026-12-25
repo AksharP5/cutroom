@@ -95,7 +95,7 @@ import { cutMarks } from "../transcript/cuts";
 import { playedTranscript } from "../transcript/played";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
-import { scenesWithFootage } from "../projects/sceneSources";
+import { sceneElements, scenesWithFootage } from "../projects/sceneSources";
 import { isMissing, readSource } from "../projects/store";
 import {
   STILL_SECONDS,
@@ -139,6 +139,8 @@ import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
+import { moveAnimation } from "./moveAnimation";
+import { hasRamp } from "../../shared/timeline/speed";
 import {
   mediaFacts,
   missingMediaPaths,
@@ -791,6 +793,8 @@ export function createTimelineRoutes(
     const ripples: Ripple[] = [];
     const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
+    /** Clips that slipped or changed speed, so what they show didn't only move. */
+    const retimed = new Set<string>();
     let last = current.parsed.timeline;
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
@@ -906,6 +910,22 @@ export function createTimelineRoutes(
                 animationOrigin(clip, after.fps) -
                   animationOrigin(old, before.fps),
               );
+              const slid =
+                old.duration === clip.duration &&
+                delta ===
+                  canonicalSeconds(
+                    frameTime(clip.start - old.start, after.fps),
+                  );
+              if (
+                delta &&
+                (before.fps !== after.fps ||
+                  (!slid &&
+                    (old.duration === clip.duration ||
+                      old.playbackRate !== clip.playbackRate ||
+                      hasRamp(old) ||
+                      hasRamp(clip))))
+              )
+                retimed.add(clip.id);
               if (delta)
                 shifts.set(
                   clip.id,
@@ -1063,6 +1083,33 @@ export function createTimelineRoutes(
       mediaFiles: files,
       footageScenes,
     };
+    const { page } = current.parsed;
+    const animated =
+      shifts.size > 0 && page.scripts.some(({ uses }) => uses?.tweens.length);
+    const animation = moveAnimation(current.parsed, timeline, {
+      shifts,
+      moved: new Set([...shifts.keys()].filter((id) => !retimed.has(id))),
+      split: splitClipIds,
+      pasted: [...origins.values()].flatMap((origin) =>
+        "clipboardId" in origin
+          ? (snapshots.get(origin.clipboardId)!.elements.get(origin.clipId) ??
+            [])
+          : [],
+      ),
+      scenes: await sceneElements(
+        project.path,
+        composition,
+        animated
+          ? [
+              ...new Set(
+                page.elements.flatMap(
+                  ({ attrs }) => attrs["data-composition-src"] ?? [],
+                ),
+              ),
+            ]
+          : [],
+      ),
+    });
     const html = resizeHosts(
       patchComposition(
         current.parsed,
@@ -1074,6 +1121,7 @@ export function createTimelineRoutes(
         format,
         readBack,
         format ? undefined : contentShifts,
+        animation.edits,
       ),
       resized,
       size ?? frame,
@@ -1176,6 +1224,7 @@ export function createTimelineRoutes(
           });
           return source?.content ?? null;
         },
+        animation.followed,
       );
     const agentLabel =
       agent && batch.label ? agentLabelSuffix(batch.label) : "";

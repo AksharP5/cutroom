@@ -588,11 +588,19 @@ Select words in Script and choose **Transform words** from the Caption menu to s
 
 ## Timeline commands
 
-Timeline edits never change the lines of your animation scripts. A cut can add lines for the new piece, as [below](#cutting-clips-your-code-names). Root GSAP tween positions are absolute composition seconds. HyperFrames does not add a clip's `data-start`: a root tween at 4 seconds still plays at 4 seconds after its clip moves to 6.
+A GSAP animation in the page's own script starts at a time on the whole video: a tween at 4 seconds plays at 4 seconds wherever its clip is. So when an edit moves a clip, Cutroom moves the clip's animation by the same time. That covers drags, nudges, Inspector Start edits, ripples, Insert, closing gaps, Script cuts, restores and Tighten, and the same edits by an agent. The animation and the clip change in one undo step, and only the start times in your script are rewritten.
 
-An edit that changes a clip's animation origin can leave its animation behind. This includes moves, nudges, Inspector Start edits, ripples that both trim and displace a clip, and MCP batches. Origin is start minus source in-point at playback rate. Pure head and tail trims that preserve that origin do not trigger feedback. Pasted copies can also lose the original target relationship; Cutroom does not duplicate or retarget their root tweens.
+Cutroom moves an animation when it can be sure where it belongs:
 
-After the edit, Cutroom looks for root-script tweens on the affected clips. When it finds some, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops.
+- it can follow the whole script, by the same rules as [a cut](#cutting-clips-your-code-names)
+- the start is written as a plain number, as in `tl.to("#title", { x: 100 }, 4)`
+- everything it moves is in clips that went the same distance
+
+A start such as `"<"` or `"+=1"` is never rewritten, and follows when the animation before it moves. An animation that would have to start before 0, or would pull another clip's animation along with it, stays where it was. So does one timed from a label, or in a script with a loop, condition or function.
+
+Trimming a clip, slipping it or changing its speed leaves its animation at the same time in the video. Pasted copies aren't animated by the original's script when it finds the clip by its ID.
+
+When a clip moves and its animation can't, the tab that made the edit shows a toast naming the clip, or "3 clips left their animation behind." **Ask agent** saves a Review note asking for a clip-local sub-composition, and **Dismiss** closes the toast; it also leaves after four seconds. MCP callers get the warning as a follow-up notification. Sub-composition hosts never warn. Detection reads scripts and selectors without running them, so it can warn on ambiguous scripts and miss animation set up in helpers or loops.
 
 ### Cutting clips your code names
 
@@ -604,7 +612,7 @@ A page's styles and scripts often name a clip by its ID. When a razor, a range d
 - IDs inside the clip are renamed in the second piece, along with what points at them.
 - If the page animates the clip, the second piece gets a `data-cutroom-cut-from` attribute with the first one's ID, so Script knows they belong together.
 
-Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together, and moving a piece later leaves its animation where it was, like any other clip.
+Undoing the cut takes all of this out again. Join (Alt+\) can't put these two pieces back together. Moving a piece later moves its animation with it, like any other clip.
 
 Cutroom only does this when it can follow everything on the page that might reach the clip. Otherwise it refuses the cut, names the reason and leaves the file as it was. A clip your code names by ID can be cut when all of this holds:
 
@@ -635,7 +643,7 @@ Clips your code doesn't name by ID are cut as usual, unless a stylesheet animate
 
 ### Animation that follows its clip
 
-Prefer [file-based sub-composition titles](mcp.md#animated-titles). Their timeline is local to the host clip, so animation follows moves, ripples and copies without script edits. CSS transitions and CSS animations on the same properties are outside this feedback and can make a frame depend on seek history even before an edit. A CSS animation plays on its clip's time, counted from the clip's start, even when its rule only starts matching partway through, for example once a script sets a class or an earlier clip ends. To start it at that moment, give it an `animation-delay` equal to the time from the clip's start.
+Prefer [file-based sub-composition titles](mcp.md#animated-titles). Their timeline is local to the host clip, so animation follows every move, ripple and copy. CSS transitions and CSS animations on the same properties are outside this feedback and can make a frame depend on seek history even before an edit. A CSS animation plays on its clip's time, counted from the clip's start, even when its rule only starts matching partway through, for example once a script sets a class or an earlier clip ends. To start it at that moment, give it an `animation-delay` equal to the time from the clip's start.
 
 Elements inside a clip can have a `data-start` of their own, counted from the start of the page. When a move, a ripple, a cut or a paste moves the clip, those times move by the same amount, and so do the video and sound it holds. Anything that would begin before the page does is shortened. If all of it falls before that point, it gets `data-hidden`. A text clip or scene that a ripple shortens keeps its inner times.
 
