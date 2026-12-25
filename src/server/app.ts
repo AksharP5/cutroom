@@ -39,6 +39,7 @@ import { sweepDownloads } from "./matte/model";
 import { createMatteService } from "./matte/service";
 import { sweepCutouts } from "./matte/export";
 import { createFontRoutes } from "./fonts/routes";
+import { createBeatRoutes } from "./beats/routes";
 import { createGradeRoutes } from "./grade/routes";
 import { createLibrary } from "./library/registry";
 import { createLibraryPreviews } from "./library/preview";
@@ -287,6 +288,10 @@ export async function createApp(
   );
   app.route("/api/cutroom", createFontRoutes(projects, review));
   app.route("/api/cutroom", createGradeRoutes(projects, review));
+  app.route(
+    "/api/cutroom",
+    createBeatRoutes(projects, review, timeline.timelineSnapshot),
+  );
   app.route(
     "/api/cutroom",
     createSyncRoutes(projects, media.media, timeline.timelineSnapshot),

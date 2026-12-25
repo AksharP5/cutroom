@@ -86,6 +86,7 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 | `export_start`, `export_status`, `export_cancel`, `export_list` | Start, follow, and cancel the editor's render jobs, and list past renders.     |
 | `export_frame`                                                  | Save one frame as a full-size PNG.                                             |
 | `audio_duck`, `audio_carve`, `audio_loudness`                   | Duck or carve a bed under the voice; normalize clips; measure the mix.         |
+| `beats_read`, `beats_edit`                                      | Read a song's beats as timeline frames; find, add or remove them.              |
 
 Start with `projects_list` and keep the returned project ID. Before saving an existing file, `source_read` it and pass its exact version to `source_write`; a stale version is refused. To create a file and its parent folders, pass `expectedVersion: null`; an existing path is refused with 409.
 
@@ -376,6 +377,12 @@ For many clips, a duck, carve or loudness reply stays short: `measured` has `voi
 With `jobId`, `audio_loudness` changes nothing and measures a finished export's file: `lufs` (integrated) and `truePeak` (dBTP). To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).
 
 With neither `clipIds` nor `jobId`, `audio_loudness` changes nothing and measures the timeline's mix, the same figures the Mixer's Main strip shows: `lufs` (integrated), `range` (LRA) and `truePeak` (dBTP) after Main; `loudest` and `quietest`, up to three 3-second stretches above -50 LUFS as `{start, end, lufs}` in frames; and `stems.dialogue`, `stems.music` and `stems.effects` before Main, each with `lufs`, `peak` and its `tracks`. A track's role picks its stem; without one, voice and camera sound is dialogue and other sound is music. `truePeak` is the mix before the export's peak guard. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.
+
+### Beats
+
+`beats_edit` takes a `clipId` with sound and an `edit`. `{ "action": "find" }` listens to the clip's whole file, up to 30 minutes, and saves its beats, replacing any it had. The reply gives the `bpm`, `count`, the beats in the file, and `frames`, the timeline frames of the beats that clip plays, so a cut or an insert can use them as they are. `steady: false` means the tempo is a guess, so check a few beats before cutting to them. Sound without a steady beat is refused with 422 and saves nothing.
+
+`{ "action": "add", "frames": [75, 90] }` and `{ "action": "remove", "frames": [75] }` take timeline frames inside the clip, and `{ "action": "clear" }` removes every beat in the file. Each call is one undo step. `beats_read` returns the same `path`, `count` and `frames` without changing anything; read again after moving, trimming or retiming the clip. Beats are saved in `beats/<media path>.json`, HyperFrames' own beat file.
 
 ### Titles
 

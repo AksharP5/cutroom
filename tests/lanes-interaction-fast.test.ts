@@ -312,6 +312,7 @@ function mountLaneHarness(init: HarnessOptions): MountedHarness {
     linkedSelection: true,
     tool: init.tool ?? "pointer",
     snapping: init.snapping ?? false,
+    beats: null,
     lanes: lanesRef,
     viewport: viewportRef,
     bodies: bodiesRef,
