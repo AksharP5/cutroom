@@ -502,6 +502,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
               height: compiled.height,
               captureMode: "screenshot",
               requiresWebGpu,
+              injectsVideoFrames: false,
             },
             captureCfg,
           );
@@ -529,6 +530,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
           pageMotionBlur: "distributed-render" as const,
           lockWarmupTicks: true,
           requiresWebGpu,
+          injectsVideoFrames: false,
         };
 
         const session = await createCaptureSession(
