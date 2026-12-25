@@ -97,13 +97,14 @@ export function useCompositions(projectId: string) {
 }
 
 /**
- * Each listed composition's length in seconds and a version for its picture. Read when the list
+ * Each listed composition's length in seconds and when it was read, which makes the browser ask
+ * for its picture again. Read when the list
  * opens, then again only for compositions a source change affects, and for the one just left.
  * The open composition's length is the editor's own timeline, so editing it reads nothing more.
  */
 function useLengths(projectId: string, paths: readonly string[]) {
   const [read, setRead] = useState<
-    ReadonlyMap<string, { seconds: number | null; version: number }>
+    ReadonlyMap<string, { seconds: number | null; at: number }>
   >(new Map());
   const openPath = useTimeline((state) => state.view?.composition);
   const openSeconds = useTimeline((state) =>
@@ -144,10 +145,7 @@ function useLengths(projectId: string, paths: readonly string[]) {
         setRead((current) => {
           const next = new Map(current);
           for (const [path, seconds] of lengths)
-            next.set(path, {
-              seconds,
-              version: (current.get(path)?.version ?? 0) + 1,
-            });
+            next.set(path, { seconds, at: Date.now() });
           return next;
         });
       });
@@ -182,7 +180,7 @@ function useLengths(projectId: string, paths: readonly string[]) {
     const known = read.get(path);
     return {
       seconds: openPath === path ? openSeconds : (known?.seconds ?? null),
-      version: known?.version ?? 0,
+      at: known?.at ?? 0,
     };
   };
 }
@@ -261,7 +259,7 @@ export function CompositionList({
       }}
     >
       {paths.map((path) => {
-        const { seconds, version } = length(path);
+        const { seconds, at } = length(path);
         const findings =
           lint?.findings.filter(
             (finding) => finding.file === path && finding.severity !== "info",
@@ -348,7 +346,7 @@ export function CompositionList({
             <span className="media-thumb" aria-hidden="true">
               {seconds !== null && (
                 <img
-                  src={`/api/projects/${encodeURIComponent(projectId)}/thumbnail/${encodeURIComponent(path)}?${new URLSearchParams({ t: (seconds / 3).toFixed(3), v: String(version) })}`}
+                  src={`/api/projects/${encodeURIComponent(projectId)}/thumbnail/${encodeURIComponent(path)}?${new URLSearchParams({ t: (seconds / 3).toFixed(3), edited: String(at) })}`}
                   alt=""
                   loading="lazy"
                 />
