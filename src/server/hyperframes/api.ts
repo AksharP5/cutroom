@@ -108,6 +108,7 @@ import {
 } from "../projects/store";
 import type { ReviewService } from "../projects/review";
 import { HttpError } from "../../shared/errors";
+import { ffmpegReady } from "../ffmpeg";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   createThumbnailRenderer,
@@ -3045,14 +3046,14 @@ export function createHyperframesApi(
       },
     });
   });
-  api.get("/environment/ffmpeg", (c) =>
+  api.get("/environment/ffmpeg", async (c) =>
     c.json(
-      Bun.which("ffmpeg")
+      (await ffmpegReady())
         ? { ok: true }
         : {
             ok: false,
-            title: "FFmpeg not found",
-            hint: "Install FFmpeg to export video locally.",
+            title: "Cutroom needs FFmpeg 5.1 or newer to export",
+            hint: "Install or update it with your package manager.",
           },
     ),
   );

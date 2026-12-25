@@ -1302,8 +1302,8 @@ export function MediaPanel({
       {ffmpeg !== "ready" && (
         <div className="media-import-status" role="status">
           <span>
-            Cutroom needs FFmpeg to read video and export. Install it with your
-            package manager.
+            Cutroom needs FFmpeg 5.1 or newer to read video and export. Install
+            or update it with your package manager.
           </span>
           <button
             className="text-button"
