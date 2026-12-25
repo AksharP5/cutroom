@@ -171,6 +171,25 @@ test("a cut that moves the second piece moves its animation, from partway in whe
   }
 });
 
+test("a second piece's animation counted from a label gets the time the label has", async () => {
+  const html = page({
+    body: clip(""),
+    script: `      tl.addLabel("in", 0.5);
+      tl.to("#card", { x: 100, duration: 4 }, "in+=0.5");
+      tl.addLabel("in", 2);`,
+  });
+  const f = await fixture(html);
+  try {
+    const response = await f.edit(razor);
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(addedLines(scriptOf(html), scriptOf(await f.source()))).toEqual([
+      'tl.to("#second", { x: 100, duration: 4 }, 1);',
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a second piece carries on its CSS animation", async () => {
   const f = await fixture(
     page({
