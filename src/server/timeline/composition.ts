@@ -177,6 +177,7 @@ import type {
   PieceMarkup,
   SplitPiece,
 } from "./splitPage";
+import type { MovedAnimation } from "./moveAnimation";
 import { hasRamp } from "../../shared/timeline/speed";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
@@ -4771,6 +4772,8 @@ export function patchComposition(
   _readBack?: Pick<ProjectionOptions, "silentMedia" | "mediaFiles">,
   /** How many seconds each clip's content moved, new pieces from what they were cut or copied from. */
   shifts: ReadonlyMap<string, number> = new Map(),
+  /** The page's animation starts that move with their clips. */
+  animation: MovedAnimation["edits"] = [],
 ): string {
   const { html } = parsed;
   for (const c of edited.clips)
@@ -5811,7 +5814,7 @@ export function patchComposition(
       ),
     );
 
-  const output = applyEdits(html, edits);
+  const output = applyEdits(html, [...edits, ...animation]);
   // A clip that names no length and starts after the composition ends shows nothing. Once the
   // edit moves that end past its start HyperFrames shows it, which the edit didn't make, so it is
   // refused. The written source decides that, read as any later read will.
