@@ -189,6 +189,15 @@ export function NoteLayer({
         return;
       if (!inside && isTyping(event.target)) return;
       const combo = comboOf(event);
+      // Space presses the note's button that has the keyboard, instead of playing or typing.
+      if (
+        combo === "Space" &&
+        event.target instanceof HTMLButtonElement &&
+        popover.current?.contains(event.target)
+      ) {
+        event.stopImmediatePropagation();
+        return;
+      }
       if (combo === "Esc") dispatchNote(projectId, { type: "cancel" });
       else if (
         combo === keymap.editUndo.keys[0] ||
@@ -250,6 +259,11 @@ export function NoteLayer({
         }),
     );
   };
+
+  // Esc or another tool can take Draw away in the middle of a stroke, which then never ends.
+  useEffect(() => {
+    if (mode !== "draw") endLive();
+  }, [mode]);
 
   const drawLive = () => {
     paint.current = null;

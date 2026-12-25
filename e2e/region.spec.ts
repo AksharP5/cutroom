@@ -123,8 +123,45 @@ test("aiming shows the whole frame, and the result shows the zoom the export dra
   await expect.poll(depth).toBeCloseTo(750, 0);
   await page.getByRole("radio", { name: "Aim" }).click();
   await expect.poll(depth).toBe(0);
+
+  // Leaving the tool while its edit saves leaves the zoom playing.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    "**/api/cutroom/projects/*/commands",
+    async (route) => {
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const saved = page.waitForResponse("**/api/cutroom/projects/*/commands");
+  await drag(page, await at(page, 0.675, 0.325), await at(page, 0.575, 0.375));
+  await page.keyboard.press("a");
+  await expect(page.locator(".edit-region")).toHaveCount(0);
+  release();
+  await saved;
+  await page.waitForTimeout(200);
+  await expect.poll(depth).toBeCloseTo(750, 0);
+
+  await page.keyboard.press("h");
+  await expect.poll(depth).toBe(0);
   await page.keyboard.press("Escape");
   await expect.poll(depth).toBeCloseTo(750, 0);
+
+  // A box resized with the wheel is saved when the tool is left before it settles.
+  await page.locator(`[data-clip="${(await layer())!.id}"]`).click();
+  await page.keyboard.press("h");
+  await expect.poll(depth).toBe(0);
+  const centre = await at(page, 0.5, 0.5);
+  await page.mouse.move(centre.x, centre.y);
+  await page.mouse.wheel(0, 200);
+  await expect(page.locator(".edit-region-readout")).not.toHaveText("400%");
+  await page.keyboard.press("a");
+  await expect
+    .poll(async () => (await layer())?.region?.box.width)
+    .toBeGreaterThan(0.25);
 });
 
 test("the inspector edits a layer's effect, ramps and ease, and a blur follows its box on the picture", async ({
