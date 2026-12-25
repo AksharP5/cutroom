@@ -83,7 +83,7 @@ export function BackgroundRow({
         src: matte.src,
         from: matte.from,
         to: matte.to,
-      });
+      }).catch(() => {});
   };
   // Only the GPU footage pipeline draws the cutout; where HyperFrames draws the clip it is uncut.
   const pipelined = usePipeline(
