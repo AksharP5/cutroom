@@ -1,18 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isCompositionVariable } from "@hyperframes/core/variables";
 import hyperframesPackage from "hyperframes/package.json" with { type: "json" };
 import { z } from "zod";
+import { writeFileAtomically } from "../atomicWrite";
 import { HttpError } from "../../shared/errors";
 import { LibraryNameSchema } from "../../shared/library";
 import type { LibraryCategory, LibraryItem } from "../../shared/library";
@@ -246,9 +239,7 @@ export function libraryCategory(tags: readonly string[]): LibraryCategory {
 
 async function atomicWrite(path: string, bytes: string | Uint8Array) {
   await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, bytes, { mode: 0o600 });
-  await rename(temporary, path);
+  await writeFileAtomically(path, bytes, 0o600);
 }
 
 const sha256 = (bytes: Uint8Array) =>

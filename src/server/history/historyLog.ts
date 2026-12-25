@@ -6,10 +6,12 @@
 import {
   closeSync,
   constants,
+  fstatSync,
+  ftruncateSync,
   mkdirSync,
   openSync,
   readFileSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
@@ -175,7 +177,14 @@ export function saveRecord(
     return writeLog(file, log);
   }
   try {
-    writeSync(fd, `${JSON.stringify(record)}\n`);
+    const { size } = fstatSync(fd);
+    try {
+      writeFileSync(fd, `${JSON.stringify(record)}\n`);
+    } catch (error) {
+      // A full disk can take part of the line, which the next record would be glued to.
+      ftruncateSync(fd, size);
+      throw error;
+    }
   } finally {
     closeSync(fd);
   }

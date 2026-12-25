@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, open, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, open, rename, rm, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
@@ -9,6 +9,7 @@ import {
 } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { hasCode } from "../../local/mediaImport.ts";
+import { writeFileAtomically } from "../atomicWrite.ts";
 import type { Project } from "../../shared/project.ts";
 import { HttpError } from "../../shared/errors.ts";
 import { mediaKind } from "../../shared/media.ts";
@@ -317,9 +318,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
         const previous = await readManifest(project);
         const next = change(previous);
         const path = await projectPath(project, MATTE_MANIFEST, true);
-        const partial = `${path}.${randomUUID()}.part`;
-        await writeFile(partial, `${JSON.stringify(next, null, 2)}\n`);
-        await rename(partial, path);
+        await writeFileAtomically(path, `${JSON.stringify(next, null, 2)}\n`);
         const kept = new Set(next.mattes.map(({ file }) => file));
         const dropped = new Set(
           previous.mattes
