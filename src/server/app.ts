@@ -36,6 +36,7 @@ import { createMediaRoutes } from "./media/routes";
 import { createJoinRoutes } from "./timeline/joins";
 import { createSyncRoutes } from "./media/sync";
 import { createMatteRoutes } from "./matte/routes";
+import { sweepDownloads } from "./matte/model";
 import { createMatteService } from "./matte/service";
 import { EXPORT_FOLDER } from "./matte/export";
 import { createFontRoutes } from "./fonts/routes";
@@ -84,6 +85,7 @@ export async function createApp(
       ),
     ),
   );
+  await sweepDownloads();
   await sweepDuplicates([
     projects.projectsDir,
     ...listed.map(({ path }) => dirname(path)),
