@@ -1,6 +1,7 @@
 import { renameSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, extname, join, posix, relative } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { isProjectIgnoredDir } from "@hyperframes/core/project-folders";
 import {
   affectsProjectSignature,
@@ -402,7 +403,7 @@ export async function relinkMedia(
           .map((from) => [from, path]),
       );
       const edits = await referenceEdits(project, names, false, missing);
-      await mkdir(dirname(absolute), { recursive: true });
+      await mkdirWithinProjectAsync(project.path, dirname(absolute));
       moveFiles(
         path === file.path
           ? []
@@ -453,7 +454,7 @@ export async function removeMedia(
           moves.push({ absolute: file.companion.absolute, destination });
         }
         for (const { destination } of moves)
-          await mkdir(dirname(destination), { recursive: true });
+          await mkdirWithinProjectAsync(project.path, dirname(destination));
         historyPaths.add(trash);
         if (file.companion) {
           historyPaths.add(file.companion.path);

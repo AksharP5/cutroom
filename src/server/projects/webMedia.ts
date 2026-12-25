@@ -11,6 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { extname, join, posix } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
   downloadToTemp,
   isBlockedNetworkHost,
@@ -563,7 +564,7 @@ export function createWebMedia(store: ProjectStore, reviews: ReviewService) {
     try {
       await rm(root, { recursive: true, force: true });
       const staging = join(root, randomUUID());
-      await mkdir(staging, { recursive: true });
+      await mkdirWithinProjectAsync(project.path, staging);
       job.staging = staging;
       const fetched = await fetchWebFiles(
         new Map(

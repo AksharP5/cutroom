@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   lstat,
-  mkdir,
   readFile,
   readdir,
   rename,
@@ -18,6 +17,7 @@ import {
   sep,
 } from "node:path";
 import type { Stats } from "node:fs";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { isMissing, projectStatePath } from "../projects/path";
 import { HttpError } from "../../shared/errors";
@@ -154,7 +154,7 @@ export function createRenderIndex() {
       ...render,
       path: storedPath(root, render.path),
     }));
-    await mkdir(dirname(path), { recursive: true });
+    await mkdirWithinProjectAsync(root, dirname(path));
     const temporary = `${path}.${randomUUID()}.tmp`;
     await writeFile(temporary, `${JSON.stringify({ renders }, null, 2)}\n`, {
       mode: 0o600,
