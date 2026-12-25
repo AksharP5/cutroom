@@ -342,7 +342,7 @@ export class CodexRuntime implements AgentRuntime {
           }),
       ]);
     } catch (error) {
-      if (!this.turnFinished && this.turnId) {
+      if (!this.turnFinished && this.turnId && this.client.connected) {
         try {
           await this.interrupt();
         } catch (stopError) {
