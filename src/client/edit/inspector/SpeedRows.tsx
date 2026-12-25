@@ -19,6 +19,7 @@ import { CaretDown } from "@phosphor-icons/react";
 import { KEYFRAME_EASES } from "../../../shared/timeline/schema";
 import type { CommandInput, NamedEase } from "../../../shared/timeline/schema";
 import { openContextMenu } from "../../components/ContextMenu";
+import { moveRadio } from "../../components/radioKeys";
 import { useTimeline, editTimeline } from "../timeline";
 import { resettable } from "../keys";
 import { TimecodeText } from "../../components/TimecodeText";
@@ -291,6 +292,7 @@ export function SpeedRows({
               className="inspector-segments"
               role="radiogroup"
               aria-label="Ease"
+              onKeyDown={moveRadio}
               title={
                 eased.ease === "custom"
                   ? "Custom shape. Choose an ease to replace it."
@@ -430,7 +432,12 @@ function SpeedGraph({
     const after = points[index + 1];
     const clamped = {
       ...next[index]!,
-      frame: clampSpeedPointFrame(frame, before?.frame, after?.frame),
+      frame: clampSpeedPointFrame(
+        // The graph shows only the clip's own length, so a point past it could not be reached.
+        Math.max(0, Math.min(clip.duration, frame)),
+        before?.frame,
+        after?.frame,
+      ),
       speed: Math.round(speed * 1e4) / 1e4,
     };
     next[index] = clamped;

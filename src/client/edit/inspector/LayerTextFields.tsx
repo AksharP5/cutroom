@@ -41,6 +41,7 @@ export function LayerTextFields({
   const [pending, setPending] = useState<{ id: string; text: string }>();
   const writing = useRef(false);
   const path = `/projects/${encodeURIComponent(projectId)}/layer-text`;
+  const query = `${path}?${new URLSearchParams({ composition, clipId })}`;
   const codeBusy = useCode(
     (state) =>
       state.projectId === projectId &&
@@ -55,11 +56,9 @@ export function LayerTextFields({
       projectId,
       () => {
         controller.signal.throwIfAborted();
-        return api(
-          `${path}?${new URLSearchParams({ composition, clipId })}`,
-          LayerTextSnapshotSchema,
-          { signal: controller.signal },
-        );
+        return api(query, LayerTextSnapshotSchema, {
+          signal: controller.signal,
+        });
       },
       { waitForRelease: true },
     )
@@ -71,7 +70,7 @@ export function LayerTextFields({
           setError(error instanceof Error ? error.message : String(error));
       });
     return () => controller.abort();
-  }, [active, clipId, composition, path, projectId, reload, revision]);
+  }, [active, projectId, query, reload, revision]);
 
   const snapshot = loaded?.snapshot;
   const layer =
@@ -92,7 +91,6 @@ export function LayerTextFields({
     );
   if (!snapshot || !layer) return fallback;
 
-  const temporarilyBlocked = !!pending || loaded?.revision !== revision;
   const reason =
     layer.reason ??
     (disabled || snapshot.locked
@@ -101,32 +99,38 @@ export function LayerTextFields({
         ? "Save or discard Source changes before editing layer text."
         : undefined);
   const save = async (text: string) => {
-    if (writing.current || temporarilyBlocked || reason) return false;
+    if (writing.current || reason) return false;
     writing.current = true;
     setPending({ id: layer.id, text });
     try {
-      const next = await editCompositionSource(projectId, composition, () => {
-        const code = useCode.getState();
-        if (
-          code.projectId === projectId &&
-          code.file?.path === composition &&
-          (code.edited || code.saving)
-        )
-          throw new Error(
-            "Save or discard Source changes before editing layer text.",
+      const next = await editCompositionSource(
+        projectId,
+        composition,
+        async () => {
+          const code = useCode.getState();
+          if (
+            code.projectId === projectId &&
+            code.file?.path === composition &&
+            (code.edited || code.saving)
+          )
+            throw new Error(
+              "Save or discard Source changes before editing layer text.",
+            );
+          // The file may have changed elsewhere while the words were typed.
+          const { version } = await api(query, LayerTextSnapshotSchema);
+          return api(
+            path,
+            LayerTextSnapshotSchema,
+            json("POST", {
+              composition,
+              clipId,
+              expectedVersion: version,
+              layerId: layer.id,
+              text,
+            }),
           );
-        return api(
-          path,
-          LayerTextSnapshotSchema,
-          json("POST", {
-            composition,
-            clipId,
-            expectedVersion: snapshot.version,
-            layerId: layer.id,
-            text,
-          }),
-        );
-      });
+        },
+      );
       setLoaded({
         revision: useTimeline.getState().view?.revision ?? revision,
         snapshot: next,
@@ -159,10 +163,10 @@ export function LayerTextFields({
         </div>
       </div>
       <TextField
-        key={`${snapshot.version}:${layer.id}`}
+        key={layer.id}
         label="Layer text"
         value={pending?.id === layer.id ? pending.text : layer.text}
-        disabled={temporarilyBlocked}
+        disabled={!!pending}
         reason={reason}
         onDraft={(text) => previewText(clipId, text, layer.id)}
         onCommit={(text) => void commitTextPreview(() => save(text))}
