@@ -1091,6 +1091,16 @@ test("an edit or a jump at rest shows the right frame at once and settles on Hyp
     };
     // W at frame 20, inside v0, brings v1 to the playhead: a.mp4 from its frame 47.
     await page.keyboard.press("KeyW");
+    // The picture from before the edit is frame 20 too, so wait for the edit to draw.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { pipelineDrawn: unknown[] }).pipelineDrawn
+              .length,
+        ),
+      )
+      .toBeGreaterThan(0);
     const trimmed = await settled(20);
     expect(trimmed.length).toBeGreaterThan(0);
     expect(new Set(trimmed.map(({ number }) => number))).toEqual(new Set([47]));
