@@ -125,8 +125,7 @@ async function applyPlan(
     );
   } catch (error) {
     dismiss();
-    if (!(error instanceof ApiError)) throw error;
-    showToast(error.message);
+    showToast(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -187,8 +186,8 @@ export function openClipMenu(
   const { view, selection, keyframeRows } = useTimeline.getState();
   if (!view) return;
   const { gap } = selection;
-    view.composition,
   const row = mediaRow(
+    view.composition,
     clicked ?? view.timeline.clips.find((clip) => selection.ids.has(clip.id)),
   );
   openContextMenu(
