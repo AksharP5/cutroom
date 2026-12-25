@@ -28,6 +28,8 @@ export interface TimedWord {
   text: string;
   start: number;
   end: number;
+  /** Where another clip with sound starts, on the last word before the timeline cuts away and back. */
+  cutAwayAt?: number;
 }
 
 /** The composition a captions file renders into. */
@@ -162,7 +164,8 @@ export function wordsWhenBroken(
  * Words in readable lines. A sentence end, a pause, or the end of an imported subtitle cue
  * always ends a line, and the words between are broken into lines that fit the caption safe
  * area. Each line shows from its first word until a short hold after its last one (an imported
- * cue keeps its own end), and never overlaps the next.
+ * cue keeps its own end), and never overlaps the next. Where the timeline cuts away from the
+ * words' file to another clip with sound and later back, the line ends at the cut.
  */
 export function groupWords(
   words: readonly TimedWord[],
@@ -196,7 +199,13 @@ export function groupWords(
       layout.hold && Number.isFinite(next)
         ? next
         : Math.min(Math.max(...line.map((word) => word.end)) + hold, next);
-    return { start, end: Math.max(end, start + 0.001), words: line };
+    const cutAwayAt = line.at(-1)!.cutAwayAt ?? Infinity;
+    return {
+      start,
+      end: Math.max(Math.min(end, cutAwayAt), start + 0.001),
+      ...(cutAwayAt < end && { cutAway: true }),
+      words: line,
+    };
   });
 }
 
@@ -366,7 +375,7 @@ export function renderCaptions(
       return `<span class="caption-word" data-word-id="${escapeHtml(word.id)}" style="--a:${at}s;--d:${length}s${style}">${escapeHtml(word.text)}</span>`;
     });
     // Lint and Studio address timed elements by id; the composition id keeps them unique.
-    return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}" style="--l:${seconds(group.end - group.start)}s">${words.join(" ")}</div>`;
+    return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}"${group.cutAway ? " data-cut-away" : ""} style="--l:${seconds(group.end - group.start)}s">${words.join(" ")}</div>`;
   });
   const overrides = (
     [
@@ -567,6 +576,7 @@ export function readCaptions(
         end: canonicalSeconds(
           start + Number(group.getAttribute("data-duration")),
         ),
+        cutAway: group.hasAttribute("data-cut-away") || undefined,
         words: [...group.querySelectorAll(".caption-word")].map((word) => ({
           id: word.getAttribute("data-word-id"),
           text: word.textContent,
