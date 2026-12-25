@@ -1105,7 +1105,11 @@ export function planResolveTimeline(input: PlanInput): Plan {
 
   // Resolve sorts audio lanes from the lowest up, so A1 is the deepest lane.
   const soundTracks = [
-    ...audioTracks.map((index) => `audio ${index}`),
+    ...new Set(
+      [...audioTracks, ...sounds.map((clip) => clip.track)].map(
+        (index) => `audio ${index}`,
+      ),
+    ),
     ...[...new Set(embedded.map((clip) => clip.track))]
       .sort((a, b) => a - b)
       .map((index) => `video ${index}`),
@@ -1114,7 +1118,9 @@ export function planResolveTimeline(input: PlanInput): Plan {
     context.audioLanes.set(key, -(soundTracks.length - order)),
   );
   const laneOfSound = (clip: Clip) =>
-    context.audioLanes.get(`${kindOf(clip.track, clip)} ${clip.track}`)!;
+    context.audioLanes.get(
+      `${isAudioKind(clip.kind) ? "audio" : "video"} ${clip.track}`,
+    )!;
   const fileUrls = new Map<string, string>();
   const urlOf = (path: string) => {
     let url = fileUrls.get(path);
