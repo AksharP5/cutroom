@@ -477,7 +477,7 @@ test("a project open in the editor asks where its folder went as soon as it move
   page,
   request,
 }, testInfo) => {
-  const shelf = testInfo.outputPath("shelf");
+  const shelf = testInfo.outputPath(`shelf-${Date.now()}`);
   const folder = join(shelf, "project");
   await mkdir(folder, { recursive: true });
   await writeFile(

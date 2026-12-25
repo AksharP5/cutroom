@@ -401,13 +401,17 @@ export function createVoiceoverSession(projectId: string) {
     );
   }
 
+  const holdsTake = () =>
+    ["recording", "saving", "save-failed"].includes(get().state.kind);
+
   return {
     store,
     arm,
     stop,
+    holdsTake,
     canLeave() {
+      if (!holdsTake()) return true;
       const kind = get().state.kind;
-      if (!["recording", "saving", "save-failed"].includes(kind)) return true;
       notify(
         kind === "saving"
           ? "Wait for the voiceover take to finish saving."

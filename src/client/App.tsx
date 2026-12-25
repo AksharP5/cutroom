@@ -461,13 +461,21 @@ export function App() {
     attachmentResolve.current = null;
     setPicker((current) => (current === "directory" ? current : null));
     context.current = null;
-    /** Leaves a project whose folder is gone and asks where it went. */
+    let told = false;
+    /** Leaves a project whose folder is gone and asks where it went, or says so once over unsaved work. */
     const askIfGone = async () => {
-      if (!projectId || !(await folderGone(projectId))) return false;
+      if (told || !projectId || !(await folderGone(projectId))) return false;
       const listed = await loadProjects().catch(() => []);
       const gone = listed.find((item) => item.id === projectId);
-      if (!gone || activeProjectId.current !== projectId || !leaveProject())
-        return false;
+      if (told || !gone || activeProjectId.current !== projectId) return false;
+      const unsaved = useWorkspace.getState().unsavedWork?.();
+      if (unsaved) {
+        told = true;
+        showToast(
+          `This project's folder was moved. ${unsaved}, then open the project from Home.`,
+        );
+        return true;
+      }
       window.location.hash = "";
       setProjectId(null);
       clearToasts();
