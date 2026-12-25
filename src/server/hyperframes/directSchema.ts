@@ -96,6 +96,18 @@ const SourceLayerSchema = z.object({
       edge: z.enum(["in", "out"]),
     })
     .optional(),
+  /**
+   * A dip through black, `frames` long from `start`: this picture's brightness runs linearly from 1
+   * to 0 over the first half (`out`), or from 0 to 1 over the second (`in`). It draws only in that
+   * half, as the browser hides it in the other.
+   */
+  dip: z
+    .object({
+      start: frame,
+      frames: z.number().int().positive(),
+      edge: z.enum(["in", "out"]),
+    })
+    .optional(),
 });
 /**
  * A run drawn from the sources: its top picture, any pictures beneath that still show, and the

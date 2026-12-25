@@ -305,6 +305,7 @@ export async function prepareDirectExport(
       !!size &&
       !segment.placement &&
       !segment.dissolve &&
+      !segment.dip &&
       !segment.under &&
       !segment.zoom &&
       size.width === plan.width &&
@@ -745,6 +746,35 @@ function placed({
   ].join(";");
 }
 
+const secondsOf = (frames: number, fps: Fps) =>
+  Number(((frames * fps.den) / fps.num).toFixed(6));
+
+/** Runs a `fade` timed from a transition's own start, which can come before this run's. */
+const fadeFrom = (
+  transition: { start: number },
+  start: number,
+  fps: Fps,
+  fade: string,
+) => {
+  const into = secondsOf(start - transition.start, fps);
+  return [`setpts=round(PTS+${into}/TB)`, fade, `setpts=round(PTS-${into}/TB)`];
+};
+
+/** The half of a dip in which its picture shows, to or from black. It can end between frames. */
+const dipFade = (dip: NonNullable<Piece["dip"]>, start: number, fps: Fps) => {
+  const half = secondsOf(dip.frames / 2, fps);
+  return [
+    `settb=${fps.den}/${2 * fps.num}`,
+    ...fadeFrom(
+      dip,
+      start,
+      fps,
+      `fade=t=${dip.edge}:st=${dip.edge === "in" ? half : 0}:d=${half}`,
+    ),
+    `settb=${fps.den}/${fps.num}`,
+  ];
+};
+
 /** The size a placed video is resampled to before it is cropped, and how that fits its box. */
 function fittedPicture(
   { shape }: Piece,
@@ -773,6 +803,7 @@ function evenPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.cutout ||
     piece.blend ||
     piece.cubes.length ||
+    piece.dip ||
     placement.opacity < 1
   )
     return null;
@@ -882,6 +913,7 @@ function plainVideo(piece: SourceSegment | Piece) {
     !piece.grade &&
     !piece.adjustments?.length &&
     !piece.dissolve &&
+    !piece.dip &&
     !piece.under &&
     !piece.zoom
   );
@@ -944,7 +976,8 @@ async function encodePartAttempt(
     onto?: string,
   ) => {
     const frames = piece.end - piece.start;
-    const grade = gradeFilters(piece.cubes, piece.cutout);
+    const graded = gradeFilters(piece.cubes, piece.cutout);
+    const dimmed = piece.dip ? dipFade(piece.dip, piece.start, fps) : [];
     const finish = rgb ? [] : delivered;
     sources[index] = piece.src;
     if (piece.zoom && (piece.still || piece.placement))
@@ -959,7 +992,10 @@ async function encodePartAttempt(
         "trim=end_frame=1",
         `loop=loop=${frames - 1}:size=1:start=0`,
         "setpts=N/FRAME_RATE/TB",
+        // An adjustment grades the dimmed picture.
+        ...(dimmed.length ? [...dimmed, ...adjustments] : []),
       ];
+      const early = onto || dimmed.length;
       return placed({
         index,
         fit: still.fit,
@@ -967,14 +1003,20 @@ async function encodePartAttempt(
         placement,
         frame,
         rate,
-        after: onto ? finish : [...finish, ...hold],
-        grading: grade,
-        adjustments,
-        hold: onto ? hold : [],
+        after: early ? finish : [...finish, ...hold],
+        grading: graded,
+        adjustments: dimmed.length ? [] : adjustments,
+        hold: early ? hold : [],
         onto,
         blend: piece.blend,
       });
     }
+    // Dimming the finished picture spares it a trip through RGB, which would soften its colour.
+    const last = !rgb && !adjustments.length && !piece.placement;
+    const grade =
+      dimmed.length && !graded.length && !last
+        ? ["scale=flags=accurate_rnd+full_chroma_int", "format=gbrp", ...dimmed]
+        : [...graded, ...(last ? [] : dimmed)];
     // Resizing first can make older FFmpeg versions infer a different source matrix.
     // For plain footage, do the colour conversion at source size and resize afterwards.
     if (!piece.video)
@@ -1102,7 +1144,7 @@ async function encodePartAttempt(
         opaque: !piece.cutout,
       });
     if (onto) throw new Error(`${piece.src} was planned over another picture.`);
-    return `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...trim].join(",")}`;
+    return `[${index}:${source.stream}]${[...layer, ...grade, ...(rgb ? composite : [...delivery, deliveryTags]), ...(last ? dimmed : []), ...trim].join(",")}`;
   };
   /**
    * The pictures composited bottom-up, each from its own input: the lowest drawn whole or over
@@ -1162,15 +1204,15 @@ async function encodePartAttempt(
       // RGB, then grades the blend: the stack drawn with that picture, laid over the stack drawn
       // without it. The pictures above it open again for the second. The fade counts from the
       // dissolve's own start, which can come before this run's.
-      const { start, frames, edge } = fading.piece.dissolve;
-      const seconds = (count: number) =>
-        Number(((count * fps.den) / fps.num).toFixed(6));
-      const into = seconds(piece.start - start);
+      const { dissolve } = fading.piece;
       const ramp = [
         "format=gbrap",
-        `setpts=round(PTS+${into}/TB)`,
-        `fade=t=${edge}:st=0:d=${seconds(frames)}:alpha=1`,
-        `setpts=round(PTS-${into}/TB)`,
+        ...fadeFrom(
+          dissolve,
+          piece.start,
+          fps,
+          `fade=t=${dissolve.edge}:st=0:d=${secondsOf(dissolve.frames, fps)}:alpha=1`,
+        ),
       ].join(",");
       const lower = stack(layers.slice(0, fade), [], true);
       const above = layers.slice(fade + 1);
