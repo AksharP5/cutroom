@@ -332,6 +332,7 @@ export function registerRenderIsolation(
     scopedMedia?: boolean;
     holds?: Holds;
     quality: ExportQuality;
+    webm?: boolean;
     deliveryLoudness?: RenderHost["deliveryLoudness"];
   },
   adjustment = false,
@@ -348,6 +349,14 @@ export function registerRenderIsolation(
   };
   registerPuppeteerLaunch(range?.scratchDir);
   const span = range?.range;
+  // The sound mixes while the browser draws. Drawing is the step to show until it is done.
+  let drawing: "waiting" | "running" | "done" = "waiting";
+  let mixing: RenderProgress | undefined;
+  const reportMix = (job: RenderProgress | undefined) => {
+    mixing = job;
+    if (!job || drawing === "running") return;
+    publishRangeProgress(drawing === "done" ? { ...job, progress: 95 } : job);
+  };
   setRenderHost({
     // rampSource imports the engine, so it loads only once the hooks below are registered.
     readRampAudio: async (read) =>
@@ -429,16 +438,31 @@ export function registerRenderIsolation(
         mixAudio: async (plan, run) => {
           const { mixRangeAudio, rangeAudioProgress } =
             await import("./rangeAudio.ts");
-          const onProgress = rangeAudioProgress(20, 25, publishRangeProgress);
-          return mixRangeAudio(plan, span, (stage) =>
-            run({ ...stage, onProgress }),
-          ).catch((error: unknown) => {
-            throw new ExportStageError("process_audio", error);
-          });
+          const onProgress = rangeAudioProgress(20, 25, reportMix);
+          return mixRangeAudio(
+            plan,
+            span,
+            (stage) => run({ ...stage, onProgress }),
+            range.webm ? "webm" : "m4a",
+          )
+            .catch((error: unknown) => {
+              throw new ExportStageError("process_audio", error);
+            })
+            .finally(() => reportMix(undefined));
         },
         reportProgress: publishRangeProgress,
-        renderParts: (slices, rangeFrames, capture) =>
-          spanParts(slices, rangeFrames, capture, range.holds),
+        renderParts: async (slices, rangeFrames, capture) => {
+          drawing = "running";
+          const parts = await spanParts(
+            slices,
+            rangeFrames,
+            capture,
+            range.holds,
+          );
+          drawing = "done";
+          reportMix(mixing);
+          return parts;
+        },
         capturesList,
         encodeCaptured,
         assemble: async ({
