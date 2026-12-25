@@ -2929,7 +2929,7 @@ test("rapid edits and missing, failed or late acknowledgments fall back without 
   }
 });
 
-test("a source race retires an in-flight timing snapshot, and playing edits use the reload path", async ({
+test("a source race retires an in-flight timing snapshot, and a playing edit to a shown clip uses the reload path", async ({
   page,
   request,
 }) => {
@@ -2968,6 +2968,7 @@ test("a source race retires an in-flight timing snapshot, and playing edits use 
     .elementHandle())!.contentFrame())!;
   await expect(current.locator("#title")).toHaveText("Outside replacement");
   await page.unroute("**/isolated-preview?*cutroom-timing*");
+  await seek(page, 45);
   const playingDoc = await live(page),
     playingToken = await token(page);
   await page.getByRole("button", { name: "Play", exact: true }).click();
@@ -3686,8 +3687,11 @@ for (const scenario of ["playing", "forged hint"] as const)
       (clip) => clip.id === "title",
     )!.start;
     await page.locator('[data-clip="title"]').click({ force: true });
-    if (!scripted)
+    if (!scripted) {
+      // Playback takes an edit further ahead in place, so the title is on screen here.
+      await seek(page, 32);
       await page.getByRole("button", { name: "Play", exact: true }).click();
+    }
     const field = page.getByLabel("Start", { exact: true });
     await field.focus();
     await field.press("ArrowUp");
@@ -3715,7 +3719,7 @@ for (const scenario of ["playing", "forged hint"] as const)
     } finally {
       release.resolve();
     }
-    expect(timingRequests).toBe(0);
+    if (scripted) expect(timingRequests).toBe(0);
     if (scenario === "forged hint")
       expect(
         await page.evaluate(() => Reflect.get(window, "eligibilityAttempts")),

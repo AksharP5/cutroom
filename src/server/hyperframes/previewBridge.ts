@@ -534,6 +534,15 @@ function installPreviewBridge(
           after: null,
         }),
       );
+    // A run's owner plays a stand-in for the file it names.
+    if (audioRun)
+      seeks.set(
+        audioRun.owner,
+        new Map(seeks.get(audioRun.owner)).set("src", {
+          before: audioRun.src,
+          after: null,
+        }),
+      );
     // Words being typed are not saved, so the comparison reads the saved ones.
     const typed = [...savedWords].map(([element, saved]) => {
       const nodes = [...element.childNodes];
@@ -2541,7 +2550,8 @@ function installPreviewBridge(
     document.querySelectorAll<HTMLElementTagNameMap[Kind]>(
       `${ROOT_COMPOSITION} > ${kind}`,
     );
-  let audioRun: (AudioRun & { release(): void }) | null = null;
+  /** `src` is the file its owner names while it plays the run's own. */
+  let audioRun: (AudioRun & { src: string; release(): void }) | null = null;
   const bindAudioRun = async () => {
     const setRun = win.__hf?.setAudioRun;
     const query = new URL(location.href).searchParams;
@@ -2643,6 +2653,7 @@ function installPreviewBridge(
       unpark(owner, false);
       audioRun = {
         owner,
+        src,
         followers,
         end: plan.pieces.at(-1)!.end / 48000,
         release() {
@@ -2866,11 +2877,25 @@ function installPreviewBridge(
     if (wasRecording) stopRecording();
     // A new sound the playhead is near loads now; the runtime takes a parked one as loaded.
     for (const { element } of added)
-      if (Number(element.dataset.start) >= time + AUDIO_AHEAD) park(element);
+      if (pipelineActive && Number(element.dataset.start) >= time + AUDIO_AHEAD)
+        park(element);
       else element.preload = "auto";
     const places = removed.map(
       (element) => [clipId(element)!, element.nextSibling] as const,
     );
+    // Without the pipeline nothing else gives back the sounds a run stood in for.
+    const back = pipelineActive
+      ? []
+      : audio.filter(
+          (element) =>
+            parked.has(element) &&
+            next.has(element) &&
+            !run?.followers.has(element),
+        );
+    for (const element of back) {
+      const clip = win.__hf?.clipWindow?.(element);
+      unpark(element, !clip || nearPlayhead(clip.start, clip.end, time));
+    }
     const update = { removed, added, changed, covered, run };
     const joined =
       join(update, STEADY_SECONDS) ||
@@ -2892,7 +2917,10 @@ function installPreviewBridge(
           element.currentTime = time;
       }
       for (const element of removed) parked.delete(element);
-    } else for (const { element } of added) parked.delete(element);
+    } else {
+      for (const { element } of added) parked.delete(element);
+      for (const element of back) park(element);
+    }
     if (wasRecording) recordRuntime();
     return joined;
   };
@@ -5238,10 +5266,15 @@ function installPreviewBridge(
       heldMoves.push(event);
       return;
     }
-    const updates = data.action === "timing" && !heldMoves;
+    // A playing page takes an update at once, wherever a move leaves it.
+    const updates =
+      data.action === "timing" &&
+      !heldMoves &&
+      !("time" in data && data.time === null);
     if (updates) heldMoves = [];
     let resumeAdjustment: (() => boolean) | undefined;
     let releasedAudio = false;
+    let loadedSounds: ReadonlyMap<string, HTMLAudioElement> | null = null;
     const scrub =
       data.action === "seek" && "scrub" in data && data.scrub === true;
     // Every other command starts from the playhead's true time.
@@ -5824,22 +5857,43 @@ function installPreviewBridge(
           return;
         }
         case "timing": {
+          // A playing page has no time to draw: it takes the edit wherever playback is.
+          const playing = "time" in data && data.time === null;
+          const sounds =
+            playing && "sounds" in data && Array.isArray(data.sounds)
+              ? (data.sounds as PreviewSound[])
+              : [];
+          if (playing) {
+            soundRequest += 1;
+            loadedSounds = await loadNewSounds(sounds);
+            if (
+              !loadedSounds ||
+              pipelineActive ||
+              audioFailed ||
+              document.querySelector("[data-cutroom-adjustment]")
+            )
+              throw new Error("The playing preview cannot take this edit.");
+          }
           const playsBefore = plays;
           // A seek still settling belongs to its record, including its late writes.
-          if (recording) {
+          if (recording && !playing) {
             await win.__hfWaitForSeekCompletion?.().catch(() => {});
             await new Promise((resolve) => requestAnimationFrame(resolve));
           }
-          if (updatingTiming || win.__player?.isPlaying() || !win.__player)
-            throw new Error("Timing updates require a paused preview.");
+          if (
+            updatingTiming ||
+            !win.__player ||
+            win.__player.isPlaying() !== playing
+          )
+            throw new Error("Playback started or stopped during the update.");
           if (!initialTiming || confirmedStructure === null)
             throw new Error(
               "The live preview document changed or requires a reload.",
             );
           // The capture canvases temporarily own the lower clips. Restore their
           // original parent and whitespace before verifying or applying a patch.
-          resumeAdjustment = adjustment?.suspend();
-          if (audioRun) {
+          if (!playing) resumeAdjustment = adjustment?.suspend();
+          if (audioRun && !playing) {
             stopRecording();
             audioRun.release();
             releasedAudio = true;
@@ -5852,9 +5906,10 @@ function installPreviewBridge(
             !("expectedRevision" in data) ||
             data.expectedRevision !== timingRevision ||
             !("time" in data) ||
-            typeof data.time !== "number" ||
-            !Number.isFinite(data.time) ||
-            data.time < 0
+            (data.time !== null &&
+              (typeof data.time !== "number" ||
+                !Number.isFinite(data.time) ||
+                data.time < 0))
           )
             throw new Error("The preview timing revision changed.");
           if (
@@ -5957,6 +6012,7 @@ function installPreviewBridge(
             )
           )
             throw new Error("The preview document changed.");
+          const nextRevision = timing.revision;
           const nextDuration = timing.duration;
           const nextLookDuration = timing.lookDuration;
           // A scene the runtime can swap is not structure: each changed one arrives with its
@@ -6133,6 +6189,14 @@ function installPreviewBridge(
                 : {}),
             };
           });
+          if (
+            playing &&
+            (sceneSwaps.length ||
+              rezoom ||
+              restack ||
+              nextTitleStyle !== titleStyle)
+          )
+            throw new Error("The playing preview cannot take this edit.");
           const change = plan(liveClips, incoming);
           if ("refuse" in change) throw new Error(change.refuse);
           const previous = new Map(liveClips.map((clip) => [clip.id, clip]));
@@ -6358,6 +6422,52 @@ function installPreviewBridge(
               throw new Error("The preview titles changed.");
             writes.push({ id, element, values, text });
           }
+          if (playing) {
+            // The picture must play on as it was for as long as the sound does.
+            const now = win.__player.getTime();
+            const soon = now + STEADY_SECONDS;
+            /** What a clip shows until `soon`, or null when it shows nothing. */
+            const shown = (read: (name: string) => string | null) => {
+              const start = Number(read("data-start"));
+              const end = start + Number(read("data-duration"));
+              return start < soon && end > now
+                ? [
+                    start,
+                    Math.min(end, soon),
+                    read("data-media-start"),
+                    read("data-playback-start"),
+                    read("data-playback-rate"),
+                  ].join()
+                : null;
+            };
+            const old = (element: Element) =>
+              shown((name) => element.getAttribute(name));
+            if (
+              animatedInserts.size ||
+              removals.some(
+                ({ element }) =>
+                  !(element instanceof HTMLAudioElement) && old(element),
+              ) ||
+              writes.some(({ id, element, values }) => {
+                if (element instanceof HTMLAudioElement) return false;
+                const next = new Map(values);
+                return (
+                  shown((name) => next.get(name) ?? null) !==
+                    (added.has(id) ? null : old(element)) ||
+                  // A title's entrance and exit play from styles read as the page loads.
+                  (!added.has(id) &&
+                    !!previous.get(id)!.titleAttributes &&
+                    values.some(
+                      ([name, value]) =>
+                        name !== "data-start" &&
+                        name !== "data-end" &&
+                        element.getAttribute(name) !== value,
+                    ))
+                );
+              })
+            )
+              throw new Error("The playing preview cannot take this edit.");
+          }
           const gains = trackGains(data.gains);
           if (!gains) throw new Error("The preview track gains changed.");
           const evictedAudio: HTMLAudioElement[] = [];
@@ -6369,6 +6479,14 @@ function installPreviewBridge(
           updatingTiming = true;
           try {
             stopRecording();
+            if (loadedSounds) {
+              if (!joinSounds(sounds, false, loadedSounds))
+                throw new Error("The playing preview cannot take this edit.");
+              for (const element of rootMedia("audio")) {
+                const id = clipId(element)!;
+                if (added.has(id)) added.set(id, element);
+              }
+            }
             seekAttributes.clear();
             const beforeAnimations = document.getAnimations();
             rememberTitleAnimations(beforeAnimations);
@@ -6394,6 +6512,11 @@ function installPreviewBridge(
             const running = new Set(beforeAnimations);
             // Synchronous writes are one MutationObserver batch to the runtime.
             for (const { id, element, space } of removals) {
+              // The sounds have joined already.
+              if (playing && element instanceof HTMLAudioElement) {
+                space?.remove();
+                continue;
+              }
               const parent = element.parentNode!;
               const next = element.nextSibling;
               undo.push(() => {
@@ -6427,6 +6550,11 @@ function installPreviewBridge(
             }
             const live = (id: string) => added.get(id) ?? elements.get(id)!;
             for (const { id, element, parsed, after, before } of inserts) {
+              if (playing && element instanceof HTMLAudioElement) {
+                const space = spaces.get(id);
+                if (space) added.get(id)!.before(space);
+                continue;
+              }
               // A reused element takes exactly the saved markup's attributes.
               if (element !== parsed && element.ownerDocument === document) {
                 forgetMedia(`${id}\0${bodies.get(id)}`);
@@ -6441,6 +6569,7 @@ function installPreviewBridge(
                 : [element];
               // A switch can add hundreds of videos. Leave future pieces to the preload window.
               if (
+                data.time !== null &&
                 element instanceof HTMLMediaElement &&
                 (!sceneVideo(element) ||
                   (Number(element.dataset.start) <= data.time &&
@@ -6450,7 +6579,7 @@ function installPreviewBridge(
               )
                 write(element, "preload", "auto");
               // A new video stays hidden until its first decoded frame is held.
-              if (element instanceof HTMLVideoElement) {
+              if (!playing && element instanceof HTMLVideoElement) {
                 write(element, "data-cutroom-held", "");
                 pendingVideos.add(element);
                 undo.push(() => pendingVideos.delete(element));
@@ -6499,9 +6628,10 @@ function installPreviewBridge(
             // An added title's animations start now; they are recreated with the edited ones,
             // as are a punch-in's when the zoom stylesheet changes.
             const reanimated = new Set<Element>(animatedInserts);
-            for (const { id, element, values, text } of writes) {
+            for (const { id, values, text } of writes) {
+              const element = live(id);
               for (const [name, value] of values)
-                if (write(element, name, value) && text)
+                if (write(element, name, value) && text && !playing)
                   reanimated.add(element);
               if (text) {
                 savedWords.delete(element);
@@ -6519,7 +6649,7 @@ function installPreviewBridge(
                       return br;
                     }),
                   );
-                  reanimated.add(element);
+                  if (!playing) reanimated.add(element);
                 }
                 sourceTexts.set(id, [
                   canonicalWords(
@@ -6703,6 +6833,40 @@ function installPreviewBridge(
               throw new Error("The title animations did not retire.");
             // Let the runtime invalidate its descriptor cache before seeking.
             await Promise.resolve();
+            const accept = (structure: string) => {
+              const ids = new Set(incoming.map(({ id }) => id));
+              if (
+                [...document.querySelectorAll("[data-hf-cutroom-clip-id]")]
+                  .map((element) =>
+                    element.getAttribute("data-hf-cutroom-clip-id")!,
+                  )
+                  .filter((id) => ids.has(id))
+                  .join("\0") !== incoming.map(({ id }) => id).join("\0")
+              )
+                throw new Error("The preview clips are out of order.");
+              confirmedStructure = structure;
+              liveClips = incoming.map((clip) => ({
+                ...records.get(clip.id)!,
+                ...clip,
+              }));
+              timingRevision = nextRevision;
+              timingScenes = nextScenes;
+              titleStyle = nextTitleStyle;
+              trackStyle = nextTrackStyle;
+              regionStyle = nextRegionStyle;
+            };
+            if (playing) {
+              pictureTable = pictures.readPictureTable(
+                "pictures" in data ? data.pictures : null,
+              );
+              document
+                .querySelector('meta[name="cutroom-mix-signature"]')
+                ?.setAttribute("content", data.mixSignature);
+              accept(liveStructure());
+              scheduleObservation();
+              scheduleBox();
+              break;
+            }
             if (inserts.length) await layoutPass(manifest);
             // Discovery outside a scene swap does not rejoin playback, so it would leave the
             // CSS animations paused. Timing updates start paused; refuse one that is not.
@@ -6735,7 +6899,7 @@ function installPreviewBridge(
             // Play waits only so long for an update. One that has started takes the edit where it is.
             if (win.__player.isPlaying())
               win.__player.seek(win.__player.getTime(), { keepPlaying: true });
-            else seekRuntime(data.time);
+            else if (data.time !== null) seekRuntime(data.time);
             document
               .querySelector('meta[name="cutroom-mix-signature"]')
               ?.setAttribute("content", data.mixSignature);
@@ -6759,30 +6923,11 @@ function installPreviewBridge(
             clearEditPicture();
             if (liveStructure() !== expectedStructure)
               throw new Error("The live preview changed while drawing.");
-            const ids = new Set(incoming.map(({ id }) => id));
-            if (
-              [...document.querySelectorAll("[data-hf-cutroom-clip-id]")]
-                .map((element) =>
-                  element.getAttribute("data-hf-cutroom-clip-id")!,
-                )
-                .filter((id) => ids.has(id))
-                .join("\0") !== incoming.map(({ id }) => id).join("\0")
-            )
-              throw new Error("The preview clips are out of order.");
-            confirmedStructure = expectedStructure;
+            accept(expectedStructure);
             for (const element of animatedInserts)
               animatedTitles.add(
                 element.getAttribute("data-hf-cutroom-clip-id")!,
               );
-            liveClips = incoming.map((clip) => ({
-              ...records.get(clip.id)!,
-              ...clip,
-            }));
-            timingRevision = timing.revision;
-            timingScenes = nextScenes;
-            titleStyle = nextTitleStyle;
-            trackStyle = nextTrackStyle;
-            regionStyle = nextRegionStyle;
             parkRootVideos();
             const graded = resumeAdjustment?.();
             resumeAdjustment = undefined;
@@ -6794,6 +6939,7 @@ function installPreviewBridge(
             for (const audio of evictedAudio)
               if (!audio.isConnected) parked.delete(audio);
             updatingTiming = false;
+            if (playing) recordRuntime();
           }
           break;
         }
@@ -7217,10 +7363,12 @@ function installPreviewBridge(
           return;
       }
       if (releasedAudio) residentAudio(false);
+      if (loadedSounds) unload(loadedSounds);
       reply(id);
     })()
       .catch((error: unknown) => {
         if (releasedAudio) residentAudio(false);
+        if (loadedSounds) unload(loadedSounds);
         resumeAdjustment?.();
         reply(id, error instanceof Error ? error.message : String(error));
       })
