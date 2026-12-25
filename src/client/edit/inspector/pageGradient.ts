@@ -116,5 +116,7 @@ export function readPageGradient(css: string, width = 1, height = 1) {
         })),
       },
     }).data ?? {};
-  return typeof fill === "object" ? wholeGradient(fill) : undefined;
+  return typeof fill === "object" && !("src" in fill)
+    ? wholeGradient(fill)
+    : undefined;
 }

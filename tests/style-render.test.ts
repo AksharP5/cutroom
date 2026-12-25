@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -136,11 +136,21 @@ ${page.body}
   return {
     call,
     source: () => readFile(index, "utf8"),
-    edit: async (commands: Record<string, unknown>[]) => {
+    path: project.path,
+    edit: async (
+      commands: Record<string, unknown>[],
+      composition = "index.html",
+    ) => {
       const { revision } = z
         .object({ result: z.object({ revision: z.string() }) })
-        .parse((await call("timeline_read", {})).structuredContent).result;
-      await call("timeline_edit", { expectedRevision: revision, commands });
+        .parse(
+          (await call("timeline_read", { composition })).structuredContent,
+        ).result;
+      await call("timeline_edit", {
+        composition,
+        expectedRevision: revision,
+        commands,
+      });
     },
     /** The preview's `frames`, once the export has drawn the same ones. */
     drawnTheSame: async (frames: number[]) => {
@@ -517,6 +527,95 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           ] as const
         ).map(([x, y]) => strongest(dial, x, y)),
       ).toEqual(["red", "green", "blue"]);
+    } finally {
+      await project.close();
+    }
+  },
+  180_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "an image fill covers, fits and tiles a box alike in the preview and the export, in a scene too",
+  async () => {
+    const project = await open("Image fills", {
+      css: `#cover,#contain{position:absolute;left:60px;top:70px;width:200px;height:100px}`,
+      body: `<div id="cover" class="clip" data-start="0" data-duration="1" data-track-index="0"></div>
+<div id="contain" class="clip" data-start="1" data-duration="1" data-track-index="0"></div>
+<div id="scene" class="clip" data-composition-id="card" data-composition-src="compositions/card.html" data-start="2" data-duration="2" data-track-index="0" data-width="${WIDTH}" data-height="${HEIGHT}"></div>`,
+    });
+    try {
+      // 40 pixels square: red on the left half, blue on the right.
+      await run([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=red:s=20x40",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=blue:s=20x40",
+        "-filter_complex",
+        "[0][1]hstack",
+        "-frames:v",
+        "1",
+        join(project.path, "assets/two (1).png"),
+      ]);
+      await mkdir(join(project.path, "compositions"), { recursive: true });
+      await writeFile(
+        join(project.path, "compositions/card.html"),
+        `<template id="card-template"><div data-composition-id="card" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="2"><style>[data-composition-id="card"] #tile{position:absolute;left:60px;top:70px;width:200px;height:100px}</style><div id="tile" class="clip" data-start="0" data-duration="2" data-track-index="0"></div></div></template>`,
+      );
+      const src = "assets/two (1).png";
+      await project.edit([
+        { type: "setClip", clipId: "cover", style: { fill: { src } } },
+        {
+          type: "setClip",
+          clipId: "contain",
+          style: { fill: { src, fit: "contain", x: 100 } },
+        },
+      ]);
+      await project.edit(
+        [
+          {
+            type: "setClip",
+            clipId: "tile",
+            style: {
+              fill: { src: `../${src}`, fit: "none", x: 0, y: 0, repeat: true },
+            },
+          },
+        ],
+        "compositions/card.html",
+      );
+      const [cover, contain, tile] = (await project.drawnTheSame([
+        15, 45, 90,
+      ])) as [Uint8Array, Uint8Array, Uint8Array];
+      const colours = (frame: Uint8Array, places: number[]) =>
+        places.map((x) => {
+          const [red, , blue] = at(frame, x, 120);
+          return red! > 180 ? "red" : blue! > 180 ? "blue" : "none";
+        });
+      expect(colours(cover, [70, 150, 170, 250])).toEqual([
+        "red",
+        "red",
+        "blue",
+        "blue",
+      ]);
+      expect(colours(contain, [70, 150, 170, 250])).toEqual([
+        "none",
+        "none",
+        "red",
+        "blue",
+      ]);
+      expect(colours(tile, [70, 90, 110, 130])).toEqual([
+        "red",
+        "blue",
+        "red",
+        "blue",
+      ]);
     } finally {
       await project.close();
     }

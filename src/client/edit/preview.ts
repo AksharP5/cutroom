@@ -487,16 +487,33 @@ type LookDraft = {
   partId: string | null;
   style: Record<string, string | null> | null;
 };
-/** Only the declarations that differ, which are all a draft needs to write. */
+const imageFill = (background: string | null | undefined) =>
+  /^(url\("[^"]*"\)) (\S+ \S+) \/ (.+) (\S+)$/.exec(background ?? "");
+/**
+ * Only the declarations that differ, which are all a draft needs to write. A draft can't name an
+ * image, whose address differs in the preview: it moves the one drawn, and a new one shows once saved.
+ */
 export const changedCss = (
   before: Record<string, string | null>,
   after: Record<string, string | null>,
-) =>
-  Object.fromEntries(
+): Record<string, string | null> => {
+  const { background, ...changed } = Object.fromEntries(
     Object.entries(after).filter(
       ([property, value]) => value !== before[property],
     ),
   );
+  if (background === undefined) return changed;
+  const image = imageFill(background);
+  if (!image) return { ...changed, background };
+  const [, url, position, size, repeat] = image;
+  if (imageFill(before.background)?.[1] !== url) return changed;
+  return {
+    ...changed,
+    "background-position": position!,
+    "background-size": size!,
+    "background-repeat": repeat!,
+  };
+};
 /** The clip whose look is being dragged, which the footage pipeline leaves to the page. */
 export const usePreviewLook = create<{
   clipId: string | null;

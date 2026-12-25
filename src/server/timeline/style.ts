@@ -13,6 +13,7 @@ import {
   BLEND_NAMES,
   BLEND_MODES,
   ElementStyleSchema,
+  readImageCss,
   styleDeclarations,
 } from "../../shared/timeline/elementStyle";
 import type {
@@ -300,7 +301,9 @@ const READERS: Partial<
   "text-align": (value) => ({ textAlign: value }),
   "text-transform": (value) => ({ textTransform: value }),
   "-webkit-text-stroke": (value) => ({ stroke: line(value, 2) }),
-  background: (value) => ({ fill: readGradient(value) ?? value }),
+  background: (value) => ({
+    fill: readGradient(value) ?? readImageCss(value) ?? value,
+  }),
   outline: (value) => ({ border: line(value) }),
   "border-radius": (value) => ({ borderRadius: readCorners(value) }),
   filter: (value) => {

@@ -469,26 +469,26 @@ A title is one text element marked `data-cutroom-title`. It must hold non-empty 
 }
 ```
 
-| Field             | Value                                                                      | Written as                                                                        |
-| ----------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `fontFamily`      | a family in `timeline.fonts`                                               | `font-family: "Oswald", sans-serif`                                               |
-| `fontSize`        | composition pixels, 1 to 2000                                              | `font-size: 140px`                                                                |
-| `fontWeight`      | 100 to 900 in hundreds                                                     | `font-weight: 700`                                                                |
-| `italic`          | `true`, or `false` for upright letters                                     | `font-style: italic`                                                              |
-| `letterSpacing`   | em, -1 to 2: 0.08 is 8% of the font size                                   | `letter-spacing: 0.08em`                                                          |
-| `lineHeight`      | multiple of the font size, 0.5 to 5                                        | `line-height: 1.1`                                                                |
-| `color`           | `#rrggbb` or `#rrggbbaa`                                                   | `color: #ffcc00`                                                                  |
-| `textAlign`       | `left`, `center`, `right`, `justify`                                       | `text-align`                                                                      |
-| `textTransform`   | `none`, `uppercase`, `lowercase`, `capitalize`                             | `text-transform`                                                                  |
-| `stroke`          | `{color, width}`: a line outside the letters, 0 to 500 pixels wide         | `-webkit-text-stroke: 6px #000000; paint-order: stroke fill` for a width of 3     |
-| `fill`            | a colour, `{from, to, angle}` for two colours, or a [gradient](#gradients) | `background: #000000b3` or `background: linear-gradient(90deg, #ff0000, #0000ff)` |
-| `border`          | `{color, width}`: a line just inside the box's edge, 0 to 500 pixels wide  | `border-color: transparent; outline: 4px solid #ffffff; outline-offset: -4px`     |
-| `borderRadius`    | pixels, or four: `[top left, top right, bottom right, bottom left]`        | `border-radius: 24px` or `border-radius: 24px 24px 0px 0px`                       |
-| `shadow`          | `{x, y, blur, color}`, pixels and a colour                                 | `filter: drop-shadow(0px 4px 12px #000000b3)`                                     |
-| `blur`            | pixels                                                                     | `filter: blur(2px)`, after any shadow                                             |
-| `width`, `height` | composition pixels                                                         | `width: 480px`                                                                    |
-| `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`                           | `object-fit: cover`                                                               |
-| `blend`           | a [blend mode](#blend-modes)                                               | `mix-blend-mode: screen`                                                          |
+| Field             | Value                                                                                                | Written as                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `fontFamily`      | a family in `timeline.fonts`                                                                         | `font-family: "Oswald", sans-serif`                                               |
+| `fontSize`        | composition pixels, 1 to 2000                                                                        | `font-size: 140px`                                                                |
+| `fontWeight`      | 100 to 900 in hundreds                                                                               | `font-weight: 700`                                                                |
+| `italic`          | `true`, or `false` for upright letters                                                               | `font-style: italic`                                                              |
+| `letterSpacing`   | em, -1 to 2: 0.08 is 8% of the font size                                                             | `letter-spacing: 0.08em`                                                          |
+| `lineHeight`      | multiple of the font size, 0.5 to 5                                                                  | `line-height: 1.1`                                                                |
+| `color`           | `#rrggbb` or `#rrggbbaa`                                                                             | `color: #ffcc00`                                                                  |
+| `textAlign`       | `left`, `center`, `right`, `justify`                                                                 | `text-align`                                                                      |
+| `textTransform`   | `none`, `uppercase`, `lowercase`, `capitalize`                                                       | `text-transform`                                                                  |
+| `stroke`          | `{color, width}`: a line outside the letters, 0 to 500 pixels wide                                   | `-webkit-text-stroke: 6px #000000; paint-order: stroke fill` for a width of 3     |
+| `fill`            | a colour, `{from, to, angle}` for two colours, a [gradient](#gradients), or an [image](#image-fills) | `background: #000000b3` or `background: linear-gradient(90deg, #ff0000, #0000ff)` |
+| `border`          | `{color, width}`: a line just inside the box's edge, 0 to 500 pixels wide                            | `border-color: transparent; outline: 4px solid #ffffff; outline-offset: -4px`     |
+| `borderRadius`    | pixels, or four: `[top left, top right, bottom right, bottom left]`                                  | `border-radius: 24px` or `border-radius: 24px 24px 0px 0px`                       |
+| `shadow`          | `{x, y, blur, color}`, pixels and a colour                                                           | `filter: drop-shadow(0px 4px 12px #000000b3)`                                     |
+| `blur`            | pixels                                                                                               | `filter: blur(2px)`, after any shadow                                             |
+| `width`, `height` | composition pixels                                                                                   | `width: 480px`                                                                    |
+| `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`                                                     | `object-fit: cover`                                                               |
+| `blend`           | a [blend mode](#blend-modes)                                                                         | `mix-blend-mode: screen`                                                          |
 
 `stroke` and `border` are set whole. A width of 0 hides a line the composition's styles draw, while `null` brings it back. Neither moves anything around it.
 
@@ -523,6 +523,27 @@ Text fields, `stroke` included, need a text element and `objectFit` a video or i
 | `conic`  | `angle` where the first colour starts, clockwise from the top, 0 by default; `x`, `y`                                                                                            |
 
 `x` and `y` place the centre in percent of the box, 50 by default. `repeat: true` starts over past the last colour, for stripes and rings. `fill` is set whole, and stops come back sorted by position. A linear gradient of two colours at 0 and 100 reads back as `{from, to, angle}`.
+
+#### Image fills
+
+`fill` with a `src` draws an image from the project:
+
+```json
+{
+  "type": "setClip",
+  "clipId": "badge",
+  "style": { "fill": { "src": "assets/paper.jpg", "fit": "cover", "y": 0 } }
+}
+```
+
+| Field    | Value                                                                                                                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src`    | the image's path from the composition's own folder: `assets/paper.jpg` in `index.html`, `../assets/paper.jpg` in `compositions/scene.html`. A file the project doesn't have is refused with `not_found` |
+| `fit`    | `cover` (the default) fills the box and crops, `contain` shows all of it, `fill` stretches it, `none` keeps its own size                                                                                |
+| `x`, `y` | percent, 50 by default: 0 lines up the left or top edges, 100 the right or bottom                                                                                                                       |
+| `repeat` | `true` tiles it across the box, for textures                                                                                                                                                            |
+
+`fill` is set whole. `media_rename` and `media_relink` keep it pointing at its file.
 
 #### Blend modes
 
