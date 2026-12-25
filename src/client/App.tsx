@@ -885,6 +885,16 @@ export function App() {
             </button>
             <span className="header-divider" />
             <ProjectSwitcher project={project} items={projectMenu} />
+            <button
+              className="icon-button shell-left-toggle"
+              aria-label="Left panel"
+              data-tip="Left panel"
+              aria-controls="work-panel"
+              aria-pressed={leftOpen}
+              onClick={() => useWorkspace.setState({ left: !leftOpen })}
+            >
+              <SidebarSimple size={16} weight={leftOpen ? "fill" : "regular"} />
+            </button>
             {leftOpen && (
               <button
                 className="icon-button shell-left-split"
@@ -903,16 +913,6 @@ export function App() {
                 />
               </button>
             )}
-            <button
-              className="icon-button shell-left-toggle"
-              aria-label="Left panel"
-              data-tip="Left panel"
-              aria-controls="work-panel"
-              aria-pressed={leftOpen}
-              onClick={() => useWorkspace.setState({ left: !leftOpen })}
-            >
-              <SidebarSimple size={16} weight={leftOpen ? "fill" : "regular"} />
-            </button>
           </header>
           <WorkspaceDivider />
           <MediaDivider />
