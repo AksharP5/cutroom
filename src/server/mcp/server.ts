@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  CallToolRequestSchema,
   CancelledNotificationSchema,
   isJSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -9,6 +10,7 @@ import type {
   RequestId,
 } from "@modelcontextprotocol/sdk/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { isConnectionRefused } from "../../local/server";
@@ -58,6 +60,7 @@ import type { AnimationFeedback } from "../../shared/timeline/schema";
 import type { MediaFileDetails, MediaImportResult } from "../../shared/media";
 import { animationEvents } from "./animationFollowup";
 import { registerTimelineTools } from "./timelineTools";
+import { inputProblem } from "./toolInput";
 import { registerJoinTools } from "./joinTools";
 import { registerExportTools } from "./exportTools";
 import { registerCaptionTools } from "./captionTools";
@@ -124,6 +127,31 @@ export function localApiBase(raw = "http://127.0.0.1:4317"): string {
   return url.origin;
 }
 
+/**
+ * Answers a call whose input has a mistake before the library handles it, since the library drops
+ * a field it does not know and runs the rest.
+ */
+function checkToolInput(
+  { server }: McpServer,
+  tools: ReadonlyMap<string, RegisteredTool>,
+) {
+  const setRequestHandler = server.setRequestHandler.bind(server);
+  server.setRequestHandler = (schema, handler) =>
+    setRequestHandler(schema, (request, extra) => {
+      const { data: call } = CallToolRequestSchema.safeParse(request);
+      const problem =
+        call &&
+        inputProblem(
+          call.params.name,
+          tools.get(call.params.name)?.inputSchema,
+          call.params.arguments ?? {},
+        );
+      return problem
+        ? { content: [{ type: "text", text: problem }], isError: true }
+        : handler(request, extra);
+    });
+}
+
 /** Both transports forward to the running server, which alone owns project files and history. */
 export function createMcpServer(options: McpOptions = {}) {
   const baseUrl = localApiBase(options.baseUrl);
@@ -139,7 +167,8 @@ export function createMcpServer(options: McpOptions = {}) {
         reviewReplyGuidance,
     },
   );
-  const toolRegistry = new Map<string, ReturnType<McpServer["registerTool"]>>();
+  const toolRegistry = new Map<string, RegisteredTool>();
+  checkToolInput(server, toolRegistry);
   const registry: Pick<McpServer, "registerTool"> = {
     registerTool: (name, config, callback) => {
       const tool = server.registerTool(name, config, callback);
