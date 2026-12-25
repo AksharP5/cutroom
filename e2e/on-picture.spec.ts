@@ -1665,9 +1665,10 @@ test("inline pre-line edits retain both lines and uncertain stylesheet whitespac
   await expect(
     page.frameLocator("iframe[data-live]").locator("#title"),
   ).toHaveText("Updated lineSecond line");
-  expect(await readFile(join(project.path, "index.html"), "utf8")).toContain(
-    "Updated line<br>Second line",
-  );
+  // The picture shows the words as they are typed, before they are saved.
+  await expect
+    .poll(() => readFile(join(project.path, "index.html"), "utf8"))
+    .toContain("Updated line<br>Second line");
   const styled = await open(
     page,
     request,
