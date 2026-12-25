@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -851,6 +853,80 @@ test("Shift+V leaves out a music bed that runs past the shot; with the bed selec
   await expect(page.locator(".tl-selected")).toHaveCount(13);
   await page.keyboard.press("Shift+X");
   await expect.poll(async () => (await read()).timeline.clips).toEqual([]);
+});
+
+test("Delete on a sound over the talk leaves the talk whole and says why, from the key and the clip menu", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Delete over talk" },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=220:duration=12",
+    join(project.path, "sound.wav"),
+  ]);
+  const sound = (id: string, track: number, start: number, duration: number) =>
+    `<audio id="${id}" src="sound.wav" data-start="${start}" data-duration="${duration}" data-track-index="${track}"></audio>`;
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="12" data-fps="30"><div id="shot" class="clip" data-start="0" data-duration="12" data-track-index="0">Shot</div>${sound("voice-1", 1, 0, 6)}${sound("voice-2", 1, 6, 6)}${sound("whoosh", 2, 4, 2)}</main></body></html>`,
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${base}/timeline`)).json(),
+    );
+  const { revision } = await read();
+  const saved = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      label: "Set role",
+      commands: [{ type: "setTrack", index: 1, role: "dialogue" }],
+    },
+  });
+  expect(saved.ok()).toBe(true);
+  const before = (await read()).timeline.clips;
+  const rest = before.filter(({ id }) => id !== "whoosh");
+  await page.goto(`/#project/${project.id}`);
+  const whoosh = page.locator('[data-clip="whoosh"]');
+  const notice = page.locator(".toast").filter({
+    hasText:
+      "Time not closed up because the talk plays there. To close it, mark In and Out, then Shift+X.",
+  });
+
+  await whoosh.click();
+  await page.keyboard.press("Delete");
+  await expect(notice).toBeVisible();
+  await expect.poll(async () => (await read()).timeline.clips).toEqual(rest);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await read()).timeline.clips).toEqual(before);
+
+  await whoosh.click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Ripple delete/ }).click();
+  await expect(notice).toBeVisible();
+  await expect.poll(async () => (await read()).timeline.clips).toEqual(rest);
+
+  // The talk itself still closes up.
+  await page.locator('[data-clip="voice-1"]').click();
+  await page.keyboard.press("Delete");
+  await expect
+    .poll(async () =>
+      (await read()).timeline.clips.map(({ id, start }) => [id, start]),
+    )
+    .toEqual([
+      ["shot", 0],
+      ["voice-2", 0],
+    ]);
 });
 
 test("Shift+X on a shot refuses to remove the title above it, and removes both once the title is selected", async ({
