@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type {
   PictureBox,
   PictureHit,
@@ -15,9 +16,10 @@ import {
 } from "../timeline/selection";
 import { useWorkspace } from "../workspace";
 import { sameValue } from "./anchors";
-import { inspectorSubject } from "./inspector/fields";
+import { inspectorSubject, selectedGroup } from "./inspector/fields";
 import {
   CORNERS,
+  boxAround,
   contains,
   cornerAt,
   dragCorner,
@@ -34,24 +36,24 @@ import {
 import type { Corner } from "./pictureDrag";
 import { valueAt } from "../../shared/timeline/keyframes";
 import {
-  cancelKeyframeDraft,
   cancelPlacement,
+  cancelPositions,
   commitKeyframe,
   commitPlacement,
-  draftKeyframe,
+  commitPositions,
   draftPlacement,
+  draftPositions,
   isKeyed,
 } from "./inspector/Keyframes";
 import type { Placement } from "./inspector/Keyframes";
 import {
-  cancelPositionPreview,
   commitKeyframePreview,
   commitPositionPreview,
+  followClips,
   hitPicture,
   watchPicture,
   pictureBox,
   shownClips,
-  previewPosition,
   usePictureMove,
   usePictureTransform,
   usePositionWarning,
@@ -244,15 +246,34 @@ const pathSelected = (clip: Clip) => {
   return keyframes?.clip === clip.id && isWholePath(clip, keyframes.keys);
 };
 
-/** One Position change in flight: where the clip was and where the gesture has put it. */
+/** One Position change in flight: where each clip was and where the gesture has put it. */
 interface Move {
   timeline: Timeline;
-  clip: Clip;
+  /** The clip that was grabbed, then any others selected with it, which move by the same step. */
+  clips: [Placed, ...Placed[]];
   /** Every Position keyframe is selected, so the whole path moves. */
   path: boolean;
+}
+interface Placed {
+  clip: Clip;
   from: Offset;
   to: Offset;
 }
+
+const moveOf = (
+  timeline: Timeline,
+  [grabbed, ...others]: readonly [Clip, ...Clip[]],
+): Move => {
+  const place = (clip: Clip) => {
+    const from = valueAt(clip, "position", playheadIn(clip));
+    return { clip, from, to: from };
+  };
+  return {
+    timeline,
+    clips: [place(grabbed), ...others.map(place)],
+    path: !others.length && pathSelected(grabbed),
+  };
+};
 
 /** The pointer at rest over the picture, and what the preview says lies under it. */
 interface Hover {
@@ -383,8 +404,22 @@ export function PictureSelect({
     !clip.scene &&
     !clip.sceneSteps &&
     !clip.sourceRestrictions?.transform;
-  const latest = useRef({ projectId, frame, scale, clip, locked, active });
-  latest.current = { projectId, frame, scale, clip, locked, active };
+  /** Several clips selected at once move together. */
+  const group = useTransport(
+    useShallow((state) =>
+      view ? selectedGroup(view.timeline, selection, state.frame) : [],
+    ),
+  );
+  const latest = useRef({
+    projectId,
+    frame,
+    scale,
+    clip,
+    group,
+    locked,
+    active,
+  });
+  latest.current = { projectId, frame, scale, clip, group, locked, active };
   const visible = useRef({ left: 0, top: 0, right: 0, bottom: 0 });
   visible.current = {
     left: -box.left,
@@ -395,6 +430,7 @@ export function PictureSelect({
 
   const surface = useRef<HTMLDivElement>(null);
   const outline = useRef<HTMLDivElement>(null);
+  const groupOutlines = useRef<HTMLDivElement>(null);
   const guides = useRef<HTMLDivElement>(null);
   // Pointer capture retargets dblclick to the surface, so remember handle presses on pointerdown.
   const handlePress = useRef(false);
@@ -416,6 +452,12 @@ export function PictureSelect({
     if (!element) return;
     const shown = pictureBox.current();
     const { frame, scale } = latest.current;
+    for (const member of (groupOutlines.current?.children ??
+      []) as HTMLCollectionOf<HTMLElement>) {
+      const box = pictureBox.followed(member.dataset.outlined!);
+      member.hidden = !box;
+      if (box) placeOutline(member, box, scale);
+    }
     // A picture hit publishes before React renders the new selection. Read the same store now
     // so the outline can join that paint rather than waiting for the inspector to render.
     const { view, selection } = useTimeline.getState();
@@ -431,13 +473,20 @@ export function PictureSelect({
     });
   };
 
+  /** The selected clip among those under the pointer, which a press takes ahead of the rest. */
+  const selectedUnder = (hits: readonly PictureHit[]) => {
+    const { clip, group } = latest.current;
+    if (clip) return clip.id;
+    const selected = new Set(group.map(({ id }) => id));
+    return hits.find(({ clipId }) => selected.has(clipId))?.clipId ?? null;
+  };
   /** What a press at the resting pointer would act on, or null. */
   const hovered = () => {
     const { over, hits, cycle } = hover.current;
     const { view } = useTimeline.getState();
-    const { active, clip } = latest.current;
-    if (!active || !over || !hits || !view) return null;
-    return pickHit(pickable(view.timeline, hits), clip?.id ?? null, cycle);
+    if (!latest.current.active || !over || !hits || !view) return null;
+    const found = pickable(view.timeline, hits);
+    return pickHit(found, selectedUnder(found), cycle);
   };
   /** Outlines that clip, unless the selection's outline already marks it. */
   const drawHover = () => {
@@ -448,7 +497,10 @@ export function PictureSelect({
     const selected = view
       ? inspectorSubject(view.timeline, selection)?.clip?.id
       : null;
-    element.hidden = !hit || hit.clipId === selected;
+    element.hidden =
+      !hit ||
+      hit.clipId === selected ||
+      latest.current.group.some(({ id }) => id === hit.clipId);
     if (!hit || element.hidden) return;
     element.dataset.outlined = hit.clipId;
     placeOutline(element, hit.box, latest.current.scale);
@@ -505,6 +557,7 @@ export function PictureSelect({
     return pictureBox.subscribe(draw);
   }, [
     clip?.id,
+    group,
     scale.x,
     scale.y,
     box.left,
@@ -512,6 +565,11 @@ export function PictureSelect({
     stage.width,
     stage.height,
   ]);
+  useEffect(() => {
+    if (!group.length) return;
+    followClips(group.map(({ id }) => id));
+    return () => followClips([]);
+  }, [group.map(({ id }) => id).join("\n")]);
   // A box found under the pointer is only good for the frame and the edit it was found in.
   useEffect(() => dropHover, [view, frame]);
   useEffect(
@@ -556,19 +614,18 @@ export function PictureSelect({
     element.focus({ preventScroll: true });
   };
   /** The picture follows through the preview's draft path; the inspector shows the numbers. */
-  const show = ({ clip, to }: Move) => {
-    if (isKeyed(clip, "position")) draftKeyframe(clip, "position", to);
-    else previewPosition(clip.id, to.x, to.y);
+  const show = ({ clips }: Move) => {
+    draftPositions(clips);
+    const [{ clip, to }] = clips;
     usePictureMove.setState({ move: { clipId: clip.id, ...to } });
   };
-  const restore = ({ clip, from }: Move) => {
-    if (isKeyed(clip, "position")) cancelKeyframeDraft(clip);
-    else cancelPositionPreview(clip.id, from.x, from.y);
+  const restore = ({ clips }: Move) => {
+    cancelPositions(clips);
     usePictureMove.setState({ move: null });
   };
   /** Release and key-up both end here: one command, so one undo step. */
   const commit = (move: Move) => {
-    const { clip, from, to } = move;
+    const [{ clip, from, to }] = move.clips;
     if (to.x === from.x && to.y === from.y) {
       restore(move);
       return;
@@ -584,6 +641,18 @@ export function PictureSelect({
           () => movePath(clip, { x: to.x - from.x, y: to.y - from.y }),
           move.timeline,
         ),
+      );
+      return;
+    }
+    if (move.clips.length > 1) {
+      commitPositions(
+        projectId,
+        move.timeline,
+        move.clips.map(({ clip, to }) => ({
+          clip,
+          to,
+          local: playheadIn(clip),
+        })),
       );
       return;
     }
@@ -768,7 +837,7 @@ export function PictureSelect({
         ? { clipId: point.clip.id, box: point.box, painted: true }
         : armed
           ? (hits.find(({ clipId }) => clipId === armed) ?? null)
-          : pickHit(hits, clip?.id ?? null, current.cycle);
+          : pickHit(hits, selectedUnder(hits), current.cycle);
       if (armed && (!moved || current.released || !hit)) {
         if (current.released) end(true);
         else current.idle = true;
@@ -800,16 +869,25 @@ export function PictureSelect({
         surface.current?.blur();
         return;
       }
+      const { group } = latest.current;
+      const grouped = group.some(({ id }) => id === target.id);
       if (point) pickPoint(point, "drag");
-      else if (target.id !== clip?.id) select(hit, false);
-      const from = valueAt(target, "position", playheadIn(target));
+      else if (!grouped && target.id !== clip?.id) select(hit, false);
+      const moving = new Set(grouped ? group.map(({ id }) => id) : []);
+      moving.add(target.id);
       const drag: NonNullable<Press["drag"]> = {
-        timeline: current.timeline,
-        clip: target,
-        path: pathSelected(target),
-        from,
-        to: from,
-        box: hit.box,
+        ...moveOf(current.timeline, [
+          target,
+          ...current.timeline.clips.filter(
+            ({ id }) => id !== target.id && moving.has(id),
+          ),
+        ]),
+        box:
+          moving.size > 1
+            ? boxAround(
+                [...moving].flatMap((id) => pictureBox.followed(id) ?? []),
+              )
+            : hit.box,
         others: [],
         take: null,
       };
@@ -821,7 +899,7 @@ export function PictureSelect({
           (shown) => {
             if (press.current?.drag !== drag) return;
             drag.others = shown.flatMap(({ clipId, box }) =>
-              clipId === target.id ? [] : [box],
+              moving.has(clipId) ? [] : [box],
             );
             act(current);
           },
@@ -853,12 +931,15 @@ export function PictureSelect({
     );
     // A drag leaves the clip on a whole pixel. An axis it did not move keeps a typed fraction.
     // A path moves by whole pixels instead, since the playhead can rest between two keyframes.
+    // So do several clips, which keep their places beside each other.
+    const together = drag.path || drag.clips.length > 1;
     const placed = (from: number, by: number) => {
       if (!by) return from;
-      return drag.path ? from + Math.round(by) : Math.round(from + by);
+      return together ? from + Math.round(by) : Math.round(from + by);
     };
-    drag.to = { x: placed(drag.from.x, dx), y: placed(drag.from.y, dy) };
-    drag.take?.placed.push({ ...drag.to, at: pointer.at });
+    for (const clip of drag.clips)
+      clip.to = { x: placed(clip.from.x, dx), y: placed(clip.from.y, dy) };
+    drag.take?.placed.push({ ...drag.clips[0].to, at: pointer.at });
     show(drag);
     if (current.released) end(false);
     else showGuides(guides);
@@ -889,7 +970,8 @@ export function PictureSelect({
       transport.seek(take.start);
       return;
     }
-    const { clip, timeline, to } = move;
+    const { timeline } = move;
+    const [{ clip, to }] = move.clips;
     // The clip stays where it was let go.
     Object.assign(last, to);
     transport.seek(last.frame);
@@ -1021,7 +1103,7 @@ export function PictureSelect({
       surface.current.style.cursor = "";
     }
   }, [active]);
-  useEffect(() => () => endNudge(false), [clip?.id]);
+  useEffect(() => () => endNudge(false), [clip?.id ?? selection.ids]);
   useEffect(() => {
     if (armed && (!active || armed !== clip?.id)) disarmRecordMove();
   }, [armed, active, clip?.id]);
@@ -1043,7 +1125,9 @@ export function PictureSelect({
       title={
         active && clip
           ? `Drag to move, a corner to scale, or just outside a corner to rotate. Click the selected clip again to nudge with arrow keys.${clip.text === null ? "" : " Double-click to edit its text."}`
-          : undefined
+          : active && group.length > 1
+            ? "Drag to move the selected clips together."
+            : undefined
       }
       data-active={active || undefined}
       tabIndex={active ? 0 : -1}
@@ -1386,10 +1470,11 @@ export function PictureSelect({
           return;
         }
         const step = ARROWS[event.key];
+        const [grabbed, ...others] = clip ? [clip] : group;
         if (
           !step ||
           !active ||
-          !clip ||
+          !grabbed ||
           !view ||
           !event.currentTarget.hasAttribute("data-grabbed") ||
           locked ||
@@ -1401,21 +1486,17 @@ export function PictureSelect({
           return;
         // The picture has focus, so the arrows move the clip instead of the playhead.
         event.preventDefault();
-        const from = valueAt(clip, "position", playheadIn(clip));
         const current = (nudge.current ??= {
-          timeline: view.timeline,
-          clip,
-          path: pathSelected(clip),
-          from,
-          to: from,
+          ...moveOf(view.timeline, [grabbed, ...others]),
           keys: new Set(),
         });
         current.keys.add(event.key);
         const size = event.shiftKey ? 10 : 1;
-        current.to = {
-          x: Number((current.to.x + step[0] * size).toFixed(6)),
-          y: Number((current.to.y + step[1] * size).toFixed(6)),
-        };
+        for (const clip of current.clips)
+          clip.to = {
+            x: Number((clip.to.x + step[0] * size).toFixed(6)),
+            y: Number((clip.to.y + step[1] * size).toFixed(6)),
+          };
         show(current);
       }}
       onKeyUp={(event) => {
@@ -1432,9 +1513,9 @@ export function PictureSelect({
     >
       <span id="edit-select-help" hidden>
         Click a clip to select it. Drag it, or click it again and use the arrow
-        keys, to move it. Drag a corner to scale it, or just outside a corner to
-        rotate it. Drag a point on its path to move that keyframe. Double-click
-        a text clip to edit its words.
+        keys, to move it. Several selected clips move together. Drag a corner to
+        scale it, or just outside a corner to rotate it. Drag a point on its
+        path to move that keyframe. Double-click a text clip to edit its words.
       </span>
       <div ref={guides} className="edit-select-guides" aria-hidden="true">
         <i data-axis="x" hidden />
@@ -1454,6 +1535,20 @@ export function PictureSelect({
         <i />
         <i />
         <i />
+      </div>
+      <div ref={groupOutlines} className="edit-select-group" aria-hidden="true">
+        {group.map(({ id }) => (
+          <div key={id} data-outlined={id} hidden>
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+          </div>
+        ))}
       </div>
       <div
         ref={outline}

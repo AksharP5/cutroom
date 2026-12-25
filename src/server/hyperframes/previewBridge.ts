@@ -679,11 +679,20 @@ function installPreviewBridge(
     { translate: string; priority: string; base: string; x: number; y: number }
   >();
   let positionFrame = 0;
-  let positionDraft: {
-    clipId: string;
-    x: number | null;
-    y: number | null;
-  } | null = null;
+  type PositionDraft = { clipId: string; x: number | null; y: number | null };
+  /** The clips of the last move, drawn together. */
+  let positionDraft: PositionDraft[] = [];
+  const positionOf = (data: unknown): PositionDraft | null => {
+    if (typeof data !== "object" || data === null) return null;
+    if (!("clipId" in data) || typeof data.clipId !== "string") return null;
+    if (!("x" in data) || !("y" in data)) return null;
+    const { clipId, x, y } = data;
+    if (x !== null && !(typeof x === "number" && Number.isFinite(x)))
+      return null;
+    if (y !== null && !(typeof y === "number" && Number.isFinite(y)))
+      return null;
+    return { clipId, x, y };
+  };
   const splitTranslate = (value: string) => {
     const parts: string[] = [];
     let depth = 0;
@@ -699,10 +708,16 @@ function installPreviewBridge(
     if (part) parts.push(part);
     return parts;
   };
-  const writePosition = () => {
+  const writePositions = () => {
     positionFrame = 0;
-    const draft = positionDraft;
-    if (!draft) return;
+    if (!positionDraft.length) return;
+    for (const draft of positionDraft) writePosition(draft);
+    scheduleBox();
+    clearTimeout(observationTimer);
+    if (observedClip)
+      observationTimer = window.setTimeout(scheduleObservation, 350);
+  };
+  const writePosition = (draft: PositionDraft) => {
     const element = clipElement(draft.clipId);
     if (!(element instanceof HTMLElement || element instanceof SVGElement))
       return;
@@ -738,10 +753,6 @@ function installPreviewBridge(
         .get(element)
         ?.canvas.style.setProperty("translate", translate, original.priority);
     if (draft.x === null) positions.delete(element);
-    scheduleBox();
-    clearTimeout(observationTimer);
-    if (observedClip)
-      observationTimer = window.setTimeout(scheduleObservation, 350);
   };
   /** A clip with a shadow drafts its filter too, which draws the crop ahead of the shadow. */
   type TransformCss = Record<
@@ -1183,8 +1194,7 @@ function installPreviewBridge(
         return;
       const number = (name: string) =>
         Number.parseFloat(element.getAttribute(name) ?? "0") || 0;
-      const draft =
-        positionDraft?.clipId === observedClip ? positionDraft : null;
+      const draft = positionDraft.find(({ clipId }) => clipId === observedClip);
       const edited =
         element.hasAttribute("data-hf-edit-base-x") ||
         element.hasAttribute("data-hf-edit-base-y");
@@ -1518,43 +1528,55 @@ function installPreviewBridge(
     const [x, y = 0] = steps.map(Number.parseFloat);
     return { x: x!, y };
   };
-  let postedBox = "";
-  /** Tells the editor where the observed clip is. Only a moved or resized box is sent. */
-  const postBox = () => {
-    if (!observedClip) return;
+  /** The observed clip, or each of several selected ones, with what was last sent for it. */
+  const boxClips = new Map<
+    string,
+    { element: Element | null; posted: string | null }
+  >();
+  const boxElements = () =>
+    [...boxClips.values()].flatMap(({ element }) => element ?? []);
+  /** Tells the editor where those clips are. Only a moved or resized box is sent. */
+  const postBoxes = () => {
     const start = performance.now();
-    const shown = boxElement ? boxOf(boxElement) : null;
-    const box = shown && { ...shown, offset: offsetOf(boxElement!) };
+    const moved = [...boxClips].flatMap(([clipId, clip]) => {
+      const shown = clip.element && boxOf(clip.element);
+      const box = shown && { ...shown, offset: offsetOf(clip.element!) };
+      const key = JSON.stringify(box);
+      if (key === clip.posted) return [];
+      clip.posted = key;
+      return [{ clipId, box }];
+    });
     performance.measure("cutroom:clip-box", { start, end: performance.now() });
     performance.clearMeasures("cutroom:clip-box");
-    const key = box ? `${observedClip} ${JSON.stringify(box)}` : observedClip;
-    if (key === postedBox) return;
-    postedBox = key;
-    parent.postMessage(
-      {
-        source: "cutroom-preview",
-        type: "clip-box",
-        clipId: observedClip,
-        box,
-      },
-      "*",
-    );
+    for (const { clipId, box } of moved)
+      parent.postMessage(
+        { source: "cutroom-preview", type: "clip-box", clipId, box },
+        "*",
+      );
   };
   let boxFrame = 0;
-  let boxElement: Element | null = null;
   let boxAnimations: Animation[] = [];
   const scheduleBox = () => {
-    if (observedClip && !boxFrame) boxFrame = requestAnimationFrame(followBox);
+    if (boxClips.size && !boxFrame) boxFrame = requestAnimationFrame(followBox);
+  };
+  const boxAncestors = () => {
+    const ancestors = new Set<Element>();
+    for (const element of boxElements())
+      for (
+        let ancestor = element.parentElement;
+        ancestor;
+        ancestor = ancestor.parentElement
+      )
+        ancestors.add(ancestor);
+    return ancestors;
   };
   // Only CSS/Web Animations need continuous reads. GSAP and script changes invalidate the
   // cached box through mutations, so a stationary clip does no work per playback frame.
   const refreshBoxAnimations = () => {
-    boxAnimations = boxElement?.getAnimations({ subtree: true }) ?? [];
-    for (
-      let ancestor = boxElement?.parentElement;
-      ancestor;
-      ancestor = ancestor.parentElement
-    )
+    boxAnimations = boxElements().flatMap((element) =>
+      element.getAnimations({ subtree: true }),
+    );
+    for (const ancestor of boxAncestors())
       boxAnimations.push(...ancestor.getAnimations());
     scheduleBox();
   };
@@ -1571,7 +1593,7 @@ function installPreviewBridge(
           scheduleBox();
           return;
         }
-        postBox();
+        postBoxes();
         if (
           boxAnimations.some((animation) => animation.playState === "running")
         )
@@ -1595,34 +1617,31 @@ function installPreviewBridge(
       scheduleBox();
   });
   const boxResize = new ResizeObserver(scheduleBox);
-  const observeBox = () => {
+  const observeBoxes = (clipIds: readonly string[]) => {
     boxMutations.disconnect();
     boxResize.disconnect();
     cancelAnimationFrame(boxFrame);
     boxFrame = 0;
     boxAnimations = [];
-    boxElement = observedClip ? clipElement(observedClip) : null;
-    if (!boxElement) {
-      scheduleBox();
-      return;
-    }
-    boxMutations.observe(boxElement, {
-      subtree: true,
-      attributes: true,
-      attributeOldValue: true,
-      childList: true,
-      characterData: true,
-    });
-    boxResize.observe(boxElement);
-    for (
-      let ancestor = boxElement.parentElement;
-      ancestor;
-      ancestor = ancestor.parentElement
-    )
+    boxClips.clear();
+    for (const clipId of clipIds)
+      boxClips.set(clipId, { element: clipElement(clipId), posted: null });
+    for (const ancestor of boxAncestors())
       boxMutations.observe(ancestor, {
         attributes: true,
         attributeOldValue: true,
       });
+    // Last, since a clip can hold another and a second look at an element replaces the first.
+    for (const element of boxElements()) {
+      boxMutations.observe(element, {
+        subtree: true,
+        attributes: true,
+        attributeOldValue: true,
+        childList: true,
+        characterData: true,
+      });
+      boxResize.observe(element);
+    }
     refreshBoxAnimations();
   };
   // Delayed CSS animations and transitions can start without changing an inline attribute.
@@ -1640,8 +1659,9 @@ function installPreviewBridge(
         const target = event.target;
         if (
           target instanceof Element &&
-          boxElement &&
-          (boxElement.contains(target) || target.contains(boxElement))
+          boxElements().some(
+            (element) => element.contains(target) || target.contains(element),
+          )
         )
           refreshBoxAnimations();
       },
@@ -5447,16 +5467,14 @@ function installPreviewBridge(
           if (
             !("signature" in data) ||
             data.signature !== state().mixSignature ||
-            !("positionDraftClipId" in data) ||
-            !(
-              data.positionDraftClipId === null ||
-              typeof data.positionDraftClipId === "string"
-            ) ||
+            !("draftClipIds" in data) ||
+            !Array.isArray(data.draftClipIds) ||
             !changes
           ) {
             reply(id, undefined, { mixApplied: false });
             return;
           }
+          const drafted = new Set<unknown>(data.draftClipIds);
           if (
             ("verifyOnly" in data && data.verifyOnly) ||
             ("clip" in data && data.clip)
@@ -5488,7 +5506,7 @@ function installPreviewBridge(
                 transforms.size ||
                 positions.size ||
                 transformDraft ||
-                positionDraft ||
+                positionDraft.length ||
                 typeof clip !== "object" ||
                 !("id" in clip) ||
                 typeof clip.id !== "string" ||
@@ -5568,17 +5586,14 @@ function installPreviewBridge(
           // Undo can return to this document before a committed draft is replaced.
           // Restore its canonical styles, retaining any current gesture.
           if (transforms.size) {
-            if (transformDraft?.clipId !== data.positionDraftClipId) {
+            if (!drafted.has(transformDraft?.clipId)) {
               cancelAnimationFrame(transformFrame);
               transformFrame = 0;
               transformDraft = null;
             }
             let restored = false;
             for (const element of [...transforms.keys()]) {
-              if (
-                element.getAttribute("data-hf-cutroom-clip-id") ===
-                data.positionDraftClipId
-              )
+              if (drafted.has(element.getAttribute("data-hf-cutroom-clip-id")))
                 continue;
               restoreTransform(element);
               restored = true;
@@ -5592,7 +5607,7 @@ function installPreviewBridge(
           let unkeyed = false;
           for (const element of [...keyframeOriginals.keys()]) {
             const clipId = element.getAttribute("data-hf-cutroom-clip-id");
-            if (!clipId || clipId === data.positionDraftClipId) continue;
+            if (!clipId || drafted.has(clipId)) continue;
             writeKeyframe(clipId, null);
             unkeyed = true;
           }
@@ -5607,17 +5622,14 @@ function installPreviewBridge(
               drawGradeDraft(clipId, null, true, null);
           }
           if (positions.size) {
-            if (positionDraft?.clipId !== data.positionDraftClipId) {
+            if (!positionDraft.some(({ clipId }) => drafted.has(clipId))) {
               cancelAnimationFrame(positionFrame);
               positionFrame = 0;
-              positionDraft = null;
+              positionDraft = [];
             }
             let restored = false;
             for (const [element, original] of positions) {
-              if (
-                element.getAttribute("data-hf-cutroom-clip-id") ===
-                data.positionDraftClipId
-              )
+              if (drafted.has(element.getAttribute("data-hf-cutroom-clip-id")))
                 continue;
               element.style.setProperty(
                 "translate",
@@ -5659,8 +5671,12 @@ function installPreviewBridge(
           observedText = data.text;
           observedTransform =
             ("transform" in data ? transformCss(data.transform) : null) ?? null;
-          postedBox = "";
-          observeBox();
+          observeBoxes([
+            ...(data.clipId === null ? [] : [data.clipId]),
+            ...("followed" in data && Array.isArray(data.followed)
+              ? data.followed.filter((clipId) => typeof clipId === "string")
+              : []),
+          ]);
           scheduleObservation();
           break;
         case "boxes":
@@ -5795,26 +5811,18 @@ function installPreviewBridge(
             transformFrame = requestAnimationFrame(writeTransform);
           return;
         }
-        case "position":
-          if (
-            !("clipId" in data) ||
-            typeof data.clipId !== "string" ||
-            !("x" in data) ||
-            !("y" in data) ||
-            !(
-              data.x === null ||
-              (typeof data.x === "number" && Number.isFinite(data.x))
-            ) ||
-            !(
-              data.y === null ||
-              (typeof data.y === "number" && Number.isFinite(data.y))
-            )
-          )
-            return;
-          positionDraft = { clipId: data.clipId, x: data.x, y: data.y };
+        case "position": {
+          const others =
+            "others" in data && Array.isArray(data.others) ? data.others : [];
+          const draft = [data, ...others].flatMap(
+            (clip) => positionOf(clip) ?? [],
+          );
+          if (!draft.length) return;
+          positionDraft = draft;
           if (!positionFrame)
-            positionFrame = requestAnimationFrame(writePosition);
+            positionFrame = requestAnimationFrame(writePositions);
           return;
+        }
         case "timing": {
           const playsBefore = plays;
           // A seek still settling belongs to its record, including its late writes.
