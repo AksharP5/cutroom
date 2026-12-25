@@ -81,6 +81,11 @@ test("Play before the sound has loaded starts it from the playhead", async ({
       return frame.__player?.getTime() ?? -1;
     });
 
+  // Someone who looks around before pressing Play still hears the start.
+  await voice.evaluate(() => {
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 9_000;
+  });
   await page.getByRole("button", { name: "Play", exact: true }).click();
   // Nothing can sound yet, so the playhead waits where Play was pressed.
   await page.waitForTimeout(300);
