@@ -526,6 +526,14 @@ test("several sub-composition clip edits produce one entry row without underlini
     const scene = await f.review.clipChanges(f.project, "scene.html");
     expect(scene.agentChanges).toEqual(["title", "caption"]);
     expect(scene.clipEdits).toHaveLength(2);
+    // The one row stands for both clips, so one Accept settles both.
+    expect(
+      await f.review.acceptChanges(f.project, undefined, undefined, {
+        composition: "index.html",
+        groupId: entry.clipEdits[0]!.historyId!,
+      }),
+    ).toBe(2);
+    expect((await f.read()).clipEdits[0]?.accepted).toBe(true);
   } finally {
     await f.close();
   }
