@@ -232,9 +232,13 @@ test("a shortened linked title still moves both audio pieces after ripple, undo 
   await page.keyboard.press("Control+Shift+z");
   await expect(page.locator('[data-clip="shot"]')).toHaveCount(0);
   await expect(page.locator('[data-clip^="lower"]')).toHaveCount(1);
-  expect(
-    (await read()).timeline.clips.find((clip) => clip.id === "lower")?.duration,
-  ).toBe(180);
+  await expect
+    .poll(
+      async () =>
+        (await read()).timeline.clips.find((clip) => clip.id === "lower")
+          ?.duration,
+    )
+    .toBe(180);
   await page.locator('[data-clip="lower"]').click();
   await page.getByRole("textbox", { name: "Start", exact: true }).fill("1f");
   await page
