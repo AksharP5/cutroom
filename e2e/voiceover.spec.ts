@@ -779,7 +779,10 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   const live = page.locator("iframe[data-live]");
   await expect(live).toBeVisible();
   const toast = page.locator(".toast");
+  const stage = page.locator(".edit-stage");
+  let shown: string | null = null;
   const startAndFreeze = async (ms: number) => {
+    shown = await stage.getAttribute("data-preview-ready");
     await page.keyboard.press("Control+Alt+Shift+V");
     await expect(recordingMark(page)).toBeVisible();
     await page.waitForTimeout(500);
@@ -839,6 +842,11 @@ test("a take keeps every word when the preview freezes, and stops when playback 
   await expect(toast).toHaveCount(0);
 
   const goTo = async (time: string) => {
+    // Showing the saved take can replace the document, which would end a freeze.
+    await expect(stage).toHaveAttribute(
+      "data-preview-ready",
+      new RegExp(`^(?!${shown}$).`),
+    );
     await page.getByRole("button", { name: /^Current time/ }).click();
     await page.getByLabel("Go to time").pressSequentially(time);
     await page.keyboard.press("Enter");
