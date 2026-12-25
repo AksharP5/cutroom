@@ -29,6 +29,7 @@ import {
 } from "./exportMemory";
 import { captureDocument, timedCaptureMedia } from "./captureWorkload";
 import type { CaptureWorkload } from "./captureWorkload";
+import { toFrames } from "../../shared/timeline/apply";
 import { frameTime } from "../../shared/timeline/time";
 import { LIBRARY_SCRIPTS, planDirectExport } from "./directPlan";
 import { foregroundSpans } from "./directSchema";
@@ -1007,16 +1008,11 @@ export function createRenderWorkers(configuration: {
           sourcePixels?: number,
         ) => {
           if (!workload) return;
-          const { num, den } = options.fps;
           const frames = ranges
             ? ranges.reduce((total, { start, end }) => total + end - start, 0)
-            : Math.ceil(
-                (frameTime(
-                  workload.durationFrames,
-                  workload.fps ?? options.fps,
-                ) *
-                  num) /
-                  den,
+            : toFrames(
+                frameTime(workload.durationFrames, workload.fps ?? options.fps),
+                options.fps,
               );
           return planCaptureBrowsers({
             available,
@@ -1113,13 +1109,12 @@ export function createRenderWorkers(configuration: {
           else {
             const frames = output?.range ?? {
               start: 0,
-              end: Math.ceil(
-                (frameTime(
+              end: toFrames(
+                frameTime(
                   workload?.durationFrames ?? 0,
                   workload?.fps ?? options.fps,
-                ) *
-                  options.fps.num) /
-                  options.fps.den,
+                ),
+                options.fps,
               ),
             };
             state.captureNotes = [{ ...frames, reason: planned.reason }];
