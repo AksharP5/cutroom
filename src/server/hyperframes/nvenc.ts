@@ -3,12 +3,13 @@ import { execFile } from "node:child_process";
 /**
  * NVENC settings for each quality, chosen to match or beat libx264's quality at that tier on
  * camera, screen and grain footage. CQ is not CRF: CQ 23
- * lands where CRF 18 does.
+ * lands where CRF 18 does. p5 is no better than p4 at the same CQ, within 0.02 VMAF and 1% in size on
+ * camera and screen footage, and encodes at about half the speed.
  */
 export const NVENC = {
   draft: { preset: "p3", quality: 30 },
-  standard: { preset: "p5", quality: 23 },
-  high: { preset: "p5", quality: 20 },
+  standard: { preset: "p4", quality: 23 },
+  high: { preset: "p4", quality: 20 },
 } as const;
 export type NvencSettings = (typeof NVENC)[keyof typeof NVENC];
 
