@@ -23,6 +23,13 @@ export function vignetteMask(width: number, height: number, details: Vignette) {
     }
     mask.copy(mask, (height - 1 - row) * width, row * width, (row + 1) * width);
   }
+  fillChroma(mask, width, height);
+  return mask;
+}
+
+/** Averages a mask's luma plane into the two chroma planes after it. */
+export function fillChroma(mask: Buffer, width: number, height: number) {
+  const luma = width * height;
   let chroma = luma;
   for (let row = 0; row < height; row += 2)
     for (let col = 0; col < width; col += 2) {
@@ -36,5 +43,4 @@ export function vignetteMask(width: number, height: number, details: Vignette) {
         2;
     }
   mask.copy(mask, chroma, luma, chroma);
-  return mask;
 }

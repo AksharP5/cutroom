@@ -389,6 +389,105 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   300_000,
 );
 
+const boxed = (
+  id: string,
+  track: number,
+  [start, end]: [number, number],
+  region: Extract<
+    Extract<CommandInput, { type: "insert" }>["clip"],
+    { kind: "adjustment" }
+  >["region"],
+): CommandInput => ({
+  type: "insert",
+  track,
+  at: start,
+  clip: { kind: "adjustment", id, duration: end - start, region },
+});
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "blur and highlight boxes export from the sources as frame capture draws them",
+  () =>
+    compare(
+      150,
+      [
+        clip("under", "a.mp4", 0, [0, 90]),
+        clip("inset", "b.mp4", 1, [60, 90], null, ";scale:0.5"),
+        clip("later", "b.mp4", 0, [90, 150]),
+        look(4, 120, 150),
+      ],
+      {
+        commands: [
+          boxed("hide", 2, [0, 30], {
+            effect: "blur",
+            box: { x: 0.31, y: 0.22, width: 0.33, height: 0.41 },
+            blur: 16,
+            radius: 30,
+          }),
+          boxed("spot", 2, [30, 60], {
+            effect: "highlight",
+            box: { x: 0.1, y: 0.4, width: 0.5, height: 0.35 },
+            blur: 5,
+            dim: 0.6,
+            feather: 24,
+            in: 12,
+            out: 10,
+            ease: "ease-in-out",
+          }),
+          boxed("around", 2, [60, 120], {
+            effect: "blur",
+            area: "outside",
+            box: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 },
+            blur: 30,
+            in: 8,
+            ease: "expo-out",
+          }),
+          // A second box over the first, at the corner of the frame.
+          boxed("corner", 3, [80, 150], {
+            effect: "blur",
+            box: { x: 0, y: 0, width: 0.4, height: 0.3 },
+            blur: 9,
+            feather: 40,
+          }),
+        ],
+        limit: 4,
+      },
+    ),
+  300_000,
+);
+
+const named = (track: number, [start, end]: [number, number]) =>
+  `<div id="name" class="clip" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-track-index="${track}"${titleAttributes(
+    defaultTitle(fps),
+    fps,
+  )
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("")}>Name</div>`;
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a box under a title leaves the title sharp, and one over it blurs both",
+  () => {
+    const box = {
+      effect: "blur",
+      box: { x: 0.2, y: 0.3, width: 0.6, height: 0.4 },
+      blur: 12,
+      in: 5,
+    } as const;
+    return compare(
+      80,
+      [clip("under", "a.mp4", 0, [0, 80]), named(3, [0, 80]), look(5, 50, 80)],
+      {
+        head: titleStyle([]),
+        drawn: "layered",
+        commands: [
+          boxed("below", 1, [10, 60], box),
+          boxed("above", 4, [30, 55], { ...box, effect: "highlight" }),
+        ],
+      },
+    );
+  },
+  300_000,
+);
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a title over a photo exports on a layer of its own over the source",
   () =>
@@ -398,12 +497,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         clip("under", "a.mp4", 0, [0, 40]),
         clip("photo", "photo.png", 1, [5, 25]),
         clip("small", "photo.png", 1, [25, 40], null, ";scale:0.5"),
-        `<div id="name" class="clip" data-start="${seconds(10)}" data-duration="${seconds(25)}" data-track-index="2"${titleAttributes(
-          defaultTitle(fps),
-          fps,
-        )
-          .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
-          .join("")}>Name</div>`,
+        named(2, [10, 35]),
       ],
       { head: titleStyle([]), drawn: "layered" },
     ),

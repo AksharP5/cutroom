@@ -1664,7 +1664,7 @@ test("Shift+8 then Enter starts Export instead of closing, including slow defaul
   await expect(dialog).toBeHidden();
 });
 
-test("MP4 export names the frames where a Blur adjustment needs the whole picture", async ({
+test("MP4 export names the frames where a magnified Blur adjustment needs the whole picture", async ({
   page,
   request,
 }) => {
@@ -1709,6 +1709,21 @@ test("MP4 export names the frames where a Blur adjustment needs the whole pictur
               effect: "blur",
               blur: 12,
               box: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 },
+            },
+          },
+        },
+        { type: "setTrack", index: 2, kind: "video" },
+        {
+          type: "insert",
+          at: 8,
+          track: 2,
+          clip: {
+            id: "zoom",
+            kind: "adjustment",
+            duration: 12,
+            region: {
+              effect: "zoom",
+              box: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
             },
           },
         },

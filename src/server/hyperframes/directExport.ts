@@ -40,6 +40,7 @@ import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { BlendMode } from "../../shared/timeline/elementStyle.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
+import { regionMask } from "./regionMask.ts";
 import { vignetteMask } from "./vignette.ts";
 import { NVENC, NvencError, nvencReason } from "./nvenc.ts";
 import {
@@ -48,7 +49,12 @@ import {
   sourcePartCache,
   validSourcePart,
 } from "./sourcePartCache.ts";
-import type { DirectPlan, Placement, SourceSegment } from "./directSchema.ts";
+import type {
+  DirectPlan,
+  Finish,
+  Placement,
+  SourceSegment,
+} from "./directSchema.ts";
 import {
   contentRect,
   cropSize,
@@ -94,7 +100,16 @@ type MediaInput = {
 };
 /** A run with its file on disk and, when graded, the baked grade FFmpeg reads. */
 /** A run as one picture; the pictures beneath it are pieces of their own. */
-type Picture = Omit<SourceSegment, "under" | "overlays">;
+type Picture = Omit<
+  SourceSegment,
+  "under" | "overlays" | "underFinish" | "finish"
+>;
+type Mask = { path: string; digest: string };
+/** A finish with what FFmpeg reads for it: a grade's lookups, or a box's mask. */
+type FinishStep =
+  | { cubes: string[] }
+  | (Extract<Finish, { box: unknown }> &
+      Omit<ReturnType<typeof regionMask>, "mask"> & { mask: Mask });
 type Piece = Picture &
   MediaInput & {
     /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
@@ -104,7 +119,9 @@ type Piece = Picture &
     foregrounds?: (TitleLayer | Piece)[];
     adjustmentCubes: string[];
     overTitleCubes: string[];
-    mask?: { path: string; digest: string };
+    mask?: Mask;
+    underFinish?: FinishStep[];
+    finish?: FinishStep[];
     /** The pictures beneath this one that still show, bottom-up. */
     under?: Piece[];
   };
@@ -287,11 +304,21 @@ export async function prepareDirectExport(
   // parsed once if a fold needs it. Write one cube per distinct run for its FFmpeg parts. Drop
   // each parsed cube after its last stack, and delete its file unless a run uses it alone.
   const baked = new Map<string, string>();
-  const grades = layers.flatMap(({ grade, adjustments, overTitle }) => [
-    ...(grade ? [grade] : []),
-    ...(adjustments ?? []),
-    ...(overTitle ?? []),
+  const finishes = segments.flatMap(({ underFinish, finish }) => [
+    ...(underFinish ?? []),
+    ...(finish ?? []),
   ]);
+  const finishGrades = finishes.flatMap((step) =>
+    "grade" in step ? [step.grade] : [],
+  );
+  const grades = [
+    ...layers.flatMap(({ grade, adjustments, overTitle }) => [
+      ...(grade ? [grade] : []),
+      ...(adjustments ?? []),
+      ...(overTitle ?? []),
+    ]),
+    ...finishGrades,
+  ];
   for (const grade of grades) {
     const key = JSON.stringify(grade);
     if (baked.has(key)) continue;
@@ -329,9 +356,10 @@ export async function prepareDirectExport(
   };
   const pending = new Map<string, number>();
   const distinct = new Map(
-    layers
-      .flatMap((segment) => Object.values(stacksOf(segment)))
-      .map((stack) => [JSON.stringify(stack), stack]),
+    [
+      ...layers.flatMap((segment) => Object.values(stacksOf(segment))),
+      ...finishGrades.map((grade) => [grade]),
+    ].map((stack) => [JSON.stringify(stack), stack]),
   );
   for (const stack of distinct.values())
     for (const key of new Set(stack.map((grade) => JSON.stringify(grade))))
@@ -399,24 +427,53 @@ export async function prepareDirectExport(
     }
     return paths;
   };
-  const masks = new Map<string, NonNullable<Piece["mask"]>>();
+  const masks = new Map<string, Mask>();
+  /** Writes a mask once for every run that draws with it. */
+  const saveMask = async (data: Buffer) => {
+    const digest = createHash("sha256").update(data).digest("hex");
+    const saved = masks.get(digest);
+    if (saved) return saved;
+    const path = join(workDir, "grades", `${masks.size}.yuv`);
+    if (!masks.size) await mkdir(join(workDir, "grades"), { recursive: true });
+    await writeFile(path, data);
+    const mask = { path, digest };
+    masks.set(digest, mask);
+    return mask;
+  };
+  const vignettes = new Map<string, Mask>();
+  const boxes = new Map<
+    string,
+    Omit<Extract<FinishStep, { mask: Mask }>, "box" | "fade">
+  >();
+  const finishSteps = async (steps: Finish[] = []) => {
+    const drawn: FinishStep[] = [];
+    for (const step of steps) {
+      if ("grade" in step) {
+        drawn.push({ cubes: await lookups([step.grade]) });
+        continue;
+      }
+      const key = JSON.stringify(step.box);
+      let drawing = boxes.get(key);
+      if (!drawing) {
+        const { mask, ...parts } = regionMask(step.box, plan);
+        drawing = { ...parts, mask: await saveMask(mask) };
+        boxes.set(key, drawing);
+      }
+      drawn.push({ ...step, ...drawing });
+    }
+    return drawn;
+  };
   const piece = async (segment: Picture): Promise<Piece> => {
     const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
     let mask;
     if (segment.vignette) {
       const key = JSON.stringify(segment.vignette);
-      mask = masks.get(key);
+      mask = vignettes.get(key);
       if (!mask) {
-        const data = vignetteMask(plan.width, plan.height, segment.vignette);
-        const path = join(workDir, "grades", `${masks.size}.yuv`);
-        if (!masks.size)
-          await mkdir(join(workDir, "grades"), { recursive: true });
-        await writeFile(path, data);
-        mask = {
-          path,
-          digest: createHash("sha256").update(data).digest("hex"),
-        };
-        masks.set(key, mask);
+        mask = await saveMask(
+          vignetteMask(plan.width, plan.height, segment.vignette),
+        );
+        vignettes.set(key, mask);
       }
     }
     return {
@@ -435,8 +492,12 @@ export async function prepareDirectExport(
     const overlays = [];
     for (const layer of overlaysOf(segment) ?? [])
       overlays.push(typeof layer === "string" ? layer : await piece(layer));
+    const underFinish = await finishSteps(segment.underFinish);
+    const finish = await finishSteps(segment.finish);
     pieces.push({
       ...(await piece(segment)),
+      underFinish,
+      finish,
       ...(under.length && { under }),
       ...(overlays.length && { overlays }),
     });
@@ -475,10 +536,12 @@ const graphPath = (path: string) =>
 const gradeLookup = (cube: string) =>
   `lut3d=file=${graphPath(cube)}:interp=trilinear`;
 
+const decoded = "scale=flags=accurate_rnd+full_chroma_int";
+
 const gradeFilters = (cubes: string[], cutout = false) =>
   cubes.length
     ? [
-        "scale=flags=accurate_rnd+full_chroma_int",
+        decoded,
         cutout ? "format=gbrap" : "format=gbrp",
         ...cubes.map(gradeLookup),
       ]
@@ -659,6 +722,115 @@ const deliveryFormat = "format=yuv420p";
 const deliveryTags =
   "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
 const delivered = [deliveryMatrix, deliveryFormat, deliveryTags];
+
+/**
+ * The finished picture labelled `from` with blur and highlight boxes drawn on it and the grades above
+ * them, in order, labelled `to`: each box's part of the picture, blurred then darkened, merged by its
+ * mask, whose strength follows the box's fade.
+ */
+function finishChains(
+  piece: Piece,
+  steps: FinishStep[],
+  from: string,
+  to: string,
+  openMask: (mask: Mask, size: { width: number; height: number }) => number,
+  { fps, width, height }: EncodePart,
+) {
+  const rate = `${fps.num}/${fps.den}`;
+  const frames = piece.end - piece.start;
+  const timed = `${from}t`;
+  const chains = [`[${from}]settb=${fps.den}/${fps.num},setpts=N[${timed}]`];
+  let below = timed;
+  for (const [order, step] of steps.entries()) {
+    const name = (part: string) => `${from}${order}${part}`;
+    const next = order === steps.length - 1 ? to : name("n");
+    if ("cubes" in step) {
+      chains.push(
+        `[${below}]${[...gradeFilters(step.cubes), ...delivered].join(",")}[${next}]`,
+      );
+      below = next;
+      continue;
+    }
+    const { area, reads, box } = step;
+    const cut = ({ x, y, width, height }: typeof area) =>
+      `crop=${width}:${height}:${x}:${y}`;
+    const part = area.width !== width || area.height !== height;
+    const light = 1 - box.dim;
+    // A wide blur has no detail to keep, so it runs on a smaller picture.
+    const shrink = 2 ** Math.max(0, Math.floor(Math.log2(box.blur / 2)));
+    const small = {
+      width: Math.ceil(reads.width / shrink),
+      height: Math.ceil(reads.height / shrink),
+    };
+    // Past the frame's edge the browser blurs the picture mirrored.
+    const edge = Math.min(
+      Math.ceil((3 * box.blur) / shrink),
+      small.width,
+      small.height,
+    );
+    const effect = [
+      ...(part ? [cut(reads)] : []),
+      ...(box.blur
+        ? [
+            ...(shrink > 1
+              ? [`scale=${small.width}:${small.height}:flags=area`]
+              : []),
+            "format=yuv444p",
+            `pad=${small.width + 2 * edge}:${small.height + 2 * edge}:${edge}:${edge}`,
+            `fillborders=${Array(4).fill(edge).join(":")}:mirror`,
+            `gblur=sigma=${box.blur / shrink}:steps=3`,
+            `crop=${small.width}:${small.height}:${edge}:${edge}`,
+            `scale=${reads.width}:${reads.height}:flags=bicubic`,
+            deliveryFormat,
+          ]
+        : []),
+      ...(box.effect === "highlight" && box.dim
+        ? [
+            `lutyuv=y='round(16+(val-16)*${light})':u='round(128+(val-128)*${light})':v='round(128+(val-128)*${light})'`,
+          ]
+        : []),
+      ...(part
+        ? [
+            cut({
+              ...area,
+              x: area.x - reads.x,
+              y: area.y - reads.y,
+            }),
+          ]
+        : []),
+    ].join(",");
+    const mask = openMask(step.mask, area);
+    const strength = step.fade && name("s");
+    if (step.fade) {
+      const at = piece.start - step.fade.start;
+      const values = step.fade.opacity
+        .slice(at, at + frames)
+        .map((value) => value * 255);
+      const value = curve(values, "N", 0, 0.5);
+      chains.push(
+        `color=black:s=2x2:r=${rate},format=yuv420p,trim=end_frame=${frames},geq=lum=${value}:cb=${value}:cr=${value},${deliveryTags},scale=${area.width}:${area.height}:flags=neighbor[${name("f")}]`,
+        `[${name("f")}][${mask}:v]blend=all_mode=multiply[${strength}]`,
+      );
+    }
+    const by = `[${strength ?? `${mask}:v`}]`;
+    if (part)
+      chains.push(
+        `[${below}]${deliveryFormat},split=3[${name("k")}][${name("a")}][${name("b")}]`,
+        `[${name("a")}]${cut(area)}[${name("c")}]`,
+        `[${name("b")}]${effect}[${name("e")}]`,
+        `[${name("c")}][${name("e")}]${by}maskedmerge[${name("m")}]`,
+        `[${name("k")}][${name("m")}]overlay=x=${area.x}:y=${area.y},${deliveryTags}[${next}]`,
+      );
+    else
+      chains.push(
+        `[${below}]${deliveryFormat},split[${name("k")}][${name("b")}]`,
+        `[${name("b")}]${effect}[${name("e")}]`,
+        `[${name("k")}][${name("e")}]${by}maskedmerge,${deliveryTags}[${next}]`,
+      );
+    below = next;
+  }
+  return chains;
+}
 
 /**
  * The filter graph that draws a placed picture as the browser composites it: cropped in its box,
@@ -1172,6 +1344,33 @@ async function encodePartAttempt(
   const sources: string[] = [];
   const chains: string[] = [];
   const maskInputs = new Map<string, { index: number; digest: string }>();
+  /** Opens a mask as one held picture, and returns its input. */
+  const openMask = (
+    { path, digest }: Mask,
+    { width, height }: { width: number; height: number },
+  ) => {
+    const open = maskInputs.get(path);
+    if (open) return open.index;
+    const index = opened++;
+    inputs[index] = [
+      "-f",
+      "rawvideo",
+      "-pixel_format",
+      "yuv420p",
+      "-colorspace",
+      "bt709",
+      "-color_range",
+      "tv",
+      "-video_size",
+      `${width}x${height}`,
+      "-framerate",
+      rate,
+      "-i",
+      path,
+    ];
+    maskInputs.set(path, { index, digest });
+    return index;
+  };
   const checks = new Map<number, ReturnType<typeof ordinalDecode>>();
   const rate = `${fps.num}/${fps.den}`;
   const frame = { width, height };
@@ -1414,35 +1613,24 @@ async function encodePartAttempt(
     return [composite, ...over, ...(yuv || rgb ? [] : delivered)].join(",");
   };
   for (const [index, piece] of pieces.entries()) {
-    const out = piece.mask ? `lit${index}` : `p${index}`;
-    if (piece.mask) {
-      const { path, digest } = piece.mask;
-      let mask = maskInputs.get(path);
-      if (!mask) {
-        mask = { index: opened++, digest };
-        inputs[mask.index] = [
-          "-f",
-          "rawvideo",
-          "-pixel_format",
-          "yuv420p",
-          "-colorspace",
-          "bt709",
-          "-color_range",
-          "tv",
-          "-video_size",
-          `${width}x${height}`,
-          "-framerate",
-          rate,
-          "-i",
-          path,
-        ];
-        maskInputs.set(path, mask);
-      }
+    const composited = piece.finish?.length ? `c${index}_0` : `p${index}`;
+    if (piece.finish?.length)
+      chains.push(
+        ...finishChains(
+          piece,
+          piece.finish,
+          composited,
+          `p${index}`,
+          openMask,
+          input,
+        ),
+      );
+    const out = piece.mask ? `lit${index}` : composited;
+    if (piece.mask)
       chains.push(
         `color=black:s=${width}x${height}:r=${rate},format=yuv420p,trim=end_frame=1[black${index}]`,
-        `[${out}][black${index}][${mask.index}:v]maskedmerge,${deliveryTags}[p${index}]`,
+        `[${out}][black${index}][${openMask(piece.mask, frame)}:v]maskedmerge,${deliveryTags}[${composited}]`,
       );
-    }
     const adjustments = piece.adjustmentCubes.map(gradeLookup);
     // Cutouts and grades above a title composite in RGB. Otherwise a title blends in matching
     // BT.709 YUV so fully clear title pixels leave the normalized source samples alone.
@@ -1451,6 +1639,8 @@ async function encodePartAttempt(
       !!piece.foregrounds &&
       (overTitle.length > 0 ||
         piece.foregrounds.some((layer) => !("overlay" in layer)));
+    // A box under a title reads the picture as delivered.
+    const bareRgb = rgb && !piece.underFinish?.length;
     const layers = [
       ...(piece.under ?? []).map((layer) => ({
         piece: layer,
@@ -1497,7 +1687,7 @@ async function encodePartAttempt(
           )}[u${index}]`,
         );
       chains.push(`[a${index}]${ramp}[f${index}]`);
-      base = `[${without}][f${index}]${["overlay=format=gbrp", ...adjustments, ...(rgb ? [] : delivered)].join(",")}`;
+      base = `[${without}][f${index}]${["overlay=format=gbrp", ...adjustments, ...(bareRgb ? [] : delivered)].join(",")}`;
     } else {
       // Upper adjustments grade the transparent track composite, not the page behind it.
       page = overTitle.length ? layers[0]!.piece.placement?.beneath : null;
@@ -1508,7 +1698,7 @@ async function encodePartAttempt(
       base = stack(
         layers,
         adjustments,
-        rgb,
+        bareRgb,
         page ? `clear${index}` : undefined,
       );
     }
@@ -1516,7 +1706,22 @@ async function encodePartAttempt(
       chains.push(`${base}[${out}]`);
       continue;
     }
-    chains.push(`${base}[s${index}_0]`);
+    if (piece.underFinish?.length) {
+      // Boxes under a title work on the finished picture, before the title is drawn on it.
+      const bare = rgb ? `g${index}` : `s${index}_0`;
+      chains.push(
+        `${base}[u${index}_0]`,
+        ...finishChains(
+          piece,
+          piece.underFinish,
+          `u${index}_0`,
+          bare,
+          openMask,
+          input,
+        ),
+      );
+      if (rgb) chains.push(`[${bare}]${decoded},format=gbrp[s${index}_0]`);
+    } else chains.push(`${base}[s${index}_0]`);
     const finish = rgb
       ? [...overTitle, ...(page ? ["format=gbrap"] : delivered)].join(",")
       : deliveryTags;
