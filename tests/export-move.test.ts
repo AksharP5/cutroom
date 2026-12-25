@@ -41,7 +41,7 @@ function clip(
   const motion = keyframesAttribute(keyframes, fps);
   if (motion) motions.add(motion);
   const attributes = `id="${id}" src="${src}" style="${box}${style}" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-track-index="${track}"${motion ? ` data-cutroom-keyframes="${motion}"` : ""}`;
-  return /\.(png|jpg|webp)$/.test(src)
+  return /\.(png|jpg|webp|svg)$/.test(src)
     ? `<img class="clip" ${attributes}>`
     : `<video muted data-media-start="${seconds(start)}" ${attributes}></video>`;
 }
@@ -275,6 +275,37 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
             join(root, "logo.webp"),
           ]);
         },
+      },
+    ),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "an SVG logo exports from the source as sharp as frame capture draws it, still, growing and faded",
+  () =>
+    compare(
+      50,
+      [
+        clip("under", "a.mp4", 0, [0, 50]),
+        clip("whole", "logo.svg", 1, [2, 12]),
+        clip("small", "logo.svg", 1, [12, 24], null, ";scale:0.3"),
+        clip("growing", "logo.svg", 1, [24, 44], {
+          scale: [
+            { frame: 0, value: { x: 0.2, y: 0.2 }, ease: "ease-out" },
+            { frame: 15, value: { x: 1.4, y: 1.4 }, ease: "linear" },
+          ],
+          opacity: [
+            { frame: 15, value: 1, ease: "linear" },
+            { frame: 19, value: 0, ease: "linear" },
+          ],
+        }),
+      ],
+      {
+        prepare: (root) =>
+          writeFile(
+            join(root, "logo.svg"),
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 32"><rect x="4" y="4" width="16" height="24" rx="4" fill="#e4572e"/><circle cx="34" cy="16" r="10" fill="none" stroke="#17bebb" stroke-width="3"/></svg>',
+          ),
       },
     ),
   300_000,

@@ -8,6 +8,7 @@ import {
   visibleRect,
 } from "./directPlacement.ts";
 import { stillPainter } from "./redrawStill.ts";
+import type { VectorSize } from "./redrawStill.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
@@ -135,6 +136,14 @@ function modern(bytes: Buffer) {
     : REPAINT;
 }
 
+/** Why an SVG cannot be drawn from one picture: it moves on its own, or has no size to scale from. */
+function svg(bytes: Buffer) {
+  const text = bytes.toString("utf8");
+  if (/<(animate|set)|@keyframes|animation/i.test(text))
+    return "it is animated";
+  return /<svg[^>]*\sviewBox=/i.test(text) ? REPAINT : "it has no viewBox";
+}
+
 async function readPngSize(path: string) {
   await using file = await open(path);
   const { buffer } = await file.read(Buffer.alloc(24), 0, 24, 0);
@@ -144,17 +153,24 @@ async function readPngSize(path: string) {
 async function readStill(
   path: string,
   painter: ReturnType<typeof stillPainter>,
+  vector: VectorSize | undefined,
 ): Promise<Still | string> {
   const bytes = await readFile(path);
   const isPng = bytes
     .subarray(0, 8)
     .equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1"));
   const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
-  const read = isPng ? png(bytes) : isJpeg ? jpeg(bytes) : modern(bytes);
+  const read = vector
+    ? svg(bytes)
+    : isPng
+      ? png(bytes)
+      : isJpeg
+        ? jpeg(bytes)
+        : modern(bytes);
   if (read !== REPAINT) return read;
   if (bytes.length > MAX_REPAINT_BYTES)
     return "it is too large to redraw first";
-  const painted = await painter.paint(bytes);
+  const painted = await painter.paint(bytes, vector);
   const { width, height } = await readPngSize(painted.path);
   return {
     width,
@@ -182,6 +198,30 @@ export async function placeStills(
   }
 }
 
+/** Each SVG is drawn once, large enough for the largest size any run shows it at. */
+function vectorSizes({ segments, width, height }: DirectPlan) {
+  const sizes = new Map<string, VectorSize>();
+  const layers = segments.flatMap((segment) =>
+    segment.kind === "source" ? [segment, ...(segment.under ?? [])] : [],
+  );
+  for (const { src, still, placement, moves } of layers) {
+    if (!still || !placement || !/\.svg$/i.test(src)) continue;
+    const scale = Math.max(
+      ...(moves ?? [placement]).flatMap(({ scaleX, scaleY }) => [
+        scaleX,
+        scaleY,
+      ]),
+    );
+    const known = sizes.get(src);
+    sizes.set(src, {
+      fills: known?.fills || still.fit !== "contain",
+      width: Math.max(known?.width ?? 0, Math.ceil(width * scale)),
+      height: Math.max(known?.height ?? 0, Math.ceil(height * scale)),
+    });
+  }
+  return sizes;
+}
+
 async function place(
   plan: DirectPlan,
   projectDir: string,
@@ -191,11 +231,13 @@ async function place(
   const stills = new Map<string, Still | string>();
   const segments: DirectPlan["segments"] = [];
   const frame = { width: plan.width, height: plan.height };
+  const vectors = vectorSizes(plan);
   const size = async <Layer extends SourceLayer>(
     layer: Layer,
     lowest: boolean,
   ): Promise<{ layer: Layer; covers: boolean } | string> => {
     if (!layer.still || !layer.placement) return { layer, covers: false };
+    const { placement } = layer;
     let still = stills.get(layer.src);
     if (still === undefined) {
       // The browser asks the capture server for the decoded path, which this same boundary checks.
@@ -203,15 +245,13 @@ async function place(
         { path: projectDir },
         decodeURIComponent(layer.src),
       )
-        .then((path) => readStill(path, painter))
+        .then((path) => readStill(path, painter, vectors.get(layer.src)))
         .catch((error: unknown) => {
           signal?.throwIfAborted();
-          console.info(`Reading ${layer.src} failed:`, error);
-          return "it is not a readable picture in the project";
+          return error instanceof Error ? error.message : String(error);
         });
       stills.set(layer.src, still);
     }
-    const { placement } = layer;
     if (typeof still === "string") return `${layer.src}: ${still}`;
     const content = contentRect(layer.still.fit, still, frame);
     const shown = visibleRect(content, placement.crop, frame);
