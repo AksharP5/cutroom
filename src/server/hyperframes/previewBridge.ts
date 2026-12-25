@@ -1316,7 +1316,10 @@ function installPreviewBridge(
       Math.max(0, (height - drawn.height * scale) / 2),
     ];
   };
-  /** Null when the element has no box, or its box is not where its CSS turns say it is. */
+  /**
+   * Null when the element has no box, is scaled to nothing, or its box is not where its CSS turns
+   * say it is.
+   */
   const planeOf = (element: Element, rect: DOMRect): Plane | null => {
     if (!(element instanceof HTMLElement)) return null;
     const { offsetWidth: width, offsetHeight: height } = element;
@@ -1327,6 +1330,7 @@ function installPreviewBridge(
     );
     // Tilted out of the page, the picture and its box no longer share a centre.
     if (m13 || m14 || m23 || m24) return null;
+    if (a * d === b * c) return null;
     const across = Math.abs(a) * width + Math.abs(c) * height;
     const down = Math.abs(b) * width + Math.abs(d) * height;
     // Layout rounds offsetWidth and offsetHeight, by up to half of one of the clip's pixels.
@@ -1363,13 +1367,17 @@ function installPreviewBridge(
       const [a, b, c, d] = plane.matrix.map(Math.abs) as Plane["matrix"];
       const across = 2 * (a * plane.bars[0] + c * plane.bars[1]);
       const down = 2 * (b * plane.bars[0] + d * plane.bars[1]);
-      return {
-        x: rect.left + across / 2,
-        y: rect.top + down / 2,
-        width: rect.width - across,
-        height: rect.height - down,
-        plane,
-      };
+      const width = rect.width - across;
+      const height = rect.height - down;
+      // Layout rounds the bars, which can leave nothing of a picture under a pixel wide.
+      if (width > 0 && height > 0)
+        return {
+          x: rect.left + across / 2,
+          y: rect.top + down / 2,
+          width,
+          height,
+          plane,
+        };
     }
     let { left, top, right, bottom } = rect;
     if (right <= left || bottom <= top) {
