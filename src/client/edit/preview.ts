@@ -711,7 +711,6 @@ export function connectPreview(
     if (pictureTarget === picture && !state.playing)
       for (const listener of captionFrameListeners) listener();
   };
-  const abandonedStarts = new Set<string>();
   type Reply = z.infer<typeof PreviewReplySchema>;
   const pending = new Map<
     string,
@@ -719,6 +718,10 @@ export function connectPreview(
   >();
   /** Requests given up on, whose late replies are expected and show no error. */
   const abandoned = new Set<string>();
+  const followPlayback = (id: string) => {
+    if (playbackRequest) abandoned.add(playbackRequest);
+    playbackRequest = id;
+  };
   let copies: PreviewCopies = null;
   let footagePending = false;
   const publishPreparation = () => {
@@ -865,14 +868,16 @@ export function connectPreview(
     const parsed = PreviewReplySchema.safeParse(event.data);
     if (!parsed.success) return;
     const reply = parsed.data;
-    if (reply.id && reply.mixApplied !== undefined && !pending.has(reply.id)) {
-      abandoned.delete(reply.id);
-      return;
+    const id = reply.id;
+    const request = id ? pending.get(id) : undefined;
+    // Finish a superseded scrub so its queue can advance, but never publish
+    // its stale clock, timing revision or error over the newer picture.
+    if (request) {
+      if (reply.error) request.reject(new Error(reply.error));
+      else request.resolve(reply);
     }
-    if (reply.id && abandonedStarts.delete(reply.id)) {
-      abandoned.delete(reply.id);
-      return;
-    }
+    if (id && abandoned.delete(id)) return;
+    if (id && reply.mixApplied !== undefined && !request) return;
     timingRevision = reply.timingRevision;
     timingScenes = reply.timingScenes ?? {};
     const transportReply =
@@ -882,7 +887,15 @@ export function connectPreview(
       if (transportReply) {
         frame.toggleAttribute("data-seek-pending", Boolean(reply.error));
         if (reply.error) reportFrameError(reply.error);
-        else captionFrame();
+        else {
+          if (
+            frameError === PREVIEW_FRAME_TIMEOUT &&
+            state.ready &&
+            !state.error
+          )
+            reportFrameError(null);
+          captionFrame();
+        }
       }
       playbackRequest = null;
     }
@@ -890,18 +903,8 @@ export function connectPreview(
       diagnostics = reply.diagnostics;
       showDiagnostics();
     }
-    const id = reply.id;
-    const request = id ? pending.get(id) : undefined;
-    if (!id || !request) {
-      if (id && abandoned.delete(id)) return;
-      if (active && reply.error && !transportReply)
-        reportEditorError("viewer", new Error(reply.error));
-      return;
-    }
-    pending.delete(id);
-    clearTimeout(request.timer);
-    if (reply.error) request.reject(new Error(reply.error));
-    else request.resolve(reply);
+    if (!request && active && reply.error && !transportReply)
+      reportEditorError("viewer", new Error(reply.error));
   };
   window.addEventListener("message", receive);
   const send = (action: string, payload: object = {}) => {
@@ -934,11 +937,13 @@ export function connectPreview(
       const cancel = () => {
         finish();
         abandoned.add(id);
+        if (id === playbackRequest) playbackRequest = null;
         reject(signal.reason);
       };
       const timer = window.setTimeout(() => {
         finish();
         if (id === playbackRequest) reportFrameError(PREVIEW_FRAME_TIMEOUT);
+        else abandoned.add(id);
         reject(new Error(PREVIEW_FRAME_TIMEOUT));
       }, 10_000);
       signal.addEventListener("abort", cancel, { once: true });
@@ -961,7 +966,7 @@ export function connectPreview(
     async (time) => {
       await request("seek", { time, scrub: true }, closing.signal, (id) => {
         frame.setAttribute("data-seek-pending", "");
-        playbackRequest = id;
+        followPlayback(id);
       });
     },
     // Transport replies and timeouts report only for the latest request above.
@@ -979,7 +984,7 @@ export function connectPreview(
     state.time = time;
     frame.setAttribute("data-seek-pending", "");
     moving.clear();
-    playbackRequest = send("seek", { time, stop });
+    followPlayback(send("seek", { time, stop }));
   };
   const player: RuntimePlayer = {
     play: () => {
@@ -987,13 +992,13 @@ export function connectPreview(
       clock = null;
       playbackAnchor = null;
       state.playing = true;
-      playbackRequest = send("play");
+      followPlayback(send("play"));
     },
     pause: () => {
       moving.clear();
       state.playing = false;
       frame.setAttribute("data-seek-pending", "");
-      playbackRequest = send("pause");
+      followPlayback(send("pause"));
     },
     seek: (time, scrub) => {
       if (!scrub) return rest(time);
@@ -1462,7 +1467,7 @@ export function connectPreview(
       // Parking never seeks a playing document, so its clock stays good while it repaints.
       if (state.playing) return;
       frame.setAttribute("data-seek-pending", "");
-      playbackRequest = id;
+      followPlayback(id);
     },
     /** When this document will draw the pipeline's footage again, so its videos can load first. */
     handBack: (time: number | null) => void send("hand-back", { time }),
@@ -1613,15 +1618,15 @@ export function connectPreview(
         2_500 + Math.max(0, at - performance.timeOrigin - performance.now()),
       );
       const startup = AbortSignal.any([signal, timeout]);
-      let playId: string | undefined;
       let reply: Reply;
       try {
-        reply = await request("play", { handoff: true, at }, startup, (id) => {
-          playId = id;
-          playbackRequest = id;
-        });
+        reply = await request(
+          "play",
+          { handoff: true, at },
+          startup,
+          followPlayback,
+        );
       } catch (reason) {
-        if (playId && startup.aborted) abandonedStarts.add(playId);
         if (timeout.aborted && !signal.aborted)
           throw new Error(
             "The replacement preview did not confirm playback in time.",

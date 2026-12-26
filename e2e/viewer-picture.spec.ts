@@ -994,6 +994,7 @@ test("a resting picture Chromium decodes wrong is sought once more, then reporte
   await page.keyboard.press("ArrowRight");
   await expect(stage).toHaveAttribute("data-preview-ready");
   expect(await shownLabel(page)).toBe(13);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
 test("a picture held before its source's index arrives moves to export's picture when it does", async ({
