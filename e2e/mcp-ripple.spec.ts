@@ -109,6 +109,9 @@ test("MCP ripple names every other track it cuts in the reply and Changes row", 
       { id: "trailing", start: 120, duration: 60 },
     ]);
     await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Agent edits", exact: true })
+      .click();
     const passes = page.getByRole("list", { name: "Agent changes" });
     const row = passes
       .getByRole("listitem")

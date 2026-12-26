@@ -89,7 +89,6 @@ import {
   useClipFrame,
 } from "./Keyframes";
 import { useInspectorChanges } from "../reviewChanges";
-import { pendingEdit } from "../../../shared/timeline/reviewChanges";
 import { SelectionSummary } from "./SelectionSummary";
 import { SceneSection } from "./SceneSection";
 import { SourceSection } from "./SourceSection";
@@ -365,7 +364,7 @@ export function Inspector({
   const holdChanges = pointerInside || fieldFocused || gesture;
   useEffect(() => {
     // Native listeners, since React derives enter and leave from over and out. When the hovered
-    // control is removed (an accepted row's button) and the pointer leaves before the next frame,
+    // control is removed (a cleared mark's button) and the pointer leaves before the next frame,
     // the out event targets the removed node, React never sees it, and the hold would stick.
     const inspector = root.current!;
     const enter = () => setPointerInside(true);
@@ -640,11 +639,6 @@ export function Inspector({
       open && !!timeline && selection.transition === undefined,
       changeClips,
     ) ?? [];
-  // Agent work waiting for review leads, so it is never below the fold; settled history trails.
-  // Like the rows, the section keeps its place while the pointer or a field is in the inspector.
-  const [reviewFirst, setReviewFirst] = useState(false);
-  const pending = changes.some(pendingEdit);
-  if (!holdChanges && pending !== reviewFirst) setReviewFirst(pending);
   const changeList = timeline && (
     <ChangeList
       key={selection.anchor}
@@ -707,7 +701,6 @@ export function Inspector({
             clips={timeline.clips.filter((clip) => selection.ids.has(clip.id))}
             fps={timeline.fps}
           />
-          {reviewFirst && changeList}
           <SceneSection
             projectId={projectId}
             timeline={timeline}
@@ -767,7 +760,7 @@ export function Inspector({
               />
             </details>
           )}
-          {!reviewFirst && changeList}
+          {changeList}
         </div>
       ) : selection.transition !== undefined && timeline ? (
         <TransitionSection
@@ -832,7 +825,6 @@ export function Inspector({
               </button>
             )}
           </div>
-          {reviewFirst && changeList}
           {clip.region && !isAudioKind(clip.kind) && (
             <RegionSection
               projectId={projectId}
@@ -1320,7 +1312,7 @@ export function Inspector({
               </>
             )}
           </details>
-          {!reviewFirst && changeList}
+          {changeList}
         </div>
       )}
     </div>

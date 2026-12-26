@@ -135,7 +135,7 @@ function DuplicateTile({
   );
 }
 
-/** One project: its poster frame over its name, length, last edit and waiting review count. */
+/** One project: its poster frame over its name, length and last edit. */
 function ProjectTile({
   project,
   now,
@@ -281,11 +281,6 @@ function ProjectTile({
               >
                 {editedLabel(project.updatedAt, now)}
               </time>
-              {!!summary?.toReview && (
-                <span className="home-review">
-                  {summary.toReview} to review
-                </span>
-              )}
             </span>
             {showPath && (
               <span className="home-path">{homePath(project.path)}</span>

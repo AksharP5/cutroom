@@ -1757,7 +1757,7 @@ export function createTimelineRoutes(
         reviews.list(project),
       ]);
       const passes = pendingPasses(edits);
-      // A pass made for a note waits as the note while the note is in play, so it counts once.
+      // Edits for active notes are already represented by those notes.
       const holding = new Set(
         notes
           .filter((note) =>
@@ -1776,11 +1776,7 @@ export function createTimelineRoutes(
             frames: members.flatMap(({ frames }) => frames ?? []),
           };
         });
-      return c.json({
-        hasChanges: passes.length > 0,
-        pending: changes.length,
-        changes,
-      } satisfies ReviewChanges);
+      return c.json({ changes } satisfies ReviewChanges);
     }
     const snapshot = await reviews.readComposition(
       project,
@@ -2017,15 +2013,11 @@ export function createTimelineRoutes(
         const value = Number(root.attrs[name]);
         return Number.isFinite(value) && value > 0 ? value : fallback;
       };
-      const passes = pendingPasses(
-        await reviews.changeDetails(project, "index.html"),
-      );
       return c.json({
         width: size("data-width", 1920),
         height: size("data-height", 1080),
         duration: toSeconds(timeline.duration, timeline.fps),
         clips: timeline.clips.length,
-        toReview: passes.length,
       } satisfies ProjectSummary);
     } catch (error) {
       return refused(c, error);

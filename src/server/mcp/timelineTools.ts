@@ -270,7 +270,7 @@ export function registerTimelineTools(
           .boolean()
           .default(false)
           .describe(
-            "Include the owner and agent edit ledger behind agentChanges and agentMarks. Every read has those two: agentChanges lists the returned clips still awaiting the owner's review, and agentMarks where pending agent ripples closed inside from/to (clipSummary counts both instead), each with frame, its edit's label and, for a single ripple removeRange or removeRanges such as a Script cut, length (frames removed) and words (script words cut)",
+            "Include the edit history behind agentChanges and agentMarks. Edits are already applied. agentChanges lists highlighted clips in this result. agentMarks lists ripple cuts inside from/to with the frame and edit label. A single removeRange or removeRanges command also includes length (frames removed) and words (script words cut). clipSummary gives counts instead.",
           ),
       },
       annotations: readOnly,

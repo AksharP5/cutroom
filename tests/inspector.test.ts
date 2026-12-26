@@ -23,7 +23,6 @@ import {
   ledgerChanges,
   passStops,
   pendingPasses,
-  shownChanges,
 } from "../src/shared/timeline/reviewChanges";
 import { editLabel } from "../src/shared/timeline/labels";
 import { projectFixture } from "./project-fixture";
@@ -426,41 +425,6 @@ test("undo hides owner and agent rows; redo restores the same pending edit witho
   } finally {
     await fixture.close();
   }
-});
-
-test("Changes shows its limit of recent rows, always includes older pending work, and expands in date order", () => {
-  const edits = Array.from({ length: 15 }, (_, index) => ({
-    id: String(index),
-    clipId: "title",
-    composition: "index.html",
-    label: "Set opacity",
-    by: "human" as const,
-    at: "",
-    accepted: true,
-  }));
-  expect(shownChanges(edits, false, 5).map((edit) => edit.id)).toEqual([
-    "14",
-    "13",
-    "12",
-    "11",
-    "10",
-  ]);
-  const pending = { ...edits[0]!, by: "agent" as const, accepted: false };
-  const withPending = [pending, ...edits.slice(1)];
-  expect(shownChanges(withPending, false, 5).map((edit) => edit.id)).toEqual([
-    "14",
-    "13",
-    "12",
-    "11",
-    "0",
-  ]);
-  expect(shownChanges(withPending, true, 5)).toEqual(withPending.toReversed());
-  const allPending = edits.map((edit) => ({
-    ...edit,
-    by: "agent" as const,
-    accepted: false,
-  }));
-  expect(shownChanges(allPending, false, 5)).toHaveLength(15);
 });
 
 test("the timeline's ledger is one row per history step, in the step's own words", () => {

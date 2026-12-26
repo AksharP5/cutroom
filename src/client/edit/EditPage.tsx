@@ -715,7 +715,7 @@ export function EditPage({
       return void notice(
         stops.length
           ? `No agent change ${side} the playhead.`
-          : "No agent changes to review.",
+          : "No agent marks.",
       );
     showSource(false);
     transport.seek(stop.at);

@@ -51,7 +51,6 @@ import { ContextMenuHost, revealAction } from "./components/ContextMenu";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { saveReviewNote, toReviewStatuses } from "./review";
-import { useProjectReviewChanges } from "./edit/reviewChanges";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
 import { Toast } from "./components/Toast";
@@ -219,7 +218,6 @@ export function App() {
   const [mode, setMode] = useState<EditorMode>("select");
   const editorTools = { mode, setMode };
   const [sourceRevision, setSourceRevision] = useState(0);
-  const reviewTab = useRef<HTMLButtonElement>(null);
   const panelTabs = useRef<HTMLElement>(null);
   const [promptState, setPromptState] = useState<{
     projectId: string;
@@ -285,19 +283,12 @@ export function App() {
   const newNotes = projectDocument.items.filter(
     (item) => item.review.status === "open",
   );
-  // The Review tab says what waits on you, one number at a time: the agent's work (passes you have
-  // not accepted, and notes it answered or asked about) on a chip, or once none of that waits,
-  // your unsent notes in paper.
-  const reviewChanges = useProjectReviewChanges(projectId ?? "", !!projectId);
-  const agentWaiting =
-    (reviewChanges?.pending ?? 0) +
-    projectDocument.items.filter((item) =>
-      toReviewStatuses.includes(item.review.status),
-    ).length;
-  // Until the agent's passes are read, a paper count could be wrong a moment later.
+  const agentWaiting = projectDocument.items.filter((item) =>
+    toReviewStatuses.includes(item.review.status),
+  ).length;
   const reviewCount = agentWaiting
     ? { tone: "agent", count: agentWaiting }
-    : reviewChanges && newNotes.length
+    : newNotes.length
       ? { tone: "human", count: newNotes.length }
       : null;
   const workingIndex = projectDocument.items.findIndex(
@@ -1020,7 +1011,6 @@ export function App() {
                 Agent
               </button>
               <button
-                ref={reviewTab}
                 aria-label="Review"
                 title="Review"
                 className={leftPanel === "review" ? "active" : ""}
@@ -1069,7 +1059,6 @@ export function App() {
                     key={project.id}
                     projectId={project.id}
                     visible={leftOpen && leftPanel === "review"}
-                    reviewChanges={reviewChanges}
                     items={projectDocument.items}
                     reviewError={projectDocument.reviewError}
                     onSeek={(item) =>
@@ -1083,7 +1072,7 @@ export function App() {
                       );
                       await refreshDocument();
                     }}
-                    onAcceptChanges={async () => {
+                    onClearMarks={async () => {
                       await api(
                         `/projects/${projectId}/review/changes/accept-all`,
                         z.unknown(),
@@ -1153,11 +1142,6 @@ export function App() {
                 onPromptConsumed={consumePrompt}
                 workingNote={workingIndex < 0 ? null : workingIndex + 1}
                 waitingNotes={newNotes}
-                toReview={reviewChanges?.pending ?? 0}
-                onOpenReview={() => {
-                  showPanel("review");
-                  reviewTab.current?.focus();
-                }}
                 onOpenNote={(note) => {
                   openReview(note.id);
                   void seek(note.time, note.compositionPath);

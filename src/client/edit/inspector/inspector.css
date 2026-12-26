@@ -361,7 +361,7 @@ details.inspector-section:not([open]) {
   align-items: center;
   min-height: var(--size-ledger-row);
 }
-/* Agent work waiting for review carries the agent's dashed rule until it is accepted. */
+/* Marked rows match the dashed spans on the ruler. */
 .inspector-changes li[data-pending] {
   background: var(--agent-dash-y) left / var(--stroke-rail) 100% no-repeat;
 }
@@ -429,29 +429,14 @@ details.inspector-section:not([open]) {
   font-size: var(--type-xs);
   white-space: nowrap;
 }
-/* Both are always there: Undo quiet, Accept the step forward. */
-:is(.clip-inspector, .review-panel) .inspector-undo {
+:is(.clip-inspector, .review-panel) :is(.inspector-undo, .inspector-clear) {
   flex: none;
   color: var(--text-tertiary);
   font-weight: var(--weight-medium);
 }
-:is(.clip-inspector, .review-panel) .inspector-accept {
-  flex: none;
-  color: var(--text-primary);
-  font-weight: var(--weight-semibold);
-}
-:is(.clip-inspector, .review-panel) .inspector-accept[aria-disabled="true"] {
+:is(.clip-inspector, .review-panel) .inspector-clear[aria-disabled="true"] {
   cursor: default;
   opacity: 0.4;
-}
-/* Your settled changes, after the agent work that waits on you. */
-.inspector-subhead {
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  color: var(--text-tertiary);
-  font-size: var(--type-xs);
-  font-weight: var(--weight-regular);
-  line-height: var(--leading-body);
 }
 .inspector-show-all {
   color: var(--text-secondary);

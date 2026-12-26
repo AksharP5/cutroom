@@ -144,7 +144,9 @@ test("agent work shows as one ruler span per run of changed clips, and Show reve
   await expect(time).not.toHaveText(playhead);
   const changes = page.locator(".inspector-history");
   await expect(changes).toContainText("Retitle the cards");
-  await expect(changes.getByRole("button", { name: "Accept" })).toBeVisible();
+  await expect(
+    changes.getByRole("button", { name: "Clear mark" }),
+  ).toBeVisible();
   await page.keyboard.press("Control+Minus");
   await page.keyboard.press("Shift+z");
   await expect(page.locator("[data-agent-span]")).toHaveCount(2);

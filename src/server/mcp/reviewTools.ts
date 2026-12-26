@@ -128,7 +128,7 @@ export function registerReviewTools(
   server.registerTool(
     "review_accept_all",
     {
-      description: `Accept all pending agent edits in a composition, or in the whole project when composition is omitted. Review notes retain their statuses. Returns the number of accepted changes.${delegate}`,
+      description: `Clear agent edit marks in a composition, or in the whole project when composition is omitted. The edits are already applied. Keeps review note statuses and undo history. Returns the number of marks cleared.${delegate}`,
       inputSchema: {
         ...project,
         composition: z
