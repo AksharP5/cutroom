@@ -328,6 +328,7 @@ function installPreviewBridge(
   const animatedTitles = new Set<string>();
   const titleAnimations = new Map<string, Set<Animation>>();
   let timingRevision = initialTiming?.revision;
+  let timingStructure = initialTiming?.structure;
   let timingScenes = initialTiming?.scenes ?? {};
   let titleStyle = initialTiming?.titleStyle;
   let trackStyle = initialTiming?.trackStyle;
@@ -5661,6 +5662,11 @@ function installPreviewBridge(
           break;
         }
         case "layout": {
+          // A stopped page's last seek may still be writing, and its record must end first.
+          if (recording && !pipelineActive && !win.__player?.isPlaying()) {
+            await win.__hfWaitForSeekCompletion?.().catch(() => {});
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          }
           // Scene layouts change in place only on silent videos, so nothing audible moves. The
           // footage pipeline draws its own; without it this page moves the ones it shows.
           const clips =
@@ -5733,6 +5739,23 @@ function installPreviewBridge(
             reply(id, undefined, { mixApplied: false });
             return;
           }
+          const still = native && !!win.__player && !win.__player.isPlaying();
+          /** The document's structure now, or null once something else has changed it. */
+          const currentStructure = () => {
+            const resume = adjustment?.suspend();
+            try {
+              return liveStructure();
+            } catch {
+              return null;
+            } finally {
+              resume?.();
+            }
+          };
+          const confirmed =
+            still &&
+            confirmedStructure !== null &&
+            currentStructure() === confirmedStructure;
+          if (still) stopRecording();
           for (const [value, rule] of Object.entries(data.rules))
             liveLayoutRules.set(value, String(rule));
           const place = (element: HTMLVideoElement) => {
@@ -5866,8 +5889,59 @@ function installPreviewBridge(
           document
             .querySelector('meta[name="cutroom-mix-signature"]')
             ?.setAttribute("content", data.mixSignature);
+          if (still && !win.__player!.isPlaying()) {
+            stopRecording();
+            seekAttributes.clear();
+            seekRuntime(win.__player!.getTime());
+            if (confirmed)
+              confirmedStructure = currentStructure() ?? confirmedStructure;
+            let drawing = refreshPicture();
+            for (;;) {
+              await drawing;
+              await paint();
+              if (drawing === picture) break;
+              drawing = picture;
+            }
+            clearEditPicture();
+          }
           reply(id, undefined, { mixApplied: true });
           return;
+        }
+        case "laid-out": {
+          // The server read this timing from the source whose layouts the page shows, so only the
+          // generated rules and the clips' own markup differ from what it was approved with.
+          const timing =
+            "timing" in data && data.timing && typeof data.timing === "object"
+              ? (data.timing as PreviewTiming)
+              : null;
+          const known = new Map(liveClips.map((clip) => [clip.id, clip]));
+          if (
+            !timing ||
+            updatingTiming ||
+            !("shown" in data) ||
+            data.shown !== state().mixSignature ||
+            !("expectedRevision" in data) ||
+            data.expectedRevision !== timingRevision ||
+            timing.titleStyle !== titleStyle ||
+            timing.trackStyle !== trackStyle ||
+            timing.regionStyle !== regionStyle ||
+            JSON.stringify(timing.scenes) !== JSON.stringify(timingScenes) ||
+            timing.clips.length !== liveClips.length ||
+            timing.clips.some(({ id }) => !known.has(id))
+          )
+            throw new Error("The preview document changed.");
+          timingStructure = timing.structure;
+          timingRevision = timing.revision;
+          liveClips = timing.clips.map(
+            ({ id, slot, body, space, follows }) => ({
+              ...known.get(id)!,
+              slot,
+              body,
+              space,
+              ...(follows && { follows }),
+            }),
+          );
+          break;
         }
         case "sounds": {
           const signature = "signature" in data ? data.signature : null;
@@ -6432,7 +6506,7 @@ function installPreviewBridge(
           const timing = data.timing;
           if (
             !("structure" in timing) ||
-            timing.structure !== initialTiming.structure ||
+            timing.structure !== timingStructure ||
             !("revision" in timing) ||
             typeof timing.revision !== "string" ||
             !("clips" in timing) ||

@@ -2334,7 +2334,7 @@ export function createHyperframesApi(
         ? c.json(answer)
         : c.json({ error: "These sounds need a fresh document." }, 409);
     }
-    // A playing page asks whether the edit only changes scene layouts, sooner than a compile
+    // An open page asks whether the edit only changes scene layouts, sooner than a compile
     // could answer. The page keeps its elements and their sound, and moves its pictures. Most
     // edits change more: that is an empty answer, since a browser logs a refusal as an error.
     if (url.searchParams.has("cutroom-scene-timing")) {
@@ -2475,6 +2475,25 @@ export function createHyperframesApi(
     )
       return c.body(null, 204);
     const mixStampBefore = documentBefore && trackMixStamp(documentBefore);
+    /** Notes the source a timing reply takes this page to. The page may refuse it, so its last ones stay. */
+    const offerSource = (signature: string) => {
+      if (
+        !loaded ||
+        !sourceBefore ||
+        dependenciesBefore === null ||
+        mixStampBefore === null
+      )
+        return;
+      loaded.shown = [
+        ...(loaded.shown ?? []).slice(-2),
+        {
+          source: sourceBefore.content,
+          dependencies: dependenciesBefore,
+          mixStamp: mixStampBefore,
+          signature,
+        },
+      ];
+    };
     if (
       timingOnly &&
       sourceTimingRequest &&
@@ -2581,6 +2600,7 @@ export function createHyperframesApi(
             timing === prior.compiled
               ? prior.mix
               : { ...prior.mix, signature: timing.revision };
+          offerSource(mix.signature);
           return c.json({
             version: sourceBefore.version,
             timing,
@@ -3135,6 +3155,7 @@ export function createHyperframesApi(
       if (checked && documentId && timingDocuments.get(documentId) === loaded)
         rememberSourceTiming(documentId, checked, projectId);
       if (loaded) loaded.pcm.offered = pcmTrack(document.timing, dependencies);
+      offerSource(mix.signature);
       return c.json({
         version: sourceBefore.version,
         timing: document.timing,
