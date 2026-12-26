@@ -6096,11 +6096,15 @@ test("a file starts on Camera when it becomes an angle, except pieces a scene ca
 test("a separate recording silences only the camera sound it plays with", () => {
   const audio = { kind: "audio", hasAudio: true } as const;
   const state = timeline([
-    clip("camera", 0, 60, 200),
-    clip("scratch", 1, 60, 200, audio),
+    clip("camera", 0, 60, 200, { link: "take" }),
+    clip("scratch", 1, 60, 200, { ...audio, link: "take" }),
     clip("tail", 1, 260, 40, audio),
-    clip("screen", 2, 60, 200, { src: "screen.mp4", hasAudio: true }),
-    clip("recorder", 3, 0, 260, { ...audio, src: "voice.wav" }),
+    clip("screen", 2, 60, 200, {
+      src: "screen.mp4",
+      hasAudio: true,
+      link: "take",
+    }),
+    clip("recorder", 3, 0, 260, { ...audio, src: "voice.wav", link: "take" }),
     clip("music", 4, 0, 300, { ...audio, src: "music.wav" }),
   ]);
   expect(
@@ -6212,4 +6216,25 @@ test("syncing a mic to a synced camera leaves the take's screen in sync", () => 
     "screen.mp4": { take: { offset: 2 } },
     "mic.wav": { take: { offset: 0 } },
   });
+});
+
+test("Mute camera sound needs a linked recording that can play for the whole piece", () => {
+  const state = timeline([
+    clip("cam", 0, 0, 180, { hasAudio: true }),
+    clip("mic", 1, 0, 180, { kind: "audio", src: "voice.wav", hasAudio: true }),
+  ]);
+  const mute = (take: Timeline) =>
+    silenceUnderRecording(take, ["talk.mp4", "voice.wav"]);
+  const synced = syncBySound(state, ["cam", "mic"], [0]);
+  expect(mute(synced)).toEqual([
+    { type: "setClip", clipId: "cam", audioMuted: true },
+  ]);
+  expect(mute(state)).toEqual([]);
+  for (const command of [
+    { type: "setTrack", index: 1, muted: true },
+    { type: "setClip", clipId: "mic", enabled: false },
+    { type: "setClip", clipId: "mic", volume: 0 },
+    { type: "trim", clipId: "mic", edge: "end", to: 150, linked: false },
+  ] satisfies CommandInput[])
+    expect(mute(run(synced, command))).toEqual([]);
 });
