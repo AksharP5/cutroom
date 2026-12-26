@@ -61,8 +61,11 @@
      Panels sit on it, 8px apart, each with a 1px ring. Floats sit over everything. */
   --surface-ground: #050505; /* the window behind the panels, the viewer stage, the ruler and lanes, Home */
   --surface-panel: #101010; /* a panel: media, agent, inspector, the timeline bar, track heads, meters. 1.07 on the ground; its ring draws the edge */
-  --surface-raised: #1c1c1c; /* wells: fields, the composer, a secondary button, the header notice. 1.12 on a panel, so no outline */
+  --surface-raised: #1c1c1c; /* wells: fields, a secondary button, the header notice. 1.12 on a panel, so no outline */
   --surface-float: #1f1f1f; /* menu, popover, tooltip */
+  --surface-composer: #0e0e0e;
+  --chat-send: radial-gradient(ellipse at 30% 105%, #5552aa, transparent 55%),
+    linear-gradient(135deg, #141636, #302e74);
   --surface-ask: #262626; /* what you asked, in the chat */
   --surface-active: #303030; /* a switch that is on, the active segment (static, not animated) */
   --surface-hud: rgb(8 8 8 / 0.92); /* everything drawn over a picture: HUD, readouts, captions, a run's name. Never blurred. Over a white frame it is #1c1c1c, so every text tone still passes */
@@ -329,6 +332,7 @@
   --size-source-strip: 52px; /* a source's filmstrip and sound under its picture */
   --size-source-wave: 16px;
   --size-meter: 48px;
+  --size-chat-action: 32px;
   --size-chat-mark: 7px; /* agent presence, live status and running steps: a square, static */
   --size-queue-thumb-w: 48px;
   --size-queue-thumb-h: 27px;
@@ -387,6 +391,7 @@
   --radius-panel: 10px; /* media, agent, viewer, inspector, timeline */
   --radius-float: 10px; /* menus, popovers */
   --radius-modal: 14px;
+  --radius-chat: 16px;
 
   /* Line weights: 1, 2, 3 */
   --stroke-hair: 1px; /* hairlines, the playhead stem, in/out lines */
