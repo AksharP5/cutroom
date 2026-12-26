@@ -24,7 +24,6 @@ import { randomClipId, toSeconds } from "../../shared/timeline/apply";
 import { animationStayed } from "../../shared/timeline/labels";
 import {
   emptyTimelineSettings,
-  isAudioKind,
   MAX_BATCH_COMMANDS,
   MAX_REMOVE_RANGES,
 } from "../../shared/timeline/schema";
@@ -34,9 +33,9 @@ import { readTimeline, revisionOf } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { projectPath, readSource } from "../projects/store";
-import { canonicalAssetPath, projectWritePath } from "../projects/path";
+import { projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
-import { localMediaPath } from "../../shared/media";
+import { preparedScript, existingScript, transcriptMedia } from "./import";
 import { nearbyCaptions } from "../captions/nearby";
 import { followTranscript, placedCaptions } from "../captions/project";
 import {
@@ -199,13 +198,10 @@ export function createTranscriptService(
     input: Pick<TranscriptImport, "sourceFile" | "mediaPath">,
     document: ProjectDocument,
   ) => {
-    const [root, sourcePath, wanted] = await Promise.all([
+    const [root, sourcePath] = await Promise.all([
       realpath(project.path),
       projectPath(project, input.sourceFile),
-      canonicalAssetPath(project, input.mediaPath),
     ]);
-    if (!wanted)
-      throw new HttpError(404, `${input.mediaPath} is not a project file.`);
     const sourceFile = relative(root, sourcePath).split(sep).join("/");
     const source = await readSource(project, sourceFile);
     const { timeline } = await played(
@@ -214,32 +210,12 @@ export function createTranscriptService(
       source.content,
       document,
     );
-    const named = [
-      ...new Set(
-        timeline.clips.flatMap((clip) =>
-          (clip.kind === "video" || isAudioKind(clip.kind)) && clip.src
-            ? (localMediaPath(sourceFile, clip.src) ?? [])
-            : [],
-        ),
-      ),
-    ];
-    // By the file itself, so a link to it, or a name a URL would decode, finds the right one.
-    // Only the requested path is checked strictly. Another clip's path that can't be resolved,
-    // for whatever reason, is not this file.
-    const mediaPath = (
-      await Promise.all(
-        named.map(async (path) =>
-          (await canonicalAssetPath(project, path).catch(() => null)) === wanted
-            ? path
-            : null,
-        ),
-      )
-    ).find((path) => path !== null);
-    if (!mediaPath)
-      throw new HttpError(
-        422,
-        `No clip in ${sourceFile} plays ${input.mediaPath}.`,
-      );
+    const mediaPath = await transcriptMedia(
+      project,
+      sourceFile,
+      input.mediaPath,
+      timeline,
+    );
     return { sourceFile, mediaPath, source, timeline };
   };
   const importTranscript = async (
@@ -249,24 +225,14 @@ export function createTranscriptService(
       signal,
       who,
       transcribedSource,
+      replace = true,
     }: {
       signal?: AbortSignal;
       who?: HistoryWho;
       transcribedSource?: string;
+      replace?: boolean;
     } = {},
   ) => {
-    if (new Set(input.words.map((word) => word.id)).size !== input.words.length)
-      throw new HttpError(400, "Transcript word IDs must be unique.");
-    if (
-      input.words.some(
-        (word, index) =>
-          index > 0 && word.start < input.words[index - 1]!.start,
-      )
-    )
-      throw new HttpError(
-        400,
-        "Transcript words must be ordered by their source timestamps.",
-      );
     let cleared = 0;
     let handEdits: CaptionHandEdit[] = [];
     let replaced = false;
@@ -293,30 +259,14 @@ export function createTranscriptService(
           input,
           document,
         );
-        // One script per file per timeline: importing again replaces its words and keeps its id.
-        const existing = (
-          await Promise.all(
-            document.transcripts.map(async (transcript) => {
-              if (transcript.sourceFile !== sourceFile) return null;
-              const played = await playedTranscript(
-                project,
-                transcript,
-                timeline.clips,
-              );
-              return played.files.get(mediaPath) === played.mediaPath
-                ? transcript
-                : null;
-            }),
-          )
-        ).find((transcript) => transcript !== null);
-        const transcript = {
-          id: existing?.id ?? randomUUID(),
-          mediaPath,
-          sourceFile,
-          language: input.language,
-          words: input.words,
-          createdAt: existing?.createdAt ?? new Date().toISOString(),
-        };
+        const target = { ...input, mediaPath, sourceFile };
+        const existing = await existingScript(
+          project,
+          target,
+          document.transcripts,
+          replace,
+        );
+        const transcript = preparedScript(target, existing);
         if (transcribedSource)
           await Bun.write(
             outcome(scriptVersion(transcript, transcribedSource)),

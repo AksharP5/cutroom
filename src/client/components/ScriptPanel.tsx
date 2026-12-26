@@ -1,3 +1,4 @@
+import { transcriptPayload } from "../../shared/transcriptInput";
 import {
   Fragment,
   type ChangeEvent,
@@ -30,7 +31,6 @@ import {
   TranscriptJobSchema,
   TranscriptListSchema,
   TIGHTEN_LEAVE,
-  WordSchema,
   tightenFrames,
   type MediaClip,
   type TightenEdges,
@@ -97,11 +97,6 @@ function readJob(projectId: string) {
     return null;
   }
 }
-
-/** A words file: the words, or an object holding them. */
-const WordsFileSchema = z
-  .union([z.array(WordSchema), z.object({ words: z.array(WordSchema) })])
-  .transform((file) => (Array.isArray(file) ? file : file.words));
 
 /** Footage lists each file a timeline plays once; it has at most one script there. */
 type Footage = Pick<MediaClip, "sourceFile" | "mediaPath" | "label">;
@@ -1303,17 +1298,20 @@ export const ScriptPanel = memo(function ScriptPanel({
                 ? { ...selectedClip, format, text }
                 : {
                     ...selectedClip,
-                    words: WordsFileSchema.parse(JSON.parse(text)),
+                    ...transcriptPayload(JSON.parse(text)),
+                    replace: !!active,
                   },
             ),
           );
           setSelectedClipKey(clipKey(imported));
           const cleared = imported.captionCorrectionsCleared;
           const edited = imported.captionHandEditsReplaced;
-          if (imported.replaced)
+          if (imported.replaced || imported.skippedWords)
             setNotice(
               [
-                "Replaced the script.",
+                imported.replaced && "Replaced the script.",
+                imported.skippedWords &&
+                  `Skipped ${imported.skippedWords} words without usable times.`,
                 cleared &&
                   `${cleared} caption ${cleared === 1 ? "correction was" : "corrections were"} cleared.`,
                 edited.length &&
@@ -1330,7 +1328,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         .finally(() => setBusy(false));
       event.target.value = "";
     },
-    [selectedClip, busy, projectId, onChange],
+    [selectedClip, active, busy, projectId, onChange],
   );
   // React rewrites an input's type and name on every render that makes a new element, about a
   // millisecond for this one, so a drag's renders reuse it.

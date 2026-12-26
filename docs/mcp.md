@@ -939,7 +939,19 @@ Captions follow edits:
 
 Import the entire recording in source seconds, including words left out of the edit. For a rough cut, use `transcripts_list` to read the word IDs and `transcript_edit` to cut or restore them. A partial import leaves those words out of Script until [local transcription](transcription.md) finds them. The import reply includes `wordCount`, `cutCount` and a `next` reminder.
 
-`transcript_import` and `transcription_start` take `mediaPath`, the file as `media_list` names it, and `sourceFile`, the timeline whose clips play it (`index.html` by default). A file has one script per timeline, and a clip that plays it through a link plays its words. Importing again replaces the words, keeps the transcript's id, and clears its captions' corrections and transforms, along with hand edits to the captions file. The reply's `replaced`, `captionCorrectionsCleared` and `captionHandEditsReplaced` say whether that happened.
+`transcript_import` and `transcription_start` take `mediaPath`, the file as `media_list` names it, and `sourceFile`, the timeline whose clips play it (`index.html` by default). A file has one script per timeline, and a clip that plays it through a link plays its words. To replace an existing script with `transcript_import`, explicitly set `replace: true`. Replacing keeps the transcript's id and clears its captions' corrections and transforms, along with hand edits to the captions file. The reply's `replaced`, `captionCorrectionsCleared` and `captionHandEditsReplaced` say whether that happened.
+
+If you used WhisperX to plan cuts, attach the full transcript to the source mic with your first `timeline_edit`. Include this field alongside `commands` and `expectedRevision`. A single `history_undo` reverses the edit and attachment. For later edits, omit `transcript`. The batch fails if the recording already has a script or does not play in the resulting timeline.
+
+```json
+{ "transcript": { "mediaPath": "assets/mic.wav", "file": "words.json" } }
+```
+
+Both `transcript_import` and the `transcript` field accept one of the following inputs alongside `mediaPath` and optional `language`.
+
+- `file` names a project-relative JSON file up to 32 MB. It can contain a WhisperX result, a word list, or an object with a `words` list.
+- `whisperX` accepts the result directly. Cutroom uses `word_segments` or, if empty or absent, `segments[].words`. Untimed words are skipped and counted.
+- `words` accepts entries with `id, text, start, end` or `w, s, e`. Use original media seconds for all times.
 
 `subtitles_import` takes the file as `transcript_import` does, with `format` and the file's `text`. Cue times are seconds into the media file. Each cue's words share its time in proportion to their length, so Script cuts and karaoke work word by word, roughly. Styling tags are dropped. A file is refused, with the line at fault, when a time is malformed or past 24 hours, a cue ends before it starts, an SRT cue has no number, a WebVTT file lacks its `WEBVTT` header, a cue holds over 2,000 characters, or the file is over 2 MB or 20,000 cues.
 
