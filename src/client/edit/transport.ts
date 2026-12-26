@@ -153,6 +153,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     blocked: false,
     /** Counts frame steps, so a step's sound can follow it. */
     steps: 0,
+    /** A preview can finish a few frames past Pause. This is still playback, not a seek. */
+    corrections: 0,
   }));
 
   const get = use.getState;
@@ -297,7 +299,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         { last: frameTime(last, fps), step: frameTime(1, fps) },
         (frames) => {
           if (get().state === next && get().frame === frame)
-            set({ frame: frame + frames });
+            set({ frame: frame + frames, corrections: get().corrections + 1 });
         },
       );
       return;

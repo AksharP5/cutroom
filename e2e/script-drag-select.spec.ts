@@ -136,8 +136,10 @@ test("Script looks for missing words in the background and lets me stop", async 
     12,
     0.5,
   );
-  await expect(panel.getByRole("progressbar")).toHaveAttribute("value", "0.4");
   await waitForPreview(page);
+  await expect(panel.getByRole("progressbar")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Find missing words" }).click();
+  await expect(panel.getByRole("progressbar")).toHaveAttribute("value", "0.4");
   const play = page.getByRole("button", { name: "Play", exact: true });
   const activity = page.waitForResponse("/api/cutroom/media/viewer-active");
   await play.click();
@@ -174,6 +176,7 @@ test("dismissing audio without words keeps the selected word", async ({
     12,
     0.5,
   );
+  await panel.getByRole("button", { name: "Find missing words" }).click();
   await panel.getByText("Audio without words", { exact: false }).click();
   await expect(panel.getByText(notice.reason)).toBeVisible();
   await panel.getByRole("button", { name: "charlie", exact: true }).click();
@@ -185,6 +188,117 @@ test("dismissing audio without words keeps the selected word", async ({
   expect((await saved).ok()).toBe(true);
   await expect(dismiss).toHaveCount(0);
   expect(await selectedWords(page)).toEqual(["charlie"]);
+});
+
+test("clicking the only selected word again clears it without seeking or restoring", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 4, 1);
+  await waitForPreview(page);
+  const last = panel.getByRole("button", { name: "delta", exact: true });
+  const playhead = page.getByRole("button", {
+    name: "Current time. Click to type a time.",
+  });
+  await last.click();
+  await expect(playhead).toHaveText("00:00:03:00");
+  await page.keyboard.press("ArrowRight");
+  await expect(playhead).toHaveText("00:00:03:01");
+  await last.click();
+  await expect(last).toHaveAttribute("aria-pressed", "false");
+  await expect(playhead).toHaveText("00:00:03:01");
+  await panel
+    .getByRole("button", { name: "bravo", exact: true })
+    .click({ modifiers: ["Shift"] });
+  expect(await selectedWords(page)).toEqual(["bravo"]);
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  const cut = panel.getByRole("button", { name: "bravo", exact: true });
+  await expect(cut).toHaveClass(/word-cut/);
+  await waitForPreview(page);
+  await last.click();
+  await expect(playhead).toHaveText("00:00:02:00");
+  await cut.click();
+  await expect(playhead).toHaveText("00:00:01:00");
+  await expect(
+    panel.getByRole("button", { name: "Restore", exact: true }),
+  ).toBeVisible();
+  const sound = page.waitForResponse(
+    (r) =>
+      r.url().includes("/media/pcm?") &&
+      r.request().headers()["range"] === "bytes=0-524287",
+  );
+  await panel.getByRole("button", { name: "Listen", exact: true }).click();
+  expect((await sound).status()).toBe(206);
+  await expect(
+    panel.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+  await expect(playhead).toHaveText("00:00:01:00");
+  await cut.click();
+  await expect(
+    panel.getByRole("button", { name: "Stop", exact: true }),
+  ).toHaveCount(0);
+  await expect(cut).toHaveAttribute("aria-pressed", "false");
+  await expect(cut).toHaveClass(/word-cut/);
+  await expect(
+    panel.getByRole("button", { name: "Restore", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("hidden cut words stay out of Restore across a reload until shown again", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 10, 0.5);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const range = async (first: string, last: string) => {
+    await button(first).click();
+    await button(last).click({ modifiers: ["Shift"] });
+  };
+  await range("bravo", "golf");
+  await button("Cut").click();
+  await expect(panel.locator(".word-cut")).toHaveCount(6);
+  await button("charlie").click();
+  await button("Hide").click();
+  await range("echo", "foxtrot");
+  await button("Hide").click();
+  await expect(button("3 hidden")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(button("3 hidden")).toBeVisible();
+  await expect(panel.locator(".word-cut")).toHaveText([
+    "bravo",
+    "delta",
+    "golf",
+  ]);
+  await range("bravo", "golf");
+  expect(await selectedWords(page)).toEqual(["bravo", "delta", "golf"]);
+  await button("Restore").click();
+  await expect(button("bravo")).not.toHaveClass(/word-cut/);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(panel.locator("[data-current]")).toHaveText("bravo");
+  await play.click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(panel.locator(".word-cut")).toHaveText([
+    "bravo",
+    "delta",
+    "golf",
+  ]);
+  await expect(button("3 hidden")).toBeVisible();
+  await range("bravo", "golf");
+  await button("Restore").click();
+  await expect(button("bravo")).not.toHaveClass(/word-cut/);
+  await button("3 hidden").click();
+  await page.getByRole("menuitem", { name: /echo foxtrot/ }).click();
+  await expect(panel.locator(".word-cut")).toHaveText(["echo", "foxtrot"]);
+  await button("1 hidden").click();
+  await page.getByRole("menuitem", { name: "Show all hidden words" }).click();
+  await expect(panel.locator(".word-cut")).toHaveText([
+    "charlie",
+    "echo",
+    "foxtrot",
+  ]);
 });
 
 test("dragging across words selects them live", async ({ page, request }) => {
@@ -691,8 +805,14 @@ test("the script reads in timed sentences and marks the word under the playhead"
   await expect(sentence("w79")).toHaveAttribute("data-time", "0:38");
   await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
 
+  await page.locator(".edit-timeline").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Control+=");
+  await panel.getByRole("button", { name: "w98", exact: true }).click();
+  await expect(panel.locator("[data-current]")).toHaveText("w98");
+  await expect(page.locator(".tl-playhead-head")).toBeInViewport();
   await panel.getByRole("button", { name: "w12", exact: true }).click();
   await expect(panel.locator("[data-current]")).toHaveText("w12");
+  await expect(page.locator(".tl-playhead-head")).toBeInViewport();
   await panel.getByRole("button", { name: "w30", exact: true }).click();
   await expect(panel.locator("[data-current]")).toHaveText("w30");
   await page.reload();

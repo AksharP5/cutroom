@@ -17,6 +17,7 @@ export function scriptLines(
   view: TranscriptView,
   layout: "Cuts" | "Paragraphs",
   showCutWords = true,
+  hidden?: ReadonlySet<string>,
 ) {
   const first = view.words.findIndex((word) => !word.cut);
   const boundaries = new Set<number>();
@@ -42,12 +43,18 @@ export function scriptLines(
         i <= play || (showCutWords && view.words[i]?.cut);
         i++
       )
-        words.push({ ...view.words[i]!, clipId: clip.id, index: words.length });
+        if (!hidden?.has(view.words[i]!.id))
+          words.push({
+            ...view.words[i]!,
+            clipId: clip.id,
+            index: words.length,
+          });
     }
     return { clip, start: clip.start, words: words.slice(start) };
   });
   if (showCutWords && first < 0 && view.words.length) {
-    for (const word of view.words) words.push({ ...word, index: words.length });
+    for (const word of view.words)
+      if (!hidden?.has(word.id)) words.push({ ...word, index: words.length });
     cuts.push({ start: null, words });
   }
   if (layout === "Cuts") return { lines: cuts, words, playing };

@@ -107,6 +107,8 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
   words: z.array(
     WordSchema.extend({
       cut: z.boolean(),
+      /** Edited timeline edge to seek to for a word omitted from the recording. */
+      cutAt: z.number().optional(),
       timelineStart: z.number().nullable(),
       /** Where the word stops on the timeline; null with `timelineStart`. */
       timelineEnd: z.number().nullable(),
