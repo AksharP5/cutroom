@@ -16,7 +16,6 @@ import {
   MediaInfoSchema,
   drawsFromProxy,
   makesProxy,
-  type MediaInfo,
 } from "../../shared/media";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
@@ -190,10 +189,10 @@ export type SoundOptions = {
   pending?: Promise<boolean>[];
 };
 const recording = (path: string) => /\.mkv$/i.test(path);
-// A linked MKV can keep playing the original while its sample-identical WAV is prepared.
+// A linked MKV can keep playing the original while its WAV is prepared.
 export const canKeepSound = (
   path: string,
-  format: MediaInfo["soundCopy"] | null,
+  format: "m4a" | "wav" | null | undefined,
 ) => format === null || (format === "wav" && recording(path));
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = "ramp-runs";
@@ -1205,9 +1204,11 @@ export function createMediaService(
   };
   const probeFormat = async ({ artifact }: MediaResult) => {
     if (!artifact) return undefined;
-    return (
-      MediaInfoSchema.parse(await Bun.file(artifact).json()).soundCopy ?? null
+    const { soundCopy } = MediaInfoSchema.parse(
+      await Bun.file(artifact).json(),
     );
+    if (!soundCopy) return null;
+    return soundCopy === "m4a" ? "m4a" : "wav";
   };
   return {
     request,

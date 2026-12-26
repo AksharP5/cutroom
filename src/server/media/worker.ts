@@ -21,7 +21,12 @@ import {
   proxySamplesFile,
   streamBoxes,
 } from "./pieces";
-import { MediaInfoSchema, makesProxy, mediaSettings } from "../../shared/media";
+import {
+  MediaInfoSchema,
+  WavCodecSchema,
+  makesProxy,
+  mediaSettings,
+} from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
@@ -302,11 +307,10 @@ try {
         ? undefined
         : mp4 && ["aac", "mp3"].includes(audio?.codec_name ?? "")
           ? "m4a"
-          : wav &&
-              ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"].includes(
-                audio?.codec_name ?? "",
+          : wav
+            ? WavCodecSchema.options.find(
+                (codec) => codec === audio?.codec_name,
               )
-            ? "wav"
             : undefined,
       video: video && {
         width: rotated ? video.height : video.width,
@@ -343,10 +347,10 @@ try {
     if (!result?.success)
       throw new Error(result?.stderr || "Could not prepare ramp audio.");
   } else if (task.kind === "sound") {
-    const format = task.info?.soundCopy;
-    if (!format) throw new Error("This media has no sound to copy.");
-    // The sound track alone, its packets and clock untouched, for the preview's `<audio>`: a
-    // seek then reads sound, not the picture's bytes around it.
+    const copy = task.info?.soundCopy;
+    if (!copy) throw new Error("This media has no sound to copy.");
+    // WAV discards packet times. Fill dropouts beyond Matroska's millisecond rounding,
+    // as the export mixer does, or every later word plays early.
     await run([
       ...ffmpeg,
       ...localMediaInputOptions,
@@ -354,11 +358,16 @@ try {
       task.source,
       "-map",
       "0:a:0",
-      "-c:a",
-      "copy",
-      ...(format === "m4a"
-        ? ["-movflags", "+faststart", "-f", "mp4"]
-        : ["-f", "wav"]),
+      ...(copy === "m4a"
+        ? ["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4"]
+        : [
+            "-af",
+            "aresample=async=1:first_pts=0:min_hard_comp=0.0011",
+            "-c:a",
+            copy,
+            "-f",
+            "wav",
+          ]),
       join(task.directory, mediaArtifacts.sound),
     ]);
   } else if (task.kind === "copy") {

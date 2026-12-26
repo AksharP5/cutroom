@@ -776,7 +776,10 @@ export function exactAudioRead(
         : [packetGridFilter(file.roundedAudioStartSeconds)]),
       `atrim=start=${time(at)}:end=${time(at + seconds)}`,
       `asetpts=PTS-${time(at)}/TB`,
-      "aresample=async=1:first_pts=0",
+      // FFmpeg normally ignores gaps below 100 ms. Only ignore timestamp rounding in Matroska.
+      file.roundedAudioStartSeconds === undefined
+        ? "aresample=async=1:first_pts=0"
+        : `aresample=async=1:first_pts=0:min_hard_comp=${ROUNDED_TIMES_SECONDS}`,
     ].join(","),
   };
 }

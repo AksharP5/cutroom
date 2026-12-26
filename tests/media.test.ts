@@ -1424,23 +1424,24 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const late = ["-itsoffset", "0.25", ...sine];
       const h264 = ["-c:v", "libx264", "-preset", "ultrafast"];
       const aac = [...h264, "-c:a", "aac"];
+      const mkv = [
+        ...picture,
+        ...["-f", "lavfi", "-i", "sine=f=440:r=48000:d=3"],
+        ...h264,
+        ...["-ac", "2", "-c:a", "pcm_s24le"],
+      ];
       for (const [name, args] of [
         // The sound a quarter second after the picture, with AAC's priming trimmed by an edit list.
         ["late.mp4", [...picture, ...late, ...aac]],
         ["mp3.mp4", [...picture, ...sine, ...h264, "-c:a", "libmp3lame"]],
         ["camera.mov", [...picture, ...sine, ...h264, "-c:a", "pcm_s24le"]],
+        ["camera.mkv", mkv],
         [
-          "camera.mkv",
+          "dropouts.mkv",
           [
-            ...picture,
-            ...sine,
-            ...h264,
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            "-c:a",
-            "pcm_s24le",
+            ...mkv,
+            "-af",
+            "asetnsamples=n=480,aselect='not(between(n,50,51)+between(n,150,199))'",
           ],
         ],
         // Not copied: compressed Matroska audio, a second sound track, PCM that starts late
@@ -1504,6 +1505,15 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const sound = await copyOf("camera.mkv");
       expect(await Bun.file(sound).slice(0, 4).text()).toBe("RIFF");
       expect(await samples(sound)).toEqual(recording);
+
+      // Two missing packets and a half-second dropout must leave silence, not move later speech.
+      const at = (packet: number) => packet * 480 * 2 * 3;
+      const expected = Buffer.from(recording);
+      expected.fill(0, at(50), at(52));
+      expected.fill(0, at(150), at(200));
+      const preview = await samples(await copyOf("dropouts.mkv"));
+      expect(preview.length).toBe(recording.length);
+      expect(preview.equals(expected)).toBe(true);
 
       for (const path of [
         "late.mkv",
