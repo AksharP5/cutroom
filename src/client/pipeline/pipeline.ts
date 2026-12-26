@@ -236,6 +236,7 @@ export function attachPipeline(
   canvas: HTMLCanvasElement,
   /** Over the preview: cutouts above HyperFrames' layers, made on first use. */
   aboveCanvas: HTMLCanvasElement,
+  directCanvas: HTMLCanvasElement,
 ) {
   const closing = new AbortController();
   let compositor = createCompositor(canvas);
@@ -1460,14 +1461,29 @@ export function attachPipeline(
             ])
           : undefined;
       blocked = () => ({ stage: "GPU upload" });
-      await target.draw(
-        keep(drawn.slice(0, lowerCount)),
-        drawingPlan.background ?? "#ffffff",
-        drawingPlan.width,
-        drawingPlan.height,
-        fused ? undefined : effects,
-        picture,
-      );
+      const direct =
+        playing &&
+        target.software &&
+        lowerCount === 1 &&
+        drawn.length === 1 &&
+        !effects?.length &&
+        drawn[0] &&
+        (await target.drawDirect(
+          directCanvas,
+          drawn[0],
+          drawingPlan.width,
+          drawingPlan.height,
+          canPaint,
+        ));
+      if (!direct && canPaint())
+        await target.draw(
+          keep(drawn.slice(0, lowerCount)),
+          drawingPlan.background ?? "#ffffff",
+          drawingPlan.width,
+          drawingPlan.height,
+          fused ? undefined : effects,
+          picture,
+        );
       // A lost or retired lower canvas must not start an upload above the preview.
       if (!canPaint()) return;
       const upper = keep(drawn.slice(lowerCount));
@@ -1488,6 +1504,7 @@ export function attachPipeline(
         aboveDrawn = upper.length > 0;
         aboveCanvas.hidden = !aboveDrawn;
       }
+      directCanvas.toggleAttribute("hidden", !direct);
       still =
         state.kind === "stopped" && !standIn
           ? { revision: view.revision, frame }
@@ -1528,8 +1545,9 @@ export function attachPipeline(
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
       if (holding?.taking && plan === drawingPlan) holding.taking.commit();
+      const pictureCanvas = direct ? directCanvas : canvas;
       tapScopes(
-        aboveDrawn ? [canvas, aboveCanvas] : [canvas],
+        aboveDrawn ? [pictureCanvas, aboveCanvas] : [pictureCanvas],
         playing || state.kind === "shuttle",
       );
       // Which saved source this picture shows, when its plan describes the timeline drawn.
@@ -2258,6 +2276,7 @@ export function attachPipeline(
       compositor.dispose();
       aboveCompositor?.dispose();
       aboveCanvas.hidden = true;
+      directCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
       clearTimeout(resting);

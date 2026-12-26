@@ -643,6 +643,89 @@ test("the default viewer shows footage when WebGL2 is unavailable", async ({
   expect(errors).toEqual([]);
 });
 
+test("playback switches between plain and dimmed shots and shows the dimmed frame on seek", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    () =>
+      [1, 0.25, 1]
+        .map(
+          (opacity, i) =>
+            `<video id="v${i}" src="shot.mp4" muted data-start="${i * 2}" data-duration="2" data-media-start="0" data-track-index="0" style="${fill};opacity:${opacity}"></video>`,
+        )
+        .join(""),
+    "",
+    180,
+  );
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i"],
+    `color=c=0x349ed2:size=${WIDTH}x${HEIGHT}:rate=30:duration=2`,
+    ...["-an", "-c:v", "libx264", "-pix_fmt", "yuv420p"],
+    join(created.path, "shot.mp4"),
+  ]);
+  await page.goto(`/#project/${created.id}`);
+  const picture = page.locator(".edit-picture");
+  const sample = async () => {
+    const pixel = await sharp(await capture(picture))
+      .resize(1, 1)
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    return [...pixel];
+  };
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  await expect(page.locator(".edit-pipeline")).toHaveAttribute(
+    "data-frame",
+    "0",
+  );
+  await expect.poll(async () => (await sample())[2]).toBeGreaterThan(190);
+  const bright = await sample();
+  const direct = page.locator(".edit-direct");
+  const software = await page
+    .locator(".edit-pipeline")
+    .evaluate((canvas: HTMLCanvasElement) => {
+      const gl = canvas.getContext("webgl2")!;
+      const debug = gl.getExtension("WEBGL_debug_renderer_info");
+      return (
+        debug &&
+        /SwiftShader|llvmpipe|Basic Render/i.test(
+          String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)),
+        )
+      );
+    });
+  await page.keyboard.press("Space");
+  const frame = () =>
+    page
+      .locator(".edit-pipeline")
+      .evaluate((node) => Number(node.getAttribute("data-frame")));
+  await expect.poll(frame).toBeGreaterThan(5);
+  const matches = (rgb: number[]) =>
+    expect
+      .poll(async () => {
+        const actual = await sample();
+        return Math.max(...actual.map((value, i) => Math.abs(value - rgb[i]!)));
+      })
+      .toBeLessThan(4);
+  // The middle shot has 25% opacity over the page’s #111 background.
+  const dimmed = bright.map((value) => value * 0.25 + 0x11 * 0.75);
+  if (software) await expect(direct).toBeVisible();
+  await matches(bright);
+  await matches(dimmed);
+  await expect(direct).toBeHidden();
+  await matches(bright);
+  if (software) await expect(direct).toBeVisible();
+  await page.keyboard.press("k");
+  await typeFrame(page, 80, 30);
+  await matches(dimmed);
+  await expect(direct).toBeHidden();
+});
+
 test("a stalled GPU upload hands playback and paused seeks back to the preview", async ({
   page,
   request,

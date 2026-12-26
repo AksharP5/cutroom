@@ -942,6 +942,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   /** Each layer's plane bytes, reused from draw to draw. */
   const buffers: Uint8Array[] = [];
+  let pixels: ImageData | undefined;
+  let rgbaSupported = true;
   let disposed = false;
   const isAvailable = () => !disposed && !gl.isContextLost();
   // The canvas is hidden before its first draw. Track its parent so playback can size the
@@ -1158,6 +1160,69 @@ export function createCompositor(canvas: HTMLCanvasElement) {
 
   return {
     /**
+     * A software WebGL canvas makes Chromium wait for a pixel readback on every
+     * display frame. An unaltered opaque video can go straight to the screen.
+     */
+    async drawDirect(
+      target: HTMLCanvasElement,
+      layer: Layer,
+      width: number,
+      height: number,
+      canPaint: () => boolean,
+    ) {
+      if (
+        !rgbaSupported ||
+        layer.frame.format !== "I420" ||
+        layer.turn ||
+        layer.rotation ||
+        layer.x ||
+        layer.y ||
+        layer.scaleX !== 1 ||
+        layer.scaleY !== 1 ||
+        layer.opacity !== 1 ||
+        layer.brightness !== 1 ||
+        layer.zoom ||
+        layer.grade ||
+        layer.blend ||
+        layer.matte ||
+        (layer.boxWidth !== undefined && layer.boxWidth !== width) ||
+        Object.values(layer.crop).some(Boolean)
+      )
+        return false;
+      const [x, y, w, h] = placement(layer, width, height).fit;
+      if (x !== 0 || y !== 0 || w !== width || h !== height) return false;
+      const context = target.getContext("2d", {
+        alpha: false,
+        willReadFrequently: true,
+      });
+      if (!context || context.isContextLost()) return false;
+      // drawImage(VideoFrame) lets Chromium cache hundreds of megabytes of
+      // converted pictures. Keep one conversion buffer and let CSS scale it.
+      const { width: columns, height: rows } = layer.frame.visibleRect!;
+      if (!pixels || pixels.width !== columns || pixels.height !== rows)
+        pixels = new ImageData(columns, rows);
+      // Older browsers can reject the format or ignore it and return I420.
+      try {
+        const planes = await layer.frame.copyTo(pixels.data, {
+          format: "RGBA",
+        });
+        rgbaSupported = planes.length === 1;
+      } catch (error) {
+        if (!(
+          error instanceof TypeError ||
+          (error instanceof DOMException && error.name === "NotSupportedError")
+        ))
+          throw error;
+        rgbaSupported = false;
+      }
+      if (!rgbaSupported || !canPaint() || context.isContextLost())
+        return false;
+      if (target.width !== columns || target.height !== rows)
+        [target.width, target.height] = [columns, rows];
+      context.putImageData(pixels, 0, 0);
+      return true;
+    },
+    /**
      * Draws the layers bottom first over the page colour, or over nothing when it is null, in a
      * `width` x `height` composition. The frames stay open until the draw settles. A `picture`
      * that names what the canvas already shows at its current size is not drawn again.
@@ -1267,6 +1332,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       gl.deleteProgram(plain.program);
       gl.deleteProgram(full.program);
       buffers.length = 0;
+      pixels = undefined;
     },
   };
 }
