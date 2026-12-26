@@ -233,7 +233,7 @@ import {
 } from "../media/routes";
 import { mediaHeader } from "../media/header";
 import { convertHeicUploads } from "../media/heic";
-import type { MediaService, OriginalSounds, RampPins } from "../media/service";
+import type { MediaService, SoundChecks, RampPins } from "../media/service";
 
 export interface FileChange {
   projectId: string;
@@ -407,6 +407,7 @@ export function createHyperframesApi(
     record: TimingDocument;
     check: PlacementCheck;
     level: (id: string) => string | null | undefined;
+    copied: ReadonlySet<string>;
   };
   let placement: Placement | undefined;
   let pendingPlacement:
@@ -2295,6 +2296,7 @@ export function createHyperframesApi(
               record: candidate.record,
               check: candidate.check,
               level: candidate.level,
+              copied: candidate.copied,
             };
         }
       }
@@ -2830,9 +2832,10 @@ export function createHyperframesApi(
     const pins = timingOnly ? undefined : (ramp?.pins ?? media?.rampPins());
     const unsounded = ramp?.html ?? html;
     // After the ramps, whose prepared runs replace the sound of the clips they play.
-    const originals: OriginalSounds | undefined = navigation
+    const soundChecks: SoundChecks | undefined = navigation
       ? new Map()
       : undefined;
+    const copied = new Set<string>();
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
         ? await soundPreview(
@@ -2842,7 +2845,8 @@ export function createHyperframesApi(
             project,
             media,
             pins,
-            originals,
+            soundChecks,
+            copied,
           )
         : unsounded;
     // A scene file the runtime fetches mounts inside the page that asked for it, under that
@@ -2915,6 +2919,7 @@ export function createHyperframesApi(
                       url.searchParams.get("cutroom-shown") ?? "",
                       expected.clip.id,
                       placement.level(expected.clip.id),
+                      placement.copied,
                       true,
                     )
                   : undefined;
@@ -3244,17 +3249,17 @@ export function createHyperframesApi(
           linked &&
           dependencies &&
           mixStampBefore &&
-          originals &&
+          soundChecks &&
           media &&
           sourceTimingRequest &&
           !ramp &&
-          served === unsounded &&
           !url.searchParams.has("cutroom-native-ramp")
         ) {
           const verify = await preparePlacement(
             { ...linked, project, revision: saved },
             identities,
-            originals,
+            soundChecks,
+            copied,
             dependencies,
             mixStampBefore,
             store,
@@ -3297,24 +3302,20 @@ export function createHyperframesApi(
                 after: target.revision,
               };
             };
-            const pending = [...originals.values()].filter(
+            const pending = [...soundChecks.values()].filter(
               (value) => value !== true,
             );
+            const ready = { record, check, level: verify.level, copied };
             if (pending.length) {
               let confirmation: Promise<boolean> | undefined;
               const confirm = () =>
                 (confirmation ??= Promise.all(
                   pending.map((read) => read()),
                 ).then((results) => results.every(Boolean) && current()));
-              pendingPlacement = {
-                record,
-                check,
-                level: verify.level,
-                confirm,
-              };
+              pendingPlacement = { ...ready, confirm };
             } else {
               pendingPlacement = undefined;
-              placement = { record, check, level: verify.level };
+              placement = ready;
             }
           }
         }

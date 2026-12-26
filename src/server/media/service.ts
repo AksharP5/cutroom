@@ -16,6 +16,7 @@ import {
   MediaInfoSchema,
   drawsFromProxy,
   makesProxy,
+  type MediaInfo,
 } from "../../shared/media";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
@@ -181,7 +182,12 @@ const background = (kind: MediaKind) =>
   kind === "filmstrip" || kind === "scrub" || kind === "ramp" || kind === "pcm";
 
 export type MediaService = ReturnType<typeof createMediaService>;
-export type OriginalSounds = Map<string, true | (() => Promise<boolean>)>;
+export type SoundChecks = Map<string, true | (() => Promise<boolean>)>;
+// A linked MKV can keep playing the original while its sample-identical WAV is prepared.
+export const canKeepSound = (
+  path: string,
+  format: MediaInfo["soundCopy"] | null,
+) => format === null || (format === "wav" && /\.mkv$/i.test(path));
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = "ramp-runs";
 const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
@@ -1196,25 +1202,28 @@ export function createMediaService(
   const soundFormat = async (
     project: Project,
     path: string,
-    originals?: OriginalSounds,
+    soundChecks?: SoundChecks,
   ) => {
     const probe = await request(project, path, "probe");
     const format = await probeFormat(probe);
-    if (format === null) originals?.set(path, true);
+    if (canKeepSound(path, format)) soundChecks?.set(path, true);
     const { key, job, state } = probe;
     if (
-      originals &&
+      soundChecks &&
       job &&
       (state.status === "queued" || state.status === "running")
     ) {
       const { machine } = job;
-      originals.set(
+      soundChecks.set(
         path,
         async () =>
           machine.state.status === "done" &&
-          (await probeFormat(
-            await request(project, path, { completedProbe: key }),
-          )) === null,
+          canKeepSound(
+            path,
+            await probeFormat(
+              await request(project, path, { completedProbe: key }),
+            ),
+          ),
       );
     }
     return format;
@@ -1350,9 +1359,9 @@ export function createMediaService(
       project: Project,
       path: string,
       pins?: RampPins,
-      originals?: OriginalSounds,
+      soundChecks?: SoundChecks,
     ) {
-      const format = await soundFormat(project, path, originals);
+      const format = await soundFormat(project, path, soundChecks);
       if (!format) return null;
       const { artifact, state } = await request(
         project,

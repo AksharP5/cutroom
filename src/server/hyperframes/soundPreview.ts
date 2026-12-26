@@ -4,7 +4,7 @@ import { requestSubPath } from "@hyperframes/studio-server";
 import { isPrivateProjectFile } from "@hyperframes/studio-server/safe-path";
 import { mediaKind } from "../../shared/media";
 import type { Project } from "../../shared/project";
-import type { MediaService, OriginalSounds, RampPins } from "../media/service";
+import type { MediaService, SoundChecks, RampPins } from "../media/service";
 
 /** The query that asks for a preview video's sound alone. */
 export const SOUND_PARAM = "cutroom-sound";
@@ -17,14 +17,14 @@ export function previewSound(
   project: Project,
   path: string,
   pins?: RampPins,
-  originals?: OriginalSounds,
+  soundChecks?: SoundChecks,
 ) {
   if (
     mediaKind(path)?.kind !== "video" ||
     isPrivateProjectFile(project.path, join(project.path, path))
   )
     return Promise.resolve(null);
-  return media.sound(project, path, pins, originals);
+  return media.sound(project, path, pins, soundChecks);
 }
 
 /**
@@ -53,7 +53,8 @@ export async function soundResponse(
  * an element whose URL served the video file and then the copy, or the reverse, stalls or fails
  * to decode. A seek in the video file reads the picture's bytes
  * around the sound it needs, which can hold play for half a second or more. The copy has the same
- * packets on the same clock. Export and every other reader keep the video file.
+ * packets on the same clock. `copied` records which URLs this page uses so a live gain edit
+ * checks the same URL even if another copy has finished since. Export keeps the video file.
  */
 export async function soundPreview(
   html: string,
@@ -62,7 +63,8 @@ export async function soundPreview(
   project: Project,
   media: Pick<MediaService, "sound">,
   pins?: RampPins,
-  originals?: OriginalSounds,
+  soundChecks?: SoundChecks,
+  copied = new Set<string>(),
 ) {
   if (!html.includes("<audio")) return html;
   let base: string | null = null;
@@ -104,7 +106,7 @@ export async function soundPreview(
         async (path) =>
           [
             path,
-            await previewSound(media, project, path, pins, originals).catch(
+            await previewSound(media, project, path, pins, soundChecks).catch(
               (error: unknown) => {
                 console.warn("Could not copy the preview's sound:", error);
                 return null;
@@ -114,11 +116,8 @@ export async function soundPreview(
       ),
     ),
   );
-  const copied = new Set(
-    [...paths]
-      .filter(([, path]) => copies.get(path)?.artifact)
-      .map(([src]) => src),
-  );
+  for (const [src, path] of paths)
+    if (copies.get(path)?.artifact) copied.add(src);
   if (!copied.size) return html;
   return new HTMLRewriter()
     .on("audio[src]", {

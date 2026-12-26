@@ -280,14 +280,16 @@ try {
       declaredDuration > 0
         ? declaredDuration
         : (trackEnd ?? streamStart) - streamStart;
+    const containers = probe.format.format_name?.split(",");
+    const mp4 = containers?.includes("mp4");
     const copyable =
       !!video &&
       probe.streams.filter((stream) => stream.codec_type === "audio").length ===
-        1 &&
-      !!probe.format.format_name?.split(",").includes("mp4");
+        1;
     // WAV has no start time, and a RIFF header no size past 4 GiB. FFmpeg moves the copy by the
     // file's own start, so both must be zero.
     const wav =
+      (mp4 || containers?.includes("matroska")) &&
       Number(audio?.start_time) === 0 &&
       formatStart === 0 &&
       ((Number(audio?.bit_rate) || Infinity) * (duration || Infinity)) / 8 <
@@ -298,7 +300,7 @@ try {
       channels: audio?.channels,
       soundCopy: !copyable
         ? undefined
-        : ["aac", "mp3"].includes(audio?.codec_name ?? "")
+        : mp4 && ["aac", "mp3"].includes(audio?.codec_name ?? "")
           ? "m4a"
           : wav &&
               ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"].includes(

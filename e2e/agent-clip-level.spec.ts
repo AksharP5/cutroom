@@ -134,8 +134,24 @@ test("an agent's level change on a playing linked clip, and its Undo, keep the p
       "on",
     );
     await expect(page.locator(".tl-preparing")).toHaveCount(0);
+    const voice = page
+      .locator("iframe[data-live]")
+      .contentFrame()
+      .locator("audio#camera-sound");
+    const copy = "assets/camera.mkv?cutroom-sound=1";
+    await expect
+      .poll(() =>
+        voice.evaluate(async (_, src) => {
+          const response = await fetch(src, {
+            headers: { Range: "bytes=0-0" },
+          });
+          return response.headers.get("content-type");
+        }, copy),
+      )
+      .toBe("audio/wav");
     await page.reload();
     await waitForPreview(page, { timing: true });
+    await expect(voice).toHaveAttribute("src", copy);
     await expect(page.locator(".edit-stage")).toHaveAttribute(
       "data-pipeline",
       "on",
@@ -143,10 +159,6 @@ test("an agent's level change on a playing linked clip, and its Undo, keep the p
     await page.getByRole("button", { name: "Play", exact: true }).click();
     const clock = page.locator(".edit-timecode button");
     await expect(clock).not.toHaveText("00:00:00:00");
-    const voice = page
-      .locator("iframe[data-live]")
-      .contentFrame()
-      .locator("audio#camera-sound");
     const opened = await voice.evaluate(() => performance.timeOrigin);
 
     await edit([{ type: "setClip", clipId: "camera-sound", volume: 0.5 }]);
