@@ -1,7 +1,7 @@
 import type { HyperframeLintFinding } from "@hyperframes/core/lint";
 import type { Clip, TimelineSettings } from "../../shared/timeline/schema";
 import {
-  SCENE_NAMES,
+  sceneName,
   sceneFlashes,
   scenePlacement,
   shownScenes,
@@ -96,7 +96,7 @@ export function lintEdit(
   >();
   for (const angle of spans) {
     if (angle.role !== "camera" || !angle.head || !angle.size) continue;
-    const { crop, enabled } = scenePlacement(
+    const { crop, enabled, x, y, scaleX } = scenePlacement(
       angle.scene,
       "camera",
       angle.head,
@@ -109,7 +109,7 @@ export function lintEdit(
       frame.height / angle.size.height,
     );
     // The head box in the clip's own pixels, where the picture is fitted and centred, against
-    // the part its crop leaves visible.
+    // the part its crop and the frame leave visible.
     const inside = (
       before: number,
       after: number,
@@ -117,19 +117,40 @@ export function lintEdit(
       sourceLength: number,
       start: number,
       length: number,
+      offset: number,
     ) => {
       const picture = sourceLength * fit;
+      const middle = frameLength / 2;
+      const seen = (point: number) =>
+        middle + (point - offset - middle) / (scaleX ?? 1);
       const edge = (frameLength - picture) / 2;
       return (
-        edge + start * picture >= before - 0.5 &&
-        edge + (start + length) * picture <= frameLength - after + 0.5
+        edge + start * picture >= Math.max(before, seen(0)) - 0.5 &&
+        edge + (start + length) * picture <=
+          Math.min(frameLength - after, seen(frameLength)) + 0.5
       );
     };
     const { top = 0, right = 0, bottom = 0, left = 0 } = crop ?? {};
     const { head, size } = angle;
     if (
-      inside(left, right, frame.width, size.width, head.x, head.width) &&
-      inside(top, bottom, frame.height, size.height, head.y, head.height)
+      inside(
+        left,
+        right,
+        frame.width,
+        size.width,
+        head.x,
+        head.width,
+        x ?? 0,
+      ) &&
+      inside(
+        top,
+        bottom,
+        frame.height,
+        size.height,
+        head.y,
+        head.height,
+        y ?? 0,
+      )
     )
       continue;
     const key = `${angle.src}\0${angle.scene}`;
@@ -142,7 +163,7 @@ export function lintEdit(
     warn(
       "scene_head_cropped",
       first.clip,
-      `${SCENE_NAMES[first.scene]} crops the head in ${first.src} on ${count} piece${count === 1 ? "" : "s"}, first at ${at(first.from)}.`,
+      `${sceneName(first.scene, frame)} crops the head in ${first.src} on ${count} piece${count === 1 ? "" : "s"}, first at ${at(first.from)}.`,
       "Check the source's head box or use a scene with a wider camera box.",
     );
   }
@@ -153,7 +174,7 @@ export function lintEdit(
     warn(
       "scene_flash",
       clip,
-      `${SCENE_NAMES[scene]} shows for ${frames} frame${frames === 1 ? "" : "s"} beside the cut at ${at(cut)}.`,
+      `${sceneName(scene, frame)} shows for ${frames} frame${frames === 1 ? "" : "s"} beside the cut at ${at(cut)}.`,
       `Set the scene change on the cut, frame ${cut}.`,
     );
   }

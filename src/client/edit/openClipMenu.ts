@@ -219,6 +219,7 @@ export function openClipMenu(
           ]),
       },
       timeline: view.timeline,
+      size: view.size,
       selection: selection.ids,
       frame: useTransport.getState().frame,
       clipboard: hasClipboard(projectId),

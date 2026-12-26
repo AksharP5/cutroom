@@ -188,6 +188,8 @@ export interface TimelineProps {
   destinations: Record<Track["kind"], number | null>;
   /** A track's code was clicked: it becomes the destination for its kind. */
   onDestination(track: Track): void;
+  /** The composition's size, which names its scenes. */
+  frameSize?: { width: number; height: number };
   /** Where the clips' media is read from: filmstrips and waveforms come from this project's cache. */
   source: { projectId: string; composition: string };
   clock: TimelineClock;
@@ -1286,6 +1288,7 @@ const TrackHeads = memo(function TrackHeads({
  */
 export function Timeline({
   timeline,
+  frameSize,
   zoomSlot,
   viewSettings,
   empty,
@@ -2467,6 +2470,7 @@ export function Timeline({
           {scenes.length > 0 && (
             <SceneStrip
               timeline={timeline}
+              frame={frameSize}
               runs={scenes}
               linked={linkedSelection}
               clock={clock}

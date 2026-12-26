@@ -183,7 +183,7 @@ import { addLut, bakeGrade, readCube } from "../grade/luts";
 import {
   followEdit,
   generatedCaptionIds,
-  insetNotice,
+  cameraNotices,
   placedCaptions,
   resizeHosts,
 } from "../captions/project";
@@ -855,6 +855,7 @@ export function createTimelineRoutes(
     const origins = new Map<string, ClipOrigin>();
     const ripples: Ripple[] = [];
     const allRipples: Ripple[] = [];
+    const frameSize = compositionSize(current.parsed.root);
     const shifts = new Map<string, number>();
     /** Clips that slipped or changed speed, so what they show didn't only move. */
     const retimed = new Set<string>();
@@ -956,10 +957,10 @@ export function createTimelineRoutes(
             }
             applied.push(command);
             if (ridesAlong(command, batch.commands)) return;
-            labels.push(editLabel([command], before, "Edited timeline"));
-            summaries.push(
-              editLabel([command], before, "Edited timeline", "done"),
-            );
+            const label = (tense: "past" | "done") =>
+              editLabel([command], before, "Edited timeline", tense, frameSize);
+            labels.push(label("past"));
+            summaries.push(label("done"));
             if (
               command.type === "setVersions" ||
               command.type === "setVersion" ||
@@ -1031,7 +1032,7 @@ export function createTimelineRoutes(
           mediaRates: rates,
           mediaFiles: files,
           mediaSizes: sizes,
-          frameSize: compositionSize(current.parsed.root),
+          frameSize,
           // No new clip takes an id the project used before, even one undone since.
           retired: await usedClipIds(project),
         }),
@@ -1206,19 +1207,16 @@ export function createTimelineRoutes(
     });
     const { timeline: written } = writtenSource;
     // Captions this edit rewrites are not on disk yet; captions_list has their notice after it.
-    if (
-      agent &&
-      !captionFiles.length &&
-      batch.commands.some(
-        (command) => command.type === "setScene" && command.scene === "inset",
-      )
-    ) {
-      const notice = insetNotice(
+    const scenes = batch.commands.flatMap((command) =>
+      command.type === "setScene" && command.scene ? [command.scene] : [],
+    );
+    if (agent && !captionFiles.length && scenes.length)
+      for (const notice of cameraNotices(
         await placedCaptions(project, composition, writtenSource),
         written,
-      );
-      if (notice) notices.add(notice);
-    }
+        scenes,
+      ))
+        notices.add(notice);
     let audioTail: TimelineView["audioTail"];
     if (
       applied.some(

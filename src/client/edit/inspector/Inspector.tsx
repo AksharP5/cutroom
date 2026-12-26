@@ -705,6 +705,7 @@ export function Inspector({
           <SceneSection
             projectId={projectId}
             timeline={timeline}
+            frame={view!.size}
             clips={selected}
             stretch={selection.scene}
           />
@@ -929,6 +930,7 @@ export function Inspector({
           <SceneSection
             projectId={projectId}
             timeline={timeline}
+            frame={view!.size}
             clips={selected}
             stretch={selection.scene}
           />

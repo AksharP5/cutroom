@@ -1,10 +1,15 @@
 import { useSpeedShown } from "../timeline/ClipSpeed";
 import { hasRamp } from "../../shared/timeline/speed";
 import { resettable, selectedScenes } from "./keys";
+import { sceneName } from "../../shared/timeline/scene";
 import type { Scene } from "../../shared/timeline/scene";
 import type { Action } from "../keymap";
 import { clipEnd } from "../../shared/timeline/apply";
-import type { Clip, Timeline } from "../../shared/timeline/schema";
+import type {
+  Clip,
+  Timeline,
+  TimelineView,
+} from "../../shared/timeline/schema";
 import type { MenuCommand, MenuGroup, MenuItem } from "../components/menu";
 import { isAudioKind } from "../../shared/timeline/schema";
 import {
@@ -35,6 +40,7 @@ const sceneRows: [Action, Scene | null][] = [
 export function clipMenuItems({
   gap,
   timeline,
+  size,
   selection,
   frame,
   clipboard,
@@ -63,6 +69,7 @@ export function clipMenuItems({
   /** The selected gap, which takes the place of selected clips. */
   gap?: { close(): void; closeAll(): void };
   timeline: Timeline;
+  size?: TimelineView["size"];
   selection: ReadonlySet<string>;
   /** The frame under the playhead. */
   frame: number;
@@ -223,6 +230,7 @@ export function clipMenuItems({
       items: scenes.size
         ? sceneRows.map(([action, scene]) => ({
             action,
+            ...(scene && { label: `${sceneName(scene, size)} scene` }),
             radio: true,
             checked: scenes.size === 1 && scenes.has(scene),
           }))

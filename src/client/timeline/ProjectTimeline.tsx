@@ -894,6 +894,7 @@ export function ProjectTimeline({
         </Modal>
       )}
       <Timeline
+        frameSize={view.size}
         zoomSlot={zoomSlot}
         mixer={
           mixerOpen ? (

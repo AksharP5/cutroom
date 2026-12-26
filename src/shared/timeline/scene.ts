@@ -311,6 +311,11 @@ export const SCENE_NAMES: Record<Scene, string> = {
   inset: "Inset",
   half: "Camera half",
 };
+/** A scene's name on a frame of this shape: a portrait frame stacks the two angles. */
+export const sceneName = (scene: Scene, frame: Size | undefined) =>
+  scene === "side" && frame && portrait(frame)
+    ? "Screen above camera"
+    : SCENE_NAMES[scene];
 export type Role = "camera" | "screen";
 type Size = { width: number; height: number };
 /** A rectangle as fractions of the frame or of a source picture. */
@@ -320,6 +325,10 @@ export type Box = { x: number; y: number; width: number; height: number };
 export const DEFAULT_HEAD: Box = { x: 0.33, y: 0.1, width: 0.34, height: 0.65 };
 
 const FULL: Box = { x: 0, y: 0, width: 1, height: 1 };
+/** The camera's half of a portrait frame. */
+export const STACKED_CAMERA: Box = { x: 0, y: 0.5, width: 1, height: 0.5 };
+
+const portrait = (frame: Size) => frame.height > frame.width;
 
 /**
  * Where each angle of a scene sits, as fractions of the frame; null hides it. At 1920 by 1080,
@@ -344,6 +353,27 @@ export const SCENE_LAYOUT: Record<Scene, Record<Role, Box | null>> = {
   half: { camera: { x: 0.5, y: 0, width: 0.5, height: 1 }, screen: null },
 };
 
+/**
+ * The scenes a portrait frame lays out its own way. The camera has the bottom half, and the screen
+ * rests on it, which leaves the space over a wide capture at the top for captions and titles.
+ */
+const PORTRAIT_LAYOUT: Partial<typeof SCENE_LAYOUT> = {
+  side: { camera: STACKED_CAMERA, screen: { ...FULL, height: 0.5 } },
+  inset: {
+    camera: {
+      x: 560 / 1080,
+      y: 1020 / 1920,
+      width: 480 / 1080,
+      height: 360 / 1920,
+    },
+    screen: FULL,
+  },
+  half: { camera: STACKED_CAMERA, screen: null },
+};
+
+export const sceneLayout = (scene: Scene, frame: Size) =>
+  (portrait(frame) && PORTRAIT_LAYOUT[scene]) || SCENE_LAYOUT[scene];
+
 /** The head box keeps this much room around it when the camera is raised toward 1:1. */
 const HEAD_ROOM = 1.1;
 
@@ -351,6 +381,7 @@ const HEAD_ROOM = 1.1;
 export const SCALE_DECIMALS = 4;
 export const PIXEL_DECIMALS = 2;
 
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 const round = (value: number, decimals: number) =>
   Number(value.toFixed(decimals)) + 0;
 
@@ -371,13 +402,22 @@ export function scenePlacement(
   source: Size,
   frame: Size,
 ): Placement {
-  const box = SCENE_LAYOUT[scene][role];
+  const box = sceneLayout(scene, frame)[role];
   if (!box) return { enabled: false };
+  const upright = portrait(frame);
   const fit = Math.min(
     frame.width / source.width,
     frame.height / source.height,
   );
-  const picture = { width: source.width * fit, height: source.height * fit };
+  // Few sources fit an upright frame on whole pixels, so it takes the ones the browser rounds to.
+  const fitted = (length: number, frameLength: number) =>
+    upright
+      ? frameLength - 2 * Math.round((frameLength - length * fit) / 2)
+      : length * fit;
+  const picture = {
+    width: fitted(source.width, frame.width),
+    height: fitted(source.height, frame.height),
+  };
   const target = {
     x: box.x * frame.width,
     y: box.y * frame.height,
@@ -391,11 +431,14 @@ export function scenePlacement(
       ? Math.min(widthRatio, heightRatio)
       : Math.max(
           Math.max(widthRatio, heightRatio),
-          Math.min(
-            1 / fit,
-            widthRatio / (head.width * HEAD_ROOM),
-            heightRatio / (head.height * HEAD_ROOM),
-          ),
+          // Over a portrait frame's bottom half, the camera's whole height already shows it large.
+          box === STACKED_CAMERA
+            ? 0
+            : Math.min(
+                1 / fit,
+                widthRatio / (head.width * HEAD_ROOM),
+                heightRatio / (head.height * HEAD_ROOM),
+              ),
         ),
     SCALE_DECIMALS,
   );
@@ -404,6 +447,7 @@ export function scenePlacement(
     length: number,
     frameLength: number,
     pictureLength: number,
+    sourceLength: number,
     focus: number,
   ) => {
     const middle = frameLength / 2;
@@ -431,6 +475,24 @@ export function scenePlacement(
       PIXEL_DECIMALS,
     );
     const local = (point: number) => middle + (point - offset - middle) / scale;
+    if (upright && start + length === frameLength) {
+      // A crop on whole pixels of both the picture and its source exports from the source. An edge
+      // on the frame's own edge may crop past it, where nothing shows.
+      const step = pictureLength / gcd(pictureLength, sourceLength);
+      const inside = (length: number) =>
+        pictureStart +
+        Math.max(0, Math.floor((length - pictureStart) / step + 0.01) * step);
+      const before = inside(local(start));
+      const placed = start
+        ? round(start - middle - scaled(before), PIXEL_DECIMALS)
+        : offset;
+      const end = middle + (frameLength - placed - middle) / scale;
+      return {
+        offset: placed || null,
+        before,
+        after: inside(frameLength - end),
+      };
+    }
     return {
       offset: offset || null,
       before: round(Math.max(0, local(start)), PIXEL_DECIMALS),
@@ -444,12 +506,23 @@ export function scenePlacement(
     role === "screen"
       ? { x: 0.5, y: 0.5 }
       : { x: head.x + head.width / 2, y: head.y + head.height / 2 };
-  const x = axis(target.x, target.width, frame.width, picture.width, focus.x);
+  const x = axis(
+    target.x,
+    target.width,
+    frame.width,
+    picture.width,
+    source.width,
+    focus.x,
+  );
+  const height = picture.height * scale;
+  // The screen of a stacked pair rests on the camera under it.
+  const rests = role === "screen" && scene === "side" && upright;
   const y = axis(
-    target.y,
-    target.height,
+    rests ? target.y + target.height - height : target.y,
+    rests ? height : target.height,
     frame.height,
     picture.height,
+    source.height,
     focus.y,
   );
   const crop = {
