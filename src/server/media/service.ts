@@ -12,7 +12,11 @@ import {
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
-import { MediaInfoSchema, makesProxy } from "../../shared/media";
+import {
+  MediaInfoSchema,
+  drawsFromProxy,
+  makesProxy,
+} from "../../shared/media";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import type { JobState } from "../../shared/jobs";
@@ -111,6 +115,11 @@ type MediaJob = {
   ready?: ReturnType<typeof Promise.withResolvers<boolean>>;
   /** A ramp run an export waits for: it goes ahead of the background passes. */
   foreground?: boolean;
+  /**
+   * An editing proxy of a video that plays without it: it is made alone, once no other pass is
+   * left, and waits while the viewer plays.
+   */
+  spare?: boolean;
 };
 /**
  * A clip with no editing proxy shows no picture at all, so its proxy comes before strips. A
@@ -178,6 +187,8 @@ const RUNS = "ramp-runs";
 const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
 /** Room previews past the budget leave on the disk, for saves, history and an export. */
 const DISK_ROOM = 5 * 2 ** 30;
+/** About the most a frame of a 1080p editing proxy takes. */
+const PROXY_FRAME_BYTES = 90_000;
 
 export function createMediaService(
   options: {
@@ -363,6 +374,7 @@ export function createMediaService(
       job.work && wanted(job) ? job.work.askedAt : -1;
     queue.sort(
       (a, b) =>
+        Number(!!a.spare) - Number(!!b.spare) ||
         rank(a) - rank(b) ||
         askedAt(b) - askedAt(a) ||
         (a.kind === "frame"
@@ -372,7 +384,7 @@ export function createMediaService(
     while (!closing && queue.length) {
       const active = [...running.keys()];
       const regular = active.filter(
-        (job) => job.kind !== "filmstrip" && !framed(job.kind),
+        (job) => job.kind !== "filmstrip" && !framed(job.kind) && !job.spare,
       );
       const strips = [...active, ...queue].some(
         (job) => job.kind === "filmstrip",
@@ -384,6 +396,8 @@ export function createMediaService(
         // passes back until they are made.
         if (job.kind === "filmstrip") return true;
         if (job.kind === "thumbnail") return !decoding.length;
+        if (job.spare)
+          return !resume && !active.length && queue.every(({ spare }) => spare);
         if (framed(job.kind)) return frames < FRAME_WORKERS;
         if (regular.length >= SHARED_WORKERS) return false;
         // A shuttle needs its audio before it lets the paused previews resume.
@@ -535,12 +549,14 @@ export function createMediaService(
    * preview waits on, and to the short jobs (peaks, plans) the shared slots hold back.
    */
   const givesWay = (job: MediaJob) =>
-    !wanted(job) &&
-    queue.some((other) =>
-      other.kind === "proxy"
-        ? wanted(other)
-        : !background(other.kind) && !framed(other.kind),
-    );
+    job.spare
+      ? queue.some((other) => !other.spare)
+      : !wanted(job) &&
+        queue.some((other) =>
+          other.kind === "proxy"
+            ? wanted(other)
+            : !background(other.kind) && !framed(other.kind),
+        );
   const runProxy = async (
     job: MediaJob,
     work: ProxyWork,
@@ -633,7 +649,7 @@ export function createMediaService(
         };
         job.cancel = worker.cancel;
         try {
-          await worker.done;
+          await (job.spare ? yieldToViewer(worker) : worker.done);
         } catch (error) {
           if (stopped || machine.state.status !== "running") continue;
           // NVENC can still fail on a frame wider than 4096 pixels or at the driver's session
@@ -734,7 +750,10 @@ export function createMediaService(
         !info.video
       )
         throw new HttpError(422, "The media has no video stream.");
-      if ((kind === "proxy" || kind === "pieces") && !makesProxy(info.video!))
+      if (
+        (kind === "proxy" || kind === "pieces") &&
+        !drawsFromProxy(info.video!)
+      )
         throw new HttpError(422, "This video needs no editing proxy.");
       if (kind === "copy") {
         const { codec, alpha, hdr } = info.video!;
@@ -833,6 +852,17 @@ export function createMediaService(
     for (const [key, job] of jobs)
       if (job.retryAt !== undefined && job.retryAt <= Date.now())
         jobs.delete(key);
+    const spare = kind === "proxy" && !makesProxy(info!.video!);
+    if (spare && !jobs.has(directory)) {
+      const { duration, fps } = info!.video!;
+      // Its pieces and the file they are joined into exist side by side for a moment.
+      const room = DISK_ROOM + 2 * duration * fps * PROXY_FRAME_BYTES;
+      if ((await freeBytes(cache)) < room)
+        throw new HttpError(
+          503,
+          "There is not enough free disk space to make an editing proxy.",
+        );
+    }
     const existing = jobs.get(directory);
     if (existing && ramp?.foreground && !existing.foreground) {
       existing.foreground = true;
@@ -859,6 +889,7 @@ export function createMediaService(
     const machine = createJobMachine();
     const job: MediaJob = {
       kind,
+      spare,
       sequence: requestSequence,
       machine,
       ready: ramp ? Promise.withResolvers<boolean>() : undefined,
@@ -1101,23 +1132,19 @@ export function createMediaService(
     };
   };
   /** A video's job of this kind, started if it has none; null when the media has no such job. */
-  const jobState = async (
+  const jobOf = (
     project: Project,
     path: string,
-    kind: "proxy" | "filmstrip",
-  ) => {
-    const result = await request(project, path, kind).catch(
-      (error: unknown) => {
-        if (
-          error instanceof HttpError &&
-          (error.status === 422 || error.status === 404)
-        )
-          return null;
-        throw error;
-      },
-    );
-    return result?.state ?? null;
-  };
+    kind: "probe" | "proxy" | "filmstrip",
+  ) =>
+    request(project, path, kind).catch((error: unknown) => {
+      if (
+        error instanceof HttpError &&
+        (error.status === 422 || error.status === 404)
+      )
+        return null;
+      throw error;
+    });
   /**
    * A ramp run of a source file, built once per key. Holding it in `pins` first keeps it
    * from being evicted while the document or export that asked for it is open. An export, or
@@ -1208,6 +1235,7 @@ export function createMediaService(
       resume = setTimeout(() => {
         resume = undefined;
         for (const worker of previews) worker.pause(false);
+        pump();
       }, 2000);
       pump();
     },
@@ -1300,12 +1328,19 @@ export function createMediaService(
         `.cutroom/cache/${key}/${mediaArtifacts.scrub}`,
       );
     },
-    /** A video's editing proxy job, started if it has none; null for a video that needs none. */
-    proxyState: (project: Project, path: string) =>
-      jobState(project, path, "proxy"),
+    /** The editing proxy job of a video that cannot play without one, started if it has none. */
+    async proxyState(project: Project, path: string) {
+      const probe = await jobOf(project, path, "probe");
+      if (!probe?.artifact) return probe?.state ?? null;
+      const { video } = MediaInfoSchema.parse(
+        await Bun.file(probe.artifact).json(),
+      );
+      if (!video || !makesProxy(video)) return null;
+      return (await jobOf(project, path, "proxy"))?.state ?? null;
+    },
     /** A video's filmstrip job, started if it has none: done once every sheet is made. */
-    filmstripState: (project: Project, path: string) =>
-      jobState(project, path, "filmstrip"),
+    filmstripState: async (project: Project, path: string) =>
+      (await jobOf(project, path, "filmstrip"))?.state ?? null,
     /**
      * A video's sound alone, for the preview's `<audio>`, which asking starts: the copy's format,
      * and its file once made. Null until the video is probed, and for media whose sound it does

@@ -243,6 +243,7 @@ export async function createApp(
     projects,
     review,
     editor.checkPlacement,
+    media.media,
   );
   const transcripts = createTranscriptService(projects, timeline.editInWindow, {
     media: media.media,

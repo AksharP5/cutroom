@@ -31,6 +31,7 @@ import type { ReviewService } from "../projects/review";
 import type { Movement } from "../projects/reviewLedger";
 import { z } from "zod";
 import { Hono } from "hono";
+import type { MediaService } from "../media/service";
 import type { PlacementCheck } from "../hyperframes/placement";
 import { appliedHint } from "../hyperframes/placement";
 import { slowExportNotice } from "../hyperframes/browserFrames";
@@ -466,6 +467,7 @@ export function createTimelineRoutes(
   store: ProjectStore,
   reviews: ReviewService,
   checkPlacement?: PlacementCheck,
+  media?: Pick<MediaService, "request">,
 ) {
   const listeners = new Map<
     string,
@@ -504,6 +506,31 @@ export function createTimelineRoutes(
    * Undo never steps back to. If the write fails the file stays as it was, and the next edit
    * rewrites the sheets anyway.
    */
+  /** Footage above the pipeline's size limit draws from its editing proxy once that is made. */
+  const largeFootage = async (
+    project: Project,
+    composition: string,
+    refusals: ReadonlyMap<string, string>,
+  ) => {
+    const left = new Map(refusals);
+    const preparing: string[] = [];
+    await Promise.all(
+      [...refusals.keys()].map(async (src) => {
+        const path = localMediaPath(composition, src);
+        if (path === null || !media) return;
+        const proxy = await media
+          .request(project, path, "proxy")
+          .catch((error: unknown) => {
+            if (!(error instanceof HttpError))
+              console.warn("Could not make an editing proxy:", error);
+            return null;
+          });
+        if (proxy?.artifact) left.delete(src);
+        else if (proxy && proxy.state.status !== "failed") preparing.push(path);
+      }),
+    );
+    return { refusals: left, preparing };
+  };
   const readCurrent = async (project: Project, composition: string) => {
     const current = await read(project, composition);
     if (refreshGeneratedStyles(current.parsed) === null) return current;
@@ -1911,6 +1938,11 @@ export function createTimelineRoutes(
         facts,
         revision,
       } = await readCurrent(project, composition);
+      const { refusals, preparing } = await largeFootage(
+        project,
+        composition,
+        footageRefusals,
+      );
       const libraries = new Set<string>();
       await Promise.all(
         ["assets/vendor/gsap.min.js", "gsap.min.js"].map(async (path) => {
@@ -1929,7 +1961,7 @@ export function createTimelineRoutes(
           source.content,
           parsed.timeline.fps,
           libraries,
-          footageRefusals,
+          refusals,
           new Map(
             parsed.timeline.clips.flatMap((clip) =>
               clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
@@ -1967,7 +1999,8 @@ export function createTimelineRoutes(
         revision: source.version,
         timelineRevision: revision,
         colours: Object.fromEntries(footageColours),
-        sourceRefusals: Object.fromEntries(footageRefusals),
+        sourceRefusals: Object.fromEntries(refusals),
+        preparing,
         plan: boxes && "reason" in plan ? classify() : plan,
         placement,
       });

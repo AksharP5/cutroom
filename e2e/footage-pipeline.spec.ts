@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import sharp from "sharp";
 import { z } from "zod";
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
 import {
@@ -2174,7 +2175,7 @@ test("the original benchmark markup draws graded cuts under two GSAP scene mount
   ]);
 });
 
-test("a 4K60 source stays native while overlapping HD footage and after a cut", async ({
+test("a 4K60 source over HD footage draws the same frames before and after its editing proxy is made", async ({
   page,
   request,
 }) => {
@@ -2208,8 +2209,81 @@ test("a 4K60 source stays native while overlapping HD footage and after a cut", 
     },
   });
   const shots = await pictures(page, created, 60, [24, 31, 82, 26], true, true);
+  await expect
+    .poll(
+      async () =>
+        PipelineResponseSchema.parse(
+          await (
+            await request.get(`/api/cutroom/projects/${created.id}/pipeline`)
+          ).json(),
+        ).plan,
+      { timeout: 60_000 },
+    )
+    .toMatchObject({
+      drawable: { hd: "fill", uhd: "fill" },
+      hyperframes: {},
+    });
+  shots.push(
+    ...(await pictures(page, created, 60, [24, 31, 82, 26], true, true)),
+  );
   const result = await compare(page, shots, shots);
-  expect(result.map(({ numbers }) => numbers[1])).toEqual([24, 61, 112, 26]);
+  expect(result.map(({ numbers }) => numbers[1])).toEqual([
+    24, 61, 112, 26, 24, 61, 112, 26,
+  ]);
+});
+
+test("stopping on an enlarged 4K clip draws the detail its editing proxy lost", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  // Lines one source pixel wide average to grey in a 1080p proxy.
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      `<video id="lines" src="lines.mp4" muted data-start="0" data-duration="${seconds(60)}" data-track-index="0" style="${fill}"></video>`,
+  );
+  await edit(request, created, [
+    { type: "setClip", clipId: "lines", scaleX: 8, scaleY: 8 },
+  ]);
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i"],
+    "color=black:s=3840x2160:r=30:d=2,format=gray,geq=lum='255*mod(X\\,2)',format=yuv420p",
+    ...["-c:v", "libx264", "-preset", "ultrafast", "-qp", "10"],
+    ...["-threads", "4", "-g", "15", join(created.path, "lines.mp4")],
+  ]);
+  const proxy = `/api/cutroom/projects/${created.id}/media/proxy?path=lines.mp4`;
+  await expect
+    .poll(async () => (await request.get(proxy)).status(), { timeout: 60_000 })
+    .toBe(200);
+  const spread = async () => {
+    const { data, info } = await sharp(
+      await capture(page.locator(".edit-picture")),
+    )
+      .greyscale()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const row = data.subarray(
+      info.width * (info.height >> 1),
+      info.width * ((info.height >> 1) + 1),
+    );
+    return Math.max(...row) - Math.min(...row);
+  };
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "true");
+  });
+  await page.goto(`/#project/${created.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  await typeFrame(page, 20, 30);
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "20");
+  await expect.poll(spread, { timeout: 20_000 }).toBeGreaterThan(100);
 });
 
 for (const { name, file, encoder } of [
