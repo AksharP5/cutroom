@@ -212,6 +212,55 @@ test("Space plays from the selected word, pauses and resumes without reselecting
   await expect(panel.locator("[data-current]")).toHaveText("echo");
   await page.keyboard.press("Space");
   await expect(play).toHaveAttribute("aria-pressed", "false");
+
+  await word.click();
+  await expect(word).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  expect(await selectedWords(page)).toEqual([]);
+
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Space");
+  expect(await selectedWords(page)).toEqual(["delta"]);
+  await expect(clock).toHaveText("00:00:03:00");
+});
+
+test("Space plays the matched source and takes over from Listen without switching viewers", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 1);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const source = page.getByRole("group", { name: "Source" });
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  const select = async () => {
+    await button("charlie").click();
+    await button("golf").click({ modifiers: ["Shift"] });
+  };
+  await select();
+  await button("Cut").click();
+  await expect(panel.locator(".word-cut")).toHaveCount(5);
+  await waitForPreview(page);
+  await select();
+  await page.keyboard.press("f");
+  await expect(source).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(source.locator("video")).toHaveJSProperty("paused", false);
+
+  await button("Listen").click();
+  await expect(button("Stop")).toBeVisible();
+  await expect(source.locator("video")).toHaveJSProperty("paused", true);
+  await page.keyboard.press("Space");
+  await expect(button("Listen")).toBeVisible();
+  await expect(source.locator("video")).toHaveJSProperty("paused", false);
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect(button("Listen")).toBeVisible();
+  await expect(source).toBeVisible();
 });
 
 test("Listen plays all selected speech across audio chunks and skips hidden words", async ({

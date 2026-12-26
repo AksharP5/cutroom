@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, Stop } from "@phosphor-icons/react";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
+import { sourcePlayer } from "../edit/source";
 import { transport } from "../edit/transport";
+import { blurPointerButton } from "../keymap";
 import { loadChunk } from "../scrubAudio/chunks";
 import { CHUNK_SAMPLES } from "../scrubAudio/render";
 
@@ -80,8 +82,6 @@ export function ListenToCut({
 
   async function listen() {
     if (current.current) return stop();
-    if (transport.use.getState().state.kind !== "stopped")
-      transport.dispatch({ type: "stop" });
     const session = new AbortController();
     current.current = session;
     const { signal } = session;
@@ -94,16 +94,26 @@ export function ListenToCut({
         const state = transport.use.getState();
         volume.gain.value = state.muted ? 0 : state.volume;
       };
+      // Listen and either viewer can take over from each other, even during a pending start.
+      for (const player of [transport, sourcePlayer]) {
+        const { state, starting } = player.use.getState();
+        if (starting || state.kind !== "stopped")
+          player.dispatch({ type: "stop" });
+        const unsubscribe = player.use.subscribe((next, before) => {
+          if (
+            next.starting ||
+            next.state.kind !== "stopped" ||
+            next.frame !== before.frame
+          )
+            stop();
+          else monitor();
+        });
+        signal.addEventListener("abort", unsubscribe, { once: true });
+      }
       monitor();
-      const unsubscribe = transport.use.subscribe((state, before) => {
-        if (state.state.kind !== "stopped" || state.frame !== before.frame)
-          stop();
-        else monitor();
-      });
       signal.addEventListener(
         "abort",
         () => {
-          unsubscribe();
           void context.close();
         },
         { once: true },
@@ -156,7 +166,10 @@ export function ListenToCut({
   return (
     <button
       className="text-button"
-      onClick={() => void listen()}
+      onClick={(event) => {
+        blurPointerButton(event);
+        void listen();
+      }}
       data-tip={
         playing
           ? "Stop listening"

@@ -68,7 +68,7 @@ import {
   useTimeline,
 } from "../edit/timeline";
 import { transport, velocity } from "../edit/transport";
-import { comboOf } from "../keymap";
+import { comboOf, reachedByKeyboard, runAction } from "../keymap";
 import { keepCaptionLines } from "../edit/nearbyCaptions";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
@@ -1799,15 +1799,17 @@ export const ScriptPanel = memo(function ScriptPanel({
                 );
             }}
             onKeyDown={(event) => {
-              // Space would click the focused button again and seek back to the word.
+              // Tab then Space selects a new word. After clicking one, Space controls the viewer.
               if (
                 !event.defaultPrevented &&
                 comboOf(event) === "Space" &&
                 event.target instanceof HTMLElement &&
-                event.target.matches('[data-word-id][aria-pressed="true"]')
+                event.target.hasAttribute("data-word-id") &&
+                (event.target.ariaPressed === "true" ||
+                  !reachedByKeyboard(event.target))
               ) {
                 event.preventDefault();
-                if (!event.repeat) transport.dispatch({ type: "toggle" });
+                if (!event.repeat) runAction("controlPlayToggle");
                 return;
               }
               if (
