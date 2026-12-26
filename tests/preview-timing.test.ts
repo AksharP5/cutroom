@@ -979,6 +979,11 @@ test("a compile whose source changes after signing cannot approve the signed ver
       await app.request(`${loaded}&cutroom-timing=1`)
     ).json()) as { timing: unknown };
     expect(timing.timing).toBeNull();
+
+    // Undo can also land while the preview is reading timing for the preceding edit.
+    await writeFile(path, plain.replace("Words", "Edited"));
+    afterSignature = () => writeFile(path, plain);
+    expect((await app.request(`${loaded}&cutroom-timing=1`)).status).toBe(204);
   } finally {
     spy.mockRestore();
     await editor.dispose();

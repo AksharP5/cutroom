@@ -1368,7 +1368,9 @@ export function connectPreview(
       url.searchParams.set("cutroom-sound-timing", shown);
       const sounds = await fetch(url, { signal: closing.signal })
         .then(async (response) =>
-          response.ok ? PreviewSoundsSchema.parse(await response.json()) : null,
+          response.status === 200
+            ? PreviewSoundsSchema.parse(await response.json())
+            : null,
         )
         .catch((reason) => {
           console.debug("The saved sounds need a fresh document:", reason);

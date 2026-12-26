@@ -2341,9 +2341,7 @@ export function createHyperframesApi(
         !url.searchParams.has(AUDITION_PARAM)
           ? await playedSounds(await store.get(projectId), page)
           : null;
-      return answer
-        ? c.json(answer)
-        : c.json({ error: "These sounds need a fresh document." }, 409);
+      return answer ? c.json(answer) : c.body(null, 204);
     }
     // An open page asks whether the edit only changes scene layouts, sooner than a compile
     // could answer. The page keeps its elements and their sound, and moves its pictures. Most
@@ -3142,15 +3140,13 @@ export function createHyperframesApi(
     if (timingOnly) {
       c.header("Cache-Control", "no-store");
       const sourceAfter = await readEntry();
-      if (
-        !response.ok ||
-        !sourceBefore ||
-        sourceBefore.version !== sourceAfter?.version
-      )
+      if (!response.ok || !sourceBefore || !sourceAfter)
         return c.json(
           { error: "The preview changed while reading timing." },
           409,
         );
+      if (sourceBefore.version !== sourceAfter.version)
+        return c.body(null, 204);
       if (!document.timing)
         return c.json({
           version: sourceBefore.version,
