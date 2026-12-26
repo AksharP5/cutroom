@@ -72,6 +72,7 @@ const emit = (event: z.infer<typeof MediaEventSchema>) =>
   (writing = writing.then(() =>
     Bun.stdout.write(`${JSON.stringify(event)}\n`),
   ));
+await emit({ type: "started" });
 /** Alpha in the pixels, or VP8/VP9's sidecar plane. */
 const transparent = (stream: {
   pix_fmt?: string;
