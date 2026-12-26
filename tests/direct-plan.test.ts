@@ -16,6 +16,7 @@ import {
 import type { HostedComposition } from "../src/server/timeline/composition";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { transitionStyle } from "../src/server/timeline/transitions";
+import { DEFAULT_HEAD } from "../src/shared/timeline/scene";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import { DirectPlanSchema } from "../src/server/hyperframes/directSchema";
@@ -1199,7 +1200,7 @@ test("the inspector's Position, Scale, Rotation, Crop and Opacity draw from the 
   ).toMatchObject({ still: { fit: "contain" }, placement: { scaleX: 1 } });
 });
 
-test("Inset keeps its fractional camera crop in both the export and viewer plans", () => {
+function pairedAngles() {
   const size = { width: 1920, height: 1080 };
   const parsed = parseComposition(
     page({ body: video() + second(1) })
@@ -1210,6 +1211,52 @@ test("Inset keeps its fractional camera crop in both the export and viewer plans
       .replaceAll("<video ", '<video data-link="pair" '),
     emptyTimelineSettings(),
   );
+  return { size, parsed };
+}
+
+test("Camera exports a 1440p angle at 1:1 on a 1080p timeline, but still captures a half-pixel pan", () => {
+  const { size, parsed } = pairedAngles();
+  const camera = (head?: typeof DEFAULT_HEAD) => {
+    const timeline = applyAll(
+      {
+        ...parsed.timeline,
+        sources: {
+          "v.mp4": {
+            role: "camera",
+            size: { width: 2560, height: 1440 },
+            head,
+          },
+          "w.mp4": { role: "screen", size },
+        },
+      },
+      [
+        CommandSchema.parse({
+          type: "setScene",
+          from: 0,
+          to: 60,
+          scene: "camera",
+        }),
+      ],
+      { frameSize: size, newId: countingIds },
+    );
+    return planDirectExport(
+      patchComposition(parsed, timeline, new Map()),
+      fps,
+      null,
+    );
+  };
+  expect(camera()).toMatchObject({
+    segments: [
+      { kind: "source", src: "v.mp4", placement: { y: 108, scaleX: 1.3333 } },
+    ],
+  });
+  expect(
+    camera({ ...DEFAULT_HEAD, x: DEFAULT_HEAD.x + 0.5 / 2560 }),
+  ).toMatchObject({ reason: "v crops part of a pixel" });
+});
+
+test("Inset keeps its fractional camera crop in both the export and viewer plans", () => {
+  const { size, parsed } = pairedAngles();
   for (const head of [
     undefined,
     { x: 0.38, y: 0.19, width: 0.27, height: 0.52 },

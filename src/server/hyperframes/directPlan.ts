@@ -1633,6 +1633,7 @@ export function planDirectExport(
         width,
         height,
         beneath: null,
+        moving: !!clip.move,
         shape: shapes?.get(attribute(clip.element, "src") ?? ""),
       },
       colorGroups,
@@ -2582,6 +2583,7 @@ export function placedClip(
     width: number;
     height: number;
     beneath: string | null;
+    moving?: boolean;
     previewBox?: number;
     /** The preview canvas weighs each pixel by how much of it a crop covers. */
     coverage?: boolean;
@@ -2708,17 +2710,38 @@ export function placedClip(
   if (
     !frame.previewBox &&
     !(frame.coverage && !image && placement.rotation === 0) &&
-    !Object.values(crop).every(Number.isInteger) &&
-    (image ||
-      attrs[SCENE_ATTRIBUTE] !== "inset" ||
-      placement.scaleX > 1 ||
-      placement.scaleY > 1 ||
-      !shown ||
-      shown.right - shown.left < 1 ||
-      shown.bottom - shown.top < 1 ||
-      !wholePixels(placement, shown, frame))
-  )
-    return { reason: `${id} crops part of a pixel` };
+    !Object.values(crop).every(Number.isInteger)
+  ) {
+    const target = shown && wholePixels(placement, shown, frame);
+    if (image || !shown || !target)
+      return { reason: `${id} crops part of a pixel` };
+    const inset =
+      attrs[SCENE_ATTRIBUTE] === "inset" &&
+      placement.scaleX <= 1 &&
+      placement.scaleY <= 1 &&
+      shown.right - shown.left >= 1 &&
+      shown.bottom - shown.top >= 1;
+    // Camera writes its crop in the unscaled box, rounded to hundredths. When
+    // both the picture and the crop land on whole pixels and the crop is the
+    // frame itself, the output frame already trims exactly those edges.
+    if (
+      attrs[SCENE_ATTRIBUTE] === "camera" &&
+      !shape &&
+      !cutout &&
+      !frame.moving &&
+      !placement.radius &&
+      !placement.shadow &&
+      placement.scaleX > 1 &&
+      placement.scaleX === placement.scaleY &&
+      target.left === 0 &&
+      target.top === 0 &&
+      target.width === frame.width &&
+      target.height === frame.height &&
+      wholePixels(placement, box, frame)
+    )
+      placement.crop = FULL_FRAME.crop;
+    else if (!inset) return { reason: `${id} crops part of a pixel` };
+  }
   const fitted = shape && fit !== "fill" ? shape : undefined;
   if (fitted && shown && !cropSize(content, shown, fitted, placement))
     return { reason: `${id} crops part of a pixel` };

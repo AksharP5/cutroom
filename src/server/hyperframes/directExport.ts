@@ -1335,10 +1335,29 @@ const dipFade = (dip: NonNullable<Piece["dip"]>, start: number, fps: Fps) => {
 
 /** The size a placed video is resampled to before it is cropped, and how that fits its box. */
 function fittedPicture(
-  { shape }: Piece,
+  { shape, video, moves }: Piece,
   placement: Placement,
   frame: { width: number; height: number },
 ) {
+  // A 1:1 punch-in needs only a crop. Shrinking it to the frame and enlarging
+  // it again would lose the detail the Camera scene zoomed in to keep.
+  if (
+    !shape &&
+    video &&
+    !moves &&
+    placement.scaleX > 1 &&
+    placement.scaleX === placement.scaleY &&
+    Object.values(placement.crop).every((edge) => edge === 0)
+  ) {
+    const target = wholePixels(
+      placement,
+      contentRect("fill", frame, frame),
+      frame,
+    );
+    const stored = displaySize(video.metadata);
+    if (target?.width === stored.width && target.height === stored.height)
+      return { fit: "fill" as const, picture: stored };
+  }
   if (!shape || shape.fit === "fill")
     return { fit: "fill" as const, picture: frame };
   const content = contentRect(shape.fit, shape, frame);
