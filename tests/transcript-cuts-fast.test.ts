@@ -881,6 +881,8 @@ test("restoring speech between cut words skips recording breaks on all linked tr
         start: 0,
         duration: 60,
         mediaStart: track === 1 ? 0.25 : 0,
+        fadeIn: track === 2 ? 1 : 0,
+        fadeOut: track === 2 ? 1 : 0,
         sourceDuration: 360,
       }),
     ),
@@ -895,6 +897,12 @@ test("restoring speech between cut words skips recording breaks on all linked tr
   );
   const restored = applyAll(take, commands);
   expect(restored.duration - take.duration).toBe(374);
+  expect(restored.clips.filter((clip) => clip.src === "mic.wav")).toMatchObject(
+    [
+      { fadeIn: 1, fadeOut: 1 },
+      { fadeIn: 1, fadeOut: 1 },
+    ],
+  );
   const copies = restored.clips.filter((clip) => clip.start === 60);
   expect(copies).toHaveLength(3);
   for (const clip of copies) {

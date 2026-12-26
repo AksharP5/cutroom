@@ -2078,6 +2078,7 @@ export function restoreCommands(
   /** Ripple-inserts a copy of `clip` at `at`, its start or end, playing `length` frames. */
   const copy = (clip: Clip, at: "start" | "end", length: number) => {
     const end = clip.start + clip.duration;
+    const before = state.clips;
     run({
       type: "trim",
       clipId: clip.id,
@@ -2101,6 +2102,15 @@ export function restoreCommands(
         .map((other) => [other.id, [newId(other.id)]]),
     );
     run({ type: "split", at: cutAt, clipIds: [clip.id], ids });
+    // A split normally leaves continuous sound. This copy slips to another part
+    // of the recording, so keep the old edge fade and mirror it across the join.
+    for (const original of before) {
+      const right = ids[original.id]?.[0];
+      const fade = at === "end" ? original.fadeOut : original.fadeIn;
+      if (!right || !fade) continue;
+      run({ type: "setClip", clipId: original.id, fadeOut: fade });
+      run({ type: "setClip", clipId: right, fadeIn: fade });
+    }
     return at === "end" ? ids[clip.id]![0]! : clip.id;
   };
   /**
