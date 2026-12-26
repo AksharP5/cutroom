@@ -318,6 +318,22 @@ test("frames show the right media time, stacking and transition opacity", () => 
   expect(shownAt(other, plan, 120)).toBeNull();
 });
 
+test("a restored shot with opacity keyframes waits for its own plan", () => {
+  const original = page();
+  const restored = edit(original, [
+    { type: "split", at: 120, clipIds: ["b"], ids: { b: ["tail"] } },
+    {
+      type: "setKeyframe",
+      clipId: "tail",
+      property: "opacity",
+      frame: 0,
+      value: 0.15,
+    },
+  ]);
+  const { timeline } = parseComposition(restored, emptyTimelineSettings());
+  expect(shownAt(timeline, drawable(original), 150)).toBeNull();
+});
+
 test("the adjustment is drawn after the lower footage and only across its interval", () => {
   const html = page(
     '<div id="look" class="clip" data-start="1" data-duration="1.5" data-track-index="2" data-cutroom-adjustment data-color-grading=\'{"adjust":{"saturation":-1}}\'></div>',
