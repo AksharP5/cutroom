@@ -175,7 +175,7 @@ export function sceneRuns(
   sizes?: ReadonlyMap<string, Size>,
 ) {
   const partners = scenePartners(timeline);
-  return (clip: Clip) => {
+  return (clip: Clip, fallbackHead?: Box) => {
     const angle = angleOf(timeline, clip);
     const size = angle && (angle.size ?? sizes?.get(angle.src));
     const others = angle ? partners(clip, angle.role) : [];
@@ -210,7 +210,7 @@ export function sceneRuns(
         const placement = scenePlacement(
           effective,
           angle.role,
-          angle.head ?? DEFAULT_HEAD,
+          angle.head ?? fallbackHead,
           size,
           frame,
         );
@@ -367,12 +367,14 @@ export type Placement = Pick<Clip, "enabled"> &
 export function scenePlacement(
   scene: Scene,
   role: Role,
-  head: Box,
+  head: Box | undefined,
   source: Size,
   frame: Size,
 ): Placement {
   const box = SCENE_LAYOUT[scene][role];
   if (!box) return { enabled: false };
+  // A full-frame camera without a chosen subject needs no push-in, even on a smaller timeline.
+  head ??= scene === "camera" ? FULL : DEFAULT_HEAD;
   const fit = Math.min(
     frame.width / source.width,
     frame.height / source.height,
@@ -598,7 +600,7 @@ export function sceneFlashes(timeline: Pick<Timeline, "clips" | "sources">) {
   });
 }
 
-function samePlacement(clip: Placement, placed: Placement): boolean {
+export function samePlacement(clip: Placement, placed: Placement): boolean {
   if (clip.enabled !== placed.enabled) return false;
   if (!placed.enabled) return true;
   if (
@@ -725,13 +727,7 @@ export function placeScenes(
     const cacheKey = `${scene}\0${clip.src}`;
     let placed = placements.get(cacheKey);
     if (!placed) {
-      placed = scenePlacement(
-        scene,
-        role,
-        source.head ?? DEFAULT_HEAD,
-        size,
-        frame,
-      );
+      placed = scenePlacement(scene, role, source.head, size, frame);
       placements.set(cacheKey, placed);
     }
     if (!only && samePlacement(clip, placed)) continue;

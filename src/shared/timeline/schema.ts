@@ -764,7 +764,7 @@ export const SourceSchema = z.object({
     .optional()
     .describe("What the file shows: the camera or the screen"),
   head: HeadBoxSchema.optional().describe(
-    "Where the head and headphones sit in a camera's picture, as fractions of its frame; scenes centre the camera on it. Omitted is 0.33, 0.10, 0.34, 0.65",
+    "The subject's box as fractions of the source picture. Without a box, Camera fills the frame without extra zoom. Side by side, Inset and Camera half assume 0.33, 0.10, 0.34, 0.65.",
   ),
   /** The picture's size in pixels, measured when its role is set; scenes need it to place the file. */
   size: z

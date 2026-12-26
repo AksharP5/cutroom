@@ -77,7 +77,7 @@ export function SourceSection({
     cancelTransformPreview(shown.id, shown);
   };
   /** Draws the scene piece under the playhead as the server will place it, ahead of the reload. */
-  const draft = (next: Box) => {
+  const draft = (next: Box | undefined) => {
     const shown = piece();
     if (shown?.id !== previewed.current?.id) cancel();
     if (!shown || !source || !frame) return undefined;
@@ -94,7 +94,7 @@ export function SourceSection({
     return shown;
   };
   const setHead = async (next: Box | null) => {
-    const shown = draft(next ?? DEFAULT_HEAD);
+    const shown = draft(next ?? undefined);
     previewed.current = undefined;
     const saved = editTimeline(projectId, "Set head box", () => [
       { type: "setSource", src, head: next },

@@ -92,7 +92,14 @@ import {
   regionZooms,
 } from "../../shared/timeline/regionStyle";
 import { LOOK_ATTRIBUTE, LOOK_ID, lookTrack } from "../../shared/timeline/look";
-import { SCENES, sceneRuns } from "../../shared/timeline/scene";
+import type { Box } from "../../shared/timeline/scene";
+import {
+  DEFAULT_HEAD,
+  SCENES,
+  samePlacement,
+  scenePlacement,
+  sceneRuns,
+} from "../../shared/timeline/scene";
 import { clipName } from "../../shared/timeline/labels";
 import { readRegion, regionAttribute } from "./regions";
 import {
@@ -2137,7 +2144,7 @@ function projectMarkup(
           0,
         ),
     tracks: settings.tracks,
-    clips: adoptLayouts(clips, settings.sources, compositionSize(root)),
+    ...adoptLayouts(clips, settings.sources, compositionSize(root)),
     markers: settings.markers.map(({ time, duration, ...marker }) => ({
       ...marker,
       frame: toFrames(time, fps),
@@ -2160,7 +2167,6 @@ function projectMarkup(
         }),
       ),
     }),
-    ...(settings.sources && { sources: settings.sources }),
     ...(settings.takenByRipple && { takenByRipple: settings.takenByRipple }),
   });
   const authored = authoredCode(markup);
@@ -2508,8 +2514,9 @@ function layoutKeyframes(
   runs: ReturnType<typeof sceneRuns>,
   clip: Clip,
   frame: { width: number; height: number },
+  fallbackHead?: Box,
 ) {
-  const shown = runs(clip).filter(
+  const shown = runs(clip, fallbackHead).filter(
     (run) => run.frame >= 0 && run.frame < clip.duration,
   );
   if (shown.length > MAX_KEYFRAMES)
@@ -2567,27 +2574,67 @@ function adoptLayouts(
   clips: Clip[],
   sources: Timeline["sources"],
   size: { width: number; height: number },
-): Clip[] {
-  if (!clips.some((c) => c.sceneSteps)) return clips;
-  const runs = sceneRuns({ clips, sources }, size);
-  return clips.map((clip) => {
-    if (!clip.sceneSteps) return clip;
+) {
+  if (
+    !clips.some(
+      (clip) => clip.sceneSteps || (clip.scene && (clip.scaleX ?? 1) > 1),
+    )
+  )
+    return { clips, ...(sources && { sources }) };
+  let runs: ReturnType<typeof sceneRuns> | undefined;
+  let framed: Timeline["sources"];
+  // Older builds used the default head box even for full-frame Camera. Preserve it only if
+  // it explains an otherwise different saved shot. Resetting Head box then goes wide.
+  const keepCloseUp = (src: string) => {
+    framed ??= { ...sources };
+    framed[src] = { ...framed[src], head: DEFAULT_HEAD };
+  };
+  const adopted = clips.map((clip) => {
+    if (!clip.scene && !clip.sceneSteps) return clip;
+    const src = clip.src;
+    const source = src ? sources?.[src] : undefined;
+    const camera = source?.role === "camera" && !source.head && source.size;
+    if (!clip.sceneSteps) {
+      if (
+        src &&
+        camera &&
+        (clip.scaleX ?? 1) > 1 &&
+        !framed?.[src]?.head &&
+        samePlacement(
+          clip,
+          scenePlacement("camera", "camera", DEFAULT_HEAD, camera, size),
+        ) &&
+        !samePlacement(
+          clip,
+          scenePlacement("camera", "camera", undefined, camera, size),
+        )
+      )
+        keepCloseUp(src);
+      return clip;
+    }
     const { position, scale, crop, ...own } = clip.keyframes ?? {};
-    const matches = (() => {
+    const saved = JSON.stringify({ position, scale, crop });
+    const matches = (fallbackHead?: Box) => {
       try {
+        runs ??= sceneRuns({ clips, sources }, size);
         return (
-          JSON.stringify({ position, scale, crop }) ===
-          JSON.stringify(layoutKeyframes(runs, clip, size))
+          saved ===
+          JSON.stringify(layoutKeyframes(runs, clip, size, fallbackHead))
         );
       } catch {
         return false;
       }
-    })();
-    if (matches)
-      return { ...clip, keyframes: Object.keys(own).length ? own : null };
-    const { sceneSteps: _, ...plain } = clip;
-    return plain;
+    };
+    if (!matches()) {
+      if (!src || !camera || !matches(DEFAULT_HEAD)) {
+        const { sceneSteps: _, ...plain } = clip;
+        return plain;
+      }
+      keepCloseUp(src);
+    }
+    return { ...clip, keyframes: Object.keys(own).length ? own : null };
   });
+  return { clips: adopted, ...(sources && { sources: framed ?? sources }) };
 }
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
 

@@ -16,7 +16,7 @@ import {
   storedTimeline,
   timelineReadbackMatches,
 } from "../src/server/timeline/composition";
-import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
+import { DEFAULT_HEAD, sceneAt, sceneRuns } from "../src/shared/timeline/scene";
 import { planFormat } from "../src/server/timeline/format";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
@@ -53,7 +53,13 @@ const run = (timeline: Timeline, commands: CommandInput[]) =>
       mediaLengths,
       frameSize,
       mediaSizes: new Map([
-        ["camera.mp4", { width: 1920, height: 1080 }],
+        [
+          "camera.mp4",
+          timeline.sources?.["camera.mp4"]?.size ?? {
+            width: 1920,
+            height: 1080,
+          },
+        ],
         ["screen.mp4", { width: 1280, height: 720 }],
       ]),
       newId: (base) => `${base}-${++ids}`,
@@ -151,6 +157,49 @@ const layoutKeys = (t: Timeline) => {
     ),
   );
 };
+
+test("older Camera close-ups survive unrelated edits until Head box is reset", () => {
+  const base = setup();
+  const src = "camera.mp4";
+  const camera = {
+    ...base.timeline.sources![src]!,
+    size: { width: 2560, height: 1440 },
+  };
+  const sources = { ...base.timeline.sources, [src]: camera };
+  for (const to of [180, 90]) {
+    // Earlier builds drew the default box but did not record it in the source settings.
+    const close = save(
+      base.html,
+      {
+        ...base.timeline,
+        sources: { ...sources, [src]: { ...camera, head: DEFAULT_HEAD } },
+      },
+      [{ type: "setScene", from: 0, to, scene: "camera" }],
+    );
+    const old = { ...settingsOf(close.timeline), sources };
+    const loaded = parseComposition(close.html, old, { mediaLengths });
+    const saved = save(loaded.html, loaded.timeline, [
+      { type: "setClip", clipId: "voice", volume: 0.5 },
+    ]);
+    const shot = (t: Timeline) => {
+      const clip = cam(t);
+      expect(sceneAt(clip, 0)).toBe("camera");
+      return clip.sceneSteps
+        ? sceneRuns(t, frameSize)(clip)[0]!.placement
+        : clip;
+    };
+    expect(shot(saved.timeline)).toMatchObject({ scaleX: 1.3333, y: 108 });
+    const wide = save(saved.html, saved.timeline, [
+      { type: "setSource", src, head: null },
+    ]);
+    expect(shot(wide.timeline)).toMatchObject({
+      scaleX: null,
+      y: null,
+      crop: null,
+    });
+    if (to === 90) expect(sceneAt(cam(wide.timeline), 90)).toBe("side");
+  }
+});
 
 test("a scene three frames before a dissolve changes no sound, FX, link or transition", () => {
   const base = setup();
