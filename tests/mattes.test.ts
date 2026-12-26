@@ -17,6 +17,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { frameGrid } from "../src/server/media/frames";
+import { projectFixture } from "./project-fixture";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { createMatteRoutes } from "../src/server/matte/routes";
 import { createMatteService } from "../src/server/matte/service";
 import type { MatteRequest, MatteService } from "../src/server/matte/service";
 import { mattedVideos, prepareMatteExport } from "../src/server/matte/export";
@@ -1054,7 +1057,7 @@ test.skipIf(!tools)(
   async () => {
     const { project, model, modelFile } = await setup();
     await alternating(join(project.path, "talk.mp4"));
-    process.env.STUB_SEGMENTER_DELAY_MS = "20";
+    process.env.STUB_SEGMENTER_DELAY_MS = "40";
     cleanup.push(async () => delete process.env.STUB_SEGMENTER_DELAY_MS);
     const service = createMatteService({ model, segmenter, modelFile });
     cleanup.push(() => service.close());
@@ -1070,20 +1073,66 @@ test.skipIf(!tools)(
       ({ jobs }) => jobs[0]!.done > 12 || jobs[0]!.status === "stopped",
     );
     expect(later.jobs).toMatchObject([{ status: "running" }]);
-    // Remove, Keep and Remove again: the frames the stopping job leaves are asked for afresh.
-    const again = { ...talk, composition: "promo.html" };
+    // The first timeline asks again while the second timeline's worker is stopping.
+    const again = { ...talk, composition: "index.html" };
     const [job] = (await service.status(project)).jobs;
     service.stop(project.id, job!.id);
-    await service.release(project, "promo.html", [again]);
+    await service.release(project, again.composition, [again]);
     const [kept] = (await service.status(project)).jobs;
     expect(kept!.done).toBeGreaterThan(2);
     expect((await service.request(project, again)).jobs).toMatchObject([
       { first: kept!.done, frames: 90 - kept!.done, status: "waiting" },
     ]);
-    await service.release(project, "promo.html", []);
-    expect(
-      (await service.status(project)).jobs.filter(busy).map(({ id }) => id),
-    ).toEqual([]);
+    // The last timeline can let go after the replacement has started.
+    await settled(service, project, ({ jobs }) =>
+      jobs.some((job) => job.first === kept!.done && job.done > 2),
+    );
+    await service.release(project, again.composition, []);
+    const released = await service.status(project);
+    expect(released.jobs).toMatchObject([{ status: "stopped" }]);
+    const saved = released.mattes.reduce((sum, entry) => sum + entry.frames, 0);
+    expect(saved).toBeGreaterThan(kept!.done);
+    await service.release(project, again.composition, [again]);
+    expect((await service.request(project, again)).jobs).toMatchObject([
+      { first: saved, frames: 90 - saved, status: "waiting" },
+    ]);
+  },
+);
+
+test.skipIf(!tools)(
+  "an older Remove cannot queue work after a newer Keep",
+  async () => {
+    const fixture = await projectFixture();
+    cleanup.push(() => fixture.close());
+    const project = await fixture.store.create({ name: "Quick edits" });
+    const { model, modelFile } = await setup({ weights: false });
+    const service = createMatteService({ model, segmenter, modelFile });
+    cleanup.push(() => service.close());
+    await alternating(join(project.path, "talk.mp4"));
+    const { timelineSnapshot } = createTimelineRoutes(
+      fixture.store,
+      fixture.review,
+    );
+    const path = "index.html";
+    const html = exportHtml("talk.mp4");
+    await writeFile(join(project.path, path), html);
+    const remove = await timelineSnapshot(project, path);
+    await writeFile(
+      join(project.path, path),
+      html.replace(/ data-cutroom-matte="[^"]*"/, ""),
+    );
+    const keep = await timelineSnapshot(project, path);
+    const views = [keep, remove, keep];
+    const { syncMattes } = createMatteRoutes(
+      fixture.store,
+      async () => views.shift()!,
+      service,
+    );
+    const sync = () => syncMattes(project, path);
+    const [, requested, released] = await Promise.all([sync(), sync(), sync()]);
+    expect(requested.jobs).toHaveLength(1);
+    expect(released.jobs).toEqual([]);
+    expect((await service.status(project)).jobs).toEqual([]);
   },
 );
 

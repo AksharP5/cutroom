@@ -14,7 +14,6 @@ import {
   cancelMatteModel,
   downloadMatteModel,
   retryMatte,
-  stopMatte,
   useClipMatte,
   useMatteView,
   useMattes,
@@ -69,10 +68,8 @@ export function BackgroundRow({
   // A failure or an empty clip shows the original picture, which is what Keep shows.
   const shown =
     removed && state !== "failed" && state !== "no-subject" ? "remove" : "keep";
-  /** Keep stops the clip's job and writes Keep whenever the project still says Remove. */
+  // Timeline sync stops the job only when no other clip still needs it.
   const keep = () => {
-    if (matte && "job" in matte && matte.job)
-      void stopMatte(projectId, matte.job);
     if (removed) void keepBackground(projectId, [clip]);
   };
   const choose = (mode: "keep" | "remove") => {

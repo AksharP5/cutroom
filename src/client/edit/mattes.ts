@@ -50,14 +50,6 @@ export function syncMattes(projectId: string) {
   );
 }
 
-export function stopMatte(projectId: string, job: string) {
-  return readStatus(
-    projectId,
-    `${path(projectId)}/${encodeURIComponent(job)}`,
-    json("DELETE"),
-  );
-}
-
 /** Runs a failed range again. */
 export function retryMatte(
   projectId: string,
