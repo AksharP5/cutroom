@@ -21,7 +21,7 @@ import {
   proxySamplesFile,
   streamBoxes,
 } from "./pieces";
-import { MediaInfoSchema, mediaSettings } from "../../shared/media";
+import { MediaInfoSchema, makesProxy, mediaSettings } from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
@@ -546,6 +546,8 @@ try {
     } else if (task.kind === "proxy") {
       const step = task.proxy;
       if (!step) throw new Error("The editing proxy step is missing.");
+      // The video plays from its source meanwhile, so the editor goes first.
+      if (!makesProxy(video)) setPriority(19);
       const { pieces } = step;
       const sound = pieces.audio === "aac";
       const directory = join(task.directory, "pieces");

@@ -47,6 +47,20 @@ export const makesProxy = (video: {
   hdr: boolean;
 }) => needsVideoProxy(video.codec) && !video.alpha && !video.hdr;
 
+/** Larger footage takes too long to decode for GPU playback and too much memory for its pictures. */
+export const FOOTAGE_PIXEL_LIMIT = 1920 * 1080;
+/**
+ * Whether GPU playback draws this video from an editing proxy: one that needs it to play at all,
+ * or one above 1080p, which HyperFrames plays from the source until its proxy is made.
+ */
+export const drawsFromProxy = (
+  video: Parameters<typeof makesProxy>[0] & { width: number; height: number },
+) =>
+  makesProxy(video) ||
+  (!video.alpha &&
+    !video.hdr &&
+    video.width * video.height > FOOTAGE_PIXEL_LIMIT);
+
 // Mirrors the formats the upload route validates. `.ts` transport streams are left out so
 // TypeScript files in a project are never listed as video.
 export const mediaKinds = [
