@@ -6753,14 +6753,16 @@ function openTime(
   const { fps } = timeline;
   const follows = (clip: Clip) =>
     !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
-  const canRejoin = (left: Clip, right: Clip) =>
-    compatibleFraming(timeline, left, right) &&
-    (!sourceCanRejoin || sourceCanRejoin(left, right));
   const cutTracks = new Set<number>();
   const empty = new Map<number, number>();
   const silenced = new Set<number>();
   let next = clips;
   for (let opened = 0; opened < duration;) {
+    // All tracks in this step check their linked angles before any of them moves.
+    const beforeStep = { ...timeline, clips: next };
+    const canRejoin = (left: Clip, right: Clip) =>
+      compatibleFraming(beforeStep, left, right) &&
+      (!sourceCanRejoin || sourceCanRejoin(left, right));
     const point = (track: number) => at(track) + opened;
     let step = duration - opened;
     const stopped = new Set<string>();
@@ -7070,12 +7072,16 @@ function windowClip(
 function compatibleFraming(timeline: Timeline, left: Clip, right: Clip) {
   if (left.cameraCloseUp === right.cameraCloseUp) return true;
   const other = left.cameraCloseUp ? right : left;
-  const spans = sceneSpans(other);
-  if (spans.some(({ scene }) => scene === "camera")) return false;
+  // A trim keeps layout changes beyond either edge so the shot can be extended again.
+  if (
+    other.scene === "camera" ||
+    other.sceneSteps?.some(({ value }) => value === "camera")
+  )
+    return false;
   const screens = mergeRanges(
     scenePartners(timeline)(other, "camera").map((c) => [c.start, clipEnd(c)]),
   );
-  return spans.every(({ from, to }) =>
+  return sceneSpans(other).every(({ from, to }) =>
     screens.some(([start, end]) => start <= from && end >= to),
   );
 }

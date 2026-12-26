@@ -318,7 +318,9 @@ test("a ripple trim restores the old close-up across a cut inside Side by side",
   const original = legacyCamera(setup(true), 0, 60);
   const html = original.html.replace(
     "</main>",
-    '<audio id="bed" src="bed.wav" data-track-index="2" data-start="0" data-duration="3"></audio></main>',
+    `<audio id="bed" src="bed.wav" data-track-index="2" data-start="0" data-duration="3"></audio>
+<audio id="vo" src="voice.wav" data-track-index="3" data-start="0" data-duration="${80 / 30}"></audio>
+<audio id="tail" src="voice.wav" data-track-index="3" data-start="${80 / 30}" data-media-start="3" data-duration="3"></audio></main>`,
   );
   const held = save(html, original.timeline, [
     { type: "setScene", from: 120, to: 180, scene: "inset" },
@@ -340,7 +342,47 @@ test("a ripple trim restores the old close-up across a cut inside Side by side",
     sceneRuns(restored.timeline, frameSize)(cam(restored.timeline))[0]!
       .placement.scaleX,
   ).toBe(1.3333);
+
+  // A cut word makes the voice restore ten frames from each side in separate steps.
+  const scripted = run(
+    { ...held.timeline, cutWords: { "voice.wav": [[80 / 30, 3]] } },
+    [trim(70)],
+  );
+  const back = run(scripted, [trim(90)]);
+  expect(
+    back.clips
+      .filter((c) => c.kind === "video")
+      .map((c) => [c.start, c.duration]),
+  ).toEqual([
+    [0, 180],
+    [0, 180],
+  ]);
+  expect(cam(back).sceneSteps).toEqual(cam(held.timeline).sceneSteps);
 });
+
+for (const [edge, close, at, wide, to] of [
+  ["start", 90, 60, 0, 30],
+  ["end", 0, 120, 150, 150],
+] as const) {
+  test(`Join protects wide Camera shots trimmed off the ${edge}`, () => {
+    const original = legacyCamera(setup(true), close, close + 90);
+    const split = save(original.html, original.timeline, [
+      { type: "split", at },
+    ]);
+    const right = split.timeline.clips.find(
+      (c) => c.src === "camera.mp4" && c.start === at,
+    )!;
+    const changed = save(split.html, split.timeline, [
+      { type: "setScene", from: wide, to: wide + 30, scene: "camera" },
+    ]);
+    const trimmed = save(changed.html, changed.timeline, [
+      { type: "trim", clipId: edge === "start" ? "cam" : right.id, edge, to },
+    ]);
+    expect(() =>
+      run(trimmed.timeline, [{ type: "join", from: "cam", to: right.id }]),
+    ).toThrow(/framing differs/);
+  });
+}
 
 test("joining an older close-up to a new wide Camera shot cannot silently zoom the wide shot", () => {
   const original = legacyCamera(setup(true), 0, 90);
