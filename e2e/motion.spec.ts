@@ -25,6 +25,49 @@ window.__timelines ??= {};
 window.__timelines['main'] = tl;
 </script></body></html>`;
 
+test("the closed Inspector leaves motion reads until the selected clip is shown", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Hidden motion", width: 640, height: 360, duration: 3 },
+    authored,
+  );
+  const reads: string[] = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.pathname.endsWith("/motion") && url.searchParams.has("clipId"))
+      reads.push(url.searchParams.get("clipId")!);
+  });
+  await page.goto(`/#project/${project.id}`);
+  const inspector = page.getByRole("button", {
+    name: "Inspector",
+    exact: true,
+  });
+  await inspector.click();
+  await expect(inspector).toHaveAttribute("aria-pressed", "false");
+  for (const id of ["other", "card"]) {
+    await page.locator(`[data-clip="${id}"]`).click();
+    await expect(page.locator(`[data-clip-outline="${id}"]`)).toBeVisible();
+    await waitFrames(page, 5);
+  }
+  expect(reads).toEqual([]);
+  await inspector.click();
+  await expect(
+    page.getByRole("textbox", { name: "Motion 1 to x", exact: true }),
+  ).toHaveValue("200");
+  expect(reads).toEqual(["card"]);
+
+  const motion = page.locator(".inspector-motion");
+  await motion.locator("summary").click();
+  await expect(motion).not.toHaveAttribute("open");
+  await inspector.click();
+  await inspector.click();
+  await expect(motion.locator("summary")).toBeVisible();
+  await expect(motion).not.toHaveAttribute("open");
+});
+
 test("motion fields keep native Tab focus while a save and fresh source read settle", async ({
   page,
   request,
