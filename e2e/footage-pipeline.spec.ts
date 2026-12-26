@@ -643,7 +643,7 @@ test("the default viewer shows footage when WebGL2 is unavailable", async ({
   expect(errors).toEqual([]);
 });
 
-test("a stalled GPU upload hands playback back to the preview until a fresh frame is ready", async ({
+test("a stalled GPU upload hands playback and paused seeks back to the preview", async ({
   page,
   request,
 }) => {
@@ -716,6 +716,23 @@ test("a stalled GPU upload hands playback back to the preview until a fresh fram
   await expect
     .poll(async () => Number(await canvas.getAttribute("data-frame")))
     .toBeGreaterThan(held + 60);
+
+  // With no playback ticks to detect a stall, a paused seek must still show the right picture.
+  await page.keyboard.press("k");
+  await canvas.evaluate((node: HTMLCanvasElement) => {
+    node.dataset.hold = "";
+  });
+  await typeFrame(page, 30, 60);
+  await expect(canvas).not.toHaveAttribute("data-hold", "");
+  await expect(stage).toHaveAttribute("data-pipeline", "off", {
+    timeout: 4000,
+  });
+  const shot = await settledShot(page);
+  const [picture] = await compare(page, [shot], [shot]);
+  expect(picture?.numbers[0]).toBe(30);
+  await page.evaluate(() => window.dispatchEvent(new Event("release-upload")));
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(canvas).toHaveAttribute("data-frame", "30");
 });
 
 test("GPU context loss during a frame upload leaves the native picture visible", async ({
