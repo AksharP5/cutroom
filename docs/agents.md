@@ -15,7 +15,7 @@ Ask for an edit in your own words. The agent loads relevant installed HyperFrame
 
 The model control beside Send lists each installed provider's models. **Default** uses the provider's default model. Where a model offers reasoning efforts, choose one under **Effort**, or **Auto** to use the provider's setting. Changing model or effort within a provider keeps the chat. If the new model lacks the previous effort, Cutroom returns to Auto.
 
-With the model control focused, press ↑, ↓, Enter or Space to open the menu on the current model. Use ↑ and ↓ to browse, then Enter to choose or Escape to return without changing models.
+With the model control focused, press ↑, ↓, Enter or Space to open the menu on the current model. Use ↑ and ↓ to browse models. Tab moves to Effort, where any arrow key moves between choices. Press Enter or Space to choose, or Escape to close the menu.
 
 Choosing a model from another provider opens a new chat. Cutroom remembers your last choice for each provider in the project and starts new chats with it. The model control locks while a chat is opening or working, and text you typed stays in the composer.
 

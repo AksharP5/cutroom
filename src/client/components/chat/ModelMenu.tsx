@@ -3,6 +3,7 @@ import { CaretDown, Check, OpenAiLogo } from "@phosphor-icons/react";
 import { agentProviderSchema } from "../../../shared/agent";
 import type { AgentCapabilities, AgentProvider } from "../../../shared/agent";
 import { menuStep } from "../menu";
+import { focusRadio } from "../radioKeys";
 import { FailureDetail } from "./FailureDetail";
 import "../select-menu.css";
 
@@ -59,7 +60,7 @@ export function ModelMenu({
   const defaultChoice = !model || current?.isDefault;
   const modelName = current?.name ?? model;
   const shortName =
-    modelName && !/^(?:GPT )?default$/i.test(modelName)
+    modelName && !/^(?:GPT )?default\b/i.test(modelName)
       ? modelName.replace(/^GPT[- ]/i, "").replace(/^(\d+\.\d+)-/, "$1 ")
       : providerNames[provider];
   const name = `Model: ${[
@@ -244,19 +245,7 @@ export function ModelMenu({
               className="chat-efforts"
               role="radiogroup"
               aria-labelledby={`${id}-effort`}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
-                  return;
-                event.preventDefault();
-                const cells = Array.from(
-                  event.currentTarget.querySelectorAll("button"),
-                );
-                const index = cells.findIndex(
-                  (cell) => cell === document.activeElement,
-                );
-                const step = event.key === "ArrowRight" ? 1 : -1;
-                cells[(index + step + cells.length) % cells.length]?.focus();
-              }}
+              onKeyDown={focusRadio}
             >
               {[null, ...efforts].map((value) => {
                 const label = value === null ? "Auto" : effortLabel(value);

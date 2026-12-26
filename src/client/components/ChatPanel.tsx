@@ -326,7 +326,8 @@ export function ChatPanel({
   const [operation, setOperation] = useState<ChatOperation | null>(null);
   const submitting = operation !== null;
   const [skillIndex, setSkillIndex] = useState(0);
-  const [skillDismissed, setSkillDismissed] = useState(false);
+  const [skillDismissed, setSkillDismissed] = useState(true);
+  const skillPicker = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const skillCaret = useRef<number | null>(null);
   const messages = useRef<HTMLDivElement>(null);
@@ -584,6 +585,14 @@ export function ChatPanel({
       )
       .slice(0, 12);
   }, [capabilities, skillQuery?.[1], Boolean(skillQuery)]);
+  useLayoutEffect(() => {
+    const picker = skillPicker.current;
+    if (!picker) return;
+    if (!picker.matches(":popover-open")) picker.showPopover();
+    picker.querySelector('[aria-selected="true"]')?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [skillResults, skillIndex, visible]);
   const requestId = session?.pendingRequest?.id;
   const respondToRequest = useCallback(
     async (
@@ -1159,8 +1168,14 @@ export function ChatPanel({
         </section>
       )}
       <div className="composer-area">
-        {skillResults.length > 0 && (
-          <div className="skill-picker" role="listbox" aria-label="Skills">
+        {visible && skillResults.length > 0 && (
+          <div
+            ref={skillPicker}
+            popover="manual"
+            className="skill-picker"
+            role="listbox"
+            aria-label="Skills"
+          >
             {skillResults.map((skill, index) => (
               <button
                 key={`${skill.name}:${skill.path}`}
@@ -1250,6 +1265,8 @@ export function ChatPanel({
             disabled={unavailable}
             value={draft}
             rows={1}
+            onFocus={() => setSkillDismissed(false)}
+            onBlur={() => setSkillDismissed(true)}
             onChange={(event) => {
               setDraft(event.target.value);
               setSkillIndex(0);
