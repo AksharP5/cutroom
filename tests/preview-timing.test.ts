@@ -34,6 +34,57 @@ import { z } from "zod";
 import { renderCaptions } from "../src/server/captions/captions";
 import { trackStackingStyle } from "../src/server/timeline/composition";
 import { transitionStyle } from "../src/server/timeline/transitions";
+import { projectFixture } from "./project-fixture";
+
+test("the first usable recording wakes the preview even if another copy is still queued", async () => {
+  const { store, app, review, close } = await projectFixture();
+  const media = createMediaService();
+  const slow = Promise.withResolvers<boolean>();
+  const editor = createHyperframesApi(store, review, {
+    ...media,
+    async sound(_project, path, options) {
+      options?.pending?.push(
+        path === "queued.mkv"
+          ? slow.promise
+          : Promise.resolve(path === "ready.mkv"),
+      );
+      return null;
+    },
+  });
+  app.route("/api", editor);
+  try {
+    const project = await store.create({
+      name: "Recordings",
+      width: 320,
+      height: 240,
+      duration: 3,
+    });
+    const clips = ["failed", "ready", "queued"].map(
+      (id, i) =>
+        `<audio id="${id}" src="${id}.mkv" data-start="${i}" data-duration="1" data-track-index="0"></audio>`,
+    );
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="3">${clips.join("")}</main>`,
+    );
+    const redirect = await app.request(
+      `/api/projects/${project.id}/isolated-preview?document=recordings`,
+    );
+    const url = redirect.headers.get("location")!;
+    const page = await app.request(url, {
+      headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+    });
+    expect(page.status).toBe(200);
+    const response = await app.request(`${url}&cutroom-audio-ready=1`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    expect(await response.json()).toEqual({ ready: true });
+  } finally {
+    slow.resolve(false);
+    await media.dispose();
+    await close();
+  }
+});
 
 test("concurrent timing readers share approval when the compiled cache cannot finalize", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shared-timing-"));

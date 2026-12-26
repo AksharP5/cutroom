@@ -2265,16 +2265,22 @@ export function createHyperframesApi(
       const signal = c.req.raw.signal;
       c.header("Cache-Control", "no-store");
       if (!pending?.length || signal.aborted) return c.json({ ready: false });
-      const aborted = Promise.withResolvers<boolean>();
-      const cancel = () => aborted.resolve(false);
+      // A replacement page will watch the remaining recordings. A failed copy
+      // must neither trigger a reload nor hide a later success.
+      const ready = Promise.withResolvers<boolean>();
+      const cancel = () => ready.resolve(false);
       signal.addEventListener("abort", cancel, { once: true });
+      let remaining = pending.length;
+      for (const job of pending) {
+        void job.then((done) => {
+          if (done || --remaining === 0) ready.resolve(done);
+        }, ready.reject);
+      }
       try {
-        const ready = await Promise.race([
-          aborted.promise,
-          Promise.all(pending).then((jobs) => jobs.some(Boolean)),
-        ]);
         return c.json({
-          ready: ready && timingDocuments.get(documentId ?? "") === record,
+          ready:
+            (await ready.promise) &&
+            timingDocuments.get(documentId ?? "") === record,
         });
       } finally {
         signal.removeEventListener("abort", cancel);
@@ -2837,7 +2843,12 @@ export function createHyperframesApi(
       ? new Map()
       : undefined;
     const copied = new Set<string>();
-    const pendingAudio = [...(ramp?.pending ?? [])];
+    // Keep one refresh for a batch of ramp pieces, independent of MKV copies.
+    const pendingAudio: Promise<boolean>[] = [];
+    if (ramp?.pending.length)
+      pendingAudio.push(
+        Promise.all(ramp.pending).then((jobs) => jobs.some(Boolean)),
+      );
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
         ? await soundPreview(unsounded, url, prefix, project, media, {
