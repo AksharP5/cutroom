@@ -34,7 +34,7 @@ const ToolRow = memo(function ToolRow({ message }: { message: AgentMessage }) {
     message,
     message.status === "streaming" ? "active" : "done",
   );
-  const edit = editsProject(message.tool);
+  const edit = editsProject(message);
   const target = message.target?.trim();
   // A saved edit's summary includes its target and the result in one sentence.
   const targetAt =
