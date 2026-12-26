@@ -18,6 +18,9 @@ interface MediaRuntimeModule {
     playing: boolean;
     playbackRate: number;
     followsClock?: (el: HTMLMediaElement) => boolean;
+    isWebAudioMediaElement?: (el: HTMLMediaElement) => boolean;
+    gateElement?: () => void;
+    holdBack?: (el: HTMLMediaElement, seconds: number) => void;
     getCompositionDuration: () => number;
   }) => void;
 }
@@ -125,6 +128,117 @@ test("media sync leaves the element the playhead follows at its rate, and still 
   expect(followed.playbackRate).toBe(1);
   expect(followed.currentTime).toBe(100.06);
   expect(other.playbackRate).toBeCloseTo(0.97, 6);
+});
+
+test("the sound after a split is held back into step with the sound before it", () => {
+  // 15 ms ahead of the playhead, as a sound can be after Play: near enough not to be steered.
+  const before = playingAudio(5.015);
+  const after = Object.assign(playingAudio(5.2), { paused: true });
+  Object.defineProperties(after, {
+    HAVE_FUTURE_DATA: { value: 3 },
+    play: {
+      value: async () => {
+        Object.assign(after, { paused: false });
+      },
+    },
+  });
+  const piece = { duration: 6, playbackRate: 1, loop: false };
+  let held = 0;
+  for (const elapsed of [0, 0.1, 0.2, 0.3]) {
+    before.currentTime = 5.015 + elapsed;
+    if (!after.paused) after.currentTime = 5.2 + elapsed;
+    syncRuntimeMedia({
+      clips: [
+        { ...piece, el: before, start: 0, end: 5.5, mediaStart: 0 },
+        { ...piece, el: after, start: 5.5, end: 11.5, mediaStart: 5.5 },
+      ],
+      timeSeconds: 5 + elapsed,
+      playing: true,
+      playbackRate: 1,
+      isWebAudioMediaElement: () => true,
+      gateElement: () => {},
+      holdBack: (_, seconds) => {
+        held = seconds;
+      },
+      getCompositionDuration: () => 12,
+    });
+  }
+  expect(held).toBeCloseTo(after.currentTime - before.currentTime, 3);
+});
+
+test("a sound that carries on after a split is cued just before it, so it is heard as the one before it ends", () => {
+  const cuedFor = (mediaStart: number) => {
+    const before = playingAudio(4.5);
+    const after = Object.assign(playingAudio(0), { paused: true });
+    Object.defineProperty(after, "HAVE_METADATA", { value: 1 });
+    const piece = { duration: 6, playbackRate: 1, loop: false };
+    const page = globalThis as Record<string, unknown>;
+    const previousDocument = page.document;
+    page.document = { visibilityState: "visible" };
+    try {
+      syncRuntimeMedia({
+        clips: [
+          { ...piece, el: before, start: 0, end: 5.5, mediaStart: 0 },
+          { ...piece, el: after, start: 5.5, end: 11.5, mediaStart },
+        ],
+        timeSeconds: 4.5,
+        playing: true,
+        playbackRate: 1,
+        isWebAudioMediaElement: () => true,
+        gateElement: () => {},
+        getCompositionDuration: () => 12,
+      });
+    } finally {
+      page.document = previousDocument;
+    }
+    return after.currentTime;
+  };
+  // An element's sound reaches the mix 10 to 25 ms after the time it reports.
+  expect(cuedFor(5.5)).toBeGreaterThan(5.4);
+  expect(cuedFor(5.5)).toBeLessThan(5.475);
+  // After a jump cut, sound from before the clip's start would not belong.
+  expect(cuedFor(20)).toBeCloseTo(20, 3);
+});
+
+test("a sound whose early start the page misses plays from its clip's start without a seek", () => {
+  const seeks: number[] = [];
+  let at = 0;
+  const el = Object.assign(playingAudio(0), { paused: true });
+  Object.defineProperties(el, {
+    HAVE_METADATA: { value: 1 },
+    HAVE_FUTURE_DATA: { value: 3 },
+    currentTime: {
+      get: () => at,
+      set: (time: number) => seeks.push((at = time)),
+    },
+    play: {
+      value: async () => {
+        Object.assign(el, { paused: false });
+      },
+    },
+  });
+  const sync = (timeSeconds: number) =>
+    syncRuntimeMedia({
+      clips: [{ ...clipOf(el), start: 5.5, end: 11.5, mediaStart: 20 }],
+      timeSeconds,
+      playing: true,
+      playbackRate: 1,
+      isWebAudioMediaElement: () => true,
+      gateElement: () => {},
+      getCompositionDuration: () => 12,
+    });
+  const page = globalThis as Record<string, unknown>;
+  const previousDocument = page.document;
+  page.document = { visibilityState: "visible" };
+  try {
+    sync(4.3);
+    // The page is busy for over a second.
+    sync(5.55);
+  } finally {
+    page.document = previousDocument;
+  }
+  expect(el.paused).toBe(false);
+  expect(seeks.map((time) => time.toFixed(2))).toEqual(["20.00"]);
 });
 
 test("the clock follows an element only while it plays from that element's reading", () => {
