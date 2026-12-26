@@ -10,6 +10,7 @@ import type { ReviewItem } from "../../shared/review";
 import { frameTime, toFrames } from "../../shared/timeline/apply";
 import type { Fps } from "../../shared/timeline/schema";
 import { actionFor, comboOf, isTyping, keymap } from "../keymap";
+import { useWorkspace } from "../workspace";
 import { noteNumbers } from "../review";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
@@ -198,6 +199,7 @@ export function NoteLayer({
         event.stopImmediatePropagation();
         return;
       }
+      if (combo === "Esc" && useWorkspace.getState().gesture) return;
       if (combo === "Esc") dispatchNote(projectId, { type: "cancel" });
       else if (
         combo === keymap.editUndo.keys[0] ||

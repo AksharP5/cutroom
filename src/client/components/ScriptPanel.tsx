@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   ArrowClockwise,
   CaretDown,
@@ -61,6 +62,7 @@ import {
   editCaptions,
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
+import { openComposition } from "../edit/compositions";
 import { queueNoteChange, scriptEdits } from "../edit/noteStore";
 import { previewCaption } from "../edit/preview";
 import {
@@ -820,7 +822,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   useLayoutEffect(() => {
     const list = wordList.current;
     buttons.current = list?.querySelectorAll<HTMLElement>("[data-word-id]");
-    // A save's follow-up read can arrive during the next drag. Cancel only if the text changed.
+    // A save can refresh the script mid-drag. Keep the gesture only if the words and timing still match.
     const before = drag.current?.words;
     if (
       before &&
@@ -830,7 +832,11 @@ export const ScriptPanel = memo(function ScriptPanel({
           return (
             word.id !== next.id ||
             word.cut !== next.cut ||
-            word.text !== next.text
+            word.text !== next.text ||
+            word.clipId !== next.clipId ||
+            word.timelineStart !== next.timelineStart ||
+            word.timelineEnd !== next.timelineEnd ||
+            word.cutAt !== next.cutAt
           );
         }))
     )
@@ -1277,8 +1283,6 @@ export const ScriptPanel = memo(function ScriptPanel({
         input.action === "cut"
           ? target.find((item) => item.timelineStart !== null)
           : undefined;
-      if (direct && useTimeline.getState().composition !== active.sourceFile)
-        seekTo(target[0]);
       // An Undo pressed before the reply waits for it, so it takes back this cut.
       const edit = queueNoteChange(projectId, async () => {
         const source = await api(
@@ -1331,25 +1335,40 @@ export const ScriptPanel = memo(function ScriptPanel({
             : input.action === "restore" || removed.length > 0;
         return { view, also, saved, notices };
       });
-      scriptEdits.setState({
-        projectId,
-        composition: active.sourceFile,
-        cutAt:
-          input.action === "restore" || (word && target.length > 1)
-            ? "selection"
-            : direct
-              ? "word"
-              : word?.timelineStart,
-        saved: edit.then(
-          ({ saved }) => saved,
-          (error: unknown) =>
-            error instanceof ApiError &&
-            error.status >= 400 &&
-            error.status < 500
-              ? false
-              : null,
-        ),
-      });
+      const follow = () =>
+        scriptEdits.setState({
+          projectId,
+          composition: active.sourceFile,
+          cutAt:
+            input.action === "restore" || (word && target.length > 1)
+              ? "selection"
+              : direct
+                ? "word"
+                : word?.timelineStart,
+          saved: edit.then(
+            ({ saved }) => saved,
+            (error: unknown) =>
+              error instanceof ApiError &&
+              error.status >= 400 &&
+              error.status < 500
+                ? false
+                : null,
+          ),
+        });
+      if (direct && useTimeline.getState().composition !== active.sourceFile) {
+        // The playhead must belong to this timeline before it can follow the saved splice.
+        const first = direct[0]!;
+        openComposition(
+          projectId,
+          active.sourceFile,
+          first.timelineStart ?? first.cutAt ?? 0,
+          () => {
+            // If Play is queued, let the viewer register the save before playback starts.
+            if (transport.use.getState().starting) flushSync(follow);
+            else follow();
+          },
+        );
+      } else follow();
       const { view, also, saved, notices } = await edit;
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
@@ -1908,12 +1927,21 @@ export const ScriptPanel = memo(function ScriptPanel({
               ignoreClick.current = direct;
               if (direct && busy) return;
               const first = words[start]!;
-              const extend = event.shiftKey && anchor.current !== null;
+              const extend =
+                !quickEdit && event.shiftKey && anchor.current !== null;
               const from = { x: event.clientX, y: event.clientY };
               const action = first.cut ? "restore" : "cut";
               let over: number | null = null;
               let target = [first];
-              if (direct) setStroke({ action, words: target });
+              const onText = (node: EventTarget | null) =>
+                node instanceof Element &&
+                list.contains(node) &&
+                !!node.closest(".transcript-sentence");
+              let inside = true;
+              if (direct) {
+                useWorkspace.setState({ gesture: true });
+                setStroke({ action, words: target });
+              }
               const move = (moved: MouseEvent) => {
                 if (!(moved.buttons & 1)) return stop();
                 if (
@@ -1922,8 +1950,14 @@ export const ScriptPanel = memo(function ScriptPanel({
                     DRAG_THRESHOLD
                 )
                   return;
+                if (direct && !onText(moved.target)) {
+                  if (inside) setStroke(undefined);
+                  inside = false;
+                  return;
+                }
                 const word = wordAt(moved.target) ?? over ?? start;
-                if (word === over) return;
+                if (word === over && inside) return;
+                inside = true;
                 if (direct) {
                   // The first word sets the intent for the entire stroke, in either direction.
                   target = wordRange(words, start, word).filter(
@@ -1940,12 +1974,10 @@ export const ScriptPanel = memo(function ScriptPanel({
                 if (up.button !== 0) return;
                 stop();
                 if (direct) {
-                  if (
-                    up.target instanceof Element &&
-                    list.contains(up.target) &&
-                    up.target.closest(".script-run")
-                  )
+                  if (onText(up.target)) {
+                    if (selected.length) setSelected([]);
                     void cut({ action }, target);
+                  }
                 } else if (over !== null) {
                   ignoreClick.current = true;
                   seekTo(words[over]);
@@ -1954,12 +1986,15 @@ export const ScriptPanel = memo(function ScriptPanel({
               const escape = (key: KeyboardEvent) => {
                 if (key.key !== "Escape") return;
                 key.preventDefault();
-                key.stopPropagation();
+                key.stopImmediatePropagation();
                 stop();
               };
               const stop = () => {
                 drag.current = null;
-                if (direct) setStroke(undefined);
+                if (direct) {
+                  useWorkspace.setState({ gesture: false });
+                  setStroke(undefined);
+                }
                 window.removeEventListener("mousemove", move);
                 window.removeEventListener("mouseup", release);
                 window.removeEventListener("blur", stop);

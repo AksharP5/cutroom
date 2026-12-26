@@ -163,7 +163,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let player: RuntimePlayer | null = null;
   let followed: PlaybackClock | null = null;
   let tick = 0;
-  let follows = 0;
+  let following: { cut: boolean } | undefined;
   let commandId = 0;
   let origin = { frame: 0, at: 0 };
   let lastVolume = 1;
@@ -455,6 +455,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         opening = null;
         if (!waiting) return;
         endWait();
+        // A Script edit can start as the timeline opens. Play still waits for its new picture.
+        if (opensInto.kind === "playing" && get().held === "saving")
+          return transport.dispatch({ type: "toggle" });
         run(opensInto);
       };
     },
@@ -516,21 +519,30 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      */
     follow(frame: number) {
       commandId++;
-      const id = ++follows;
+      const edit = { cut: false };
+      following = edit;
       park(clamp(frame), "saving");
       return () => {
-        if (id === follows && get().held === "saving") set({ held: "saved" });
+        if (edit === following && get().held === "saving")
+          set({ held: "saved" });
       };
     },
     /** Pin the old picture until a word cut tells us where its edge landed. */
     followCut(frame: number) {
       const { state, held } = get();
-      if (held || state.kind !== "stopped" || get().frame !== frame) return;
+      // A new Script cut can arrive while the previous picture is still catching up.
+      if (
+        (held === "saving" && !following?.cut) ||
+        state.kind !== "stopped" ||
+        get().frame !== frame
+      )
+        return;
       commandId++;
-      const id = ++follows;
+      const edit = { cut: true };
+      following = edit;
       set({ held: "saving" });
       return (splice?: number) => {
-        if (id !== follows || get().held !== "saving") return;
+        if (edit !== following || get().held !== "saving") return;
         if (splice === undefined || splice === frame) set({ held: false });
         else set({ held: "saved", frame: clamp(splice) });
       };
