@@ -808,6 +808,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           (job.compositions?.has(composition) || job.stopping) &&
           (job.status === "waiting" ||
             job.status === "needs-model" ||
+            job.status === "failed" ||
             job.status === "running"),
       )) {
         const used = needed.some(

@@ -906,18 +906,22 @@ test.skipIf(!tools)(
       segmenter: new URL("./fixtures/failing-segmenter.ts", import.meta.url),
     });
     cleanup.push(() => failing.close());
+    const request = {
+      src: "talk.mp4",
+      from: 0,
+      to: 1,
+      composition: "index.html",
+    };
     expect(
-      (
-        await requestSettled(failing, project, {
-          src: "talk.mp4",
-          from: 0,
-          to: 1,
-        })
-      ).jobs,
+      (await requestSettled(failing, project, request)).jobs,
     ).toMatchObject([{ status: "failed", memory: true }]);
     expect(
       existsSync(join(project.path, "mattes/talk 00-00-00 to 00-00-01.mp4")),
     ).toBe(false);
+    await failing.release(project, request.composition, []);
+    expect((await failing.request(project, request)).jobs).toMatchObject([
+      { status: "waiting" },
+    ]);
   },
 );
 

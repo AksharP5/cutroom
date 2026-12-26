@@ -8,7 +8,7 @@ import {
 } from "../../shared/matte";
 import type { MatteStatus } from "../../shared/matte";
 import type { Clip, Fps } from "../../shared/timeline/schema";
-import { useTimeline } from "./timeline";
+import { editsLanding, useTimeline } from "./timeline";
 
 /** The open project's matte jobs and mattes, as the server reports them. */
 export const useMattes = create<{
@@ -40,9 +40,13 @@ async function readStatus(projectId: string, url: string, init?: RequestInit) {
   receiveStatus(projectId, watch, status);
 }
 
-/** Asks the server to queue whatever the open timeline's Remove clips lack. */
-export function syncMattes(projectId: string) {
-  const composition = useTimeline.getState().composition;
+/** Reconcile the saved timeline, even if the editor has moved on to another one. */
+export async function syncMattes(
+  projectId: string,
+  composition = useTimeline.getState().composition,
+) {
+  const saving = editsLanding(projectId, composition);
+  if (saving) await saving;
   return readStatus(
     projectId,
     `${path(projectId)}/sync?composition=${encodeURIComponent(composition)}`,
@@ -86,25 +90,37 @@ export function watchMattes(projectId: string, signal: AbortSignal) {
     const status = MatteStatusSchema.safeParse(JSON.parse(event.data));
     if (status.success) receiveStatus(projectId, signal, status.data);
   });
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending:
+    { composition: string; timer: ReturnType<typeof setTimeout> } | undefined;
+  const flush = () => {
+    if (!pending) return;
+    const { timer, composition } = pending;
+    pending = undefined;
+    clearTimeout(timer);
+    void syncMattes(projectId, composition).catch(() => {});
+  };
   const stopTimeline = useTimeline.subscribe((state, previous) => {
     if (state.projectId !== projectId || state.view === previous.view) return;
+    if (pending && pending.composition !== state.view?.composition) flush();
+    if (!state.view) return;
+    const { composition } = state.view;
     // A timeline with no Remove clip, before or after, asks nothing, so most edits cost
     // nothing here. One that just lost its last lets its jobs go.
     const removing = (view: typeof state.view) =>
       view?.timeline.clips.some((clip) => clip.background) ?? false;
-    if (!removing(state.view) && !removing(previous.view)) return;
-    clearTimeout(timer);
-    timer = setTimeout(
-      () => void syncMattes(projectId).catch(() => {}),
-      SYNC_MS,
-    );
+    if (
+      !removing(state.view) &&
+      (previous.view?.composition !== composition || !removing(previous.view))
+    )
+      return;
+    clearTimeout(pending?.timer);
+    pending = { composition, timer: setTimeout(flush, SYNC_MS) };
   });
   signal.addEventListener("abort", () => {
     stopEvents();
     stopReady();
     stopTimeline();
-    clearTimeout(timer);
+    flush();
     if (activeWatch !== signal) return;
     activeWatch = null;
     useMattes.setState({ projectId: null, status: null });
