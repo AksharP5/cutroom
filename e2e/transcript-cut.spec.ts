@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
@@ -536,10 +537,7 @@ test("Script prefers the voice, counts the chosen ends and previews a dragged cu
   await expect(page.locator(".edit-now")).toHaveText("00:00:04:21");
 });
 
-test("Tighten pauses counts the pauses in scope, remembers its length, and tightens them in one edit", async ({
-  page,
-  request,
-}) => {
+async function openPauses(page: Page, request: APIRequestContext) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -604,6 +602,58 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Script", exact: true }).click();
   const panel = page.getByRole("region", { name: "Script editor" });
+  return { panel, url };
+}
+
+test("select and shorten one pause after a Quick edit restore", async ({
+  page,
+  request,
+}) => {
+  const { panel, url } = await openPauses(page, request);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await button("Quick edit").click();
+  const pause = button("Pause 0.8 s");
+  await expect(pause).toBeVisible();
+  await expect(button("Pause 0.1 s")).toHaveCount(0);
+  const cut = panel.locator(".word-cut");
+  await button("So").dragTo(button("here"));
+  await expect(cut).toHaveText(["So", "here"]);
+  await expect(pause).toHaveCount(0);
+  await button("here").dragTo(button("So"));
+  await expect(cut).toHaveCount(0);
+  await pause.click();
+  await expect(pause).toHaveAttribute("aria-pressed", "true");
+  await expect(button("Tighten 1 pause")).toBeVisible();
+  await expect(button("Cut")).toHaveCount(0);
+  await pause.click();
+  await expect(button("Tighten 2 pauses")).toBeVisible();
+  await pause.click();
+  await page.keyboard.press("Delete");
+  await expect(pause).toHaveCount(0);
+  await expect(button("Pause 1 s")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    "00:00:00:19",
+  );
+  const { words } = TranscriptViewSchema.array().parse(
+    (await (await request.get(`${url}/transcripts`)).json()).transcripts,
+  )[0]!;
+  expect(words.map(({ text, cut }) => [text, cut])).toEqual([
+    ["So", false],
+    ["here", false],
+    ["we", false],
+    ["go", false],
+  ]);
+  expect(words[1]!.timelineStart).toBeCloseTo(1.267, 2);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(pause).toBeVisible();
+});
+
+test("Tighten pauses counts the pauses in scope, remembers its length, and tightens them in one edit", async ({
+  page,
+  request,
+}) => {
+  const { panel, url } = await openPauses(page, request);
   const length = panel.getByRole("textbox", { name: "Pause length" });
   const tighten = (count: number) =>
     panel.getByRole("button", {
@@ -638,8 +688,16 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
   await expect(length).toBeHidden();
   await panel.getByRole("button", { name: "Clear", exact: true }).click();
 
+  await length.fill("0.05");
+  await length.press("Enter");
+  await expect(
+    panel.getByRole("button", { name: "Pause 0.1 s" }),
+  ).toBeVisible();
   await length.fill("0.9");
   await length.press("Enter");
+  await expect(panel.getByRole("button", { name: "Pause 0.1 s" })).toHaveCount(
+    0,
+  );
   await expect(tighten(1)).toBeEnabled();
   await page.reload();
   await page.getByRole("button", { name: "Script", exact: true }).click();
