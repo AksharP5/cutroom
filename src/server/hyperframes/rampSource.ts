@@ -97,6 +97,7 @@ async function localDecoder(
     const read = exactAudioRead(start - offset, seconds * playbackRate, {
       startSeconds: Math.max(0, first),
       latestStreamLeadSeconds: latest,
+      audioCodec: sound?.codec_name,
       ...(rounded && { roundedAudioStartSeconds: soundStart }),
     });
     const time = (value: number) => String(Number(value.toFixed(6)));

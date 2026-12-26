@@ -52,8 +52,8 @@ export async function soundResponse(
  * `pins` keep the copies it names through cache eviction while the document is open:
  * an element whose URL served the video file and then the copy, or the reverse, stalls or fails
  * to decode. A seek in the video file reads the picture's bytes
- * around the sound it needs, which can hold play for half a second or more. The copy has the same
- * packets on the same clock. `copied` records which URLs this page uses so a live gain edit
+ * around the sound it needs, which can hold play for half a second or more. The copy keeps
+ * the source clock, with silence for gaps in PCM. `copied` records which URLs this page uses so a live gain edit
  * checks the same URL even if another copy has finished since. Export keeps the video file.
  */
 export async function soundPreview(

@@ -31,17 +31,17 @@ export const mediaArtifacts = {
 
 /** Each kind's recipe; a new one keys new cache entries. */
 const recipe = {
-  probe: "media-v14",
-  peaks: "media-v6",
+  probe: "media-v15",
+  peaks: "media-v7",
   filmstrip: "media-v7",
   frame: "media-v6",
   thumbnail: "media-v1",
   scrub: "media-v7",
   proxy: "media-v8",
   pieces: "media-v12",
-  ramp: "ramp-run-v3",
-  pcm: "pcm-v2",
-  sound: "sound-v1",
+  ramp: "ramp-run-v4",
+  pcm: "pcm-v3",
+  sound: "sound-v2",
   copy: "copy-v1",
 } satisfies Record<MediaKind, string>;
 
