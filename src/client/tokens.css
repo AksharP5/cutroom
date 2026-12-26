@@ -110,9 +110,9 @@
   --grade-wheel-hues: conic-gradient(from 90deg, var(--grade-hues));
 
   /* Signals. Three, one meaning each. Paper is you: what you hold, what you marked, what you
-     wrote, the one button that commits. Hatched or dashed is an agent: what it did and you
-     have not accepted, never solid, so it reads by shape. Red is now: the
-     playhead. Nothing is yellow. --human stays as a name so its readers turn to paper without an
+     wrote, the one button that commits. Agent edits use grey lines and dots on the ruler,
+     dashes on the rail and hatching on working pins. Red marks the playhead. Nothing is yellow.
+     --human stays as a name so its readers turn to paper without an
      edit; new code reads --selection. */
   --human: #ededed; /* paper. In and Out, your pencil on the picture, your rule. 17.4 ground, 16.5 panel */
   --on-human: #111111; /* text on --human, 16.1 */
@@ -122,12 +122,14 @@
     to right,
     var(--text-secondary) 0 3px,
     transparent 3px 7px
-  ); /* a long agent rule, sparse and quiet: the programme rail, the top of a ruler span */
+  ); /* a long agent rule, sparse and quiet: the programme rail */
   --agent-dash-y: repeating-linear-gradient(
     to bottom,
     var(--text-secondary) 0 3px,
     transparent 3px 7px
   ); /* the same rule upright: a pending change row */
+  --agent-ruler: #666666; /* changed clips, 3:1 even inside the In/Out range */
+  --agent-cut: #bdbdbd; /* a cut over a changed clip */
   --agent-band-shown: rgb(237 237 237 / 0.4); /* a ruler span as Show lands on it */
   --agent-hatch: repeating-linear-gradient(
     135deg,
@@ -311,7 +313,7 @@
   --size-row: 28px;
   --size-media-row: 36px;
   --size-ledger-row: 24px; /* inspector change and marker rows */
-  --size-ruler: 36px; /* bands: agent span 0-3 with 8px end ticks, labels 9-19, flags, marker names and playhead head 21-31 */
+  --size-ruler: 36px; /* bands: agent marks 0-8, labels 9-19, flags, marker names and playhead head 21-31 */
   --ruler-pin-top: 2px;
   --ruler-label-top: 9px;
   --ruler-flag-top: 23px;
@@ -332,6 +334,7 @@
   --size-queue-thumb-h: 27px;
   --size-pin-viewer: 16px;
   --size-pin-ruler: 6px;
+  --size-agent-tick: 10px; /* hit width and minimum spacing for grouped cuts */
   --size-playhead-head-w: 11px;
   --size-playhead-head-h: 9px; /* in the flag band; the stem starts at its tip */
   --size-zoom-slider: 48px;
@@ -390,7 +393,7 @@
   --stroke-selection: 1px; /* inner outline */
   --stroke-bracket: 2px;
   --stroke-rail: 2px; /* kind rail, agent rule on a row, your message rule, refusal rule */
-  --stroke-span: 3px; /* agent span in the ruler, the programme rail, the seam mark */
+  --stroke-span: 3px; /* the programme rail, the seam mark */
   --stroke-pencil: 3px;
   --stroke-pencil-casing: 7px;
 

@@ -359,7 +359,7 @@ test("typing a note after a stroke never drives the editor, and another note kee
   await untouched("look in to play");
 });
 
-test("owner queue order and withdrawal survive reload, and Accept clears the agent span", async ({
+test("owner queue order and withdrawal survive reload, and accepting a note clears its edit marks", async ({
   page,
   request,
 }) => {
@@ -415,7 +415,13 @@ test("owner queue order and withdrawal survive reload, and Accept clears the age
     page
       .locator(".review-row")
       .filter({ has: page.locator(".review-row-body", { hasText: body }) });
-  await expect(page.locator('[data-agent-span~="headline"]')).toBeVisible();
+  const marks = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${base}/timeline`)).json(),
+    ).agentChanges ?? [];
+  expect(await marks()).toContain("headline");
+  await expect(page.locator(".tl-pin.review")).toBeVisible();
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   await row("First note")
     .getByRole("button", { name: "Move note down" })
     .click();
@@ -437,7 +443,7 @@ test("owner queue order and withdrawal survive reload, and Accept clears the age
   await row("First note")
     .getByRole("button", { name: "Accept", exact: true })
     .click();
-  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
+  await expect.poll(marks).not.toContain("headline");
 });
 
 test("applied agent edits need no review and the badge counts only notes", async ({
@@ -489,7 +495,8 @@ test("applied agent edits need no review and the badge counts only notes", async
     .locator(".note-count");
   const chat = page.getByRole("complementary", { name: "Agent chat" });
   await expect(chat.getByText(/Applied the note\./)).toBeVisible();
-  await expect(page.locator("[data-agent-span]").first()).toBeVisible();
+  const marks = page.locator("[data-agent-span], .programme-agent");
+  await expect(marks).toHaveCount(0);
   await expect(
     chat.getByRole("button", { name: /changes? to review/ }),
   ).toHaveCount(0);
@@ -497,13 +504,23 @@ test("applied agent edits need no review and the badge counts only notes", async
   await expect(page.getByText("Nothing to review")).toBeVisible();
   const edits = page.getByRole("button", { name: "Agent edits", exact: true });
   await expect(edits).toHaveAttribute("aria-expanded", "false");
+  await expect(marks).toHaveCount(0);
   await expect(count).toHaveCount(0);
   const panel = page.getByRole("region", { name: "Review notes", exact: true });
   await expect(panel.getByRole("listitem")).toHaveCount(0);
   await edits.click();
+  await expect(page.locator("[data-agent-span]").first()).toBeVisible();
+  await expect(page.locator(".programme-agent").first()).toBeVisible();
   await expect(panel.getByRole("listitem")).toContainText("Fade the cards");
   await expect(panel.getByRole("button", { name: /^Accept/ })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: /^Undo/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(marks).toHaveCount(0);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.locator("[data-agent-span]").first()).toBeVisible();
+  await edits.click();
+  await expect(marks).toHaveCount(0);
 
   // The marks are still there when a new note arrives.
   AnnotationSchema.parse(

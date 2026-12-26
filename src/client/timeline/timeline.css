@@ -210,55 +210,54 @@
   width: calc(var(--d) / var(--span) * 100%);
   background: var(--range-band);
 }
-/* Agent work awaiting review over the frames it covers, in the pin band: bracket ends joined by a
-   dashed top rule, where the In/Out range is a flat band. */
+/* Keep the hit area above the timecodes even when the mark is only a dot. */
 .tl-agent-span {
-  --end: linear-gradient(var(--agent), var(--agent));
   position: absolute;
   top: var(--ruler-pin-top);
   left: calc(var(--f) / var(--span) * 100%);
   width: calc(var(--d) / var(--span) * 100%);
   height: var(--size-pin-ruler);
-  background:
-    var(--end) left / var(--stroke-bracket) 100% no-repeat,
-    var(--end) right / var(--stroke-bracket) 100% no-repeat,
-    var(--end) left top / 5px var(--stroke-bracket) no-repeat,
-    var(--end) right top / 5px var(--stroke-bracket) no-repeat,
-    var(--agent-dash-x) left top / 100% var(--stroke-bracket) no-repeat;
+  display: grid;
+  place-items: center;
   pointer-events: auto;
+  color: var(--agent-ruler);
 }
-/* Too narrow for bracket ends: a tick centred on its frames. */
 .tl-agent-span.tick {
-  left: calc(var(--f) * var(--ppf) * 1px - var(--size-pin-ruler) / 2);
-  width: var(--size-pin-ruler);
-  background: var(--end) center / var(--stroke-bracket) 100% no-repeat;
+  left: calc(var(--f) * var(--ppf) * 1px - var(--size-agent-tick) / 2);
+  width: var(--size-agent-tick);
+  color: var(--agent-cut);
 }
-/* Show lands on the span: a bright fill over it fades once. Opacity, so the fade is composited
-   and does not repaint the ruler. */
-.tl-agent-span.shown::before {
+.tl-agent-span::after {
+  content: "";
+  width: 100%;
+  height: var(--stroke-rail);
+  border-radius: var(--stroke-rail);
+  background: currentColor;
+}
+.tl-agent-span.tick::after {
+  width: var(--stroke-rail);
+}
+.tl-agent-span:not(.tick):is(:hover, :focus-visible) {
+  color: var(--text-secondary);
+}
+.tl-agent-span.tick:is(:hover, :focus-visible)::after {
+  width: 4px;
+  height: 4px;
+}
+.tl-agent-span::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -2px 0 -1px;
+}
+.tl-agent-span.shown::before {
   background: var(--agent-band-shown);
   opacity: 0;
-  animation: tl-agent-span-shown var(--duration-fade) var(--ease-fade);
+  animation: tl-agent-span-shown var(--duration-confirm-hold) var(--ease-fade);
 }
 @keyframes tl-agent-span-shown {
   from {
     opacity: 1;
   }
-}
-/* A taller target than the 6px band, short of the timecode labels: 10px across a tick. */
-.tl-agent-span::after {
-  content: "";
-  position: absolute;
-  inset: -2px -2px -1px;
-}
-.tl-agent-span:hover::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--overlay-hover);
 }
 .tl-bracket {
   position: absolute;

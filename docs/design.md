@@ -2,7 +2,7 @@
 
 Every surface is neutral grey (`R=G=B`), so nothing tints footage. Clip colours distinguish picture, sound and generated media.
 
-Three signals carry all chrome state. Paper is you: selection, marks, In and Out, and the primary commit button. Small agent marks are hatched and long rules use sparse grey dashes. Red is now or an error. Nothing in the chrome is yellow, and nothing in the chrome is blue.
+Three signals carry all chrome state. Paper is you: selection, marks, In and Out, and the primary commit button. Working pins are hatched. Agent edits use grey lines and dots on the ruler and sparse dashes on the programme rail. Red is now or an error. Nothing in the chrome is yellow, and nothing in the chrome is blue.
 
 ## Where values live
 
@@ -42,13 +42,13 @@ Floats and dialogs take a 1px `--edge-catch` top highlight through `--shadow-flo
 
 The only RGB spectrum in the app lives inside the Color Grading wheel (`--grade-wheel-hues` and `--curve-*`) and the HSL secondary tool, where colour is the subject being edited.
 
-| Signal                   | Meaning and use                                                                                                                                                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--selection`, `--human` | Paper. Selection outlines, brackets, armed tools, selected clip strips, In and Out, pencil marks, caret, primary button. Ink uses `--on-selection`, `--on-selection-meta`, and `--on-selection-quiet`.                               |
-| `--agent`                | Paper ink, never solid: hatched (`--agent-hatch`) on status squares and working pins, sparse dashes (`--agent-dash-x`, `-y`) on the row rule, programme rail and ruler span. Count chip ink `--on-agent`; a ringed pin is to review. |
-| `--accepted`             | Accepted notes turn neutral tertiary.                                                                                                                                                                                                |
-| `--playhead`             | Playhead head and stem, and audio meter clip.                                                                                                                                                                                        |
-| `--danger`               | Errors, refused-edit brackets, destructive actions, and offline media.                                                                                                                                                               |
+| Signal                   | Meaning and use                                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--selection`, `--human` | Paper. Selection outlines, brackets, armed tools, selected clip strips, In and Out, pencil marks, caret, primary button. Ink uses `--on-selection`, `--on-selection-meta`, and `--on-selection-quiet`. |
+| `--agent`                | Hatching on status squares and working pins, sparse dashes on the row rule and programme rail. On the ruler, `--agent-ruler` marks changed clips and `--agent-cut` marks cuts.                         |
+| `--accepted`             | Accepted notes turn neutral tertiary.                                                                                                                                                                  |
+| `--playhead`             | Playhead head and stem, and audio meter clip.                                                                                                                                                          |
+| `--danger`               | Errors, refused-edit brackets, destructive actions, and offline media.                                                                                                                                 |
 
 Use slate blue for picture and stills (`--clip-video`), green for sound (`--clip-audio`), and violet for titles, generators, compositions, and adjustment clips (`--clip-comp`). Each clip draws a rail in its family's mid tone, a near-black body (`--clip-*-body`), and a dark name strip (`--clip-*-head`). Offline clips switch to `--clip-offline-body` with a `--danger` rail and label.
 
@@ -98,7 +98,7 @@ Layers from back to front are `--z-clip`, `--z-clip-selected`, `--z-range-lines`
 
 ## Panels and sheets
 
-- **Agent chat.** Your messages are `--surface-ask` bubbles at the right and the agent's replies are plain text at the left, with a wider gap above each message so turns read apart. Panels 400px and wider read at 14/23 with 20px edges; narrower ones keep 13/20. Consecutive tool calls fold into collapsible step groups set a step quieter than the replies, in 12px tertiary; project edits stay primary. The ruler marks applied agent edits with dashed spans. Only notes contribute to the Review count.
+- **Agent chat.** Your messages are `--surface-ask` bubbles at the right and the agent's replies are plain text at the left, with a wider gap above each message so turns read apart. Panels 400px and wider read at 14/23 with 20px edges; narrower ones keep 13/20. Consecutive tool calls fold into collapsible step groups set a step quieter than the replies, in 12px tertiary; project edits stay primary. While **Review → Agent edits** is open, the ruler marks changed clips with thin grey lines and cuts with dots. Otherwise, jumping to a change briefly highlights just that change. Only notes contribute to the Review count.
 - **Menus.** A press outside a menu closes it. A left press goes no further, so dismissing a menu never selects, seeks or focuses what is under it; a right press goes on and opens its own menu. Closed by the pointer, a menu fades to `--modal-scale` over `--duration-panel-out`; closed by a key, it goes in one frame.
 - **Sheets and dialogs.** Export, Settings, and Keyboard Shortcuts open as black-room dialogs on `--surface-panel` over `--scrim`, so their `--surface-raised` wells stay lighter than the dialog. [Modal.tsx](../src/client/components/Modal.tsx) dismisses the dialog and scrim immediately on Close, Cancel, a click outside or Escape, returning focus to the trigger so the next click or key reaches the editor.
 - **Tooltips.** Name an icon button with `data-tip`, and its shortcut with `data-tip-keys`; [Tooltip.tsx](../src/client/components/Tooltip.tsx) draws one shared popover on `--surface-float`. The first waits `--delay-tooltip`, the next opens at once, and a press, key or scroll removes it.

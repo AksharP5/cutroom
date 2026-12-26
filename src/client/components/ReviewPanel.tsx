@@ -31,6 +31,7 @@ import {
   clearChangeMark,
   useProjectReviewChanges,
 } from "../edit/reviewChanges";
+import { useWorkspace } from "../workspace";
 import { showSource } from "../edit/source";
 import { transport } from "../edit/transport";
 import { passStops } from "../../shared/timeline/reviewChanges";
@@ -353,7 +354,7 @@ export function ReviewPanel({
   const view = useTimeline((state) => state.view);
   const reviewChanges = useProjectReviewChanges(projectId, visible);
   const changes = reviewChanges?.changes ?? [];
-  const [expanded, setExpanded] = useState(false);
+  const expanded = useWorkspace((state) => state.agentEditsExpanded);
   const [clearing, setClearing] = useState(false);
   // Hold the list steady while it is in use so a second click cannot undo another edit.
   const panel = useRef<HTMLElement>(null);
@@ -769,7 +770,9 @@ export function ReviewPanel({
               className="agent-edits-toggle"
               ref={toggle}
               aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
+              onClick={() =>
+                useWorkspace.setState({ agentEditsExpanded: !expanded })
+              }
             >
               <CaretRight size={11} aria-hidden />
               Agent edits

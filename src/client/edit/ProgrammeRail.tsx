@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useAgentEditsVisible } from "../workspace";
 import { agentSpans } from "../timeline/math";
 import { useTimeline } from "./timeline";
 import { frameAtScrubPointer, transport } from "./transport";
@@ -89,12 +90,13 @@ export function ProgrammeRail({
   const clips = timeline?.clips;
   const agentChanges = useTimeline((state) => state.view?.agentChanges);
   const agentMarks = useTimeline((state) => state.view?.agentMarks);
+  const inspecting = useAgentEditsVisible();
   const spans = useMemo(
     () =>
-      clips && (agentChanges?.length || agentMarks?.length)
+      inspecting && clips && (agentChanges?.length || agentMarks?.length)
         ? agentSpans(clips, new Set(agentChanges), agentMarks)
         : [],
-    [clips, agentChanges, agentMarks],
+    [inspecting, clips, agentChanges, agentMarks],
   );
   const played = useRef<HTMLSpanElement>(null);
   const tick = useRef<HTMLSpanElement>(null);
