@@ -459,6 +459,12 @@ export const ScriptPanel = memo(function ScriptPanel({
   const [readError, setReadError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const anchor = useRef<ScriptWord | null>(null);
+  // Only a plain click to seek yields its selection to playback.
+  const seekSelection = useRef<ScriptWord[] | null>(null);
+  useLayoutEffect(() => {
+    if (captionEdit || selection !== seekSelection.current)
+      seekSelection.current = null;
+  }, [captionEdit, selection]);
   /** The end of the selection that Shift-click, a drag, and Shift+Left/Right move. */
   const focus = useRef<ScriptWord | null>(null);
   const focusedButton = useRef<HTMLElement | null>(null);
@@ -1083,7 +1089,20 @@ export const ScriptPanel = memo(function ScriptPanel({
       followed.current?.script !== active.id ||
         followed.current.frame !== transport.use.getState().frame,
     );
+    const showPlayback = (running: boolean) => {
+      list.toggleAttribute("data-playing", running);
+      if (
+        running &&
+        seekSelection.current &&
+        !drag.current &&
+        useTimeline.getState().composition === active.sourceFile
+      )
+        setSelected([]);
+    };
+    showPlayback(velocity(transport.use.getState().state) !== 0);
     const stopFrames = transport.use.subscribe((state, previous) => {
+      if (state.state !== previous.state)
+        showPlayback(velocity(state.state) !== 0);
       if (state.frame === previous.frame && state.fps === previous.fps) return;
       const { num, den } = state.fps;
       const played =
@@ -1099,6 +1118,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     return () => {
       stopFrames();
       stopTimeline();
+      list.removeAttribute("data-playing");
       marked?.removeAttribute("data-current");
     };
   }, [visible, active, words]);
@@ -1131,7 +1151,9 @@ export const ScriptPanel = memo(function ScriptPanel({
         return;
       }
       anchor.current = focus.current = word;
-      setSelected([word]);
+      const next = [word];
+      seekSelection.current = toggle && !word.cut ? next : null;
+      setSelected(next);
     },
     [seekTo, extendTo, selectedWords],
   );
@@ -1584,10 +1606,18 @@ export const ScriptPanel = memo(function ScriptPanel({
           return;
         }
         if (
-          !hasSelection ||
           !(event.key === "Delete" || event.key === "Backspace") ||
           event.target instanceof HTMLInputElement ||
           event.target instanceof HTMLTextAreaElement
+        )
+          return;
+        // After playback clears a word, Delete must not fall through to a selected timeline clip.
+        if (
+          !hasSelection &&
+          !(
+            event.target instanceof Element &&
+            event.target.closest("[data-word-id], [data-pause-after]")
+          )
         )
           return;
         event.preventDefault();
@@ -1922,6 +1952,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             style={{ "--time-width": `${timeWidth}ch` }}
             aria-label="Transcript words"
             data-quick={quickEdit || undefined}
+            data-selecting={hasSelection || !!stroke || undefined}
             data-stroke={stroke?.action}
             aria-busy={busy}
             onMouseOver={(event) => showTime(event.target)}

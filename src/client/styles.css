@@ -3304,10 +3304,15 @@ button.chat-steps[data-finished]:hover {
   box-shadow: inset 0 -2px var(--text-tertiary);
 }
 .transcript-words button[data-current]:not(.word-selected) {
-  background: var(--surface-active);
+  --word-background: var(--surface-active);
+  background: var(--word-background);
   box-shadow:
-    -0.2em 0 var(--surface-active),
-    0.2em 0 var(--surface-active);
+    -0.2em 0 var(--word-background),
+    0.2em 0 var(--word-background);
+}
+.transcript-words[data-playing]:not([data-selecting]) button[data-current] {
+  --word-background: var(--text-primary);
+  color: var(--surface-ground);
 }
 .transcript-words button.word-cut:not(.word-selected) {
   color: var(--text-tertiary);
