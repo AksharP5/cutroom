@@ -164,8 +164,8 @@ export interface TimelineClock {
   frame(): number;
   /** The way playback runs: 1 forward, -1 in reverse, 0 when stopped or scrubbing. */
   direction(): 1 | 0 | -1;
-  /** Calls back when the frame changes and at no other time, at most once per displayed frame. */
-  subscribe(listener: () => void): () => void;
+  /** Only frame changes call the listener. Playback can start on the same frame. */
+  subscribe(listener: () => void, onStart?: () => void): () => void;
 }
 export interface TimelinePin {
   id: string;
@@ -1925,6 +1925,7 @@ export function Timeline({
       scroller.current,
       grid.current,
       header.current,
+      clock.frame,
       (flush, zooming = false, stretching = false) => {
         const state = created.state();
         publishProgrammeViewport({
@@ -2022,7 +2023,7 @@ export function Timeline({
       programmeViewport.setState(null, true);
       viewport.current = null;
     };
-  }, [sizes]);
+  }, [sizes, clock]);
 
   // Each composition opens at the zoom and scroll it was left at, also after a reload. Kept
   // before the new timeline is measured, while the viewport still holds the one being left.
@@ -2116,7 +2117,7 @@ export function Timeline({
         viewport.current?.follow(frame, clock.direction());
     };
     write();
-    return clock.subscribe(write);
+    return clock.subscribe(write, () => viewport.current?.resumeFollow());
   }, [clock, markSpeedPlayhead]);
 
   useEffect(() => {
@@ -2132,11 +2133,7 @@ export function Timeline({
   function zoomTo(position: number, animate: boolean) {
     const view = viewport.current;
     if (!view) return;
-    view.zoomTo(
-      sliderToZoom(position, view.state().fit),
-      clock.frame(),
-      animate,
-    );
+    view.zoomTo(sliderToZoom(position, view.state().fit), animate);
   }
   function sliderPosition(event: PointerEvent<HTMLDivElement>) {
     const track = event.currentTarget.getBoundingClientRect();
@@ -2146,12 +2143,12 @@ export function Timeline({
   }
   function stepZoom(factor: number) {
     const view = viewport.current;
-    view?.zoomTo(view.state().ppf * factor, clock.frame());
+    view?.zoomTo(view.state().ppf * factor);
   }
   useKeymap({
     viewZoomSubZoomIn: () => stepZoom(ZOOM_STEP),
     viewZoomSubZoomOut: () => stepZoom(1 / ZOOM_STEP),
-    viewZoomSubZoomToFit: () => viewport.current?.toggleFit(clock.frame()),
+    viewZoomSubZoomToFit: () => viewport.current?.toggleFit(),
     cutroomZoomToSelection: () => {
       const span = selectedSpan(timeline, selection);
       if (span) viewport.current?.zoomToRange(span);
@@ -2179,7 +2176,7 @@ export function Timeline({
     // The transport binds the same keys; on the slider they zoom and nothing else.
     event.preventDefault();
     event.stopPropagation();
-    view.zoomTo(target, clock.frame());
+    view.zoomTo(target);
   }
 
   function scrub(clientX: number) {
@@ -2328,7 +2325,7 @@ export function Timeline({
                   if (event.currentTarget.hasPointerCapture(event.pointerId))
                     zoomTo(sliderPosition(event), false);
                 }}
-                onDoubleClick={() => viewport.current?.fit(clock.frame())}
+                onDoubleClick={() => viewport.current?.fit()}
                 onKeyDown={zoomKey}
               >
                 <i ref={zoomThumb} className="tl-zoom-thumb" />
@@ -2339,7 +2336,7 @@ export function Timeline({
           <div
             className="tl-ruler"
             ref={ruler}
-            title="Click or drag to move the playhead"
+            title="Click or drag to move the playhead. Middle-drag to pan."
             onPointerEnter={(event) => {
               if (
                 event.pointerType === "touch" ||

@@ -115,8 +115,10 @@ const clock: TimelineClock = {
     const speed = velocity(useTransport.getState().state);
     return speed > 0 ? 1 : speed < 0 ? -1 : 0;
   },
-  subscribe: (listener) =>
+  subscribe: (listener, onStart) =>
     useTransport.subscribe((state, previous) => {
+      if (onStart && state.state !== previous.state && velocity(state.state))
+        onStart();
       if (state.frame !== previous.frame) listener();
     }),
 };
