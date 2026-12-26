@@ -131,7 +131,7 @@ for (const mode of [
       : "<style>body{margin:0}video{position:absolute;inset:0;width:100%;height:100%;}</style>";
     const picture = parked
       ? `<video id="picture" class="clip" ${media} muted data-start="0" data-duration="18" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>`
-      : `<video id="picture" class="clip" ${timing} ${embedded ? `data-has-audio="true" data-fx-chain='${fx}'` : "muted"} data-track-index="0"></video>`;
+      : `<video id="picture" class="clip" ${timing} ${embedded ? `data-hf-id="hf-ab18" data-has-audio="true" data-fx-chain='${fx}'` : "muted"} data-track-index="0"></video>`;
     const content = `
       <main id="${id}" data-composition-id="${id}" data-no-timeline data-width="640" data-height="360" data-fps="30" data-duration="${duration}">
       <hf-audio-group id="dialogue" data-volume="0.5"></hf-audio-group>
@@ -517,6 +517,18 @@ for (const mode of [
       expect(await readFile(source, "utf8")).toBe(savedSource);
       await page.screenshot({ path: info.outputPath("prepared-ramp.png") });
       if (embedded) {
+        // The prepared sound belongs to the video even though it's a separate element.
+        await writeFile(
+          source,
+          html
+            .replace('data-start="0"', 'data-start="1"')
+            .replace('data-duration="6"', 'data-duration="7"'),
+        );
+        await expect(frame.locator("#picture")).toHaveAttribute(
+          "data-start",
+          "1",
+        );
+        await expect(audio).toHaveAttribute("data-start", "1");
         // Changing the real muted attribute would make this authored picture vanish.
         const ready = await live.getAttribute("src");
         await writeFile(

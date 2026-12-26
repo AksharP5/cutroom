@@ -1069,10 +1069,11 @@ export function Viewer({
               pipeline.current?.loadedRevision === preview.linked;
             const live =
               shownMix &&
-              usePipeline.getState().active &&
-              (linked ||
-                (useTransport.getState().state.kind === "playing" &&
-                  !pipeline.current?.holding))
+              (shownMix.startsWith("timing:") ||
+                (usePipeline.getState().active &&
+                  (linked ||
+                    (useTransport.getState().state.kind === "playing" &&
+                      !pipeline.current?.holding))))
                 ? `&cutroom-layout=${documentId.current}-${picture.gen}&cutroom-shown=${encodeURIComponent(shownMix)}` +
                   (linked
                     ? `&cutroom-applied=${encodeURIComponent(JSON.stringify(pipeline.current?.applied))}`

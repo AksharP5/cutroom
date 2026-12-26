@@ -1157,12 +1157,7 @@ test("script-free timing edits and track gain keep the preview's sound in sync",
   await expect(stage).toHaveAttribute("data-preview-ready");
   await expect(stage).not.toHaveAttribute("data-preview-ready", token!);
   expect(await document()).toBe(origin);
-  token = await stage.getAttribute("data-preview-ready");
-  await edit([{ type: "setTrack", index: 2, volume: 0.5 }]);
   const bus = live.locator('hf-audio-group[data-cutroom-track="2"]');
-  await expect(bus).toHaveAttribute("data-volume", "0.5");
-  await expect(stage).toHaveAttribute("data-preview-ready");
-  await expect(stage).not.toHaveAttribute("data-preview-ready", token!);
   const matches = (volume: number) =>
     live.locator("main").evaluate((_, volume) => {
       const win = window as Window & {
@@ -1174,6 +1169,10 @@ test("script-free timing edits and track gain keep the preview's sound in sync",
   await page.getByRole("region", { name: "Viewer", exact: true }).click();
   await page.keyboard.press("Home");
   await page.keyboard.press("Space");
+  // The fader moves during Play, on the page that took the paused timing edit.
+  await expect.poll(() => matches(1)).toBe(true);
+  await edit([{ type: "setTrack", index: 2, volume: 0.5 }]);
+  await expect(bus).toHaveAttribute("data-volume", "0.5");
   await expect.poll(() => matches(0.5)).toBe(true);
   await edit([{ type: "setTrack", index: 2, volume: 0.25 }]);
   await expect.poll(() => matches(0.25)).toBe(true);
