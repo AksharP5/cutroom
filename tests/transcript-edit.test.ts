@@ -2275,6 +2275,28 @@ test("Script restores words a timeline range delete took, and words cut at the h
   }
 });
 
+test("restoring a Script cut gives back the long pauses it took between two earlier cuts", async () => {
+  const { fixture, service, edit, track } = await wordsProject("Break", "", [
+    { id: "intro", text: "Intro", start: 0.1, end: 0.5 },
+    { id: "one", text: "One", start: 1, end: 2 },
+    { id: "two", text: "Two", start: 12, end: 13 },
+    { id: "three", text: "Three", start: 26, end: 27 },
+    { id: "end", text: "End", start: 28, end: 29 },
+  ]);
+  try {
+    await edit("cut", "one", "three");
+    const before = await track(0);
+    await edit("cut", "two");
+    expect(await track(0)).toHaveLength(2);
+    await edit("restore", "two");
+    expect(await track(0)).toEqual(before);
+    expect(await track(1)).toEqual(before);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("cutting a word a razor splits takes all of it, whichever side holds its midpoint", async () => {
   // w5 plays 5.0 s to 5.9 s, frames 150 to 177; its midpoint is 5.45 s. A razor after the
   // midpoint, at 5.467 s, and one before it, at 5.167 s.
