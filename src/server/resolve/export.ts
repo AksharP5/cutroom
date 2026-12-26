@@ -15,6 +15,7 @@ import {
 import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { audioClockFilter } from "@hyperframes/parsers/media-streams";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath, mediaKind, mediaName } from "../../shared/media";
 import type { ResolveExport } from "../../shared/export";
@@ -252,7 +253,7 @@ async function prepareSound(
     const stem = `${safeName(basename(path, extname(path)), "Media")} sound`;
     const target = join(folder, freeName(taken, stem, ".wav"));
     // Cutroom's MP4 plays mono at full level on both sides. Resolve's mono pan reduces each side by 3 dB.
-    const filters = ["aresample=async=1:first_pts=0"];
+    const filters: string[] = [audioClockFilter(audio.codec)];
     if (audio.channels === 1) filters.push("pan=stereo|FL=c0|FR=c0");
     const child = Bun.spawn(
       tied([
