@@ -408,8 +408,14 @@ export const ScriptPanel = memo(function ScriptPanel({
   const recordJob = useCallback(
     (value: TranscriptJob | null) => {
       if (value?.status === "running") pendingTranscript.current = null;
-      if (value?.status === "complete" && value.transcriptId && !value.filling)
+      if (
+        value?.status === "complete" &&
+        value.transcriptId &&
+        !value.filling
+      ) {
         pendingTranscript.current = value.transcriptId;
+        setNotice(value.message);
+      }
       try {
         const key = `cutroom:transcription:${projectId}`;
         if (value?.status === "running")
