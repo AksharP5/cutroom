@@ -3120,7 +3120,7 @@ button.chat-steps[data-finished]:hover {
 }
 .transcript-sentence {
   display: grid;
-  grid-template-columns: var(--time-width) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 0 10px;
   padding-bottom: 10px;
   content-visibility: auto;
@@ -3129,6 +3129,8 @@ button.chat-steps[data-finished]:hover {
     calc(round(up, var(--characters) / 27, 1) * 24px + 10px);
 }
 .transcript-words .script-time {
+  width: var(--time-width);
+  white-space: nowrap;
   align-self: start;
   color: var(--text-tertiary);
   font-family: var(--font-num);
