@@ -159,25 +159,41 @@ const layoutKeys = (t: Timeline) => {
   );
 };
 
-test("older Camera close-ups survive unrelated edits until Head box is reset", () => {
-  const base = setup();
+/** Early versions saved the automatic framing in the picture without setting a head box. */
+function legacyCamera(
+  base: ReturnType<typeof setup>,
+  from: number,
+  to: number,
+) {
   const src = "camera.mp4";
   const camera = {
     ...base.timeline.sources![src]!,
     size: { width: 2560, height: 1440 },
   };
   const sources = { ...base.timeline.sources, [src]: camera };
+  const close = save(
+    base.html,
+    {
+      ...base.timeline,
+      sources: { ...sources, [src]: { ...camera, head: DEFAULT_HEAD } },
+    },
+    [{ type: "setScene", from, to, scene: "camera" }],
+  );
+  return {
+    html: close.html,
+    timeline: { ...close.timeline, sources },
+    camera,
+    sources,
+  };
+}
+
+test("older Camera close-ups survive unrelated edits until Head box is reset", () => {
+  const base = setup();
+  const src = "camera.mp4";
   for (const to of [180, 90]) {
-    // Earlier builds drew the default box but did not record it in the source settings.
-    const close = save(
-      base.html,
-      {
-        ...base.timeline,
-        sources: { ...sources, [src]: { ...camera, head: DEFAULT_HEAD } },
-      },
-      [{ type: "setScene", from: 0, to, scene: "camera" }],
-    );
-    const old = { ...settingsOf(close.timeline), sources };
+    const close = legacyCamera(base, 0, to);
+    const { sources, camera } = close;
+    const old = settingsOf(close.timeline);
     const loaded = parseComposition(close.html, old, { mediaLengths });
     expect(settingsOf(loaded.timeline)).toEqual(old);
     expect(
@@ -247,21 +263,10 @@ test("older Camera close-ups survive unrelated edits until Head box is reset", (
 
 test("restoring an old close-up leaves wide shots from the same file and the source settings alone", () => {
   const base = setup();
-  const src = "camera.mp4";
-  const size = { width: 2560, height: 1440 };
-  const camera = { ...base.timeline.sources![src]!, size };
-  const sources = { ...base.timeline.sources, [src]: camera };
-  const close = save(
-    base.html,
-    {
-      ...base.timeline,
-      sources: { ...sources, [src]: { ...camera, head: DEFAULT_HEAD } },
-    },
-    [{ type: "setScene", from: 0, to: 180, scene: "camera" }],
-  );
-  const settings = { ...settingsOf(close.timeline), sources };
+  const close = legacyCamera(base, 0, 180);
+  const settings = settingsOf(close.timeline);
   for (const to of [90, 180]) {
-    const wide = save(base.html, { ...base.timeline, sources }, [
+    const wide = save(base.html, close.timeline, [
       { type: "setScene", from: 0, to, scene: "camera" },
     ]);
     const original = close.html.match(/<video id="cam"[^>]*><\/video>/)![0];
@@ -270,15 +275,9 @@ test("restoring an old close-up leaves wide shots from the same file and the sou
       .replace('data-start="0"', 'data-start="6"')
       .replace('data-link="take"', 'data-link="other"');
     const html = wide.html.replace("</main>", restored + "</main>");
-    const parsed = parseComposition(html, settings, { mediaLengths });
-    const after = run(parsed.timeline, [
+    const { html: written, timeline: after } = save(html, close.timeline, [
       { type: "setClip", clipId: "voice", volume: 0.5 },
     ]);
-    const written = patchComposition(parsed, after, origins);
-    const reread = parseComposition(written, settingsOf(after), {
-      mediaLengths,
-    });
-    expect(timelineReadbackMatches(reread.timeline, after)).toBe(true);
     expect(after.clips.find((c) => c.id === "legacy")).toMatchObject({
       scaleX: 1.3333,
       y: 108,
@@ -292,6 +291,71 @@ test("restoring an old close-up leaves wide shots from the same file and the sou
       lintEdit(written, "index.html", settingsOf(after)).map((f) => f.code),
     ).not.toContain("scene_head_cropped");
   }
+});
+
+for (const [position, from, to, at] of [
+  ["before", 0, 90, 120],
+  ["after", 90, 180, 60],
+] as const) {
+  test(`rejoin an older Camera shot ${position} a split in Side by side`, () => {
+    const original = legacyCamera(setup(true), from, to);
+    const split = save(original.html, original.timeline, [
+      { type: "split", at },
+    ]);
+    const right = split.timeline.clips.find(
+      (c) => c.src === "camera.mp4" && c.start === at,
+    )!;
+    const joined = save(split.html, split.timeline, [
+      { type: "join", from: "cam", to: right.id },
+    ]);
+    const shots = sceneRuns(joined.timeline, frameSize)(cam(joined.timeline));
+    expect(shots.map((s) => s.frame)).toEqual([0, 90]);
+    expect(shots.find((s) => s.frame === from)!.placement.scaleX).toBe(1.3333);
+  });
+}
+
+test("a ripple trim restores the old close-up across a cut inside Side by side", () => {
+  const original = legacyCamera(setup(true), 0, 60);
+  const html = original.html.replace(
+    "</main>",
+    '<audio id="bed" src="bed.wav" data-track-index="2" data-start="0" data-duration="3"></audio></main>',
+  );
+  const held = save(html, original.timeline, [
+    { type: "setScene", from: 120, to: 180, scene: "inset" },
+  ]);
+  const trim = (to: number) => ({
+    type: "trim" as const,
+    clipId: "bed",
+    edge: "end" as const,
+    ripple: true,
+    to,
+  });
+  const cut = save(held.html, held.timeline, [trim(70)]);
+  const restored = save(cut.html, cut.timeline, [trim(90)]);
+  expect(cam(restored.timeline).duration).toBe(180);
+  expect(cam(restored.timeline).sceneSteps).toEqual(
+    cam(held.timeline).sceneSteps,
+  );
+  expect(
+    sceneRuns(restored.timeline, frameSize)(cam(restored.timeline))[0]!
+      .placement.scaleX,
+  ).toBe(1.3333);
+});
+
+test("joining an older close-up to a new wide Camera shot cannot silently zoom the wide shot", () => {
+  const original = legacyCamera(setup(true), 0, 90);
+  const split = save(original.html, original.timeline, [
+    { type: "split", at: 120 },
+  ]);
+  const right = split.timeline.clips.find(
+    (c) => c.src === "camera.mp4" && c.start === 120,
+  )!;
+  const wide = save(split.html, split.timeline, [
+    { type: "setScene", from: 120, to: 180, scene: "camera" },
+  ]);
+  expect(() =>
+    run(wide.timeline, [{ type: "join", from: "cam", to: right.id }]),
+  ).toThrow(/framing differs/);
 });
 
 test("a scene three frames before a dissolve changes no sound, FX, link or transition", () => {
