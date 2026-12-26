@@ -3271,6 +3271,21 @@ button.chat-steps[data-finished]:hover {
 .transcript-words button:focus-visible {
   outline-offset: calc(-1 * var(--focus-ring-width));
 }
+.transcript-words button.script-pause {
+  margin-right: 0.3em;
+  padding: 0 3px;
+  color: var(--text-secondary);
+  font-family: var(--font-num);
+  font-size: var(--type-xs);
+  font-variant-numeric: tabular-nums;
+}
+.script-pause::after {
+  content: "[" attr(data-duration) "]";
+}
+.transcript-words button.script-pause[aria-pressed="true"] {
+  color: var(--surface-ground);
+  background: var(--text-primary);
+}
 .transcript-words button.word-selected {
   border-radius: 0;
   background: var(--text-primary);
