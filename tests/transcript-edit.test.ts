@@ -460,6 +460,7 @@ for (const finish of [
   "fill",
   "cancel",
   "none",
+  "invalid times",
   "dismiss",
   "replace",
   "swap media",
@@ -606,19 +607,23 @@ for (const finish of [
           "anullsrc=r=48000:cl=mono:d=10",
           join(project.path, "voice.wav"),
         ]);
+      const mistimed = [
+        { id: "zero", text: "so", start: 1.4, end: 1.4 },
+        { id: "backwards", text: "then", start: 1.5, end: 1.49 },
+      ];
       const heard = [
         { id: "one", text: "wrong", start: 0, end: 1.05 },
         { id: "before", text: "COME,", start: 0.92, end: 1.2 },
         { id: "two", text: "um", start: 0.95, end: 1.9 },
+        ...(finish === "fill" ? mistimed : []),
         { id: "after", text: "Here", start: 1.6, end: 1.99 },
         { id: "three", text: "overlap", start: 1.85, end: 2.4 },
         { id: "repeat", text: "here", start: 3.1, end: 3.35 },
         { id: "four", text: "now", start: 3.35, end: 3.65 },
       ];
-      await writeFile(
-        join(project.path, "heard.tmp"),
-        JSON.stringify(finish === "none" ? [] : heard),
-      );
+      const result =
+        finish === "none" ? [] : finish === "invalid times" ? mistimed : heard;
+      await writeFile(join(project.path, "heard.tmp"), JSON.stringify(result));
       await rename(
         join(project.path, "heard.tmp"),
         join(project.path, "heard.json"),
@@ -667,7 +672,7 @@ for (const finish of [
             )
           ).ok,
         ).toBe(true);
-      } else if (finish === "none") {
+      } else if (finish === "none" || finish === "invalid times") {
         expect(task.job.status, task.job.error).toBe("complete");
         expect(task.job.message).toBe("No more words found");
       } else expect(task.job.status).toBe("cancelled");
