@@ -244,6 +244,38 @@ test("clicking the only selected word again clears it without seeking or restori
   ).toHaveCount(0);
 });
 
+test("cut words at the end seek to the last frame without reloading the timeline", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 5, 1);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const playhead = page.getByRole("button", { name: /^Current time/ });
+  await button("delta").click();
+  await button("echo").click({ modifiers: ["Shift"] });
+  await button("Cut").click();
+  await expect(panel.locator(".word-cut")).toHaveText(["delta", "echo"]);
+  await waitForPreview(page);
+  await button("bravo").click();
+  await expect(playhead).toHaveText("00:00:01:00");
+  const reads: string[] = [];
+  page.on("request", (req) => {
+    const path = new URL(req.url()).pathname;
+    if (req.method() === "GET" && path.endsWith("/timeline")) reads.push(path);
+  });
+  await button("delta").click();
+  await expect(playhead).toHaveText("00:00:02:29");
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(panel.locator('.word-cut[aria-pressed="true"]')).toHaveText([
+    "delta",
+    "echo",
+  ]);
+  await button("bravo").click();
+  await expect(playhead).toHaveText("00:00:01:00");
+  expect(reads).toEqual([]);
+});
+
 test("hidden cut words stay out of Restore across a reload until shown again", async ({
   page,
   request,

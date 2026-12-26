@@ -105,7 +105,7 @@ type Footage = Pick<MediaClip, "sourceFile" | "mediaPath" | "label">;
 const clipKey = (clip: Pick<Footage, "sourceFile" | "mediaPath">) =>
   `${clip.sourceFile}:${clip.mediaPath}`;
 
-type TranscriptWord = TranscriptView["words"][number];
+export type TranscriptWord = TranscriptView["words"][number];
 
 const wordAt = (target: EventTarget | null) => {
   const index =
@@ -353,7 +353,11 @@ export const ScriptPanel = memo(function ScriptPanel({
   transcriptVersion: string;
   visible: boolean;
   onChange: () => Promise<void>;
-  onSeek: (time: number, compositionPath?: string, reveal?: boolean) => void;
+  onSeek: (
+    time: number,
+    compositionPath?: string,
+    word?: TranscriptWord,
+  ) => void;
   onAsk: (prompt: string) => void;
 }) {
   const [media, setMedia] = useState<MediaClip[] | null>(null);
@@ -986,7 +990,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const seekTo = useCallback(
     (word: TranscriptWord | undefined) => {
       const time = word?.timelineStart ?? word?.cutAt;
-      if (active && time !== undefined) onSeek(time, active.sourceFile, true);
+      if (active && time !== undefined) onSeek(time, active.sourceFile, word);
     },
     [active, onSeek],
   );
