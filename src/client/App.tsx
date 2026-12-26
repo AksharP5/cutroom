@@ -753,12 +753,13 @@ export function App() {
         (target === before.duration && !word?.cut)
       ) {
         const epoch = currentCompositionEpoch();
+        const command = transport.commandId;
         await loadTimeline(expectedProject, projectRequests.current.signal);
         if (
           activeProjectId.current !== expectedProject ||
           currentCompositionEpoch() !== epoch ||
           request !== seekRequest.current ||
-          useTransport.getState().state !== before.state
+          transport.commandId !== command
         )
           return;
       }
