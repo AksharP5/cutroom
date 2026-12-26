@@ -702,7 +702,7 @@ export function changedFrames(
   return { from, to };
 }
 
-/** Frames on the ruler where agent work waits for review, and the clips it changed there. */
+/** An agent edit on the ruler, covering changed clips or a cut. */
 export interface AgentSpan {
   from: number;
   to: number;

@@ -500,7 +500,11 @@ export function App() {
         return;
       showToast(error instanceof Error ? error.message : String(error));
     });
-    useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
+    useWorkspace.setState({
+      agentEditsExpanded: false,
+      fileChanges: {},
+      fileListingCompositions: {},
+    });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = 0;

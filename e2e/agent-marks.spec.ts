@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { seekFrame } from "./position-helpers";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { ReviewItemSchema } from "../src/shared/review";
@@ -308,13 +308,12 @@ test("replacing rendered media reviews its clip and keeps owner replacements unm
   expect((await remove("external")).ok()).toBe(true);
   await upload(blue, true);
   await expect.poll(pixel).toEqual([0, 0, 254]);
-  await expect(page.locator("[data-agent-span]")).toHaveCount(1);
   const view = TimelineViewSchema.parse(
     await (await request.get(`${base}/timeline?clipEdits=1`)).json(),
   );
   expect(view.agentChanges).toEqual(["title"]);
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByRole("button", { name: "Agent edits", exact: true }).click();
+  await openAgentEdits(page);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(1);
   await expect(
     page.getByRole("button", { name: "Clear all marks", exact: true }),
   ).toBeVisible();

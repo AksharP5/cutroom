@@ -252,7 +252,7 @@
 .tl-agent-span.shown::before {
   background: var(--agent-band-shown);
   opacity: 0;
-  animation: tl-agent-span-shown var(--duration-fade) var(--ease-fade);
+  animation: tl-agent-span-shown var(--duration-confirm-hold) var(--ease-fade);
 }
 @keyframes tl-agent-span-shown {
   from {

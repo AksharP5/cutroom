@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 import { historyStep } from "./menus";
 
 const exec = promisify(execFile);
@@ -181,7 +181,13 @@ test("inspector commits, scrubs, cancels, clears marks on MCP edits and exports 
     // Observe the frame that the timeline lands. Changes must already be in that same frame.
     await page.evaluate(() => {
       const observer = new MutationObserver(() => {
-        if (!document.querySelector('[data-agent-span~="picture"]')) return;
+        if (
+          document.querySelector<HTMLInputElement>(
+            'input[aria-label="Opacity"]',
+          )?.value !== "40%"
+        )
+          return;
+        observer.disconnect();
         requestAnimationFrame(
           () =>
             (document.documentElement.dataset.ledgerInFrame = String(
@@ -250,6 +256,7 @@ test("inspector commits, scrubs, cancels, clears marks on MCP edits and exports 
       agentRow.getByRole("button", { name: "Clear mark", exact: true }),
     ).toBeVisible();
     await expect(agentRow).not.toContainText("Accepted");
+    await openAgentEdits(page);
     await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(1);
     await expect(inspector.locator(".inspector-history > summary")).toHaveText(
       /^Changes\s*\d+$/,

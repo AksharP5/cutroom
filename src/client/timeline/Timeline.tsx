@@ -4,7 +4,7 @@ import { syncOffsets } from "../../shared/timeline/sync";
 import { setRowHeight, useTrackResize } from "./heights";
 import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
-import { showToast, useWorkspace } from "../workspace";
+import { showToast, useAgentEditsVisible, useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
 import { isWebAddress } from "../../shared/media";
 import { clipVideoPath, usePreparation } from "../edit/preparation";
@@ -193,7 +193,7 @@ export interface TimelineProps {
   clock: TimelineClock;
   /** Review notes shown on the ruler's top edge. */
   pins: readonly TimelinePin[];
-  /** Clips with agent edits awaiting review, drawn as spans on the ruler. */
+  /** Clips to highlight while inspecting agent edits. */
   agentChanges?: ReadonlySet<string>;
   agentMarks?: readonly AgentMark[];
   /** An agent span was clicked: select its clips so Changes lists the work. */
@@ -752,6 +752,7 @@ const Ruler = memo(function Ruler({
   }>();
   // Each Show fades its span once, now or when the scroll mounts it. Read here, not passed down,
   // so a Show redraws the ruler alone and not the whole timeline.
+  const inspecting = useAgentEditsVisible();
   const reveal = useTimeline((state) => state.reveal);
   const [flash, setFlash] = useState<FrameRange | null>(null);
   const [revealed, setRevealed] = useState(reveal);
@@ -762,19 +763,33 @@ const Ruler = memo(function Ruler({
   // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
   // keeps its company as the ruler scrolls.
   const drawn = useMemo(
-    () => clusterMarks(spans, tickWidth / ppf),
-    [spans, tickWidth, ppf],
+    () => (inspecting ? clusterMarks(spans, tickWidth / ppf) : spans),
+    [inspecting, spans, tickWidth, ppf],
   );
-  const inView = drawn.filter(
-    (span) => span.to >= frames.from && span.from <= frames.to,
-  );
+  // Outside Review, Show and the change shortcuts briefly reveal just their target.
+  const highlighted = (span: AgentSpan) =>
+    flash &&
+    (span.clips.length
+      ? flash.from === span.from && flash.to === span.to
+      : flash.from === flash.to &&
+        span.from <= flash.from &&
+        flash.from <= span.to);
+  const inView =
+    !inspecting && !flash
+      ? []
+      : drawn.filter(
+          (span) =>
+            span.to >= frames.from &&
+            span.from <= frames.to &&
+            (inspecting || highlighted(span)),
+        );
   const wide = (span: AgentSpan) => (span.to - span.from) * ppf >= tickWidth;
   const spanKey = (span: AgentSpan) =>
     span.clips.length ? span.clips.join(" ") : `frame:${span.from}`;
   const spanButton = (span: AgentSpan, tick: boolean) => (
     <button
       key={spanKey(span)}
-      className={`tl-agent-span${tick ? " tick" : ""}${flash && (span.clips.length ? flash.from === span.from : span.from <= flash.from && flash.from <= span.to) ? " shown" : ""}`}
+      className={`tl-agent-span${tick ? " tick" : ""}${highlighted(span) ? " shown" : ""}`}
       data-agent-span={spanKey(span)}
       data-unscaled={tick || undefined}
       style={

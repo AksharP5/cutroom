@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 
 test("Alt+' and Alt+; visit every agent span and cut mark forward and back, without wrapping or changing the selection", async ({
   page,
@@ -55,7 +55,8 @@ test("Alt+' and Alt+; visit every agent span and cut mark forward and back, with
   await agentEdit("Cut e", [{ type: "remove", clipIds: ["e"], ripple: true }]);
   // Cutting the last clip marks the frame just past the new end.
   await agentEdit("Cut j", [{ type: "remove", clipIds: ["j"], ripple: true }]);
-  await expect(page.locator("[data-agent-span]")).toHaveCount(4);
+  await expect(page.locator('[data-clip="j"]')).toHaveCount(0);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
 
   await page.locator('[data-clip="a"]').click();
   const selected = page.locator('[data-clip-outline="a"]');
@@ -67,6 +68,7 @@ test("Alt+' and Alt+; visit every agent span and cut mark forward and back, with
   const visit = async (key: string, at: string, span: string) => {
     await page.keyboard.press(key);
     await expect(time).toHaveText(at);
+    await expect(page.locator("[data-agent-span]")).toHaveCount(1);
     await expect(page.locator(`[data-agent-span="${span}"]`)).toHaveClass(
       /\bshown\b/,
     );
@@ -151,6 +153,7 @@ test("a cut mark says what it took out, close cuts draw as one with a count, and
   });
   expect(response.ok(), await response.text()).toBe(true);
 
+  await openAgentEdits(page);
   // The cuts close at 120, 300 and 304. At Fit the last two marks have overlapping hit areas.
   const filler = page.locator('[data-agent-span="frame:120"]');
   await expect(filler).toHaveAttribute(
