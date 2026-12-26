@@ -6032,7 +6032,9 @@ function installPreviewBridge(
                 audioRun?.owner === audio ||
                 audioRun?.followers.has(audio) ||
                 typeof clip.src !== "string" ||
-                !/^assets\/[\w.-]+\.mkv$/i.test(clip.src) ||
+                !/^assets\/[\w.-]+\.mkv(?:\?cutroom-sound=1)?$/i.test(
+                  clip.src,
+                ) ||
                 !audio.parentElement?.matches(ROOT_COMPOSITION) ||
                 audio.id !== clip.id ||
                 audio.dataset.hfCutroomClipId !== clip.id ||
