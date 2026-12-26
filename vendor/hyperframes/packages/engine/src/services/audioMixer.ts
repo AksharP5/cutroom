@@ -728,6 +728,18 @@ const FAIL_ON_READ_ERROR_INSTEAD_OF_ENDING_THERE = ["-xerror"];
 const SIDECAR_WARM_UP_SECONDS = 1;
 const LONGEST_OPUS_PACKET_SECONDS = 0.12;
 
+/** Two times rounded to the millisecond can be this far from the distance between them. */
+const ROUNDED_TIMES_SECONDS = 0.0011;
+
+/**
+ * Puts sound whose packet times were rounded back on its own samples. Packets of one length start at whole multiples of
+ * it, so the nearest multiple is the true time. One further off than rounding explains, as after a gap, keeps its time.
+ */
+function packetGridFilter(startSeconds: number): string {
+  const start = `round(${startSeconds}*SR)`;
+  return `asetpts='st(0,${start}+round((PTS-${start})/NB_SAMPLES)*NB_SAMPLES);if(lt(abs(ld(0)-PTS),${ROUNDED_TIMES_SECONDS}*SR),ld(0),PTS)'`;
+}
+
 /** Source seconds decoded before a seek point, so a codec's first frames there come out whole. */
 const SEEK_PREROLL = 0.25;
 
@@ -739,12 +751,16 @@ const SEEK_PREROLL = 0.25;
  * rather than `-start_at_zero`, which FFmpeg 7 and earlier place on the codec priming Matroska
  * stores before zero, a packet early. A read that would seek before a later stream's first packet
  * (`latestStreamLeadSeconds`) decodes from the start instead, since such a seek can skip samples;
- * the trim pads with silence where the sound starts after `from`.
+ * the trim pads with silence where the sound starts after `from`. Rounded packet times are corrected
+ * first, or two reads of one recording could skip or repeat a few samples where they meet.
  */
 export function exactAudioRead(
   from: number,
   seconds: number,
-  file: Pick<AudioMetadata, "startSeconds" | "latestStreamLeadSeconds">,
+  file: Pick<
+    AudioMetadata,
+    "startSeconds" | "latestStreamLeadSeconds" | "roundedAudioStartSeconds"
+  >,
 ) {
   const time = (value: number) => String(Number(value.toFixed(6)));
   const seek = from - SEEK_PREROLL;
@@ -755,6 +771,9 @@ export function exactAudioRead(
       ...(seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0) ? ["-ss", time(seek)] : []),
     ],
     filter: [
+      ...(file.roundedAudioStartSeconds === undefined
+        ? []
+        : [packetGridFilter(file.roundedAudioStartSeconds)]),
       `atrim=start=${time(at)}:end=${time(at + seconds)}`,
       `asetpts=PTS-${time(at)}/TB`,
       "aresample=async=1:first_pts=0",

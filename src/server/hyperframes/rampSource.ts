@@ -83,6 +83,10 @@ async function localDecoder(
   const offset = /\b(mp4|webm)\b/.test(probe.format.format_name ?? "")
     ? Math.max(0, first)
     : 0;
+  const soundStart = Number.parseFloat(sound?.start_time ?? "");
+  const rounded =
+    probe.format.format_name?.includes("matroska") &&
+    Number.isFinite(soundStart);
   return async (
     outputPath: string,
     start: number,
@@ -93,6 +97,7 @@ async function localDecoder(
     const read = exactAudioRead(start - offset, seconds * playbackRate, {
       startSeconds: Math.max(0, first),
       latestStreamLeadSeconds: latest,
+      ...(rounded && { roundedAudioStartSeconds: soundStart }),
     });
     const time = (value: number) => String(Number(value.toFixed(6)));
     const filters = [
