@@ -402,6 +402,8 @@ export function createHyperframesApi(
     "source" | "dependencies" | "mixStamp"
   > & {
     signature: string;
+    /** The mix apart from root faders, for a page updated without a compile. */
+    fixedMix?: string;
     layouts?: SceneLayouts | null;
   };
   type Placement = {
@@ -2451,11 +2453,21 @@ export function createHyperframesApi(
     const original = layoutId ? timingDocuments.get(layoutId) : undefined;
     const expected = appliedHint(url.searchParams.get("cutroom-applied"));
     url.searchParams.delete("cutroom-applied");
+    const checkingMix = url.searchParams.get("cutroom-mix") === "1";
+    const shownMix = url.searchParams.get("cutroom-shown");
+    const timed =
+      checkingMix && original?.projectId === projectId && indexPage
+        ? original.shown?.find(
+            (page) => page.fixedMix && page.signature === shownMix,
+          )
+        : undefined;
     const compare =
+      !timed &&
       !!original?.footage &&
       original.projectId === projectId &&
-      url.searchParams.get("cutroom-mix") === "1";
-    const observe = !!media && (compare || (navigation && indexPage));
+      checkingMix;
+    const observe =
+      !!timed || (!!media && (compare || (navigation && indexPage)));
     const entryRead =
       timingOnly || sourceTimingRequest || observe ? readEntry() : null;
     // An opened page reads its dependencies before compiling only when it has scenes.
@@ -2464,7 +2476,7 @@ export function createHyperframesApi(
     const [sourceBefore, dependenciesBefore, documentBefore] =
       await Promise.all([
         entryRead,
-        timingOnly
+        timingOnly || timed
           ? previewDependencies(project.path, "index.html")
           : observe && entryRead
             ? entryRead.then((entry) =>
@@ -2485,7 +2497,7 @@ export function createHyperframesApi(
       return c.body(null, 204);
     const mixStampBefore = documentBefore && trackMixStamp(documentBefore);
     /** Notes the source a timing reply takes this page to. The page may refuse it, so its last ones stay. */
-    const offerSource = (signature: string) => {
+    const offerSource = (signature: string, fixedMix?: string) => {
       if (
         !loaded ||
         !sourceBefore ||
@@ -2499,13 +2511,17 @@ export function createHyperframesApi(
           source: sourceBefore.content,
           dependencies: dependenciesBefore,
           mixStamp: mixStampBefore,
+          fixedMix,
           signature,
         },
       ];
     };
+    // A ramped video can have a separate, compiler-created sound. Moving
+    // just the authored video would leave that sound at its old start.
     if (
       timingOnly &&
       sourceTimingRequest &&
+      !loaded?.ramp &&
       prior &&
       sourceBefore &&
       dependenciesBefore !== null &&
@@ -2608,8 +2624,13 @@ export function createHyperframesApi(
           const mix =
             timing === prior.compiled
               ? prior.mix
-              : { ...prior.mix, signature: timing.revision };
-          offerSource(mix.signature);
+              : { ...prior.mix, signature: `timing:${timing.revision}` };
+          offerSource(
+            mix.signature,
+            mix !== prior.mix && documentBefore
+              ? trackMixStamp(documentBefore, "index.html")
+              : undefined,
+          );
           return c.json({
             version: sourceBefore.version,
             timing,
@@ -2891,6 +2912,7 @@ export function createHyperframesApi(
         : undefined;
     const linked =
       observe &&
+      !timed &&
       settings &&
       sourceBefore &&
       dependenciesBefore !== null &&
@@ -2955,9 +2977,7 @@ export function createHyperframesApi(
             .catch(() => null)
         : null;
     const [dependencies, after, doc] = await Promise.all([
-      eligible &&
-      !ramp?.pending.length &&
-      (compare || url.searchParams.get("cutroom-mix") !== "1")
+      eligible && !ramp?.pending.length && (compare || timed || !checkingMix)
         ? previewDependencies(project.path, activeCompositionPath)
         : null,
       observe ? readEntry() : null,
@@ -3011,9 +3031,27 @@ export function createHyperframesApi(
         }
       }
     }
-    if (url.searchParams.get("cutroom-mix") === "1") {
+    if (checkingMix) {
       pins?.release();
       headers.set("Content-Type", "application/json");
+      // A timing update has no compiled mix signature. Check the exact source
+      // offered to this page, then use the compiler's current fader values.
+      if (
+        timed &&
+        saved &&
+        doc &&
+        sourceBefore &&
+        !audition &&
+        !ramp &&
+        dependencies === timed.dependencies &&
+        dependenciesBefore === dependencies &&
+        trackMixStamp(doc) === mixStampBefore &&
+        trackMixStamp(doc, "index.html") === timed.fixedMix &&
+        (timed.source === sourceBefore.content ||
+          trackGainPreview(timed.source).signature ===
+            trackGainPreview(sourceBefore.content).signature)
+      )
+        return c.json({ ...mix, signature: timed.signature });
       if (
         compare &&
         original?.allowed &&
@@ -3047,7 +3085,6 @@ export function createHyperframesApi(
       const shownPage = sourceTimings.get(
         url.searchParams.get("cutroom-layout") ?? "",
       );
-      const shownMix = url.searchParams.get("cutroom-shown");
       const shown = [shownPage?.layouts?.sent, shownPage?.layouts?.shown].find(
         (layouts) => layouts?.signature === shownMix,
       );
@@ -3213,7 +3250,12 @@ export function createHyperframesApi(
                 : undefined,
           },
           revision: saved,
-          footage: compiled && !checked ? footage : undefined,
+          // Mixer IDs now allow timing updates too. Keep the linked camera and
+          // screen binding that owns angle switches and the GPU-off handoff.
+          footage:
+            compiled && (!checked || checked.authored.pinned.size)
+              ? footage
+              : undefined,
           projectId,
           allowed: compiled !== null,
           pendingAudio,
