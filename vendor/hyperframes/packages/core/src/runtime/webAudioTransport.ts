@@ -803,7 +803,8 @@ export class WebAudioTransport {
       fades?.rebook(timing);
       const opensAt = this._activeSources.find((s) => s.el === el)?.gate?.opensAt ?? 0;
       if (event && (event.type === "ratechange" || opensAt > this._ctx.currentTime)) return;
-      this._groups.get(audioGroupOf(el) ?? "")?.retime({ ...timing, elapsed: compositionStart + elapsed, rate: this._rate });
+      const bus = this._groups.get(audioGroupOf(el) ?? "");
+      bus?.retime({ ...timing, elapsed: compositionStart + elapsed, rate: this._rate });
     };
     for (const type of FOLLOWED_EVENTS) el.addEventListener(type, retime);
     const unfollow = () => {
