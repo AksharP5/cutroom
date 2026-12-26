@@ -16,7 +16,12 @@ import { decodeSoundPart, soundPartRange } from "./soundPart";
 import { pictureSourceWire, sourcePictures } from "./pictureIndex";
 import type { SourcePictures } from "./pictureIndex";
 import { mediaFileDetails } from "../timeline/media";
-import { fileFingerprint, isMediaItem, mediaKind } from "../../shared/media";
+import {
+  fileFingerprint,
+  footageSourceType,
+  isMediaItem,
+  mediaKind,
+} from "../../shared/media";
 import { mediaCacheKey, mediaFingerprint } from "./cacheKeys";
 
 const PathSchema = z.string().min(1).max(4096);
@@ -32,18 +37,6 @@ const RangeSchema = z
     (range) => range.end >= range.start,
     "Range end must follow its start.",
   );
-/** The containers the viewer's footage pipeline demuxes, by extension. */
-const SOURCE_TYPES = new Map([
-  [".mp4", "video/mp4"],
-  [".m4v", "video/mp4"],
-  [".mov", "video/quicktime"],
-]);
-/** The type of a video the pipeline may read, or null for hidden files and anything else. */
-const sourceType = (path: string) => {
-  const parts = path.split(/[\\/]/);
-  if (parts.some((part) => part.startsWith(".") && part !== ".")) return null;
-  return SOURCE_TYPES.get(extname(path).toLowerCase()) ?? null;
-};
 /** Both names must describe a visible video in this project, including through a link. */
 export async function projectVideo(
   project: Project,
@@ -271,11 +264,12 @@ export function createMediaRoutes(
   api.get("/projects/:id/media/source", async (c) => {
     const project = await store.get(c.req.param("id"));
     const path = PathSchema.parse(c.req.query("path"));
-    const type = sourceType(path);
+    const type = footageSourceType(path);
     const file = type && (await projectPath(project, path));
     if (
       !file ||
-      sourceType(relative(await realpath(project.path), file)) !== type ||
+      footageSourceType(relative(await realpath(project.path), file)) !==
+        type ||
       !(await stat(file)).isFile()
     )
       throw new HttpError(404, "Choose a video in the project.");

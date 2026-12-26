@@ -16,7 +16,11 @@ import {
 import { framesBefore } from "../../shared/timeline/transition";
 import { angleOf, SCENE_LAYOUT, sceneSpans } from "../../shared/timeline/scene";
 import { startReadyAudition, useVersions } from "../edit/versions";
-import { FOOTAGE_PIXEL_LIMIT, localMediaPath } from "../../shared/media";
+import {
+  FOOTAGE_PIXEL_LIMIT,
+  footageSourceType,
+  localMediaPath,
+} from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   useGradeBypass,
@@ -42,7 +46,12 @@ import { createCompositor, pictureLayer } from "./compositor";
 import type { FootagePicture } from "../edit/preview";
 import type { DrawGrade, Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
-import { FragmentedVideoError, openRanges, readVideoTrack } from "./mp4";
+import {
+  FragmentedVideoError,
+  MediaRouteError,
+  openRanges,
+  readVideoTrack,
+} from "./mp4";
 import {
   appearances,
   handBacks,
@@ -510,18 +519,22 @@ export function attachPipeline(
     const pictures = pictureSources.get(path);
     // A file this browser cannot decode or read, such as HEVC, ProRes or Matroska, plays from
     // its editing proxy: the same frames at the same times. HyperFrames draws until it exists.
+    const direct = footageSourceType(path);
     let fromProxy = false;
-    const opened = await openSource(mediaUrl(projectId, path), signal, {
-      colour: sourceColours.get(path),
-    }).catch(async (error: unknown) => {
+    const openProxy = async (originalError?: unknown) => {
       signal.throwIfAborted();
       const url = proxyUrl(path);
-      const response = await fetch(url, {
-        headers: { range: "bytes=0-0" },
-        signal,
-      });
-      await response.body?.cancel();
-      if (response.status === 202) {
+      fromProxy = true;
+      try {
+        return await openSource(url, signal, {
+          // A rewrapped copy starts when its source does.
+          allowInitialDelay:
+            /\.mkv$/i.test(path) ||
+            originalError instanceof FragmentedVideoError,
+        });
+      } catch (error) {
+        if (!(error instanceof MediaRouteError)) throw error;
+        if (error.status !== 202) throw originalError ?? error;
         if (!preparing.has(signal))
           void proxyReady(url, signal).then(
             () => {
@@ -533,14 +546,12 @@ export function attachPipeline(
           );
         throw new Error("a video is being prepared for editing");
       }
-      if (!response.ok) throw error;
-      fromProxy = true;
-      return openSource(url, signal, {
-        // A rewrapped copy starts when its source does.
-        allowInitialDelay:
-          /\.mkv$/i.test(path) || error instanceof FragmentedVideoError,
-      });
-    });
+    };
+    const opened = direct
+      ? await openSource(mediaUrl(projectId, path), signal, {
+          colour: sourceColours.get(path),
+        }).catch(openProxy)
+      : await openProxy();
     // A long recording's first scan takes seconds. Draw its frames at their own times until
     // the index comes.
     const ready = await Promise.race([
@@ -548,7 +559,12 @@ export function attachPipeline(
       new Promise<undefined>((resolve) => setTimeout(resolve, 400)),
     ]);
     signal.throwIfAborted();
-    return { ...opened, fromProxy, pictures: ready ?? null, indexed: pictures };
+    return {
+      ...opened,
+      canSharpen: fromProxy && !!direct,
+      pictures: ready ?? null,
+      indexed: pictures,
+    };
   });
   const scrubs = sourceCache((path) =>
     openSource(
@@ -565,7 +581,7 @@ export function attachPipeline(
   );
   const sources = sourceCache(async (path): Promise<Source> => {
     const signal = footage(path).controller.signal;
-    const { createDecoder, intrinsic, fromProxy, pictures, indexed } =
+    const { createDecoder, intrinsic, canSharpen, pictures, indexed } =
       await media.get(path);
     signal.throwIfAborted();
     let askedAt = -Infinity;
@@ -578,7 +594,7 @@ export function attachPipeline(
       proxy: null,
       original: null,
       sharpen(index) {
-        if (!fromProxy || found.original?.has(index)) return;
+        if (!canSharpen || found.original?.has(index)) return;
         found.soften();
         const waiting = window.setTimeout(async () => {
           const file = await originals.get(path).catch(() => null);
