@@ -494,9 +494,9 @@ const cutroomTools: Record<string, CutroomTool> = {
     object: note,
   },
   review_accept_all: {
-    verb: ["Accepted", "Accepting", "Accept"],
+    verb: ["Cleared", "Clearing", "Clear"],
     kind: "queue",
-    object: () => "all pending agent changes",
+    object: () => "agent edit marks",
   },
   review_send_back: {
     verb: ["Sent back", "Sending back", "Send back"],

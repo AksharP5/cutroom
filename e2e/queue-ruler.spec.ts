@@ -124,16 +124,9 @@ test("queue names stay whole and agent replies expand while MCP works a note", a
       page.getByRole("button", { name: /^Current time/ }),
     ).toHaveText(time!);
     await row.getByRole("button", { name: "Less", exact: true }).click();
-    const accept = page.getByRole("button", {
-      name: "Accept all agent changes",
-      exact: true,
-    });
-    const buttonBox = await accept.boundingBox();
-    const headingBox = await page
-      .getByRole("region", { name: "To review notes", exact: true })
-      .getByRole("heading")
-      .boundingBox();
-    expect(buttonBox!.x).toBeGreaterThan(headingBox!.x + headingBox!.width);
+    await expect(page.getByRole("button", { name: "Agent edits" })).toHaveCount(
+      0,
+    );
     await page.reload();
     await page.getByRole("button", { name: "Review", exact: true }).click();
     await expect(row.locator(".note-element")).toHaveText(

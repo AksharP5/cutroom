@@ -12,7 +12,7 @@ import { historyStep } from "./menus";
 
 const exec = promisify(execFile);
 
-test("linked inspector audio edits, fades, undo, MCP acceptance and preview/export levels", async ({
+test("linked inspector audio edits, fades, undo, MCP marks and preview/export levels", async ({
   page,
   request,
   baseURL,
@@ -244,10 +244,10 @@ test("linked inspector audio edits, fades, undo, MCP acceptance and preview/expo
     const row = inspector
       .getByRole("listitem")
       .filter({ hasText: "Set gain to +6.0 dB" });
-    await row.getByRole("button", { name: "Accept", exact: true }).click();
-    // Accepted work loses its rule and its buttons, and says Accepted.
+    await row.getByRole("button", { name: "Clear mark", exact: true }).click();
+    // Clearing the mark leaves the edit in place.
     await expect(
-      row.getByRole("button", { name: "Accept", exact: true }),
+      row.getByRole("button", { name: "Clear mark", exact: true }),
     ).toHaveCount(0);
     await expect(row).not.toHaveAttribute("data-pending", "true");
   } finally {
@@ -467,9 +467,8 @@ test("linked Changes has one row per history entry and keeps review and session 
   expect(response.ok(), await response.text()).toBe(true);
   const agentRow = rows.filter({ hasText: "Set speed to 50%" });
   await expect(rows).toHaveCount(2);
-  // The agent's pass leads under "To review", your trim follows under its own head.
-  await expect(summary).toHaveText("To review 1");
-  await expect(history.locator(".inspector-subhead")).toHaveText("Changes");
+  // Both edits appear in the same history, newest first.
+  await expect(summary).toHaveText("Changes 2");
   await expect(rows.first()).toContainText("Set speed to 50%");
   // Another review surface can accept one partner before this grouped row is accepted.
   const changes = (await read()).clipEdits!.filter(
@@ -488,11 +487,13 @@ test("linked Changes has one row per history entry and keeps review and session 
       })
     ).ok(),
   ).toBe(true);
-  await agentRow.getByRole("button", { name: "Accept", exact: true }).click();
+  await agentRow
+    .getByRole("button", { name: "Clear mark", exact: true })
+    .click();
   await expect(summary).toHaveText("Changes 2");
-  // Accepted work loses its rule and its buttons, and says Accepted.
+  // Clearing the mark leaves the edit in place.
   await expect(
-    agentRow.getByRole("button", { name: "Accept", exact: true }),
+    agentRow.getByRole("button", { name: "Clear mark", exact: true }),
   ).toHaveCount(0);
   await expect(agentRow).not.toHaveAttribute("data-pending", "true");
   await expect

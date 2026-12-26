@@ -195,8 +195,6 @@ export const ProjectSummarySchema = z.object({
   /** Seconds. */
   duration: z.number().nonnegative(),
   clips: z.number().int().nonnegative(),
-  /** Agent edits on the root timeline still waiting for review, counted by pass. */
-  toReview: z.number().int().nonnegative(),
 });
 /** Control characters and bidirectional overrides would hide or reorder what a name shows. */
 const showsAsWritten = (name: string) =>

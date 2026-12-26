@@ -204,20 +204,23 @@ test("author undo and redo preserve migrated review marks, acceptance, and unrel
     expect((await read(true)).clipEdits).toContainEqual(edit);
 
     await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Agent edits", exact: true })
+      .click();
     await page.locator('[data-clip="headline"]').click();
     const change = page
       .getByRole("complementary", { name: "Inspector" })
       .getByRole("button", { name: /^Set text to .*Codex opening/ });
     await expect(change).toBeVisible();
-    const acceptChange = page
+    const clearMark = page
       .getByRole("complementary", { name: "Inspector" })
-      .getByRole("button", { name: "Accept", exact: true });
-    await expect(acceptChange).toBeVisible();
-    const accept = page.getByRole("button", {
-      name: "Accept all agent changes",
+      .getByRole("button", { name: "Clear mark", exact: true });
+    await expect(clearMark).toBeVisible();
+    const clearAll = page.getByRole("button", {
+      name: "Clear all marks",
     });
-    await accept.click();
-    await expect(acceptChange).toHaveCount(0);
+    await clearAll.click();
+    await expect(clearMark).toHaveCount(0);
     await expect(change).toBeVisible();
     await expect(mark).toHaveCount(0);
     await expect(picture).toHaveText("Codex opening");

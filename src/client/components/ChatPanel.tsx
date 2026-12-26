@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import {
-  ArrowRight,
   ArrowUp,
   ChatCircle,
   Paperclip,
@@ -231,8 +230,6 @@ export function ChatPanel({
   workingNote,
   waitingNotes,
   onOpenNote,
-  toReview,
-  onOpenReview,
 }: {
   project: Pick<Project, "id" | "path">;
   visible: boolean;
@@ -246,9 +243,6 @@ export function ChatPanel({
   workingNote: number | null;
   waitingNotes: readonly ReviewItem[];
   onOpenNote: (note: ReviewItem) => void;
-  /** Agent passes that wait on you and no note asked for. */
-  toReview: number;
-  onOpenReview: () => void;
 }) {
   const tools = useContext(EditorToolsContext);
   const projectId = project.id;
@@ -559,17 +553,10 @@ export function ChatPanel({
     if (pendingQuestion) follow.current = true;
   }, [pendingQuestion]);
   const busy = session ? chatIsBusy(session) : false;
-  const showToReview =
-    !busy && session?.messages.at(-1)?.role === "assistant" && toReview > 0;
   useEffect(() => {
     if (follow.current && messages.current)
       messages.current.scrollTop = messages.current.scrollHeight;
-  }, [
-    session?.messages,
-    session?.pendingRequest,
-    session?.status,
-    showToReview,
-  ]);
+  }, [session?.messages, session?.pendingRequest, session?.status]);
 
   useEffect(() => {
     if (prompt === null) return;
@@ -1072,22 +1059,6 @@ export function ChatPanel({
         followRef={follow}
       >
         {question}
-        {/* Under the latest reply only: what it left for you, a step from Review. */}
-        {showToReview && (
-          <button
-            type="button"
-            className="chat-to-review"
-            onClick={onOpenReview}
-          >
-            <span className="chat-to-review-mark" aria-hidden="true" />
-            <span className="chat-to-review-label">
-              {toReview === 1
-                ? "1 change to review"
-                : `${toReview} changes to review`}
-            </span>
-            <ArrowRight className="chat-to-review-arrow" aria-hidden="true" />
-          </button>
-        )}
       </Transcript>
       {notice && (
         <div
