@@ -2841,3 +2841,80 @@ ${[0, 1, 2, 3]
   ]);
   await parity(browser, created, 30, [10, 40, 70, 88, 92, 110]);
 });
+
+test("a stalled decoder behind a scrub picture can recover after leaving a blur", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    () =>
+      `<video id="picture" src="a.mp4" muted data-start="0" data-duration="4" data-track-index="0" style="${fill}"></video>`,
+    "",
+    120,
+  );
+  await numbered(join(created.path, "a.mp4"), "30", "1280x720");
+  await edit(request, created, [
+    {
+      type: "insert",
+      track: 1,
+      at: 30,
+      clip: { kind: "adjustment", duration: 30, region: { effect: "blur" } },
+    },
+  ]);
+  await expect
+    .poll(async () =>
+      (
+        await request.get(
+          `/api/cutroom/projects/${created.id}/media/scrub?path=a.mp4`,
+        )
+      ).status(),
+    )
+    .toBe(200);
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    // Hold one full-size decoder at capacity. Leave the scrub decoder and the replacement free.
+    let held: VideoDecoder | undefined;
+    window.VideoDecoder = class extends VideoDecoder {
+      full = false;
+      override configure(config: VideoDecoderConfig) {
+        this.full = config.codedWidth === 1280;
+        super.configure(config);
+      }
+      override get decodeQueueSize(): number {
+        if (
+          this.full &&
+          document.documentElement.hasAttribute("data-block-decoder")
+        )
+          held ??= this;
+        return held === this ? 100 : super.decodeQueueSize;
+      }
+    };
+  });
+  const stage = page.locator(".edit-stage");
+  const canvas = page.locator(".edit-pipeline");
+  const scrub = page.waitForResponse(
+    (r) => r.url().includes("/media/scrub?path=a.mp4") && r.ok(),
+  );
+  await page.goto(`/#project/${created.id}`);
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await (await scrub).finished();
+  await typeFrame(page, 40, 30);
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  await page.evaluate(() =>
+    document.documentElement.setAttribute("data-block-decoder", ""),
+  );
+  await typeFrame(page, 105, 30);
+  await expect(canvas).toHaveAttribute("data-frame", "105");
+  await expect(canvas).toHaveAttribute("data-standin", "true");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(canvas).toHaveAttribute("data-standin", "false", {
+    timeout: 6000,
+  });
+  await expect(canvas).toHaveAttribute("data-frame", "105");
+  const shot = await settledShot(page);
+  const [picture] = await compare(page, [shot], [shot]);
+  expect(picture?.numbers[0]).toBe(105);
+});

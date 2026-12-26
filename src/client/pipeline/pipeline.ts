@@ -1346,13 +1346,14 @@ export function attachPipeline(
               },
       };
     });
-    blocked = () => {
+    const waitingForPicture = () => {
       for (const picture of pictures) {
         const wait = picture.waiting();
         if (wait) return wait;
       }
       return { stage: "picture" };
     };
+    blocked = waitingForPicture;
     watchDraw();
     const paint = async (
       frames: Picture[],
@@ -1605,6 +1606,12 @@ export function attachPipeline(
             ) {
               provisional = paint(ready, true).catch(() => {});
               await provisional;
+              // A stand-in can take over from the native preview. Its upload is
+              // finished, but the source decoder can still stall at this frame.
+              if (!arrived && !interrupted && isCurrent()) {
+                blocked = waitingForPicture;
+                watchDraw();
+              }
             }
           } finally {
             for (const { frame } of ready) frame.close();
