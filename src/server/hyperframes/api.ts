@@ -250,6 +250,8 @@ const ignored = new Set([
   ".thumbnails",
   "renders",
 ]);
+const EXPIRED_EXPORT =
+  "No export job has this ID. Finished jobs are kept for five minutes, but the files stay: export_list gives their paths, and audio_loudness measures one by path.";
 
 function scheduleFileSettle(_path: string, read: () => Promise<void>) {
   const timer = setTimeout(() => void read(), 60);
@@ -3492,16 +3494,19 @@ export function createHyperframesApi(
       renders: await renderIndex.list(await store.get(c.req.param("id"))),
     });
   });
-  const exportFile = async (
-    id: string,
-    path: string,
-    disposition: "inline" | "attachment",
-  ) => {
+  const requireRender = async (id: string, path: string) => {
     const project = await store.get(id);
     const render = (await renderIndex.list(project)).find(
       (render) => render.path === path && render.format !== "resolve",
     );
     if (!render) throw new HttpError(404, "Render not found.");
+  };
+  const exportFile = async (
+    id: string,
+    path: string,
+    disposition: "inline" | "attachment",
+  ) => {
+    await requireRender(id, path);
     const file = Bun.file(path);
     return new Response(file, {
       headers: {
@@ -3517,6 +3522,12 @@ export function createHyperframesApi(
       "inline",
     ),
   );
+  api.get("/projects/:id/exports/loudness", async (c) => {
+    const path = z.string().min(1).parse(c.req.query("path"));
+    await requireRender(c.req.param("id"), path);
+    c.header("Cache-Control", "no-store");
+    return c.json(await measureLoudness(path, c.req.raw.signal));
+  });
   api.on(
     "GET",
     ["/render/:jobId/view", "/render/:jobId/download"],
@@ -3556,7 +3567,7 @@ export function createHyperframesApi(
     const packageJob = resolveJobs.get(c.req.param("jobId"));
     if (packageJob) return c.json(packageJob.state);
     const job = renders.get(c.req.param("jobId"));
-    if (!job) throw new HttpError(404, "Export job not found.");
+    if (!job) throw new HttpError(404, EXPIRED_EXPORT);
     return c.json(snapshot(job));
   });
   api.get("/projects/:id/export", async (c) => {
@@ -3576,7 +3587,7 @@ export function createHyperframesApi(
   // The sound an export wrote, measured with FFmpeg's EBU R128 meter.
   api.get("/render/:jobId/loudness", async (c) => {
     const job = renders.get(c.req.param("jobId"));
-    if (!job) throw new HttpError(404, "Export job not found.");
+    if (!job) throw new HttpError(404, EXPIRED_EXPORT);
     if (job.status !== "complete")
       throw new HttpError(409, "The export has not finished.");
     c.header("Cache-Control", "no-store");

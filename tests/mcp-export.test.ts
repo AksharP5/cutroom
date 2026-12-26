@@ -1,10 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { ExportJobSchema } from "../src/shared/export";
+import { ExportJobSchema, RendersSchema } from "../src/shared/export";
 import { AGENT_HEADER } from "../src/shared/review";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import { newTrack } from "../src/shared/timeline/tracks";
@@ -386,6 +386,66 @@ test.skipIf(!Bun.which("ffmpeg"))(
         "keep",
       );
     } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a saved export can still be measured after its job has expired",
+  async () => {
+    const f = await fixture();
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({ name: "Sound", duration: 2 });
+      const voice = join(project.path, "voice.wav");
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=duration=2 ${voice}`;
+      await writeFile(
+        join(project.path, "index.html"),
+        '<main data-composition-id="main" data-fps="30" data-duration="2"><audio id="vo" src="voice.wav" data-track-index="0" data-start="0" data-duration="2"></audio></main>',
+      );
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({
+          name,
+          arguments: { projectId: project.id, ...args },
+        });
+      const { jobId } = result(
+        Started,
+        await call("export_start", { format: "wav" }),
+      );
+      const status = async () =>
+        result(ExportJobSchema, await call("export_status", { jobId }));
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(50);
+        job = await status();
+      }
+      expect(job.status, job.error ?? "").toBe("complete");
+      const Levels = z.object({ lufs: z.number(), truePeak: z.number() });
+      const fresh = result(Levels, await call("audio_loudness", { jobId }));
+
+      setSystemTime(Date.now() + 6 * 60_000);
+      for (const tool of ["export_status", "audio_loudness"]) {
+        const expired = await call(tool, { jobId });
+        expect(expired.isError).toBe(true);
+        expect(JSON.stringify(expired.content)).toContain("export_list");
+      }
+      const [saved] = result(
+        RendersSchema,
+        await call("export_list", {}),
+      ).renders;
+      expect(
+        result(Levels, await call("audio_loudness", { path: saved!.path })),
+      ).toEqual(fresh);
+
+      for (const refused of [
+        { path: voice },
+        { path: saved!.path, clipIds: ["vo"] },
+      ])
+        expect((await call("audio_loudness", refused)).isError).toBe(true);
+    } finally {
+      setSystemTime();
       await f.close();
     }
   },

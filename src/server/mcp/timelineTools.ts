@@ -676,7 +676,7 @@ export function registerTimelineTools(
     "audio_loudness",
     {
       description:
-        "Measure loudness with an EBU R128 meter (FFmpeg ebur128). With clipIds, set clip gains from source levels in one undo step, up to +12 dB. By default, normalize each clip to target LUFS (default -16); measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With mode 'even', halve loudness differences instead and hold sample peaks at or below -2 dBFS. Short clips follow the nearest measurable clip on their track. measured.clips includes gainDb and linear volume; measured.spread gives the standard deviation of clip LUFS before and after. For many clips, measured gives clipCount and the min and max of measured, reaches and volume instead of clips. With jobId, measure a finished export's file and change nothing: lufs (integrated) and truePeak (dBTP). To deliver a mix at a loudness, pass loudness to export_start. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is measured before the AAC export peak guard at -1 dBTP. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.",
+        "Measure loudness with an EBU R128 meter (FFmpeg ebur128). With clipIds, set clip gains from source levels in one undo step, up to +12 dB. By default, normalize each clip to target LUFS (default -16); measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With mode 'even', halve loudness differences instead and hold sample peaks at or below -2 dBFS. Short clips follow the nearest measurable clip on their track. measured.clips includes gainDb and linear volume; measured.spread gives the standard deviation of clip LUFS before and after. For many clips, measured gives clipCount and the min and max of measured, reaches and volume instead of clips. With path, measure a file from export_list, however long ago it was exported, and change nothing: lufs (integrated) and truePeak (dBTP). jobId does the same for an export finished in the last five minutes. To deliver a mix at a loudness, pass loudness to export_start. With none of these, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is measured before the AAC export peak guard at -1 dBTP. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.",
       inputSchema: {
         ...input,
         mode: LoudnessRequestSchema.shape.mode,
@@ -686,16 +686,28 @@ export function registerTimelineTools(
           .string()
           .min(1)
           .optional()
-          .describe("A finished export whose file to measure"),
+          .describe(
+            "An export finished in the last five minutes whose file to measure",
+          ),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Absolute path of a saved export, from export_list"),
         noteId: CommandBatchSchema.shape.noteId,
       },
       annotations: edits,
     },
     async (
-      { projectId, composition, mode, target, clipIds, jobId, noteId },
+      { projectId, composition, mode, target, clipIds, jobId, path, noteId },
       { signal },
     ) => {
-      if (clipIds && !jobId)
+      if ([clipIds, jobId, path].filter(Boolean).length > 1)
+        return failed(
+          400,
+          "Pass clipIds for clips, path or jobId for an export, or none of them to measure the timeline's mix.",
+        );
+      if (clipIds)
         return applyPlan(
           projectId,
           composition,
@@ -707,13 +719,16 @@ export function registerTimelineTools(
           },
           noteId,
         );
-      if (clipIds && jobId)
-        return failed(
-          400,
-          "Pass clipIds for clips, jobId for an export, or neither to measure the timeline's mix.",
-        );
+      const saved = path
+        ? `/api/projects/${id(projectId)}/exports/loudness?path=${id(path)}`
+        : jobId && `/api/render/${id(jobId)}/loudness`;
+      if (saved) {
+        const measuring = await fetchLocal(saved, { signal });
+        if (!measuring.ok) return failedResponse(measuring);
+        return measurement(measuring);
+      }
       // A cold scan of a long timeline outlasts one request, which answers 202 while it runs.
-      while (!jobId) {
+      while (true) {
         const scan = await fetchLocal(
           `/api/projects/${id(projectId)}/loudness?composition=${id(composition)}`,
           { signal },
@@ -722,11 +737,6 @@ export function registerTimelineTools(
         if (scan.status === 200) return measurement(scan);
         await scan.body?.cancel();
       }
-      const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`, {
-        signal,
-      });
-      if (!measuring.ok) return failedResponse(measuring);
-      return measurement(measuring);
     },
   );
   server.registerTool(
