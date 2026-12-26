@@ -6,8 +6,14 @@ import { join } from "node:path";
 const readSample = (sourceIndex: number) => 6000 + (sourceIndex % 8191);
 const ntsc = [30_000, 1001] as const;
 const seconds = (frame: number) => (frame * 1001) / 30_000;
-const audio = (id: string, start: string, timing: string, inPoint: string) =>
-  `<audio id="${id}" src="source.wav" data-start="${start}" ${timing} data-media-start="${inPoint}"></audio>`;
+const audio = (
+  id: string,
+  start: string,
+  timing: string,
+  inPoint: string,
+  src = "source.wav",
+) =>
+  `<audio id="${id}" src="${src}" data-start="${start}" ${timing} data-media-start="${inPoint}"></audio>`;
 
 async function command(args: string[]) {
   const child = Bun.spawn(args, { stdout: "ignore", stderr: "pipe" });
@@ -223,9 +229,13 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
   60_000,
 );
 
-test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
-  "a recording razored into hundreds of pieces mixes to the uncut recording's samples, late in the timeline too",
-  async () => {
+// MKV rounds the time of each packet of sound to the millisecond. A read is only as exact as the first
+// packet of the block it starts in, so this file has packets like those from OBS in one-second blocks.
+test
+  .skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))
+  .each(["source.wav", "source.mkv"])(
+  "%s razored into hundreds of pieces mixes to the uncut recording's samples, late in the timeline too",
+  async (src) => {
     const dir = await mkdtemp(join(tmpdir(), "many-cuts-mix-"));
     try {
       await writeFile(join(dir, "scene.html"), "");
@@ -254,7 +264,12 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
         "2",
         "-i",
         join(dir, "source.raw"),
-        join(dir, "source.wav"),
+        "-af",
+        "asetnsamples=2048",
+        "-c:a",
+        "pcm_s16le",
+        ...(src === "source.mkv" ? ["-cluster_time_limit", "1000"] : []),
+        join(dir, src),
       ]);
       const cut = await mixed(
         dir,
@@ -269,6 +284,7 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
               seconds(lead + from).toFixed(6),
               `data-duration="${seconds(edges[i + 1]! - from).toFixed(6)}"`,
               seconds(from).toFixed(6),
+              src,
             ),
           )
           .join(""),
