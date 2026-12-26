@@ -1,3 +1,5 @@
+import { ImportScriptSchema } from "../../shared/transcriptInput";
+import { importWords } from "../transcript/import";
 import {
   EDIT_HISTORY_HEADER,
   EDIT_SUMMARY_HEADER,
@@ -34,7 +36,6 @@ import {
   RenameTimelineSchema,
   SourceWriteSchema,
   TranscribeInputSchema,
-  TranscriptImportSchema,
   PROJECT_DOCUMENT_PATH,
 } from "../../shared/project";
 import {
@@ -786,14 +787,20 @@ export function createProjectRoutes(
   });
   api.post("/projects/:id/transcripts/import", async (c) => {
     const project = await store.get(c.req.param("id"));
-    return c.json(
-      await transcripts.importTranscript(
-        project,
-        parseInput(TranscriptImportSchema, await c.req.json()),
-        { who: agentWho(c, project) },
-      ),
-      201,
+    const request = parseInput(ImportScriptSchema, await c.req.json());
+    const { input, skippedWords } = await importWords(
+      project,
+      request.sourceFile,
+      request,
     );
+    // Preserve the original HTTP contract for callers sending complete, identified words.
+    const replace =
+      request.replace ?? request.words?.every((word) => "id" in word) ?? false;
+    const imported = await transcripts.importTranscript(project, input, {
+      who: agentWho(c, project),
+      replace,
+    });
+    return c.json({ ...imported, ...(skippedWords && { skippedWords }) }, 201);
   });
   api.post("/projects/:id/transcribe", async (c) => {
     const project = await store.get(c.req.param("id"));

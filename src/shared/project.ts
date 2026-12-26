@@ -122,6 +122,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
 });
 /** An import's result: the script, whether it replaced the file's earlier words, and what its captions lost then. */
 export const TranscriptImportedSchema = TranscriptViewSchema.extend({
+  skippedWords: z.int().nonnegative().optional(),
   replaced: z.boolean(),
   captionCorrectionsCleared: z.number().int().nonnegative(),
   /** What the import replaced in captions someone had changed by hand. */

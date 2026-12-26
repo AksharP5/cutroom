@@ -1,3 +1,4 @@
+import { ImportScriptSchema } from "../../shared/transcriptInput";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -38,7 +39,6 @@ import {
   SourceWriteSchema,
   TranscribeInputSchema,
   TranscriptEditSchema,
-  TranscriptImportSchema,
 } from "../../shared/project";
 import {
   mediaSettings,
@@ -822,8 +822,11 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_import",
     {
       description:
-        "Import the whole recording in source seconds, including rejected takes, not just the words left in the edit. Use transcript_edit to cut or restore words. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word and cut counts, duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
-      inputSchema: TranscriptImportSchema.extend(project),
+        "Attach the whole source recording in seconds before cutting, including rejected takes. Supply words [{id,text,start,end}] or [{w,s,e}], whisperX with word_segments or segments[].words, or file (project-relative JSON). Untimed WhisperX words are skipped. Use transcript_edit to cut or restore words. One script per file per timeline. Explicit replace:true replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word and cut counts, duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
+      inputSchema: ImportScriptSchema.extend({
+        ...project,
+        replace: z.boolean().default(false),
+      }),
       annotations: edit,
     },
     ({ projectId, ...input }) =>

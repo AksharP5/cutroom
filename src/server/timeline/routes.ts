@@ -1,3 +1,11 @@
+import type { Transcript } from "../../shared/project";
+import { AttachmentSchema } from "../../shared/transcriptInput";
+import {
+  importWords,
+  existingScript,
+  preparedScript,
+  transcriptMedia,
+} from "../transcript/import";
 import { ProjectFormatSchema } from "../../shared/projectFormat";
 import { planFormat } from "./format";
 import { extname } from "node:path";
@@ -86,7 +94,6 @@ import {
 import type {
   Clip,
   Command,
-  CommandBatch,
   CommandInput,
   RippleCut,
   Timeline,
@@ -450,6 +457,11 @@ function rippleDiff(
 /** Who History names for the stylesheets Cutroom rewrites after an upgrade. */
 const GENERATED_STYLES: HistoryWho = { kind: "outside", name: "Cutroom" };
 
+const TimelineEditSchema = CommandBatchSchema.extend({
+  transcript: AttachmentSchema.optional(),
+});
+type TimelineEdit = z.infer<typeof TimelineEditSchema>;
+
 /** An agent's edit is answered with what it changed rather than the whole timeline. */
 const AgentReplySchema = z.object({
   reply: TimelineReplyFormatSchema.optional(),
@@ -644,7 +656,7 @@ export function createTimelineRoutes(
 
   const prepareEdit = async (
     project: Project,
-    batch: CommandBatch,
+    batch: TimelineEdit,
     agent: boolean,
     origin?: string,
     /** The composition as the caller read it in the same window. */
@@ -1340,6 +1352,29 @@ export function createTimelineRoutes(
         },
         animation.followed,
       );
+    let attachment: Transcript | undefined;
+    if (batch.transcript) {
+      const { input, skippedWords } = await importWords(
+        project,
+        composition,
+        batch.transcript,
+      );
+      const mediaPath = await transcriptMedia(
+        project,
+        composition,
+        input.mediaPath,
+        written,
+      );
+      attachment = preparedScript({ ...input, mediaPath });
+      labels.push("Attached transcript");
+      summaries.push("Attached transcript");
+      notices.add(
+        `Attached ${input.words.length} words to ${mediaPath}.` +
+          (skippedWords
+            ? ` Skipped ${skippedWords} words without usable times.`
+            : ""),
+      );
+    }
     const agentLabel =
       agent && batch.label ? agentLabelSuffix(batch.label) : "";
     const label = agent
@@ -1370,7 +1405,10 @@ export function createTimelineRoutes(
     );
     // The save writes nothing, so no edit happened whatever the commands asked for.
     const unchanged =
-      settingsKept && html === current.source.content && !captionFiles.length;
+      !attachment &&
+      settingsKept &&
+      html === current.source.content &&
+      !captionFiles.length;
     const summary = unchanged
       ? "Changed nothing"
       : factual + cutSuffix + agentLabel;
@@ -1435,11 +1473,13 @@ export function createTimelineRoutes(
       shifts,
       splitClipIds,
       history: {
-        category: markers
-          ? ("marker" as const)
-          : text
-            ? ("text" as const)
-            : undefined,
+        category: attachment
+          ? undefined
+          : markers
+            ? ("marker" as const)
+            : text
+              ? ("text" as const)
+              : undefined,
       },
       summary,
       encodedSummary,
@@ -1458,7 +1498,10 @@ export function createTimelineRoutes(
             rangeCut,
             current.parsed.timeline,
             await Promise.all(
-              current.document.transcripts
+              (attachment
+                ? [...current.document.transcripts, attachment]
+                : current.document.transcripts
+              )
                 .filter((transcript) => transcript.sourceFile === composition)
                 .map((transcript) =>
                   playedTranscript(
@@ -1497,6 +1540,10 @@ export function createTimelineRoutes(
             409,
             "The timeline changed since it was read. Read it again before editing.",
           );
+        if (attachment) {
+          await existingScript(project, attachment, document.transcripts);
+          document.transcripts.push(attachment);
+        }
         // Recorded before the write, so an id is spent even if the write fails.
         await recordClipIds(
           project,
@@ -1547,6 +1594,7 @@ export function createTimelineRoutes(
                 timeline,
                 ripples,
               ) ||
+              attachment ||
               !Bun.deepEquals(
                 settings,
                 timelines[composition] ?? emptyTimelineSettings(),
@@ -2258,7 +2306,7 @@ export function createTimelineRoutes(
   const commitBatch = async (
     c: Context,
     project: Project,
-    batch: CommandBatch,
+    batch: TimelineEdit,
     match?: Awaited<ReturnType<typeof matchGrade>>,
   ) => {
     const { composition } = batch;
@@ -2402,7 +2450,7 @@ export function createTimelineRoutes(
   };
   api.post("/projects/:id/commands", async (c) => {
     const project = await store.get(c.req.param("id"));
-    const input = parseInput(CommandBatchSchema, await c.req.json());
+    const input = parseInput(TimelineEditSchema, await c.req.json());
     return commitBatch(c, project, {
       ...input,
       composition: canonicalProjectPath(input.composition),

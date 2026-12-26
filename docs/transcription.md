@@ -16,7 +16,9 @@ Without a local model, expand **Audio without words** to see the source times. R
 
 **Import transcript**, or **Replace transcript** beside the Footage menu once the file has words, also takes an SRT or WebVTT file. Its cue times are seconds into the selected media, and each cue's words share its time in proportion to their length. Captions from an imported file keep its cues as lines and their end times. A malformed time, a cue that ends before it starts, a missing `WEBVTT` header, or a file over 2 MB or 20,000 cues is refused, naming the line at fault.
 
-You can also import normalized JSON word timings:
+**Import transcript** accepts a WhisperX JSON result for the selected source file. Cutroom uses the timed words in `word_segments`, falling back to `segments[].words` when the list is empty or absent. It reports words without usable timestamps and leaves the current script intact if no timed words remain. It also accepts a JSON list of `{ "w": "Make", "s": 0.1, "e": 0.4 }` entries. For either format, use the full recording so that cut words are available to restore.
+
+To keep your own word IDs, use this format
 
 ```json
 [
