@@ -98,6 +98,27 @@ test("1x follows the runtime's clock, and stopping lands exactly on the frame it
   expect(seeks.at(-1)).toBe(1);
 });
 
+test("a frozen preview gets one restart at the displayed frame, never a jump on resume", () => {
+  const { player, elapse, seeks } = open(thirty, 120);
+  transport.dispatch({ type: "toggle" });
+  elapse(0.5);
+  const before = seeks.length;
+  player.time = () => 0.5;
+  elapse(98);
+  expect(seeks.length).toBe(before);
+  let buffering = true;
+  player.status = () => ({ buffering, seeking: false, runtimeTime: 0.5 });
+  for (let i = 0; i < 30; i++) elapse(0.1);
+  expect(seeks.length).toBe(before);
+  buffering = false;
+  for (let i = 0; i < 60; i++) elapse(0.1);
+  expect(seeks.slice(before)).toEqual([0.5]);
+  expect(state().frame).toBe(15);
+  player.time = () => 1;
+  elapse(0.1);
+  expect(state().frame).toBe(30);
+});
+
 test("playback stops on the last frame, or starts over with loop on", () => {
   const { elapse } = open(thirty, 2);
   transport.dispatch({ type: "toggle" });

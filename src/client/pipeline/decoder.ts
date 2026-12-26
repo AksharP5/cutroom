@@ -339,6 +339,10 @@ export class SourceDecoder {
     return this.#requests > 0 || this.#prefetching;
   }
 
+  get queueSize() {
+    return this.#decoder?.decodeQueueSize ?? 0;
+  }
+
   /** Marks the source as in use by the current draw, so its frames are not idle. */
   use() {
     this.#abandoned = false;

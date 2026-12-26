@@ -1044,6 +1044,11 @@ export function connectPreview(
       );
     },
     clock: () => clock,
+    status: () => ({
+      buffering,
+      seeking: frame.hasAttribute("data-seek-pending"),
+      runtimeTime: state.time,
+    }),
     followClock: (next) => {
       if (!closing.signal.aborted)
         frame.contentWindow?.postMessage(

@@ -94,6 +94,7 @@ export interface RuntimePlayer {
   time(at?: DOMHighResTimeStamp): number;
   /** Continuous playback time paired with the instant it was observed in the preview. */
   clock(): PlaybackClock | null;
+  status?(): { buffering: boolean; seeking: boolean; runtimeTime: number };
   /** Runs playback on from `clock` at 1x, waiting for no media, until called with null. */
   followClock?(clock: PlaybackClock | null): void;
   /** False once the runtime stops by itself at the end of the composition. */
@@ -177,7 +178,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let opening: object | null = null;
   /** How the start waiting on `opening` plays: at the speed the last press asked for. */
   let opensInto = stopped;
-  let observer: ((now: number) => void) | null = null;
+  let observer: ((now: number, stall?: string) => void) | null = null;
+  let lastTick = 0;
+  let waitingSince = 0;
+  let retried = false;
 
   const endWait = () => {
     waiting = 0;
@@ -223,6 +227,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   }
 
   function restart(frame: number) {
+    waitingSince = 0;
+    retried = false;
     origin = { frame, at: performance.now() };
     set({ frame });
     show(frame);
@@ -261,7 +267,32 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       set({ frame });
       if (state.kind !== "playing") show(frame);
     }
-    observer?.(now);
+    // A suspended window has no display ticks. Only recover a clock that stood still
+    // through continuous visible playback, once until the playhead moves again.
+    const visible = typeof document === "undefined" || !document.hidden;
+    if (
+      !runtime ||
+      frame !== previousFrame ||
+      !visible ||
+      now - lastTick > 1000 ||
+      // Seeking again would restart the read that the preview is waiting for.
+      runtime.status?.().buffering
+    ) {
+      waitingSince = 0;
+      retried = false;
+    } else if (!waitingSince) waitingSince = now;
+    lastTick = now;
+    const retry =
+      runtime &&
+      waitingSince &&
+      !retried &&
+      !followed &&
+      now - waitingSince >= Math.max(2000, (2000 * fps.den) / fps.num);
+    observer?.(now, retry ? "Restarted stalled preview clock" : undefined);
+    if (retry) {
+      restart(previousFrame);
+      retried = true;
+    }
     tick = requestAnimationFrame(advance);
   }
 
@@ -321,6 +352,19 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   const transport = {
     use,
     clock: () => player?.clock() ?? null,
+    playbackStatus() {
+      const clock = player?.clock();
+      return {
+        ...player?.status?.(),
+        runtimePlaying: player?.playing(),
+        clockAgeMs: clock
+          ? Math.max(
+              0,
+              Math.round(performance.timeOrigin + performance.now() - clock.at),
+            )
+          : null,
+      };
+    },
     /** Playback keeps time with `clock`, through a new document too, until called with null. */
     followClock(clock: PlaybackClock | null) {
       if (followed === clock) return;
@@ -420,7 +464,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       if (get().blocked !== blocked) set({ blocked });
     },
     /** Calls `next` on every display frame of playback, once the playhead has moved. */
-    observe(next: ((now: number) => void) | null) {
+    observe(next: typeof observer) {
       observer = next;
     },
     setMomentary(momentary: boolean) {
