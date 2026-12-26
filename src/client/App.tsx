@@ -53,6 +53,7 @@ import { ReviewPanel } from "./components/ReviewPanel";
 import { saveReviewNote, toReviewStatuses } from "./review";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
+import type { TranscriptWord } from "./components/ScriptPanel";
 import { Toast } from "./components/Toast";
 import { Tooltip } from "./components/Tooltip";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
@@ -714,8 +715,10 @@ export function App() {
     },
     [projectId],
   );
+  const seekRequest = useRef(0);
   const seek = useCallback(
-    async (time: number, compositionPath?: string, reveal = false) => {
+    async (time: number, compositionPath?: string, word?: TranscriptWord) => {
+      const request = ++seekRequest.current;
       const expectedProject = activeProjectId.current;
       const [
         { transport, useTransport },
@@ -726,7 +729,11 @@ export function App() {
         import("./edit/compositions"),
         import("./edit/timeline"),
       ]);
-      if (!expectedProject || activeProjectId.current !== expectedProject)
+      if (
+        !expectedProject ||
+        activeProjectId.current !== expectedProject ||
+        request !== seekRequest.current
+      )
         return;
       // A note opens its composition before seeking to its frame.
       if (
@@ -737,19 +744,27 @@ export function App() {
         return;
       }
       const frame = () => toFrames(time, useTransport.getState().fps);
-      // A place past the end can be on a timeline the editor has yet to read, as a word restored
-      // a moment ago is, so the editor reads it before the seek stops at the end.
-      if (frame() >= useTransport.getState().duration) {
+      // Restored speech can extend a timeline we haven't read yet. A trailing cut already
+      // belongs at the exclusive end, where seek clamps to the last frame.
+      const before = useTransport.getState();
+      const target = frame();
+      if (
+        target > before.duration ||
+        (target === before.duration && !word?.cut)
+      ) {
         const epoch = currentCompositionEpoch();
+        const command = transport.commandId;
         await loadTimeline(expectedProject, projectRequests.current.signal);
         if (
           activeProjectId.current !== expectedProject ||
-          currentCompositionEpoch() !== epoch
+          currentCompositionEpoch() !== epoch ||
+          request !== seekRequest.current ||
+          transport.commandId !== command
         )
           return;
       }
       transport.seek(frame());
-      if (reveal) {
+      if (word) {
         const from = useTransport.getState().frame;
         useTimeline.setState({ reveal: { from, to: from + 1, quiet: true } });
       }

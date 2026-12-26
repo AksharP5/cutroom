@@ -164,6 +164,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let followed: PlaybackClock | null = null;
   let tick = 0;
   let follows = 0;
+  let commandId = 0;
   let origin = { frame: 0, at: 0 };
   let lastVolume = 1;
   /** One pass of Play Around: plays `first` to `end`, then the playhead goes back to `back`. */
@@ -351,6 +352,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
 
   const transport = {
     use,
+    /** A pending jump must yield even to a seek while paused or Play waiting for an edit. */
+    get commandId() {
+      return commandId;
+    },
     clock: () => player?.clock() ?? null,
     playbackStatus() {
       const clock = player?.clock();
@@ -386,6 +391,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       );
     },
     dispatch(event: TransportEvent) {
+      commandId++;
       // Space again before a waiting start runs takes it back.
       if (waiting && event.type === "toggle") return endWait();
       if (opening && (event.type === "toggle" || event.type === "shuttle")) {
@@ -482,6 +488,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     playAround(first: number, end: number) {
       const { frame, duration, blocked } = get();
       if (!duration || blocked) return;
+      commandId++;
       const pass = around ?? {
         first: clamp(first),
         end: Math.min(Math.max(end, first + 1), duration),
@@ -493,6 +500,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     },
     /** Moves the playhead and stops playback; the latest seek wins. */
     seek(frame: number) {
+      commandId++;
       if (get().state.kind === "scrubbing") {
         set({ frame: clamp(frame) });
         show(get().frame);
@@ -507,6 +515,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      * Call the returned function once the server has answered the edit.
      */
     follow(frame: number) {
+      commandId++;
       const id = ++follows;
       park(clamp(frame), "saving");
       return () => {
@@ -517,6 +526,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     followCut(frame: number) {
       const { state, held } = get();
       if (held || state.kind !== "stopped" || get().frame !== frame) return;
+      commandId++;
       const id = ++follows;
       set({ held: "saving" });
       return (splice?: number) => {
