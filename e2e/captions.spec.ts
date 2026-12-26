@@ -263,7 +263,7 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     .screenshot({ path: info.outputPath("before-cut.png") });
 
   // Cutting the second cue's words ripples the footage 1.5 s earlier; its captions follow.
-  await secondCue.click();
+  await expect(secondCue).toHaveAttribute("aria-pressed", "true");
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
     .click({ modifiers: ["Shift"] });

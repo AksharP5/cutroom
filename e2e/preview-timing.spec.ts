@@ -1791,7 +1791,10 @@ test("Play pressed right after each of two Script cuts keeps the document", asyn
     ["First", /^0\.[4-6]/],
     ["Second", /^(0\.9|1)/],
   ] as const) {
-    await panel.getByRole("button", { name: word, exact: true }).click();
+    const target = panel.getByRole("button", { name: word, exact: true });
+    // The fixture already selected First. Clicking it again would clear it.
+    if (word === "Second") await target.click();
+    await expect(target).toHaveAttribute("aria-pressed", "true");
     const before = await token(page);
     await cut.click();
     await play.click();

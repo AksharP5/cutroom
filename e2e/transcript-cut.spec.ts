@@ -339,6 +339,14 @@ test("a restored Script word opens its timeline at the word, past the cached end
   await root.dblclick();
   await expect(root).toHaveAttribute("aria-current", "true");
 
+  // Even a struck word opens its timeline. Return to the root with the
+  // selection intact to exercise a restore on a background timeline.
+  await end.click();
+  await expect(composition).toHaveText("Cut");
+  await expect(duration).toHaveText("00:00:02:00");
+  await root.dblclick();
+  await expect(root).toHaveAttribute("aria-current", "true");
+
   const timeline = `**${url}/timeline?composition=Cut.html`;
   const held = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
@@ -347,7 +355,6 @@ test("a restored Script word opens its timeline at the word, past the cached end
     await held.promise;
     await route.continue();
   });
-  await end.click();
   await panel.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(end).not.toHaveClass(/word-cut/);
   await expect(root).toHaveAttribute("aria-current", "true");
