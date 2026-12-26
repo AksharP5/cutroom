@@ -14,6 +14,7 @@ import {
   LinkSimple,
   Terminal,
   PencilSimple,
+  NotePencil,
   Plus,
   Trash,
 } from "@phosphor-icons/react";
@@ -365,7 +366,7 @@ export const ChatList = memo(function ChatList({
         disabled={restoring}
         onClick={newChat}
       >
-        <Plus />
+        <NotePencil />
       </button>
       <div
         ref={popover}

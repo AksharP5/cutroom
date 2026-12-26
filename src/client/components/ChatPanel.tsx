@@ -10,6 +10,7 @@ import {
 import {
   ArrowUp,
   ChatCircle,
+  ListPlus,
   Paperclip,
   PencilSimple,
   X,
@@ -310,6 +311,7 @@ export function ChatPanel({
   );
   const removeAttachment = useCallback((path: string) => {
     setAttachments((items) => items.filter((item) => item !== path));
+    textarea.current?.focus({ preventScroll: true });
   }, []);
   const [skillChoices, setSkillChoices] = useState(
     () => readDraft(projectId)?.skillChoices ?? {},
@@ -1243,7 +1245,7 @@ export function ChatPanel({
           <textarea
             ref={textarea}
             aria-label="Message your agent"
-            placeholder="Ask for an edit, or draw on the picture"
+            placeholder="Ask for an edit…"
             title="Enter to send, Shift+Enter for a new line"
             disabled={unavailable}
             value={draft}
@@ -1387,7 +1389,11 @@ export function ChatPanel({
               disabled={!canSend}
               onClick={() => void send()}
             >
-              <ArrowUp weight="bold" />
+              {busy || queuesMessage ? (
+                <ListPlus weight="bold" />
+              ) : (
+                <ArrowUp weight="bold" />
+              )}
             </button>
           </div>
         </div>

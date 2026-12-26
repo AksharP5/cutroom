@@ -42,17 +42,14 @@ function Attachment({
       title={name}
     >
       {image ? (
-        onRemove ? (
-          image
-        ) : (
-          <button
-            type="button"
-            className="chat-attachment-open"
-            onClick={() => onOpen({ name, src })}
-          >
-            {image}
-          </button>
-        )
+        <button
+          type="button"
+          className="chat-attachment-open"
+          aria-label={onRemove ? `Preview ${name}` : undefined}
+          onClick={() => onOpen({ name, src })}
+        >
+          {image}
+        </button>
       ) : (
         <span>{name}</span>
       )}

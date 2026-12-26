@@ -246,7 +246,7 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
   await expect(openFolder).toHaveCSS("outline-color", "rgb(237, 237, 237)");
 
   await page.goto(`/#project/${project.id}`);
-  // The chat composer wrapper carries the focus ring and high-contrast edge, not the inner textarea.
+  // Keep the stronger focus ring for people who request extra contrast.
   const composer = page.locator(".composer");
   const composerInput = composer.locator("textarea");
   await composerInput.hover();
@@ -256,11 +256,11 @@ test("wells and secondary buttons sit borderless at rest, show edges under high 
   await page.keyboard.press("Shift+Tab");
   await expect(composerInput).toBeFocused();
   await expect(composerInput).toHaveCSS("outline-style", "none");
-  await expect(composer).toHaveCSS(
-    "box-shadow",
-    "rgb(237, 237, 237) 0px 0px 0px 2px",
-  );
+  await expect(composer).toHaveCSS("outline-style", "none");
+  await expect(composer).toHaveCSS("border-color", "rgba(255, 255, 255, 0.2)");
   await page.emulateMedia({ contrast: "more" });
+  await expect(composer).toHaveCSS("outline-width", "2px");
+  await expect(composer).toHaveCSS("outline-color", "rgb(237, 237, 237)");
   await expect(composerInput).toHaveCSS("box-shadow", "none");
   await page.emulateMedia({ contrast: "no-preference" });
 

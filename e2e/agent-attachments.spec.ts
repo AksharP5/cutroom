@@ -1,9 +1,54 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentTurnSchema } from "../src/shared/agent";
 import { AnnotationSchema, ProjectSchema } from "../src/shared/project";
 import { agentTurn, playSession } from "./agent-turn";
 import { expect, test } from "./fixtures";
+
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2V8AAAAASUVORK5CYII=";
+
+test("inspect and remove a draft image without losing the message", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Check an attachment" },
+      })
+    ).json(),
+  );
+  await writeFile(join(project.path, "shot.png"), Buffer.from(png, "base64"));
+  await page.goto(`/#project/${project.id}`);
+  const draft = page.getByRole("textbox", { name: "Message your agent" });
+  await page
+    .getByRole("separator", { name: "Resize media panel" })
+    .press("End");
+  const text = "Use this frame for the title.\n".repeat(10);
+  await draft.fill(text);
+  await page.getByRole("button", { name: "Attach a file" }).click();
+  await page.getByRole("button", { name: /^shot\.png / }).click();
+  await page.getByRole("button", { name: "Attach file", exact: true }).click();
+  const preview = page.getByRole("button", { name: "Preview shot.png" });
+  await expect(preview).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Send message" }),
+  ).toBeInViewport({ ratio: 1 });
+  await preview.click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "shot.png" })
+      .getByRole("img", { name: "shot.png" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeFocused();
+  await page.getByRole("button", { name: "Remove shot.png" }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue(text);
+});
 
 test("a sent review frame appears in chat and opens at full size", async ({
   page,
@@ -19,8 +64,7 @@ test("a sent review frame appears in chat and opens at full size", async ({
   const base = `/api/cutroom/projects/${project.id}`;
   const saved = await request.post(`${base}/attachments`, {
     data: {
-      image:
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2V8AAAAASUVORK5CYII=",
+      image: `data:image/png;base64,${png}`,
     },
   });
   expect(saved.ok()).toBe(true);
