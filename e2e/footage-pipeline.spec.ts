@@ -1445,7 +1445,7 @@ test("a look drawn before the file listing arrives is drawn again then, not on t
   expect(await draws()).toBe(early + 1);
 });
 
-test("a cutout without its matte stays on screen when the title under it is lifted and restored at rest", async ({
+test("a cutout stays visible through GPU context loss and edits to the title beneath it", async ({
   page,
   request,
 }) => {
@@ -1508,6 +1508,36 @@ test("a cutout without its matte stays on screen when the title under it is lift
     }, shot);
     return red! < 100 && bluePart! > 150;
   };
+  expect(await blue()).toBe(true);
+
+  // The page takes back the whole picture while the upper canvas is unavailable.
+  const above = page.locator(".edit-pipeline-above");
+  const loss = await above.evaluateHandle(async (canvas: HTMLCanvasElement) => {
+    const extension = canvas
+      .getContext("webgl2")
+      ?.getExtension("WEBGL_lose_context");
+    if (!extension) throw new Error("Cannot force context loss");
+    await new Promise<void>((resolve) => {
+      canvas.addEventListener("webglcontextlost", () => resolve(), {
+        once: true,
+      });
+      extension.loseContext();
+    });
+    return extension;
+  });
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await blue()).toBe(true);
+  await typeFrame(page, 21, 30);
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await blue()).toBe(true);
+  await loss.evaluate((extension) => extension.restoreContext());
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(page.locator(".edit-pipeline")).toHaveAttribute(
+    "data-frame",
+    "21",
+  );
+  await expect(above).toBeVisible();
   expect(await blue()).toBe(true);
 
   // Without the title the cutout moves from the canvas above the page to the one below it.
