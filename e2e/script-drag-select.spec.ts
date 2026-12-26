@@ -524,30 +524,27 @@ test("Quick edit follows a cut in another timeline and waits for it before playi
   const clock = page.getByRole("button", { name: /^Current time/ });
   const button = (name: string) =>
     panel.getByRole("button", { name, exact: true });
+  // Expiring both one-shot routes lets Playwright resume the pending save when
+  // the timeline read continues. Keep both handlers until the page closes.
+  const timeline = "**/timeline?composition=compositions%2Fintro.html";
+  const cuts = "**/transcripts/*/cuts";
   const opening = Promise.withResolvers<void>();
-  await page.route(
-    "**/timeline?composition=compositions%2Fintro.html",
-    async (route) => {
-      await opening.promise;
-      await route.continue();
-    },
-    { times: 1 },
-  );
   const saved = Promise.withResolvers<void>();
-  await page.route(
-    "**/transcripts/*/cuts",
-    async (route) => {
-      await saved.promise;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  const reading = page.waitForRequest(
-    "**/timeline?composition=compositions%2Fintro.html",
-  );
+  await page.route(timeline, async (route) => {
+    await opening.promise;
+    await route.continue();
+  });
+  await page.route(cuts, async (route) => {
+    await saved.promise;
+    await route.continue();
+  });
+  const pending = Promise.all([
+    page.waitForRequest(timeline),
+    page.waitForRequest(cuts),
+  ]);
   await dragWords(page, "delta", "echo");
   await page.mouse.up();
-  await reading;
+  await pending;
   await page.keyboard.press("Space");
   opening.resolve();
   await expect(page.locator('.tl-clip[data-clip="speech"]')).toBeVisible();
