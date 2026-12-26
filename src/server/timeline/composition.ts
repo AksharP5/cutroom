@@ -92,12 +92,10 @@ import {
   regionZooms,
 } from "../../shared/timeline/regionStyle";
 import { LOOK_ATTRIBUTE, LOOK_ID, lookTrack } from "../../shared/timeline/look";
-import type { Box } from "../../shared/timeline/scene";
 import {
-  DEFAULT_HEAD,
   SCENES,
+  cameraCloseUps,
   samePlacement,
-  scenePlacement,
   sceneRuns,
 } from "../../shared/timeline/scene";
 import { clipName } from "../../shared/timeline/labels";
@@ -1562,6 +1560,8 @@ type ProjectionOptions = {
   rootId?: string;
   /** Font faces available from this composition and the project's entry document. */
   fonts?: ReadonlySet<string>;
+  /** Measured sizes for camera roles saved before source dimensions were recorded. */
+  mediaSizes?: ReadonlyMap<string, { width: number; height: number }>;
   /** Measured source lengths in seconds, by `src`. */
   mediaLengths?: ReadonlyMap<string, number>;
   /** Every `src` that was read and holds no audio stream. */
@@ -1618,6 +1618,12 @@ export function projectTimeline(
     sorted(options.fonts),
     options.mediaLengths &&
       [...options.mediaLengths].sort(([a], [b]) => (a < b ? -1 : 1)),
+    settings.sources &&
+      Object.entries(settings.sources).flatMap(([src, source]) =>
+        source.role === "camera" && !source.size
+          ? [options.mediaSizes?.get(src)]
+          : [],
+      ),
     sorted(options.silentMedia),
     sorted(options.mediaFiles),
     sorted(options.footageScenes),
@@ -1636,6 +1642,7 @@ function projectMarkup(
   settings: TimelineSettings,
   {
     mediaLengths,
+    mediaSizes,
     rootId,
     fonts = new Set(declaredFontsOf(markup)),
     silentMedia = new Set(),
@@ -2144,7 +2151,12 @@ function projectMarkup(
           0,
         ),
     tracks: settings.tracks,
-    ...adoptLayouts(clips, settings.sources, compositionSize(root)),
+    clips: adoptLayouts(
+      clips,
+      settings.sources,
+      compositionSize(root),
+      mediaSizes,
+    ),
     markers: settings.markers.map(({ time, duration, ...marker }) => ({
       ...marker,
       frame: toFrames(time, fps),
@@ -2167,6 +2179,7 @@ function projectMarkup(
         }),
       ),
     }),
+    ...(settings.sources && { sources: settings.sources }),
     ...(settings.takenByRipple && { takenByRipple: settings.takenByRipple }),
   });
   const authored = authoredCode(markup);
@@ -2514,9 +2527,8 @@ function layoutKeyframes(
   runs: ReturnType<typeof sceneRuns>,
   clip: Clip,
   frame: { width: number; height: number },
-  fallbackHead?: Box,
 ) {
-  const shown = runs(clip, fallbackHead).filter(
+  const shown = runs(clip).filter(
     (run) => run.frame >= 0 && run.frame < clip.duration,
   );
   if (shown.length > MAX_KEYFRAMES)
@@ -2574,67 +2586,39 @@ function adoptLayouts(
   clips: Clip[],
   sources: Timeline["sources"],
   size: { width: number; height: number },
-) {
-  if (
-    !clips.some(
-      (clip) => clip.sceneSteps || (clip.scene && (clip.scaleX ?? 1) > 1),
-    )
-  )
-    return { clips, ...(sources && { sources }) };
+  measured: ProjectionOptions["mediaSizes"],
+): Clip[] {
+  if (!clips.some((c) => c.sceneSteps || (c.scene && (c.scaleX ?? 1) > 1)))
+    return clips;
+  const closeUp = cameraCloseUps(sources, size, measured);
   let runs: ReturnType<typeof sceneRuns> | undefined;
-  let framed: Timeline["sources"];
-  // Older builds used the default head box even for full-frame Camera. Preserve it only if
-  // it explains an otherwise different saved shot. Resetting Head box then goes wide.
-  const keepCloseUp = (src: string) => {
-    framed ??= { ...sources };
-    framed[src] = { ...framed[src], head: DEFAULT_HEAD };
-  };
-  const adopted = clips.map((clip) => {
-    if (!clip.scene && !clip.sceneSteps) return clip;
-    const src = clip.src;
-    const source = src ? sources?.[src] : undefined;
-    const camera = source?.role === "camera" && !source.head && source.size;
+  return clips.map((clip) => {
     if (!clip.sceneSteps) {
-      if (
-        src &&
-        camera &&
-        (clip.scaleX ?? 1) > 1 &&
-        !framed?.[src]?.head &&
-        samePlacement(
-          clip,
-          scenePlacement("camera", "camera", DEFAULT_HEAD, camera, size),
-        ) &&
-        !samePlacement(
-          clip,
-          scenePlacement("camera", "camera", undefined, camera, size),
-        )
-      )
-        keepCloseUp(src);
-      return clip;
+      if (!clip.scene || (clip.scaleX ?? 1) <= 1) return clip;
+      const close = closeUp(clip.src);
+      return close && samePlacement(clip, close)
+        ? { ...clip, cameraCloseUp: true }
+        : clip;
     }
     const { position, scale, crop, ...own } = clip.keyframes ?? {};
     const saved = JSON.stringify({ position, scale, crop });
-    const matches = (fallbackHead?: Box) => {
+    const matches = (candidate: Clip) => {
       try {
         runs ??= sceneRuns({ clips, sources }, size);
-        return (
-          saved ===
-          JSON.stringify(layoutKeyframes(runs, clip, size, fallbackHead))
-        );
+        return saved === JSON.stringify(layoutKeyframes(runs, candidate, size));
       } catch {
         return false;
       }
     };
-    if (!matches()) {
-      if (!src || !camera || !matches(DEFAULT_HEAD)) {
-        const { sceneSteps: _, ...plain } = clip;
-        return plain;
-      }
-      keepCloseUp(src);
+    const keyframes = Object.keys(own).length ? own : null;
+    if (matches(clip)) return { ...clip, keyframes };
+    if (closeUp(clip.src)) {
+      const close = { ...clip, cameraCloseUp: true as const, keyframes };
+      if (matches(close)) return close;
     }
-    return { ...clip, keyframes: Object.keys(own).length ? own : null };
+    const { sceneSteps: _, ...plain } = clip;
+    return plain;
   });
-  return { clips: adopted, ...(sources && { sources: framed ?? sources }) };
 }
 const MAIN_GAIN_ATTRIBUTE = "data-cutroom-main-gain";
 

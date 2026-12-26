@@ -169,6 +169,7 @@ import {
   sceneRuns,
   retimeScenes,
   windowScenes,
+  resetCameraFraming,
 } from "./scene";
 import type { Scene } from "./scene";
 import { formatTimecode } from "./timecode";
@@ -3529,6 +3530,8 @@ function run(
           : others;
       const { sources: _, ...rest } = timeline;
       const kept = Object.keys(sources).length ? { ...rest, sources } : rest;
+      if (role && (command.head !== undefined || role !== current?.role))
+        kept.clips = resetCameraFraming(kept.clips, command.src);
       // A file's pieces start on Camera when it becomes an angle, and are handed back, placed as
       // they stand, when it stops being one.
       const scene = (clip: Clip) =>

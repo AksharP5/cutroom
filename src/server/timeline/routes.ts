@@ -1149,6 +1149,7 @@ export function createTimelineRoutes(
       if (exported) freezeExports.set(src, sourceUrl(composition, exported));
     }
     const readBack = {
+      mediaSizes: sizes,
       mediaLengths: lengths,
       silentMedia: silent,
       mediaFiles: files,

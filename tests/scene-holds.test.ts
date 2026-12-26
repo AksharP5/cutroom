@@ -18,6 +18,7 @@ import {
 } from "../src/server/timeline/composition";
 import { DEFAULT_HEAD, sceneAt, sceneRuns } from "../src/shared/timeline/scene";
 import { planFormat } from "../src/server/timeline/format";
+import { lintEdit } from "../src/server/hyperframes/editLint";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import { visibleAt, waitingForAngle } from "../src/client/pipeline/layers";
@@ -178,6 +179,10 @@ test("older Camera close-ups survive unrelated edits until Head box is reset", (
     );
     const old = { ...settingsOf(close.timeline), sources };
     const loaded = parseComposition(close.html, old, { mediaLengths });
+    expect(settingsOf(loaded.timeline)).toEqual(old);
+    expect(
+      lintEdit(close.html, "index.html", old).map((f) => f.code),
+    ).not.toContain("scene_head_cropped");
     const saved = save(loaded.html, loaded.timeline, [
       { type: "setClip", clipId: "voice", volume: 0.5 },
     ]);
@@ -197,7 +202,95 @@ test("older Camera close-ups survive unrelated edits until Head box is reset", (
       y: null,
       crop: null,
     });
-    if (to === 90) expect(sceneAt(cam(wide.timeline), 90)).toBe("side");
+    if (to === 90) {
+      expect(sceneAt(cam(wide.timeline), 90)).toBe("side");
+      const split = save(saved.html, saved.timeline, [
+        { type: "split", at: 90 },
+      ]);
+      expect(cam(split.timeline).scaleX).toBe(1.3333);
+      expect(
+        split.timeline.clips.find(
+          (c) => c.src === src && c.start === 90 && c.kind === "video",
+        )?.scene,
+      ).toBe("side");
+      const released = save(saved.html, saved.timeline, [
+        { type: "setSource", src, role: null },
+      ]);
+      expect(cam(released.timeline).keyframes?.scale?.[0]?.value.x).toBe(
+        1.3333,
+      );
+    } else {
+      const unmeasured = {
+        ...old,
+        sources: { ...sources, [src]: { role: "camera" as const } },
+      };
+      const mediaSizes = new Map([[src, camera.size]]);
+      const older = parseComposition(close.html, unmeasured, {
+        mediaLengths,
+        mediaSizes,
+      });
+      const changed = applyAll(
+        older.timeline,
+        [
+          CommandSchema.parse({
+            type: "setClip",
+            clipId: "voice",
+            volume: 0.5,
+          }),
+        ],
+        { mediaSizes, frameSize, mediaLengths },
+      );
+      expect(cam(changed).scaleX).toBe(1.3333);
+    }
+  }
+});
+
+test("restoring an old close-up leaves wide shots from the same file and the source settings alone", () => {
+  const base = setup();
+  const src = "camera.mp4";
+  const size = { width: 2560, height: 1440 };
+  const camera = { ...base.timeline.sources![src]!, size };
+  const sources = { ...base.timeline.sources, [src]: camera };
+  const close = save(
+    base.html,
+    {
+      ...base.timeline,
+      sources: { ...sources, [src]: { ...camera, head: DEFAULT_HEAD } },
+    },
+    [{ type: "setScene", from: 0, to: 180, scene: "camera" }],
+  );
+  const settings = { ...settingsOf(close.timeline), sources };
+  for (const to of [90, 180]) {
+    const wide = save(base.html, { ...base.timeline, sources }, [
+      { type: "setScene", from: 0, to, scene: "camera" },
+    ]);
+    const original = close.html.match(/<video id="cam"[^>]*><\/video>/)![0];
+    const restored = original
+      .replace('id="cam"', 'id="legacy"')
+      .replace('data-start="0"', 'data-start="6"')
+      .replace('data-link="take"', 'data-link="other"');
+    const html = wide.html.replace("</main>", restored + "</main>");
+    const parsed = parseComposition(html, settings, { mediaLengths });
+    const after = run(parsed.timeline, [
+      { type: "setClip", clipId: "voice", volume: 0.5 },
+    ]);
+    const written = patchComposition(parsed, after, origins);
+    const reread = parseComposition(written, settingsOf(after), {
+      mediaLengths,
+    });
+    expect(timelineReadbackMatches(reread.timeline, after)).toBe(true);
+    expect(after.clips.find((c) => c.id === "legacy")).toMatchObject({
+      scaleX: 1.3333,
+      y: 108,
+    });
+    expect(sceneAt(cam(after), 0)).toBe("camera");
+    expect(
+      sceneRuns(after, frameSize)(cam(after))[0]!.placement.scaleX,
+    ).toBeNull();
+    expect(settingsOf(after)).toEqual(settings);
+    expect(
+      lintEdit(written, "index.html", settingsOf(after)).map((f) => f.code),
+    ).not.toContain("scene_head_cropped");
   }
 });
 

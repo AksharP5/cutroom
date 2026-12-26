@@ -533,6 +533,12 @@ export const ClipSchema = z.object({
     .describe(
       "A video's background is removed: only the subject shows, over the tracks below, with its edge pulled in by shrink and feathered by soften, in source pixels. null keeps the background. Change it with setClip.background; the matte is made after the edit, and stock HyperFrames shows the original picture.",
     ),
+  cameraCloseUp: z
+    .literal(true)
+    .optional()
+    .describe(
+      "An older Camera shot with an automatic close-up. Reset the source head box to return to full frame.",
+    ),
   sceneSteps: SceneStepsSchema.optional().describe(
     "Present instead of scene when a synced camera or screen clip's layout changes inside it: ordered changes at clip-local frames, each a scene name or a frozen placement left by releasing that interval, held until the next. Frames before 0 are kept for trimming back. Change it with setScene",
   ),
