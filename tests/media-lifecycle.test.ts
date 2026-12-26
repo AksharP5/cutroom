@@ -30,6 +30,7 @@ async function controlledFixture(
 import {appendFile} from "node:fs/promises";
 import {basename, join} from "node:path";
 const task = await Bun.stdin.json();
+console.log(JSON.stringify({type:"started"}));
 const source = basename(task.source);
 if(task.kind === "probe") {
  await Bun.write(join(task.directory,"probe.json"), JSON.stringify(${JSON.stringify(mode)} === "no-stream" ? {} : {channels:1,video:{width:160,height:90,pixelAspect:1,fps:30,duration:source.startsWith("short-") ? 20 : 600,codec:"h264",alpha:false,hdr:false}}));
