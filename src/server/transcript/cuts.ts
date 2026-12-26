@@ -318,6 +318,8 @@ function placeWords(
         );
   };
   const spanning: Placed[] = [];
+  const cutAt: (number | undefined)[] = [];
+  let preceding: Placed | undefined;
   let next = 0;
   for (const { at, index } of order) {
     while (next < pieces.length && sourceVs(pieces[next]!.source.from, at) <= 0)
@@ -325,6 +327,7 @@ function placeWords(
     for (let item = spanning.length - 1; item >= 0; item--) {
       const piece = spanning[item]!;
       if (sourceVs(piece.source.to, at) <= 0) {
+        if (!preceding || piece.to > preceding.to) preceding = piece;
         spanning.splice(item, 1);
         continue;
       }
@@ -335,6 +338,9 @@ function placeWords(
       });
     }
     if (playing[index]!.length > 1) playing[index]!.sort(later);
+    // Use the clip edge, including any room tone after the preceding word.
+    if (!playing[index]!.length)
+      cutAt[index] = preceding?.end ?? pieces[next]?.start;
   }
   const places = playing.map((word) => word.map(({ piece }) => piece));
   const shown: (Placed | undefined)[] = [];
@@ -347,7 +353,7 @@ function placeWords(
     if (place) previous = place;
     shown[index] = place?.piece;
   }
-  return { places, playing, shown };
+  return { places, playing, shown, cutAt };
 }
 
 /**
@@ -366,7 +372,7 @@ function wordPlaces(
 ) {
   const { fps } = timeline;
   const { pieces, audible } = collectPieces(transcript, timeline);
-  const { places, playing, shown } = placeWords(
+  const { places, playing, shown, cutAt } = placeWords(
     transcript,
     pieces,
     sourceOrder,
@@ -435,7 +441,7 @@ function wordPlaces(
         Number(nearestFrame(positionAtSource(piece.line, source), fps)),
       ),
     );
-  return { pieces, audible, places, playing, shown, at, frameAt, reach };
+  return { pieces, audible, places, playing, shown, cutAt, at, frameAt, reach };
 }
 
 /**
@@ -558,7 +564,7 @@ export function transcriptView(
   transcript: PlayedTranscript,
   timeline: Timeline,
 ) {
-  const { pieces, audible, places, shown, at, reach } = wordPlaces(
+  const { pieces, audible, places, shown, cutAt, at, reach } = wordPlaces(
     transcript,
     timeline,
   );
@@ -586,7 +592,13 @@ export function transcriptView(
     (word, index) => {
       const piece = shown[index];
       if (!piece)
-        return { ...word, cut: true, timelineStart: null, timelineEnd: null };
+        return {
+          ...word,
+          cut: true,
+          cutAt: cutAt[index],
+          timelineStart: null,
+          timelineEnd: null,
+        };
       const afterInsert =
         !!previous &&
         previous !== piece &&

@@ -3086,6 +3086,9 @@ button.chat-steps[data-finished]:hover {
 .script-layout .script-full {
   margin-left: auto;
 }
+.script-layout .panel-view {
+  padding-inline: 6px;
+}
 .script-find {
   display: flex;
   align-items: center;

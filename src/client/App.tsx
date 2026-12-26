@@ -710,40 +710,48 @@ export function App() {
     },
     [projectId],
   );
-  const seek = useCallback(async (time: number, compositionPath?: string) => {
-    const expectedProject = activeProjectId.current;
-    const [
-      { transport, useTransport },
-      { openComposition },
-      { currentCompositionEpoch, loadTimeline, useTimeline },
-    ] = await Promise.all([
-      import("./edit/transport"),
-      import("./edit/compositions"),
-      import("./edit/timeline"),
-    ]);
-    if (!expectedProject || activeProjectId.current !== expectedProject) return;
-    // A note opens its composition before seeking to its frame.
-    if (
-      compositionPath &&
-      compositionPath !== useTimeline.getState().composition
-    ) {
-      openComposition(expectedProject, compositionPath, time);
-      return;
-    }
-    const frame = () => toFrames(time, useTransport.getState().fps);
-    // A place past the end can be on a timeline the editor has yet to read, as a word restored
-    // a moment ago is, so the editor reads it before the seek stops at the end.
-    if (frame() >= useTransport.getState().duration) {
-      const epoch = currentCompositionEpoch();
-      await loadTimeline(expectedProject, projectRequests.current.signal);
-      if (
-        activeProjectId.current !== expectedProject ||
-        currentCompositionEpoch() !== epoch
-      )
+  const seek = useCallback(
+    async (time: number, compositionPath?: string, reveal = false) => {
+      const expectedProject = activeProjectId.current;
+      const [
+        { transport, useTransport },
+        { openComposition },
+        { currentCompositionEpoch, loadTimeline, useTimeline },
+      ] = await Promise.all([
+        import("./edit/transport"),
+        import("./edit/compositions"),
+        import("./edit/timeline"),
+      ]);
+      if (!expectedProject || activeProjectId.current !== expectedProject)
         return;
-    }
-    transport.seek(frame());
-  }, []);
+      // A note opens its composition before seeking to its frame.
+      if (
+        compositionPath &&
+        compositionPath !== useTimeline.getState().composition
+      ) {
+        openComposition(expectedProject, compositionPath, time);
+        return;
+      }
+      const frame = () => toFrames(time, useTransport.getState().fps);
+      // A place past the end can be on a timeline the editor has yet to read, as a word restored
+      // a moment ago is, so the editor reads it before the seek stops at the end.
+      if (frame() >= useTransport.getState().duration) {
+        const epoch = currentCompositionEpoch();
+        await loadTimeline(expectedProject, projectRequests.current.signal);
+        if (
+          activeProjectId.current !== expectedProject ||
+          currentCompositionEpoch() !== epoch
+        )
+          return;
+      }
+      transport.seek(frame());
+      if (reveal) {
+        const from = useTransport.getState().frame;
+        useTimeline.setState({ reveal: { from, to: from + 1, quiet: true } });
+      }
+    },
+    [],
+  );
   // The server adds the review queue digest to each message.
   function getContext() {
     return JSON.stringify(

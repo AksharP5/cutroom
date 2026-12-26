@@ -50,6 +50,8 @@ import {
 import type { CaptionLayout, CaptionsView } from "../../shared/captions";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
+import { ListenToCut } from "./ListenToCut";
+import { useHiddenCuts } from "./hiddenCuts";
 import { MenuButton } from "./MenuButton";
 import {
   CaptionControls,
@@ -356,7 +358,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   transcriptVersion: string;
   visible: boolean;
   onChange: () => Promise<void>;
-  onSeek: (time: number, compositionPath?: string) => void;
+  onSeek: (time: number, compositionPath?: string, reveal?: boolean) => void;
   onAsk: (prompt: string) => void;
 }) {
   const [media, setMedia] = useState<MediaClip[] | null>(null);
@@ -384,6 +386,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     TranscriptFill,
     { status: "unavailable" }
   > | null>(null);
+  const [search, setSearch] = useState<string | null>(null);
   const [panelBusy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
   const [pendingLayout, setPendingLayout] = useState<{
@@ -408,6 +411,8 @@ export const ScriptPanel = memo(function ScriptPanel({
   const recordJob = useCallback(
     (value: TranscriptJob | null) => {
       if (value?.status === "running") pendingTranscript.current = null;
+      if (value?.status === "complete" && value.filling)
+        setNotice(value.message);
       if (
         value?.status === "complete" &&
         value.transcriptId &&
@@ -606,12 +611,13 @@ export const ScriptPanel = memo(function ScriptPanel({
       : undefined;
   const layout = useWorkspace((state) => state.scriptLayout);
   const showCutWords = useWorkspace((state) => state.showCutWords);
+  const hidden = useHiddenCuts(projectId, active);
   const { lines, words, playing } = useMemo(
     () =>
       active
-        ? scriptLines(active, layout, showCutWords)
+        ? scriptLines(active, layout, showCutWords, hidden.ids)
         : { lines: [], words: [], playing: 0 },
-    [active, layout, showCutWords],
+    [active, layout, showCutWords, hidden.ids],
   );
   const captioned = useMemo(
     () => (active ? captionedWords(active) : []),
@@ -683,6 +689,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   }, [active, activeCaptions, selectedWords]);
   const kept = selectedWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
+  const firstCut = selectedWords.find((word) => word.cut);
   const count = selectedWords.length || playing;
   let length = 0;
   let passage: { start: number; end: number } | undefined;
@@ -957,7 +964,9 @@ export const ScriptPanel = memo(function ScriptPanel({
       const played =
         velocity(previous.state) !== 0 &&
         Math.abs(state.frame - previous.frame) * den <= num;
-      mark(!played && !state.held);
+      mark(
+        !played && !state.held && state.corrections === previous.corrections,
+      );
     });
     const stopTimeline = useTimeline.subscribe((state, previous) => {
       if (state.composition !== previous.composition) mark(true);
@@ -981,14 +990,18 @@ export const ScriptPanel = memo(function ScriptPanel({
   );
   const seekTo = useCallback(
     (word: TranscriptWord | undefined) => {
-      if (active && word && word.timelineStart !== null)
-        onSeek(word.timelineStart, active.sourceFile);
+      const time = word?.timelineStart ?? word?.cutAt;
+      if (active && time !== undefined) onSeek(time, active.sourceFile, true);
     },
     [active, onSeek],
   );
   const onWordClick = useCallback(
-    (word: ScriptWord, extend: boolean) => {
+    (word: ScriptWord, extend: boolean, toggle: boolean) => {
       if (dragged.current) return;
+      if (toggle && selectedWords.length === 1 && selectedWords[0] === word) {
+        setSelected([]);
+        return;
+      }
       seekTo(word);
       if (extend && anchor.current !== null) {
         extendTo(word.index);
@@ -997,7 +1010,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       anchor.current = focus.current = word;
       setSelected([word]);
     },
-    [seekTo, extendTo],
+    [seekTo, extendTo, selectedWords],
   );
 
   useEffect(() => {
@@ -1005,6 +1018,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     anchor.current = null;
     focus.current = null;
   }, [active?.id]);
+  useEffect(() => {
+    if (!active?.id) return;
+    setError("");
+    setPollError("");
+  }, [active?.id, transcriptVersion]);
   useEffect(() => setCaptionEdit(null), [selected]);
   /** Goes back to the edited word, unless the person has moved on while the edit saved. */
   function closeCaptionEdit() {
@@ -1114,7 +1132,16 @@ export const ScriptPanel = memo(function ScriptPanel({
   const activeId = active?.id;
   useEffect(() => {
     setMissing(null);
-    if (!visible || !activeId || job?.status === "running") return;
+    setSearch(null);
+  }, [activeId, transcriptVersion]);
+  useEffect(() => {
+    if (
+      !visible ||
+      !activeId ||
+      search !== activeId ||
+      job?.status === "running"
+    )
+      return;
     let stale = false;
     const check = async () => {
       try {
@@ -1124,20 +1151,27 @@ export const ScriptPanel = memo(function ScriptPanel({
           json("POST"),
         );
         if (stale) return;
-        if (result.status === "checking") timer = setTimeout(check, 1500);
+        if (result.status === "checking") {
+          timer = setTimeout(check, 1500);
+          return;
+        }
+        setSearch(null);
+        if (result.status === "done") setNotice("No more words to check.");
         if (result.status === "started") recordJob(result.job);
         if (result.status === "unavailable") setMissing(result);
       } catch (error) {
-        if (!stale)
+        if (!stale) {
+          setSearch(null);
           setError(error instanceof Error ? error.message : String(error));
+        }
       }
     };
-    let timer = setTimeout(check, 750);
+    let timer = setTimeout(check, 0);
     return () => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [visible, activeId, projectId, transcriptVersion, job?.status, recordJob]);
+  }, [visible, activeId, projectId, search, job?.status, recordJob]);
 
   async function transcribe() {
     if (!selectedClip || busy || job?.status === "running") return;
@@ -1226,6 +1260,10 @@ export const ScriptPanel = memo(function ScriptPanel({
           if (middle !== null && range.start <= middle && middle < range.end)
             splice = at;
         }
+        if (input.action === "restore") {
+          const restored = view.words.find((item) => item.id === wordIds[0]);
+          splice = restored?.timelineStart ?? undefined;
+        }
         const saved =
           splice !== undefined && entry
             ? { splice, entry, revision }
@@ -1236,7 +1274,9 @@ export const ScriptPanel = memo(function ScriptPanel({
         projectId,
         composition: active.sourceFile,
         cutAt:
-          word && selectedWords.length > 1 ? "selection" : word?.timelineStart,
+          input.action === "restore" || (word && selectedWords.length > 1)
+            ? "selection"
+            : word?.timelineStart,
         saved: edit.then(
           ({ saved }) => saved,
           (error: unknown) =>
@@ -1424,6 +1464,20 @@ export const ScriptPanel = memo(function ScriptPanel({
             <>
               <button
                 className="icon-button"
+                aria-label="Find missing words"
+                data-tip="Find missing words and add them to Script"
+                disabled={busy || !!search || job?.status === "running"}
+                onClick={() => {
+                  setError("");
+                  setMissing(null);
+                  setNotice("");
+                  setSearch(active.id);
+                }}
+              >
+                <Waveform size={14} />
+              </button>
+              <button
+                className="icon-button"
                 aria-label="Replace transcript"
                 data-tip="Replace transcript"
                 disabled={busy}
@@ -1443,6 +1497,12 @@ export const ScriptPanel = memo(function ScriptPanel({
             </>
           )}
         </div>
+        {!active && !offline && (
+          <p className="script-empty">
+            No transcript attached to this footage. Import the full recording’s
+            transcript or transcribe it here.
+          </p>
+        )}
         {!active && !offline && (
           <button
             className="primary-button"
@@ -1697,7 +1757,16 @@ export const ScriptPanel = memo(function ScriptPanel({
             }}
             onClick={(event) => {
               const index = wordAt(event.target);
-              if (index !== null) onWordClick(words[index]!, event.shiftKey);
+              if (index !== null)
+                onWordClick(
+                  words[index]!,
+                  event.shiftKey,
+                  event.detail > 0 &&
+                    !event.shiftKey &&
+                    !event.ctrlKey &&
+                    !event.metaKey &&
+                    !event.altKey,
+                );
             }}
             onKeyDown={(event) => {
               if (
@@ -1776,6 +1845,25 @@ export const ScriptPanel = memo(function ScriptPanel({
               words.length > playing &&
               `, ${words.length - playing} cut`}
           </span>
+          {showCutWords && !selected.length && hidden.ids.size > 0 && (
+            <MenuButton
+              label="Hidden cut words"
+              className="text-button"
+              items={() => [
+                { label: "Show all hidden words", run: () => hidden.show() },
+                ...hidden.runs.map((run) => ({
+                  label: `Show at ${timecode(run[0]!.start)} · ${run
+                    .slice(0, 4)
+                    .map((word) => word.text)
+                    .join(" ")
+                    .slice(0, 48)}${run.length > 4 ? "…" : ""}`,
+                  run: () => hidden.show(run),
+                })),
+              ]}
+            >
+              {hidden.ids.size} hidden <CaretDown size={12} />
+            </MenuButton>
+          )}
           {!showCutWords && !selected.length && stillCut && (
             <span role="status">
               Undo or turn on Show cut words to restore.
@@ -1798,6 +1886,35 @@ export const ScriptPanel = memo(function ScriptPanel({
                   onClick={() => void cut({ action: "cut" })}
                 >
                   Cut{removed > 0 ? ` ${kept}` : ""}
+                </button>
+              )}
+              {firstCut && visible && !busy && (
+                <ListenToCut
+                  key={JSON.stringify([
+                    active.id,
+                    firstCut.id,
+                    firstCut.start,
+                    firstCut.end,
+                  ])}
+                  projectId={projectId}
+                  path={active.mediaPath}
+                  start={firstCut.start}
+                  end={firstCut.end}
+                  onError={setError}
+                />
+              )}
+              {removed > 0 && (
+                <button
+                  className="text-button"
+                  disabled={busy}
+                  data-tip="Hide selected cut words in Script"
+                  onClick={() => {
+                    rememberPosition(true);
+                    hidden.hide(selectedWords);
+                    setSelected([]);
+                  }}
+                >
+                  Hide{kept > 0 ? ` ${removed}` : ""}
                 </button>
               )}
               {removed > 0 && (

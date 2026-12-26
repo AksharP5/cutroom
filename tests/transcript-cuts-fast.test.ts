@@ -89,6 +89,58 @@ function applyAll(
   return state;
 }
 
+test("omitted words seek to clip edges even when the edit skips minutes of source", () => {
+  const take = {
+    src: "mic.mkv",
+    kind: "audio",
+    track: 1,
+    sourceDuration: 400,
+  } as const;
+  const timeline = makeTimeline(189, [
+    makeClip({
+      ...take,
+      id: "opening",
+      start: 0,
+      duration: 129,
+      mediaStart: 8,
+    }),
+    makeClip({
+      ...take,
+      id: "return",
+      start: 129,
+      duration: 60,
+      mediaStart: 340,
+    }),
+  ]);
+  const view = transcriptView(
+    {
+      id: "voice",
+      mediaPath: take.src,
+      files: new Map(),
+      sourceFile: "index.html",
+      language: "en",
+      createdAt: "",
+      words: [
+        { id: "head", text: "head", start: 2, end: 3 },
+        { id: "yes", text: "yes", start: 8.3, end: 9 },
+        { id: "and", text: "and", start: 338.521, end: 338.8 },
+        { id: "go", text: "go", start: 340.5, end: 340.75 },
+        { id: "tail", text: "tail", start: 376, end: 377 },
+      ],
+    },
+    { ...timeline, fps: { num: 60, den: 1 } },
+  );
+  expect(
+    view.words.map(({ timelineStart, cutAt }) => [timelineStart, cutAt]),
+  ).toEqual([
+    [null, 0],
+    [0.3, undefined],
+    [null, 2.15],
+    [2.65, undefined],
+    [null, 3.15],
+  ]);
+});
+
 test("Script follows sound cuts, places a split word once and times every replay", () => {
   const take = {
     src: "take.mp4",
