@@ -196,7 +196,7 @@ export interface TimelineProps {
   /** Clips to highlight while inspecting agent edits. */
   agentChanges?: ReadonlySet<string>;
   agentMarks?: readonly AgentMark[];
-  /** An agent span was clicked: select its clips so Changes lists the work. */
+  /** Jump to a cut or select the changed clips. */
   onOpenAgentSpan?(span: AgentSpan): void;
   /** What the agent said of a span's work, for its tooltip. */
   agentSpanLabel?(span: AgentSpan): Promise<string | null>;
@@ -760,10 +760,10 @@ const Ruler = memo(function Ruler({
     setRevealed(reveal);
     setFlash(reveal?.quiet ? null : reveal);
   }
-  // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
-  // keeps its company as the ruler scrolls.
+  // Leave a hit width between cut marks so the ruler stays usable when zoomed out.
+  // Group before culling to keep the same cuts together while scrolling.
   const drawn = useMemo(
-    () => (inspecting ? clusterMarks(spans, tickWidth / ppf) : spans),
+    () => (inspecting ? clusterMarks(spans, (2 * tickWidth) / ppf) : spans),
     [inspecting, spans, tickWidth, ppf],
   );
   // Outside Review, Show and the change shortcuts briefly reveal just their target.
@@ -783,7 +783,8 @@ const Ruler = memo(function Ruler({
             span.from <= frames.to &&
             (inspecting || highlighted(span)),
         );
-  const wide = (span: AgentSpan) => (span.to - span.from) * ppf >= tickWidth;
+  const wide = (span: AgentSpan) =>
+    span.clips.length > 0 && (span.to - span.from) * ppf >= tickWidth;
   const spanKey = (span: AgentSpan) =>
     span.clips.length ? span.clips.join(" ") : `frame:${span.from}`;
   const spanButton = (span: AgentSpan, tick: boolean) => (

@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useAgentEditsVisible } from "../workspace";
+import { mergeRanges } from "../../shared/timeline/apply";
 import { agentSpans } from "../timeline/math";
 import { useTimeline } from "./timeline";
 import { frameAtScrubPointer, transport } from "./transport";
@@ -91,13 +92,23 @@ export function ProgrammeRail({
   const agentChanges = useTimeline((state) => state.view?.agentChanges);
   const agentMarks = useTimeline((state) => state.view?.agentMarks);
   const inspecting = useAgentEditsVisible();
-  const spans = useMemo(
-    () =>
-      inspecting && clips && (agentChanges?.length || agentMarks?.length)
-        ? agentSpans(clips, new Set(agentChanges), agentMarks)
-        : [],
-    [inspecting, clips, agentChanges, agentMarks],
-  );
+  const spans = useMemo(() => {
+    if (
+      !inspecting ||
+      !clips ||
+      !resolvedWidth ||
+      !(agentChanges?.length || agentMarks?.length)
+    )
+      return [];
+    // The rail only shows coverage. Merge overlapping two-pixel marks so the dash
+    // pattern runs continuously, even when hundreds of cuts fall inside a changed clip.
+    const minimum = (2 * duration) / resolvedWidth;
+    return mergeRanges(
+      agentSpans(clips, new Set(agentChanges), agentMarks).map(
+        ({ from, to }) => [from, Math.max(to, from + minimum)],
+      ),
+    );
+  }, [inspecting, clips, agentChanges, agentMarks, duration, resolvedWidth]);
   const played = useRef<HTMLSpanElement>(null);
   const tick = useRef<HTMLSpanElement>(null);
   const windowMark = useRef<HTMLSpanElement>(null);
@@ -283,7 +294,7 @@ export function ProgrammeRail({
             style={spanStyle(range.in ?? 0, range.out ?? duration, duration)}
           />
         )}
-        {spans.map(({ from, to }) => (
+        {spans.map(([from, to]) => (
           <span
             key={`${from}-${to}`}
             className="programme-agent"
