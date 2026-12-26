@@ -115,10 +115,17 @@ const wordAt = (target: EventTarget | null) => {
   return index === undefined ? null : Number(index);
 };
 
-const lineTime = (line: ScriptLine) =>
-  line.start === null
-    ? ""
-    : durationLabel(line.clip ? Math.floor(line.start) : line.start);
+function lineTime(line: ScriptLine, index: number, lines: ScriptLine[]) {
+  if (!line.clip) return line.start === null ? "" : durationLabel(line.start);
+  const { timecode } = line.clip;
+  const second = timecode.slice(0, timecode.lastIndexOf(":") + 1);
+  const shared =
+    lines[index - 1]?.clip?.timecode.startsWith(second) ||
+    lines[index + 1]?.clip?.timecode.startsWith(second);
+  return (shared ? timecode : second.slice(0, -1))
+    .replace(/^00:/, "")
+    .replace(/^0/, "");
+}
 
 const WordRun = memo(
   function WordRun({ words }: { words: ScriptWord[] }) {
@@ -167,12 +174,13 @@ const WordRun = memo(
 
 const TranscriptLine = memo(function TranscriptLine({
   line,
+  time,
   onTimeClick,
 }: {
   line: ScriptLine;
+  time: string;
   onTimeClick: (line: ScriptLine) => void;
 }) {
-  const time = lineTime(line);
   return (
     <div
       className="transcript-sentence"
@@ -705,11 +713,6 @@ export const ScriptPanel = memo(function ScriptPanel({
     };
     length += passage.end - passage.start;
   }
-  const timeWidth = useMemo(
-    () =>
-      lines.reduce((width, line) => Math.max(width, lineTime(line).length), 0),
-    [lines],
-  );
   const onTimeClick = useCallback(
     (line: ScriptLine) => {
       if (!active || !line.clip) return;
@@ -732,17 +735,22 @@ export const ScriptPanel = memo(function ScriptPanel({
     },
     [active, onSeek],
   );
-  const rows = useMemo(
-    () =>
-      lines.map((line) => (
+  const { rows, timeWidth } = useMemo(() => {
+    let timeWidth = 0;
+    const rows = lines.map((line, index) => {
+      const time = lineTime(line, index, lines);
+      timeWidth = Math.max(timeWidth, time.length);
+      return (
         <TranscriptLine
           key={line.clip?.id ?? line.words[0]?.index}
           line={line}
+          time={time}
           onTimeClick={onTimeClick}
         />
-      )),
-    [lines, onTimeClick],
-  );
+      );
+    });
+    return { rows, timeWidth };
+  }, [lines, onTimeClick]);
   const wordList = useRef<HTMLDivElement>(null);
   const buttons = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const reading = useRef<{ word: ScriptWord; top: number } | null>(null);

@@ -931,6 +931,14 @@ test("a razor starts a new timed line, even for one word, until Undo", async ({
   await page.locator(".edit-timeline").focus();
   await page.keyboard.press("Control+\\");
   await expect(lines).toHaveCount(2);
+  await expect(lines.first().locator(".script-time")).toHaveAttribute(
+    "data-time",
+    "0:00:00",
+  );
+  await expect(lines.last().locator(".script-time")).toHaveAttribute(
+    "data-time",
+    "0:00:15",
+  );
   await expect(lines.first()).toHaveText("alpha");
   await expect(lines.last()).toContainText("bravo charlie");
   await lines
@@ -962,6 +970,10 @@ test("a razor starts a new timed line, even for one word, until Undo", async ({
   await expect(lines).toHaveCount(2);
   await page.keyboard.press("Control+z");
   await expect(lines).toHaveCount(1);
+  await expect(lines.locator(".script-time")).toHaveAttribute(
+    "data-time",
+    "0:00",
+  );
 });
 
 test("the script's tools share one row with Media above", async ({
