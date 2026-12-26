@@ -1,18 +1,12 @@
+import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { ProjectRateSchema } from "./projectFormat.ts";
-
-export const WavCodecSchema = z.enum([
-  "pcm_s16le",
-  "pcm_s24le",
-  "pcm_s32le",
-  "pcm_f32le",
-]);
 
 export const MediaInfoSchema = z.object({
   channels: z.number().int().positive().optional(),
   duration: z.number().positive().optional(),
   /** M4A keeps AAC/MP3 timestamps. WAV needs the source PCM codec to fill gaps with silence. */
-  soundCopy: z.union([z.literal("m4a"), WavCodecSchema]).optional(),
+  soundCopy: z.union([z.literal("m4a"), z.enum(WAV_CODECS)]).optional(),
   video: z
     .object({
       width: z.number().int().positive(),

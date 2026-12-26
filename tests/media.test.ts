@@ -15,6 +15,8 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { createMediaRoutes } from "../src/server/media/routes";
 import { createMediaService } from "../src/server/media/service";
+import { readLevels } from "../src/server/media/levels";
+import { decodeSoundPart } from "../src/server/media/soundPart";
 import { encodePeaks } from "../src/server/media/peaks";
 import { FilmstripSchema } from "../src/server/media/protocol";
 import { JobStateSchema } from "../src/shared/jobs";
@@ -1120,24 +1122,31 @@ function countingSamples(count: number) {
   );
 }
 
-async function pcmOf(
+async function audioArtifact(
   media: ReturnType<typeof createMediaService>,
-  project: Awaited<
-    ReturnType<Awaited<ReturnType<typeof projectFixture>>["store"]["create"]>
-  >,
+  project: Project,
   path: string,
+  kind: "pcm" | "peaks",
 ) {
   const deadline = performance.now() + 10000;
   while (true) {
-    const result = await media.request(project, path, "pcm");
-    if (result.artifact)
-      return { key: result.key, bytes: await readFile(result.artifact) };
+    const result = await media.request(project, path, kind);
+    if (result.artifact) return { key: result.key, file: result.artifact };
     if (result.state.status === "failed")
       throw new Error(`${path}: ${result.state.error}`);
     if (performance.now() > deadline)
-      throw new Error("The PCM job did not finish.");
+      throw new Error(`The ${kind} job did not finish.`);
     await Bun.sleep(10);
   }
+}
+
+async function pcmOf(
+  media: ReturnType<typeof createMediaService>,
+  project: Project,
+  path: string,
+) {
+  const { key, file } = await audioArtifact(media, project, path, "pcm");
+  return { key, bytes: await readFile(file) };
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
@@ -1437,6 +1446,14 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         ["camera.mov", [...picture, ...sine, ...h264, "-c:a", "pcm_s24le"]],
         ["camera.mkv", mkv],
         [
+          "jitter.mkv",
+          [
+            ...mkv,
+            "-af",
+            "asetnsamples=n=480,asetpts='PTS+mod(N/480,5)*0.001*SR'",
+          ],
+        ],
+        [
           "dropouts.mkv",
           [
             ...mkv,
@@ -1514,6 +1531,33 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const preview = await samples(await copyOf("dropouts.mkv"));
       expect(preview.length).toBe(recording.length);
       expect(preview.equals(expected)).toBe(true);
+
+      // Scrubbing and the waveform must show the same two gaps as Play.
+      const scrub = await pcmOf(media, project, "dropouts.mkv");
+      expect(scrub.bytes.length).toBe(3 * 48000 * 2);
+      expect(
+        await decodeSoundPart(
+          join(project.path, "dropouts.mkv"),
+          { start: 0, length: scrub.bytes.length },
+          new AbortController().signal,
+          (await media.soundFormat(project, "dropouts.mkv")) === "wav",
+        ),
+      ).toEqual(new Uint8Array(scrub.bytes));
+      const peaks = await audioArtifact(
+        media,
+        project,
+        "dropouts.mkv",
+        "peaks",
+      );
+      const levels = await readLevels(peaks.file);
+      expect(levels.peak(0.5, 0.52)).toBeLessThan(-90);
+      expect(levels.peak(1.5, 2)).toBeLessThan(-90);
+      expect(levels.peak(2, 2.01)).toBeGreaterThan(-30);
+
+      // Uneven packet times alone must not add silence or discard real samples.
+      expect(
+        (await samples(await copyOf("jitter.mkv"))).equals(recording),
+      ).toBe(true);
 
       for (const path of [
         "late.mkv",

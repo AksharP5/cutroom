@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
+import {
+  PCM_CLOCK_FILTER,
+  WAV_CODECS,
+} from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { encodePeaks, peakSampleRate } from "./peaks";
 import {
@@ -21,12 +25,7 @@ import {
   proxySamplesFile,
   streamBoxes,
 } from "./pieces";
-import {
-  MediaInfoSchema,
-  WavCodecSchema,
-  makesProxy,
-  mediaSettings,
-} from "../../shared/media";
+import { MediaInfoSchema, makesProxy, mediaSettings } from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
@@ -53,6 +52,12 @@ import {
 } from "../../shared/timeline/piece";
 
 const task = MediaTaskSchema.parse(await Bun.stdin.json());
+// Match the zero-start PCM tracks prepared as WAV. Other formats can have irregular
+// packet times (DVD audio) or a separate lead that the scrub cache pads below.
+const alignPcm =
+  task.info?.soundCopy && task.info.soundCopy !== "m4a"
+    ? ["-af", PCM_CLOCK_FILTER]
+    : [];
 const abort = new AbortController();
 let cancelled = false;
 let child: ReturnType<typeof Bun.spawn> | undefined;
@@ -308,9 +313,7 @@ try {
         : mp4 && ["aac", "mp3"].includes(audio?.codec_name ?? "")
           ? "m4a"
           : wav
-            ? WavCodecSchema.options.find(
-                (codec) => codec === audio?.codec_name,
-              )
+            ? WAV_CODECS.find((codec) => codec === audio?.codec_name)
             : undefined,
       video: video && {
         width: rotated ? video.height : video.width,
@@ -349,8 +352,7 @@ try {
   } else if (task.kind === "sound") {
     const copy = task.info?.soundCopy;
     if (!copy) throw new Error("This media has no sound to copy.");
-    // WAV discards packet times. Fill dropouts beyond Matroska's millisecond rounding,
-    // as the export mixer does, or every later word plays early.
+    // WAV discards packet times. Fill dropouts as the mixer does or later words play early.
     await run([
       ...ffmpeg,
       ...localMediaInputOptions,
@@ -360,14 +362,7 @@ try {
       "0:a:0",
       ...(copy === "m4a"
         ? ["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4"]
-        : [
-            "-af",
-            "aresample=async=1:first_pts=0:min_hard_comp=0.0011",
-            "-c:a",
-            copy,
-            "-f",
-            "wav",
-          ]),
+        : ["-af", PCM_CLOCK_FILTER, "-c:a", copy, "-f", "wav"]),
       join(task.directory, mediaArtifacts.sound),
     ]);
   } else if (task.kind === "copy") {
@@ -404,6 +399,7 @@ try {
         "-map",
         "0:a:0",
         "-vn",
+        ...alignPcm,
         "-ar",
         String(peakSampleRate),
         "-c:a",
@@ -446,6 +442,7 @@ try {
         "-map",
         "0:a:0",
         "-vn",
+        ...alignPcm,
         "-ar",
         String(AUDIO_SAMPLE_RATE),
         "-ac",

@@ -1,3 +1,9 @@
+// Modified by Cutroom to keep preview and export audio on the same clock.
+export const WAV_CODECS = ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"] as const;
+
+/** Ignore packet jitter of a few milliseconds, but preserve dropouts as short as one 10 ms packet. */
+export const PCM_CLOCK_FILTER = "aresample=async=1:first_pts=0:min_hard_comp=0.009";
+
 export interface FfprobeStreamCodec {
   codec_type?: string;
   codec_name?: string;
