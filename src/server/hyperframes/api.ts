@@ -3140,15 +3140,13 @@ export function createHyperframesApi(
     if (timingOnly) {
       c.header("Cache-Control", "no-store");
       const sourceAfter = await readEntry();
-      if (
-        !response.ok ||
-        !sourceBefore ||
-        sourceBefore.version !== sourceAfter?.version
-      )
+      if (!response.ok || !sourceBefore || !sourceAfter)
         return c.json(
           { error: "The preview changed while reading timing." },
           409,
         );
+      if (sourceBefore.version !== sourceAfter.version)
+        return c.body(null, 204);
       if (!document.timing)
         return c.json({
           version: sourceBefore.version,
