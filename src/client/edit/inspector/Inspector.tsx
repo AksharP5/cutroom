@@ -1,6 +1,7 @@
 import { isAudioKind } from "../../../shared/timeline/schema";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
 import {
+  Activity,
   useContext,
   useDeferredValue,
   useEffect,
@@ -1329,7 +1330,7 @@ export function Inspector({
       onFocus={(event) => setFieldFocused(isField(event.target))}
       onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
     >
-      {content}
+      <Activity mode={open ? "visible" : "hidden"}>{content}</Activity>
       <Scopes />
     </aside>
   );
