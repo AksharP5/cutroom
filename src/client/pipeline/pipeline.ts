@@ -36,7 +36,7 @@ import {
   type TrackGainPreview,
 } from "../../shared/preview";
 import { useTransport } from "../edit/transport";
-import { pictureDrawn } from "../edit/playbackLog";
+import { pictureDrawn, pictureStalled } from "../edit/playbackLog";
 import { scopesShown, tapScopes, useScopes } from "../edit/scopes/scopes";
 import { createCompositor, pictureLayer } from "./compositor";
 import type { FootagePicture } from "../edit/preview";
@@ -963,6 +963,28 @@ export function attachPipeline(
   let interruptTake: (() => void) | undefined;
   let drawing = false;
   let wanted = false;
+  // An unresolved upload owns the canvas buffers until it returns. Hand the picture
+  // back to the preview while it waits, and never publish that late frame.
+  let waitingSince = 0;
+  let lastAdvance = 0;
+  let blocked: (() => { stage: string; path?: string }) | undefined;
+  const checkDraw = (frame: number) => {
+    const now = performance.now();
+    if (now - lastAdvance > 1000) waitingSince = 0;
+    lastAdvance = now;
+    if (!blocked || document.hidden || !usePipeline.getState().active) {
+      waitingSince = 0;
+      return;
+    }
+    if (!waitingSince) waitingSince = now;
+    if (now - waitingSince < 1500) return;
+    const { stage, path } = blocked();
+    const reason = `Waiting for ${stage} for ${Math.round(now - waitingSince)} ms (last drawn ${canvas.dataset.frame}, playhead ${frame})`;
+    pictureStalled(reason);
+    if (path) retireFootage(path);
+    else footageGeneration++;
+    stop(reason);
+  };
   /** Draws the playhead's frame; a newer request while drawing replaces the one waiting. */
   const draw = async () => {
     wanted = true;
@@ -996,6 +1018,9 @@ export function attachPipeline(
             continue;
           }
           stop(error instanceof Error ? error.message : String(error));
+        } finally {
+          blocked = undefined;
+          waitingSince = 0;
         }
       }
     } finally {
@@ -1219,6 +1244,7 @@ export function attachPipeline(
       };
       let original:
         (Awaited<ReturnType<typeof prepare>> & { cached: boolean }) | undefined;
+      let ready = false;
       const requested = prepare().then((picture) => {
         if (interrupted) throw new Error("The audition frame was superseded.");
         const { decoder, index } = picture;
@@ -1231,14 +1257,11 @@ export function attachPipeline(
           request: decoder.frame(index),
         };
       });
-      const exact = requested.then(
-        async ({ request, decoder, ...picture }) => ({
-          ...picture,
-          decoder,
-          rotation: decoder.rotation,
-          frame: await request,
-        }),
-      );
+      const exact = requested.then(async ({ request, decoder, ...picture }) => {
+        const frame = await request;
+        ready = true;
+        return { ...picture, decoder, rotation: decoder.rotation, frame };
+      });
       const path =
         selected?.decoder || selected?.changed
           ? localMediaPath(view.composition, src)
@@ -1291,8 +1314,27 @@ export function attachPipeline(
         const picture = await exact;
         return { ...picture, frame: picture.frame.clone() };
       };
-      return { exact, standIn };
+      return {
+        exact,
+        standIn,
+        waiting: () =>
+          ready
+            ? null
+            : {
+                stage: original
+                  ? `decoder (source frame ${original.index}, queue ${original.decoder.queueSize})`
+                  : "source",
+                path: localMediaPath(view.composition, src) ?? undefined,
+              },
+      };
     });
+    blocked = () => {
+      for (const picture of pictures) {
+        const wait = picture.waiting();
+        if (wait) return wait;
+      }
+      return { stage: "picture" };
+    };
     const paint = async (
       frames: Picture[],
       standIn: boolean,
@@ -1306,11 +1348,13 @@ export function attachPipeline(
       const canPaint = () =>
         !interrupted && isCurrent() && target.isAvailable();
       if (!canPaint()) return;
+      blocked = () => ({ stage: "grade" });
       const baked = await textures;
       const effects = adjustments ? await adjustments : undefined;
       if (!canPaint()) return;
       if ("error" in baked) throw baked.error;
       if (effects && "error" in effects) throw effects.error;
+      blocked = () => ({ stage: "matte" });
       const matteFrame = await matteFrames;
       if (!canPaint()) return;
       const currentAudition = useVersions.getState();
@@ -1395,6 +1439,7 @@ export function attachPipeline(
               }),
             ])
           : undefined;
+      blocked = () => ({ stage: "GPU upload" });
       await target.draw(
         keep(drawn.slice(0, lowerCount)),
         drawingPlan.background ?? "#ffffff",
@@ -1981,6 +2026,13 @@ export function attachPipeline(
     useTransport.subscribe((state, previous) => {
       if (state.frame === previous.frame && state.state === previous.state)
         return;
+      if (
+        state.state.kind === "playing" &&
+        state.frame !== previous.frame &&
+        drawing
+      )
+        checkDraw(state.frame);
+      else waitingSince = 0;
       void draw();
     }),
     useTimeline.subscribe((state, previous) => {

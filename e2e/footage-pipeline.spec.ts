@@ -18,6 +18,7 @@ import {
   type Project,
 } from "../src/shared/project";
 import { PipelineResponseSchema } from "../src/shared/pipeline";
+import { PlaybackSampleSchema } from "../src/shared/playbackLog";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
@@ -640,6 +641,81 @@ test("the default viewer shows footage when WebGL2 is unavailable", async ({
   const [picture] = await compare(page, [shot], [shot]);
   expect(picture?.numbers[0]).toBe(48);
   expect(errors).toEqual([]);
+});
+
+test("a stalled GPU upload hands playback back to the preview until a fresh frame is ready", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 60, den: 1 },
+    () =>
+      [0, 3, 1, 4, 0, 2, 1, 3]
+        .map(
+          (from, i) =>
+            `<video id="part${i}" src="a.mp4" muted data-start="${i}" data-duration="1" data-media-start="${from}" data-track-index="0" style="${fill}"></video>`,
+        )
+        .join(""),
+    "",
+    480,
+  );
+  await numbered(
+    join(created.path, "a.mp4"),
+    "60/1",
+    undefined,
+    "format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+  );
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const copyTo = VideoFrame.prototype.copyTo;
+    VideoFrame.prototype.copyTo = async function (...args) {
+      const planes = await copyTo.apply(this, args);
+      const canvas = document.querySelector<HTMLCanvasElement>(
+        ".edit-pipeline[data-hold]",
+      );
+      if (canvas) {
+        delete canvas.dataset.hold;
+        await new Promise<void>((resolve) => {
+          window.addEventListener("release-upload", () => resolve(), {
+            once: true,
+          });
+        });
+      }
+      return planes;
+    };
+  });
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  const canvas = page.locator(".edit-pipeline");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await page.keyboard.press("Space");
+  await expect
+    .poll(async () => Number(await canvas.getAttribute("data-frame")))
+    .toBeGreaterThan(15);
+  const written = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/playback-log") &&
+      PlaybackSampleSchema.parse(
+        response.request().postDataJSON(),
+      ).stall?.includes("GPU upload") === true,
+  );
+  const held = await canvas.evaluate((canvas: HTMLCanvasElement) => {
+    canvas.dataset.hold = "";
+    return Number(canvas.dataset.frame);
+  });
+  await expect(canvas).not.toHaveAttribute("data-hold", "");
+  await expect(stage).toHaveAttribute("data-pipeline", "off", {
+    timeout: 4000,
+  });
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect((await written).ok()).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("release-upload")));
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect
+    .poll(async () => Number(await canvas.getAttribute("data-frame")))
+    .toBeGreaterThan(held + 60);
 });
 
 test("GPU context loss during a frame upload leaves the native picture visible", async ({
