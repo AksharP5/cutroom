@@ -1,3 +1,4 @@
+import { ImportScriptSchema } from "../../shared/transcriptInput";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -38,7 +39,6 @@ import {
   SourceWriteSchema,
   TranscribeInputSchema,
   TranscriptEditSchema,
-  TranscriptImportSchema,
 } from "../../shared/project";
 import {
   mediaSettings,
@@ -415,7 +415,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "project_lint",
     {
       description:
-        "Run HyperFrames lint over every composition. Returns error and warning counts and each finding's severity, code, message, file, line, element id and fix hint. Cutroom's root-timeline advice (cutroom_root_timeline_* codes) is listed as info and not counted. Cutroom also warns, with a timecode in the message, about 1 to 3 empty frames between clips on a track (sliver_gap), a scene that crops the camera's set head box (scene_head_cropped), and a Camera half run that starts more than 0.25 s before a graphic on a higher video track covers it, or without one (scene_empty_lead_in).",
+        "Run HyperFrames lint over every composition. Returns error and warning counts and each finding's severity, code, message, file, line, element id and fix hint. Cutroom's root-timeline advice (cutroom_root_timeline_* codes) is listed as info and not counted. Cutroom also warns, with a timecode in the message, about 1 to 3 empty frames between clips on a track (sliver_gap), a scene that crops the camera's set head box (scene_head_cropped), and a Camera half run that starts more than 0.25 s before a graphic on a higher video track covers it, or without one (scene_empty_lead_in). It warns too about captions that miss or misplace words the timeline plays (captions_out_of_date).",
       inputSchema: project,
       annotations: readOnly,
     },
@@ -822,8 +822,11 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_import",
     {
       description:
-        "Import the whole recording in source seconds, including rejected takes, not just the words left in the edit. Use transcript_edit to cut or restore words. One script per file per timeline: importing again replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word and cut counts, duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
-      inputSchema: TranscriptImportSchema.extend(project),
+        "Attach the whole source recording in seconds before cutting, including rejected takes. Supply words [{id,text,start,end}] or [{w,s,e}], whisperX with word_segments or segments[].words, or file (project-relative JSON). Untimed WhisperX words are skipped. Use transcript_edit to cut or restore words. One script per file per timeline. Explicit replace:true replaces its words, keeps its id, and makes its captions follow, clearing their line breaks, word corrections and transforms and replacing hand edits to the captions file. Returns the transcript's id, word and cut counts, duration, `replaced`, `captionCorrectionsCleared`, and `captionHandEditsReplaced` when there were hand edits; read its words with transcripts_list.",
+      inputSchema: ImportScriptSchema.extend({
+        ...project,
+        replace: z.boolean().default(false),
+      }),
       annotations: edit,
     },
     ({ projectId, ...input }) =>
@@ -835,7 +838,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "transcript_edit",
     {
       description:
-        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Silence under 0.5 s that a cut would leave as a clip with no words goes with it, and a restore brings it back. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. It keeps a pause where a clip that can't be cut plays, such as a title the page animates, and gives the number kept as `left`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
+        "Cut or restore selected word IDs, or tighten pauses. A cut is a ripple delete of every place the words play, a cold open's copy included; a restore lengthens the piece beside them. Across a pause of at least 2 s beside an unselected cut word, Restore keeps 120 ms on that side unless a saved Script cut specifies the original edge. Silence under 0.5 s that a cut would leave as a clip with no words goes with it, and a restore brings it back. Each cut edge moves up to 120 ms off its word boundary to the quietest frame nearby, using the file's waveform peaks once made, and never past the midpoint of a word on either side. Edits are undoable and preserve original media. Returns the transcript's counts and duration after the edit, `removed` (each stretch a cut took, in timeline seconds before the cut, with `also` on one the script doesn't show these words in), and the timeline revision to pass to timeline_edit; read the words with transcripts_list. Tighten with `leave` seconds shortens every pause longer than that between two neighbouring words to `leave`, within a frame, as one ripple delete and one undo step: the pauses between the given wordIds, or the whole script without them. Leave a word out to keep the pauses either side of it. Where the shortened pause's edge would land on sound, the stretch it removes slides to the quietest place in the pause. Tightening again changes nothing. Its reply gives `tightened`, the number of pauses shortened, and `removedSeconds` in place of `removed`. It keeps a pause where a clip that can't be cut plays, such as a title the page animates, and gives the number kept as `left`. The reply's last line says which other tracks a cut also cut, or where a restore left a gap.",
       inputSchema: ScriptEditFieldsSchema.extend(transcript),
       annotations: edit,
     },

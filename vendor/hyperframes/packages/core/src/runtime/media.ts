@@ -1,7 +1,9 @@
 // Modified by Cutroom to apply the monitor volume and silence hidden media without
 // either write being mistaken for an authored volume edit, and to leave held sound unloaded and
 // unseeked on a capture page. A joined audio source starts at its first kept sample. An element
-// the playhead follows can be left unsteered. Sound starts when it is due, not a tick ahead.
+// the playhead follows can be left unsteered. Sound starts when it is due, not a tick ahead: a routed
+// one starts silently ahead of its clip and is held back into step before it is heard.
+import { durationToFrameCount } from "../fps";
 import { isVolumeLocked, setRuntimeVolume, volumeChangedOutsideRuntime } from "./runtimeVolume";
 import { sourceLengthOf } from "./sourceLength";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
@@ -17,8 +19,10 @@ import {
   mediaElementTime,
   seekMediaElement,
   startsSoundOnlyInsideATap,
+  browserReadyState,
 } from "./mediaClock";
 import { sameInstant } from "../clipFacts";
+import { exportClipWindow } from "../inline-scripts/parityContract.js";
 import { interpolateVolumeGain } from "./mediaVolumeEnvelope.js";
 import { elementVolumeLaneGain } from "./audioAutomationVolume.js";
 import { fadeGain, NO_FADES, readElementFades } from "../audioFade.js";
@@ -66,7 +70,7 @@ const WEBKIT_FROZEN_AUDIO_SECONDS = 0.4;
 const lastMoved = new WeakMap<HTMLMediaElement, { ct: number; at: number }>();
 function frozenAudioFor(el: HTMLMediaElement, ct: number, now: number): number {
   const m = lastMoved.get(el);
-  if (!m || m.ct !== ct || el.paused || el.seeking || el.readyState < 3) {
+  if (!m || m.ct !== ct || el.paused || el.seeking || browserReadyState(el) < 3) {
     lastMoved.set(el, { ct, at: now });
     return 0;
   }
@@ -83,7 +87,7 @@ const releaseHeldVideo = new WeakMap<HTMLMediaElement, () => void>();
 // the only end for a stalled source (`suspend` also fires between range requests); capture phase catches <source>.
 function holdSeekBarrierUntilVideoLands(el: HTMLMediaElement): void {
   const loading =
-    el.readyState < el.HAVE_CURRENT_DATA &&
+    browserReadyState(el) < el.HAVE_CURRENT_DATA &&
     el.networkState === el.NETWORK_LOADING &&
     !(window as { __HF_EXPORT_RENDER_SEEK_CONFIG?: unknown }).__HF_EXPORT_RENDER_SEEK_CONFIG;
   if (el.tagName !== "VIDEO" || !(el.seeking || loading) || findInjectedRenderFrame(el)) return;
@@ -293,7 +297,10 @@ function noteFirstPlayAsk(el: HTMLMediaElement): void {
     el.addEventListener("progress", () => receivedBytes.add(el));
   }
   if (!firstPlayAskedAt.has(el)) {
-    firstPlayAskedAt.set(el, el.readyState > MEDIA_HAVE_METADATA ? null : performance.now());
+    firstPlayAskedAt.set(
+      el,
+      browserReadyState(el) > MEDIA_HAVE_METADATA ? null : performance.now(),
+    );
   }
 }
 
@@ -322,10 +329,10 @@ type Stall = "after its header" | "never started";
 function stallSinceFirstAsk(el: HTMLMediaElement): Stall | null {
   const askedAt = firstPlayAskedAt.get(el);
   if (askedAt == null || performance.now() - askedAt < STOPPED_AT_METADATA_MS) return null;
-  if (el.readyState === MEDIA_HAVE_METADATA && el.networkState === MEDIA_NETWORK_IDLE)
+  if (browserReadyState(el) === MEDIA_HAVE_METADATA && el.networkState === MEDIA_NETWORK_IDLE)
     return "after its header";
   if (
-    el.readyState === MEDIA_HAVE_NOTHING &&
+    browserReadyState(el) === MEDIA_HAVE_NOTHING &&
     el.networkState === MEDIA_NETWORK_LOADING &&
     !receivedBytes.has(el)
   )
@@ -494,6 +501,7 @@ export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = fa
   heldAhead.delete(el);
   forgetOutPoint(el);
   videoStarts.delete(el);
+  leading.delete(el);
 }
 
 /** Whether the clip is inside its window at the playhead right now: the sync tick keeps its time while it is. */
@@ -546,6 +554,65 @@ export function hasMediaSyncStateForTest(el: HTMLMediaElement): boolean {
 
 export const MEDIA_PRESEEK_SECONDS = 1.5;
 
+/** How long before its clip a routed sound starts, unheard, in played seconds. */
+export const SOUND_LEAD_SECONDS = 0.6;
+/** A sound started `aim` seconds early, `from` its clip's start; and the least it and the playhead read out of step. */
+type SoundLead = { aim: number; from: number; late: number; ahead: number };
+const leading = new WeakMap<HTMLMediaElement, SoundLead>();
+
+/**
+ * Seconds to hold back a sound that is `late` behind where it aims, with the playhead reading `ahead` past what it
+ * is to be in step with; null before it moves. Both report their time in steps, so the least of each is the true one.
+ */
+function leadToHoldBack(
+  el: HTMLMediaElement,
+  lead: SoundLead,
+  late: number,
+  ahead: number,
+): number | null {
+  if (lead.late === Infinity && Math.abs(el.currentTime - lead.from) < 0.001) return null;
+  lead.late = Math.min(lead.late, late);
+  lead.ahead = Math.min(lead.ahead, ahead);
+  return Math.max(0, lead.aim - lead.late + lead.ahead);
+}
+
+/** The sound a clip carries on without a jump, as after a split: heard together, a few milliseconds apart repeats. */
+function soundCarriedOn(
+  clip: RuntimeMediaClip,
+  clips: RuntimeMediaClip[],
+): RuntimeMediaClip | undefined {
+  const { el, start, playbackRate } = clip;
+  if (el.tagName !== "AUDIO") return;
+  const from = mediaSourceTimeAt(clip, start);
+  return clips.find(
+    (other) =>
+      other.el !== el &&
+      other.el.tagName === "AUDIO" &&
+      Math.abs(other.end - start) < 0.001 &&
+      other.el.currentSrc === el.currentSrc &&
+      other.playbackRate === playbackRate &&
+      Math.abs(mediaSourceTimeAt(other, start) - from) < 0.001,
+  );
+}
+
+/**
+ * Source seconds before its clip that a sound carried on from another starts. A routed sound reaches the mix a few
+ * milliseconds after the time its element reports, so one started right at a split leaves a gap there. What it plays
+ * before the split is what the sound before it plays too.
+ */
+const CARRIED_ON_RUN_UP_SECONDS = 0.04;
+function soundRunUp(clip: RuntimeMediaClip, clips: RuntimeMediaClip[]): number {
+  if (clip.loop || isWebKit() || !soundCarriedOn(clip, clips)) return 0;
+  return Math.min(CARRIED_ON_RUN_UP_SECONDS * clip.playbackRate, mediaSourceTimeAt(clip, clip.start));
+}
+
+/** Timeline seconds before its clip that a sound may start. */
+function soundLead(clip: RuntimeMediaClip, transportRate: number): number {
+  const rate = clip.rate ?? clip.playbackRate;
+  if (clip.el.tagName !== "AUDIO" || clip.loop || typeof rate !== "number" || isWebKit()) return 0;
+  return SOUND_LEAD_SECONDS * transportRate;
+}
+
 function isBufferedAt(el: HTMLMediaElement, time: number): boolean {
   const buffered = el.buffered;
   for (let i = 0; i < buffered.length; i++) {
@@ -564,8 +631,23 @@ export function mediaSourceTimeAt(clip: RuntimeMediaClip, timeSeconds: number): 
   return target;
 }
 
+const JUST_BEFORE_OUT_POINT_SECONDS = 0.001;
+
+/** The source time whose picture a clip shows: a video at its end keeps the last frame the film showed of it. */
+export function pictureTimeAt(clip: RuntimeMediaClip, timeSeconds: number, fps?: number): number {
+  // An end written with six decimals is a hair off the frame grid; a seek stops on the grid, Play on the end.
+  const end = fps ? Math.min(clip.end, exportClipWindow(clip.start, clip.end, fps).end) : clip.end;
+  const atItsEnd = timeSeconds >= end || sameInstant(timeSeconds, end);
+  if (!atItsEnd || clip.el.tagName !== "VIDEO") return mediaSourceTimeAt(clip, timeSeconds);
+  const lastFrameAt = fps
+    ? (durationToFrameCount(clip.end, fps) - 1) / fps
+    : clip.end - JUST_BEFORE_OUT_POINT_SECONDS;
+  return mediaSourceTimeAt(clip, Math.max(clip.start, lastFrameAt));
+}
+
 function prepareUpcomingMedia(
   clip: RuntimeMediaClip,
+  clips: RuntimeMediaClip[],
   time: number,
   playing: boolean,
   rate: number,
@@ -579,12 +661,12 @@ function prepareUpcomingMedia(
     !el.paused ||
     el.seeking ||
     waitsForHidingToPaint(el) ||
-    el.readyState < el.HAVE_METADATA ||
+    browserReadyState(el) < el.HAVE_METADATA ||
     findInjectedRenderFrame(el) ||
     ("__HF_EXPORT_RENDER_SEEK_CONFIG" in window && window.__HF_EXPORT_RENDER_SEEK_CONFIG)
   )
     return;
-  const target = mediaSourceTimeAt(clip, clip.start);
+  const target = mediaSourceTimeAt(clip, clip.start) - soundRunUp(clip, clips);
   if (!Number.isFinite(target) || target < 0 || Math.abs(el.currentTime - target) <= 0.001) return;
   // Safari can leave a seek past the buffer pending through the cut. Elsewhere the seek fetches the in-point in time.
   if (isWebKit() && !isBufferedAt(el, mediaElementTime(target))) return;
@@ -631,11 +713,16 @@ function watchOutPoint(el: HTMLVideoElement, outPoint: number): void {
     if (gap > 0 && gap < VIDEO_LEAD_HOLD_SECONDS) {
       shortestStep = Math.min(shortestStep, gap);
       longestStep = Math.max(longestStep, gap);
-      const framesLeft = Math.floor((outPoint - 0.001 - frame.mediaTime) / shortestStep);
+      const framesLeft = Math.floor(
+        (outPoint - JUST_BEFORE_OUT_POINT_SECONDS - frame.mediaTime) / shortestStep,
+      );
       lastFrameBefore.set(el, { outPoint, at: frame.mediaTime + framesLeft * shortestStep });
     }
     previous = frame.mediaTime;
-    if (frame.mediaTime + (longestStep || MEDIA_SYNC_TOLERANCE_SECONDS) < outPoint - 0.001) {
+    if (
+      frame.mediaTime + (longestStep || MEDIA_SYNC_TOLERANCE_SECONDS) <
+      outPoint - JUST_BEFORE_OUT_POINT_SECONDS
+    ) {
       el.requestVideoFrameCallback(onFrame);
       return;
     }
@@ -741,6 +828,15 @@ export function syncRuntimeMedia(params: {
   keepLateMedia?: boolean;
   /** False while the playhead is not moving (audio output has not started): a paused video waits for it. */
   clockAdvancing?: boolean;
+  /** How far the playhead runs ahead of the element it was last read from. */
+  playheadAhead?: () => number;
+  /** Where a sound was when the playhead was read, if it was read then: on a slow page both have moved on since. */
+  soundTime?: (el: HTMLMediaElement) => number | undefined;
+  /** Seconds a routed sound is held back on its way to the output, so it plays that far ahead. */
+  heldBack?: (el: HTMLMediaElement) => number;
+  holdBack?: (el: HTMLMediaElement, seconds: number) => void;
+  /** Books when a routed sound starts and stops being heard, in seconds from now. */
+  gateElement?: (el: HTMLMediaElement, opensIn: number | null, closesIn: number | null) => void;
   /** How far the next tick will move the playhead: a video due within half of it starts now. */
   cueAheadSeconds?: number;
   /** Seeks a sounding element under a gain dip; false when it has no dip stage and the sync seeks it plainly. */
@@ -773,17 +869,38 @@ export function syncRuntimeMedia(params: {
         : params.playing && videoStartLatency !== null
           ? videoStartLatency * params.playbackRate + (params.cueAheadSeconds ?? 0) / 2
           : 0;
+    const lead =
+      params.playing && params.gateElement && params.isWebAudioMediaElement?.(el)
+        ? soundLead(clip, params.playbackRate)
+        : 0;
+    if (!params.playing) leading.delete(el);
+    const clipSource = mediaSourceTimeAt(clip, clip.start);
+    const soundRate = clip.playbackRate * params.playbackRate;
+    const leadDue =
+      !inWindow && dueIn > 0 && dueIn <= lead && el.readyState >= el.HAVE_FUTURE_DATA;
+    // Resting at its clip's start, a sound whose early start the page misses is still in place when it is due.
+    if (leadDue && !leading.has(el)) {
+      const runUp = Math.min(soundRunUp(clip, params.clips), dueIn * clip.playbackRate);
+      leading.set(el, {
+        aim: dueIn / params.playbackRate - runUp / soundRate,
+        from: clipSource - runUp,
+        late: Infinity,
+        ahead: Infinity,
+      });
+    }
+    const soundLeading = leading.get(el);
     const startsEarly =
-      !inWindow &&
-      dueIn > 0 &&
-      dueIn * Math.max(1, rateAt(clipRate, clip.start - origin)) <=
-        Math.max(cueAhead, startedEarly.has(el) ? MEDIA_SYNC_TOLERANCE_SECONDS : 0);
+      leadDue ||
+      (!inWindow &&
+        dueIn > 0 &&
+        dueIn * Math.max(1, rateAt(clipRate, clip.start - origin)) <=
+          Math.max(cueAhead, startedEarly.has(el) ? MEDIA_SYNC_TOLERANCE_SECONDS : 0));
     if (startsEarly) startedEarly.add(el);
     else startedEarly.delete(el);
     // A video that runs to the composition end stays the visible frame at and past it, so it
     // is held on the frame it shows at its own end rather than left on a stale one.
     const isTerminalVideo =
-      isNonLoopVideo &&
+      el.tagName === "VIDEO" &&
       !inWindow &&
       (params.timeSeconds >= clip.end || sameInstant(params.timeSeconds, clip.end)) &&
       isClipOnScreenAt(
@@ -793,7 +910,19 @@ export function syncRuntimeMedia(params: {
         params.canonicalFps ?? Number.NaN,
         params.getCompositionDuration(),
       );
-    const relTime = mediaSourceTimeAt(clip, params.timeSeconds - (params.clockAhead?.(el) ?? 0));
+    // One that has not moved yet at its start still aims ahead, or it would sound early for good.
+    const aims =
+      soundLeading && (leadDue || (inWindow && soundLeading.late === Infinity)) ? soundLeading : null;
+    const heldBack = aims?.aim ?? params.heldBack?.(el) ?? 0;
+    const relTime =
+      (leadDue
+        ? clipSource - dueIn * clip.playbackRate
+        : pictureTimeAt(
+            clip,
+            params.timeSeconds - (params.clockAhead?.(el) ?? 0),
+            params.canonicalFps,
+          )) +
+      (heldBack > 0 ? heldBack * soundRate : 0);
     const isHeldVideoTail =
       isTerminalVideo ||
       (isNonLoopVideo && clip.sourceDuration != null && relTime >= clip.sourceDuration && inWindow);
@@ -820,6 +949,11 @@ export function syncRuntimeMedia(params: {
     if (isActive) {
       lastRelativeTime.set(el, relTime);
       if (hasKeptSeek(el)) seekMediaElement(el, relTime);
+      if (params.playing && el.tagName === "AUDIO") {
+        const opensIn = dueIn > 0 ? dueIn / params.playbackRate : null;
+        const closesIn = (clip.end - params.timeSeconds) / params.playbackRate;
+        params.gateElement?.(el, opensIn, closesIn <= SOUND_LEAD_SECONDS ? closesIn : null);
+      }
       const userVol = clampVolume(params.userVolume ?? 1);
       const fallbackAuthorVolume = clampAudioGain(clip.volume ?? 1);
       const previousRuntimeVolume = lastRuntimeAppliedVolume.get(el);
@@ -985,7 +1119,7 @@ export function syncRuntimeMedia(params: {
       // land on the right frame.
       const STRICT_REQUIRED_SAMPLES = 2;
 
-      const currentElTime = el.currentTime || 0;
+      const currentElTime = params.soundTime?.(el) ?? (el.currentTime || 0);
       const nativeLoopLap =
         clip.loop &&
         clip.mediaStart === 0 &&
@@ -1016,10 +1150,13 @@ export function syncRuntimeMedia(params: {
         el.tagName === "AUDIO" &&
         firstTickOfClip &&
         currentElTime - relTime > MEDIA_SYNC_TOLERANCE_SECONDS;
+      const leadsOutOfPlace =
+        firstTickOfClip && leadDue && drift > MEDIA_SYNC_TOLERANCE_SECONDS;
       const hardSync =
         (isHeldVideoTail && drift > 0.001) ||
         (el.ended && canSeekEndedMediaBackward && drift > 0.001) ||
         staleAudioOnFirstTick ||
+        leadsOutOfPlace ||
         (drift > MEDIA_HARD_SYNC_SECONDS && (firstTickOfClip || offsetJumped || catastrophicDrift));
       // Seeking playing media resets a video's decoder (a ~150ms freeze that loops into a
       // seek→freeze→drift→seek stutter) and jumps sounding audio (a click). So playing media skips
@@ -1080,9 +1217,20 @@ export function syncRuntimeMedia(params: {
       }
       const forceSync = !isPlayingMedia && !holdingAhead && params.forceSync && drift > 0.02;
       const steered =
-        isPlayingMedia && !hardSync && !params.followsClock?.(el)
+        isPlayingMedia && !hardSync && !aims && !params.followsClock?.(el)
           ? steerMedia(el, offset, baseRate, offsetStabilized)
           : null;
+      if (aims && isPlayingMedia && !hardSync) {
+        const before = soundCarriedOn(clip, params.clips);
+        const ahead = before && !before.el.paused
+          ? (mediaSourceTimeAt(before, params.timeSeconds) -
+              (params.soundTime?.(before.el) ?? before.el.currentTime)) /
+              baseRate +
+            (params.heldBack?.(before.el) ?? 0)
+          : (params.playheadAhead?.() ?? 0) / params.playbackRate;
+        const seconds = leadToHoldBack(el, aims, offset / baseRate, ahead);
+        if (seconds !== null) params.holdBack?.(el, seconds);
+      }
       const steerSeeks = steered?.seek === true;
       const dipped = steerSeeks && params.seekUnderDip?.(el, relTime) === true;
       try {
@@ -1138,6 +1286,7 @@ export function syncRuntimeMedia(params: {
           markMediaRestarted(el);
         }
         playRequested.delete(el);
+        if (aims) Object.assign(aims, { from: relTime, late: Infinity, ahead: Infinity });
         heldAhead.delete(el);
         forgetOutPoint(el);
         videoStarts.delete(el);
@@ -1209,6 +1358,13 @@ export function syncRuntimeMedia(params: {
     evictMediaSyncState(el, params.isWebAudioRouted?.(el) === true);
     if (remainsInsideAuthoredWindow) lastRelativeTime.set(el, relTime);
     if (!el.paused) el.pause();
-    prepareUpcomingMedia(clip, params.timeSeconds, params.playing, params.playbackRate);
+    if (!leadDue)
+      prepareUpcomingMedia(
+        clip,
+        params.clips,
+        params.timeSeconds,
+        params.playing,
+        params.playbackRate,
+      );
   }
 }

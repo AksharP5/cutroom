@@ -1,7 +1,9 @@
 import type { EditorContext, SelectedClip } from "../../shared/editor";
+import { NO_CLIP } from "../../shared/preview";
 import { clipEnd, frameTime } from "../../shared/timeline/apply";
 import { clipName } from "../../shared/timeline/labels";
 import type { Clip, Fps, TimelineView } from "../../shared/timeline/schema";
+import type { Selection } from "../timeline/selection";
 import { frameCaptureUrl } from "../review";
 import { pictureBox } from "./preview";
 import { useTimeline } from "./timeline";
@@ -12,12 +14,17 @@ const selectedClips = (view: TimelineView) => {
   return view.timeline.clips.filter((clip) => ids.has(clip.id));
 };
 
-const describe = (clip: Clip, view: TimelineView): SelectedClip => ({
+const describe = (
+  clip: Clip,
+  view: TimelineView,
+  part: Selection["part"],
+): SelectedClip => ({
   id: clip.id,
   name: clipName(clip),
   kind: clip.kind,
   start: frameTime(clip.start, view.timeline.fps),
   end: frameTime(clipEnd(clip), view.timeline.fps),
+  ...(part?.clip === clip.id && { part: part.id }),
 });
 
 const seconds = (frame: number | null, fps: Fps) =>
@@ -26,9 +33,9 @@ const seconds = (frame: number | null, fps: Fps) =>
 /** What the agent is told about the editor with each message: the open composition, the clips selected in it, and the In and Out marks. */
 export function editorContext(): EditorContext {
   const { frame, fps, duration, state, range } = useTransport.getState();
-  const { view, composition } = useTimeline.getState();
+  const { view, composition, selection } = useTimeline.getState();
   const clips = view
-    ? selectedClips(view).map((clip) => describe(clip, view))
+    ? selectedClips(view).map((clip) => describe(clip, view, selection.part))
     : [];
   return {
     currentTime: frameTime(frame, fps),
@@ -37,6 +44,9 @@ export function editorContext(): EditorContext {
     compositionPath: composition,
     selectedElementIds: clips.map((clip) => clip.id),
     selectedClips: clips,
+    ...(selection.part?.clip === NO_CLIP && {
+      selectedPart: selection.part.id,
+    }),
     ...((range.in !== null || range.out !== null) && {
       range: { in: seconds(range.in, fps), out: seconds(range.out, fps) },
     }),
@@ -63,7 +73,7 @@ function selectionSnapshot(projectId: string) {
   const { frame, fps } = useTransport.getState();
   const currentTime = frameTime(frame, fps);
   const shown = pictureBox.current();
-  const box = shown?.clipId === clip.id ? shown.box : null;
+  const box = shown?.clipId === clip.id && !shown.part ? shown.box : null;
   return {
     schemaVersion: 1,
     projectId,
@@ -119,7 +129,10 @@ export function publishSelection(projectId: string) {
     if (shown !== projectId) return;
     const primary = view && selectedClips(view)[0];
     const shownBox = pictureBox.current();
-    const boxed = shownBox?.box != null && shownBox.clipId === primary?.id;
+    const boxed =
+      shownBox?.box != null &&
+      !shownBox.part &&
+      shownBox.clipId === primary?.id;
     awaitingBox = primary != null && !boxed;
     const key = `${view?.composition}\n${boxed}\n${[...selection.ids].join("\n")}`;
     if (key === last) return;

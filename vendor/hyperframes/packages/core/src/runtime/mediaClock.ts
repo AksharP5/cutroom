@@ -1,3 +1,5 @@
+// Modified by Cutroom to take the readiness its footage pipeline reports for a clip it draws itself,
+// whose element holds no media.
 import { recordRuntimeAttribute } from "./runtimeAttributes";
 
 export const MEDIA_ELEMENT_LEAD_SECONDS = 1e-5;
@@ -32,8 +34,25 @@ export function isWebKit(): boolean {
 
 const seeksKeptForFirstPicture = new WeakMap<HTMLMediaElement, number>();
 
+const readyStateBeforeThePageRedefinesIt =
+  typeof HTMLMediaElement === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState")?.get;
+
+export const pageReadyState = (el: Pick<HTMLMediaElement, "readyState">): number => el.readyState;
+
+const drawnByCutroom = (el: unknown): boolean =>
+  (
+    window as Window & { __cutroomParkedMedia?: ReadonlyMap<unknown, unknown> }
+  ).__cutroomParkedMedia?.has(el) ?? false;
+
+export const browserReadyState = (el: Pick<HTMLMediaElement, "readyState">): number =>
+  drawnByCutroom(el)
+    ? el.readyState
+    : (readyStateBeforeThePageRedefinesIt?.call(el) ?? el.readyState);
+
 export function freezesIfSoughtBeforeFirstPicture(el: HTMLMediaElement): boolean {
-  return el.tagName === "VIDEO" && el.readyState < 2 && startsSoundOnlyInsideATap();
+  return el.tagName === "VIDEO" && startsSoundOnlyInsideATap() && browserReadyState(el) < 2;
 }
 
 export const hasKeptSeek = (el: HTMLMediaElement): boolean => seeksKeptForFirstPicture.has(el);
@@ -47,6 +66,23 @@ export function seekMediaElement(el: HTMLMediaElement, sourceSeconds: number): b
   seeksKeptForFirstPicture.delete(el);
   el.currentTime = mediaElementTime(sourceSeconds);
   return true;
+}
+
+const soughtSinceItsLoad = new WeakSet<EventTarget>();
+const forgetItsSeek = ({ target }: Event) => soughtSinceItsLoad.delete(target!);
+const noteItsSeek = ({ target }: Event) => {
+  soughtSinceItsLoad.add(target!);
+  target!.addEventListener("emptied", forgetItsSeek, { once: true });
+};
+
+export const noteVideosSoughtAsTheyLoadUntil = (signal: AbortSignal, videos: EventTarget): void =>
+  videos.addEventListener("seeking", noteItsSeek, { signal, capture: true });
+
+export function seekOnceSoSafariKeepsThePicture({ target }: Pick<Event, "target">): void {
+  const el = target as HTMLMediaElement;
+  if (el.tagName !== "VIDEO" || !isWebKit() || el.seeking || soughtSinceItsLoad.has(el)) return;
+  if (!hasKeptSeek(el) && !freezesIfSoughtBeforeFirstPicture(el))
+    el.currentTime = mediaElementTime(el.currentTime);
 }
 
 function makeKeptSeek({ currentTarget }: Event): void {

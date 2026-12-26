@@ -70,6 +70,7 @@ import { readTimeline } from "../timeline/read";
 import {
   HOLD,
   LINE_HEIGHT,
+  PAUSE,
   captionLayout,
   carryChange,
   groupWords,
@@ -85,13 +86,10 @@ import { cueOf } from "./subtitles";
 export const CAPTIONS_TRACK_KIND = "captions";
 
 /**
- * What a cut left of a word is not heard, so it is not captioned: under this many seconds, and
- * under this share of the word. A short word that plays whole, such as "a", always is.
+ * What a cut left of a word is not heard when it plays for less than this many seconds, so it is
+ * not captioned. A short word that plays whole, such as "a", always is.
  */
-const SLIVER = { seconds: 0.05, share: 0.25 };
-
-/** Before 25 December 2026, a short word that played whole was left out too. */
-const EARLIER_SLIVER: typeof SLIVER = { seconds: 0.05, share: Infinity };
+const SLIVER = 0.05;
 
 /** A captions clip in a composition and the file it plays. */
 export interface PlacedCaptions {
@@ -249,7 +247,7 @@ type CompositionFrame = { fps: Fps } & ReturnType<typeof captionsFrame>;
 
 /** Caption words whose text differs from the transcript's, by word id. */
 export function captionEdits(
-  captions: Captions,
+  captions: Pick<Captions, "edits" | "groups">,
   transcript: Pick<Transcript, "words">,
 ) {
   const original = new Map(
@@ -264,27 +262,53 @@ export function captionEdits(
     for (const { id, text } of words) {
       if (!original.has(id)) continue;
       // The displayed text is authoritative for words still present in the file.
-      if (original.get(id) === text) edits.delete(id);
-      else edits.set(id, text);
+      // One with an empty correction shows its own while the word that speaks for it is cut.
+      if (original.get(id) !== text) edits.set(id, text);
+      else if (edits.get(id)) edits.delete(id);
     }
   return edits;
 }
 
-/** The words a timeline plays, as captions show them, in the order they play. */
+/** Adds a word to those captions show. One with no text of its own is still being said by the word before it. */
+function showWord<Word extends TimedWord>(shown: Word[], word: Word) {
+  const last = shown.at(-1);
+  if (word.text) shown.push(word);
+  else if (last && word.start - last.end < PAUSE)
+    shown[shown.length - 1] = {
+      ...word,
+      id: last.id,
+      text: last.text,
+      start: last.start,
+      end: Math.max(last.end, word.end),
+    };
+  return shown;
+}
+
+/**
+ * The words a timeline plays, as captions show them, in the order they play. A word with no text of
+ * its own shows what was said when the word before it, which shows for both, doesn't play.
+ */
 const playedWords = (
   view: TranscriptView,
   edits: ReadonlyMap<string, string>,
   duration: number,
-  sliver = SLIVER,
-) =>
-  captionedWords(view)
+  keepsShortWords = true,
+) => {
+  const joined = new Map<string, { to: string; said: string }>();
+  let to = "";
+  for (const { id, text } of view.words) {
+    const said = captionText(text);
+    if (edits.get(id) ?? said) to = id;
+    else joined.set(id, { to, said });
+  }
+  return captionedWords(view)
     .flatMap((word) =>
       // A cut word can keep a sliver where a timeline edit rounded its piece to whole frames.
       word.cut ||
       word.timelineStart === null ||
       word.timelineEnd === null ||
-      word.timelineEnd - word.timelineStart <
-        Math.min(sliver.seconds, (word.end - word.start) * sliver.share)
+      ((word.scrap || !keepsShortWords) &&
+        word.timelineEnd - word.timelineStart < SLIVER)
         ? []
         : [
             {
@@ -296,8 +320,18 @@ const playedWords = (
             },
           ],
     )
-    .filter((word) => word.text && word.start < duration)
-    .sort((a, b) => a.start - b.start);
+    .filter((word) => word.start < duration)
+    .sort((a, b) => a.start - b.start)
+    .reduce<TimedWord[]>((shown, word) => {
+      const join = joined.get(word.id);
+      return showWord(
+        shown,
+        join && join.to !== shown.at(-1)?.id
+          ? { ...word, text: join.said }
+          : word,
+      );
+    }, []);
+};
 
 /**
  * Captions for the transcript's words where they now play, and the frames the clip needs to hold
@@ -310,9 +344,9 @@ export function layoutCaptions(
   composition: { fps: Fps; width: number; height: number; duration: number },
   wordTransforms: Captions["wordTransforms"] = {},
   layout: CaptionLayout = {},
-  sliver = SLIVER,
+  keepsShortWords = true,
 ) {
-  const words = playedWords(view, edits, composition.duration, sliver);
+  const words = playedWords(view, edits, composition.duration, keepsShortWords);
   const groups = groupWords(words, composition, layout).map((group) => ({
     ...group,
     end: Math.min(group.end, composition.duration),
@@ -487,7 +521,23 @@ const sameCaptions = (a: Captions, b: Captions) =>
  * behind by an edit still do, though their words have moved since.
  */
 function ownLines({ captions, frame }: PlacedCaptions, transcript: Transcript) {
-  const spoken = new Map(transcript.words.map((word) => [word.id, word]));
+  const written = new Map(
+    captions.groups.flatMap(({ words }) =>
+      words.map(({ id, text }) => [id, text] as const),
+    ),
+  );
+  const spoken = new Map(
+    transcript.words
+      .map((word) => ({
+        ...word,
+        text:
+          written.get(word.id) ??
+          captions.edits[word.id] ??
+          captionText(word.text),
+      }))
+      .reduce<TimedWord[]>(showWord, [])
+      .map((word) => [word.id, word]),
+  );
   const texts = new Map(
     transcript.words.map(({ id, text }) => [id, captionText(text)]),
   );
@@ -574,7 +624,8 @@ function handEditsOf(
   if (asLaidOut.get(placed.captions) === transcript.words) return [];
   const ours =
     ownLines(placed, transcript) ||
-    [SLIVER, EARLIER_SLIVER].some((sliver) =>
+    // Before 25 December 2026, a short word that played whole was left out too.
+    [true, false].some((keepsShortWords) =>
       sameCaptions(
         layoutCaptions(
           transcriptView(transcript, timeline),
@@ -583,7 +634,7 @@ function handEditsOf(
           composition,
           placed.captions.wordTransforms,
           placed.captions.layout,
-          sliver,
+          keepsShortWords,
         ).captions,
         placed.captions,
       ),
@@ -620,9 +671,10 @@ export const handEdits = (
 function showsWords(
   pieces: readonly PlacedCaptions[],
   view: TranscriptView,
+  edits: ReadonlyMap<string, string>,
   { fps, duration }: Pick<CompositionFrame, "fps" | "duration">,
 ) {
-  const words = playedWords(view, new Map(), duration).map((word, index) => ({
+  const words = playedWords(view, edits, duration).map((word, index) => ({
     ...word,
     index,
   }));
@@ -851,7 +903,12 @@ export function captionsView(
   try {
     stale =
       !pieces.every(({ frame }) => sameSize(frame, composition)) ||
-      !showsWords(pieces, transcriptView(transcript, timeline), composition);
+      !showsWords(
+        pieces,
+        transcriptView(transcript, timeline),
+        edits,
+        composition,
+      );
   } catch (error) {
     // A transcript whose clip left the timeline has nothing to follow; its captions stay as written.
     if (!(error instanceof HttpError)) throw error;
@@ -888,6 +945,28 @@ export function captionsView(
     wordTransforms: placed.captions.wordTransforms,
     ...(notices.length > 0 && { notices }),
   };
+}
+
+/** A transcript's captions as placed in its composition, or null when it has none. */
+export async function transcriptCaptions(
+  project: Project,
+  transcript: Transcript,
+  parsed: ParsedComposition,
+  range?: CaptionsRange,
+) {
+  const [placed, ...pieces] = (
+    await placedCaptions(project, transcript.sourceFile, parsed, false, [
+      transcript,
+    ])
+  ).filter((item) => item.captions.transcriptId === transcript.id);
+  if (!placed) return null;
+  return captionsView(
+    [placed, ...pieces],
+    await playedTranscript(project, transcript, parsed.timeline.clips),
+    transcript.sourceFile,
+    parsed,
+    range,
+  );
 }
 
 /**
@@ -1018,12 +1097,15 @@ export async function followCaptions(
   {
     style,
     layout: settings,
+    corrections,
     before,
     replaced,
     rewrite = false,
   }: {
     style?: CaptionStyle;
     layout?: CaptionLayout;
+    /** New caption text by word id, over the corrections the captions already hold. */
+    corrections?: ReadonlyMap<string, string>;
     /** Clip ids before the edit these captions follow; a captions piece with a new id is its split. */
     before?: ReadonlySet<string>;
     /**
@@ -1073,10 +1155,17 @@ export async function followCaptions(
     style ?? placed.captions.style,
     replaced
       ? new Map()
-      : new Map(
-          [...others, placed].flatMap((file) => [
-            ...captionEdits(file.captions, transcript),
-          ]),
+      : captionEdits(
+          {
+            groups: [],
+            edits: Object.fromEntries([
+              ...[...others, placed].flatMap((file) => [
+                ...captionEdits(file.captions, transcript),
+              ]),
+              ...(corrections ?? []),
+            ]),
+          },
+          transcript,
         ),
     { fps, ...frame },
     replaced ? {} : placed.captions.wordTransforms,
@@ -1204,6 +1293,7 @@ export async function followTranscript(
     style?: CaptionStyle;
     replaced?: Transcript["words"];
     layout?: CaptionLayout;
+    corrections?: ReadonlyMap<string, string>;
   } = {},
 ) {
   const { parsed } = await readTimeline(project, sourceFile, html, settings);
@@ -1231,7 +1321,10 @@ export async function followTranscript(
     frame,
     placed,
     html,
-    { ...options, rewrite: edited.length > 0 || !!options.layout },
+    {
+      ...options,
+      rewrite: edited.length > 0 || !!options.layout || !!options.corrections,
+    },
   );
   if (!followed) return null;
   const timeline = separateCaptions(
@@ -1403,6 +1496,7 @@ export async function followEdit(
             (item) => item.captions.transcriptId === transcript.id,
           ),
           transcriptView(played, timeline),
+          captionEdits(captions[0]!.captions, transcript),
           frameOf(timeline),
         );
       if (

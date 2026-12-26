@@ -1,19 +1,27 @@
 import { ArrowCounterClockwise, CaretRight } from "@phosphor-icons/react";
+import { useState } from "react";
 import {
   STYLE_ALIGNMENTS,
   STYLE_CASES,
   STYLE_FITS,
   STYLE_WEIGHTS,
+  wholeGradient,
 } from "../../../shared/timeline/elementStyle";
 import type {
   ElementStyle,
   ElementStyleEdit,
+  StyleField,
 } from "../../../shared/timeline/elementStyle";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
 import { SelectMenu } from "../../components/SelectMenu";
-import { editTimeline } from "../timeline";
+import { ColourFields } from "./ColourFields";
 import { FontMenu, WEIGHT_LABELS } from "./FontMenu";
-import { AlphaColourFields, Row } from "./TitleSection";
+import { GradientRows } from "./GradientRows";
+import { ImageRows } from "./ImageRows";
+import { ItalicToggle, RadiusRow } from "./LookRows";
+import { usePageLook } from "./pageLook";
+import type { PageLook } from "./pageLook";
+import { Row } from "./TitleSection";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
 
 const ALIGN_LABELS: Record<(typeof STYLE_ALIGNMENTS)[number], string> = {
@@ -28,15 +36,17 @@ const CASE_LABELS: Record<(typeof STYLE_CASES)[number], string> = {
   lowercase: "Lowercase",
   capitalize: "Capitalise",
 };
-const FIT_LABELS: Record<(typeof STYLE_FITS)[number], string> = {
+export const FIT_LABELS: Record<(typeof STYLE_FITS)[number], string> = {
   contain: "Contain",
   cover: "Cover",
   fill: "Stretch",
   none: "Original size",
   "scale-down": "Shrink to fit",
 };
-/** Switched on, text starts white, a fill translucent black and a shadow soft and dark. */
+/** What a row starts with once it is ticked, where the page gives the clip nothing to start from. */
 const DEFAULT_COLOUR = "#ffffff";
+const DEFAULT_STROKE = { color: "#000000", width: 3 };
+const DEFAULT_BORDER = { color: "#ffffff", width: 4 };
 const DEFAULT_FILL = "#000000b3";
 const DEFAULT_GRADIENT = { from: "#000000", to: "#ffffff", angle: 180 };
 const DEFAULT_SHADOW: NonNullable<ElementStyle["shadow"]> = {
@@ -46,35 +56,65 @@ const DEFAULT_SHADOW: NonNullable<ElementStyle["shadow"]> = {
   color: "#000000b3",
 };
 const auto = (what: string) =>
-  `${what}. Auto, or a double-click on the label, leaves it to the composition's styles.`;
+  `${what}. A dimmed value comes from the composition's styles. Type auto or double-click the label to go back to it.`;
 
 type Props = {
   projectId: string;
-  clip: Clip;
+  /** A clip, or a part of a graphic, which has the same look. */
+  clip: Pick<Clip, "id" | "kind" | "text" | "style">;
+  /** The clip on the picture, and the part of it this styles or null for all of it. */
+  picture: { clipId: string; partId: string | null };
   fps: Fps;
   disabled: boolean;
+  /** Fields a script sets, which can't be changed here. */
+  scripted?: readonly string[];
+  /** One change per control, so each is one undo step. */
+  onEdit(change: ElementStyleEdit): void;
+  /** Hears a value while it is dragged or stepped, and null when the saved one stands. */
+  onDraft?(change: ElementStyleEdit | null): void;
 };
 
-/** One `setClip.style` per control, so each change is one undo step. */
-const edit = (projectId: string, clip: Clip, style: ElementStyleEdit) =>
-  void editTimeline(projectId, "Edit style", () => [
-    { type: "setClip", clipId: clip.id, style },
-  ]);
+/** A number field's live handlers, for a look that is drawn while it is dragged. */
+const live = (
+  onDraft: Props["onDraft"],
+  change: (value: number) => ElementStyleEdit,
+) =>
+  onDraft && {
+    onPreview: (value: number) => onDraft(change(value)),
+    onCancel: () => onDraft(null),
+  };
+/** The same for a colour, whose picker reports null once it is back where it started. */
+const pick = (
+  onDraft: Props["onDraft"],
+  change: (colour: string) => ElementStyleEdit,
+) =>
+  onDraft && {
+    onPreview: (colour: string | null) =>
+      onDraft(colour === null ? null : change(colour)),
+  };
 
-/** A colour that may carry alpha, edited as colour and opacity. Opaque values drop their alpha. */
+/**
+ * A colour that may carry alpha, edited as colour and opacity. Opaque values drop their alpha.
+ * Until the clip sets one, the page's own shows dimmed.
+ */
 function ColourRow({
   label,
   value,
+  unset,
   initial,
   disabled,
   onCommit,
+  onPreview,
 }: {
   label: string;
   value: string | undefined;
+  unset: string | undefined;
   initial: string;
   disabled: boolean;
   onCommit(value: string | null): void;
+  onPreview?(value: string | null): void;
 }) {
+  const shown = value ?? unset;
   return (
     <Row label={label}>
       <input
@@ -82,41 +122,84 @@ function ColourRow({
         aria-label={label}
         checked={value !== undefined}
         disabled={disabled}
-        onChange={(event) => onCommit(event.target.checked ? initial : null)}
+        onChange={(event) =>
+          onCommit(event.target.checked ? (unset ?? initial) : null)
+        }
         onKeyDown={(event) => event.stopPropagation()}
       />
-      {value !== undefined && (
+      {shown !== undefined && (
         <ColourFields
           label={label}
-          value={value}
+          value={shown}
+          unset={value === undefined}
           disabled={disabled}
           onCommit={onCommit}
+          onPreview={onPreview}
         />
       )}
     </Row>
   );
 }
 
-function ColourFields({
+type Line = NonNullable<ElementStyle["stroke"]>;
+
+/** A line around the letters or the box: its colour, then its thickness once there is one. */
+function LineRows({
   label,
   value,
+  unset,
+  initial,
+  tip,
+  fps,
   disabled,
-  onCommit,
+  onEdit,
+  onDraft,
 }: {
   label: string;
-  value: string;
+  value: Line | undefined;
+  unset: Line | undefined;
+  initial: Line;
+  tip: string;
+  fps: Fps;
   disabled: boolean;
-  onCommit(value: string): void;
+  onEdit(value: Line | null): void;
+  onDraft?(value: Line | null): void;
 }) {
+  const shown = value ?? unset;
+  const coloured = (color: string | null) =>
+    color === null ? null : { ...(shown ?? initial), color };
   return (
-    <AlphaColourFields
-      label={label}
-      value={value.length === 7 ? `${value}ff` : value}
-      disabled={disabled}
-      onCommit={(next) =>
-        onCommit(next.endsWith("ff") ? next.slice(0, 7) : next)
-      }
-    />
+    <>
+      <ColourRow
+        label={label}
+        value={value?.color}
+        unset={unset?.color}
+        initial={initial.color}
+        disabled={disabled}
+        onCommit={(color) => onEdit(coloured(color))}
+        onPreview={onDraft && ((color) => onDraft(coloured(color)))}
+      />
+      {shown && (
+        <ValueField
+          label={`${label} thickness`}
+          heading="Thickness"
+          value={value?.width ?? null}
+          unset={{ value: shown.width }}
+          unit="pixels"
+          allowAuto
+          max={500}
+          fps={fps}
+          disabled={disabled}
+          tip={tip}
+          onReset={() => onEdit(null)}
+          onCommit={(width) =>
+            onEdit(width === null ? null : { ...shown, width })
+          }
+          onPreview={onDraft && ((width) => onDraft({ ...shown, width }))}
+          onCancel={onDraft && (() => onDraft(null))}
+        />
+      )}
+    </>
   );
 }
 
@@ -124,6 +207,7 @@ function ColourFields({
 function ChoiceRow<const Value extends string>({
   label,
   value,
+  unset,
   options,
   labels,
   disabled,
@@ -131,6 +215,7 @@ function ChoiceRow<const Value extends string>({
 }: {
   label: string;
   value: Value | undefined;
+  unset: Value | undefined;
   options: readonly Value[];
   labels: Record<Value, string>;
   disabled: boolean;
@@ -141,6 +226,7 @@ function ChoiceRow<const Value extends string>({
       <SelectMenu
         label={label}
         value={value ?? ""}
+        unset={unset && labels[unset]}
         disabled={disabled}
         options={[
           { value: "", label: "Auto" },
@@ -161,12 +247,16 @@ function ChoiceRow<const Value extends string>({
 function TextStyleFields({
   projectId,
   clip,
+  page,
   fps,
   fonts,
   disabled,
-}: Props & { fonts: readonly string[] }) {
+  scripted = [],
+  onEdit: set,
+  onDraft,
+}: Omit<Props, "picture"> & { page: PageLook; fonts: readonly string[] }) {
   const style = clip.style;
-  const set = (change: ElementStyleEdit) => edit(projectId, clip, change);
+  const off = (field: StyleField) => disabled || scripted.includes(field);
   return (
     <>
       <Row label="Font">
@@ -175,7 +265,8 @@ function TextStyleFields({
           value={style.fontFamily ?? null}
           fonts={fonts}
           unset="Auto"
-          disabled={disabled}
+          shown={page.fontFamily}
+          disabled={off("fontFamily")}
           onChange={(font) => set({ fontFamily: font })}
         />
       </Row>
@@ -183,7 +274,12 @@ function TextStyleFields({
         <SelectMenu
           label="Weight"
           value={style.fontWeight === undefined ? "" : String(style.fontWeight)}
-          disabled={disabled}
+          unset={
+            Object.entries(WEIGHT_LABELS).find(
+              ([weight]) => weight === page.fontWeight,
+            )?.[1] ?? page.fontWeight
+          }
+          disabled={off("fontWeight")}
           options={[
             { value: "", label: "Auto" },
             ...STYLE_WEIGHTS.map((weight) => ({
@@ -199,72 +295,100 @@ function TextStyleFields({
             })
           }
         />
+        <ItalicToggle
+          value={style.italic ?? null}
+          unset={page.italic}
+          disabled={off("italic")}
+          onChange={(italic) => set({ italic })}
+        />
       </Row>
       <ValueField
         key={`${clip.id}:font-size`}
         label="Size"
         value={style.fontSize ?? null}
+        unset={page.fontSize}
         unit="pixels"
         allowAuto
         min={1}
         max={2000}
         fps={fps}
-        disabled={disabled}
+        disabled={off("fontSize")}
         tip={auto("Font size in composition pixels")}
         onReset={() => set({ fontSize: null })}
         onCommit={(fontSize) => set({ fontSize })}
+        {...live(onDraft, (fontSize) => ({ fontSize }))}
       />
       <ValueField
         key={`${clip.id}:tracking`}
         label="Tracking"
         value={style.letterSpacing ?? null}
+        unset={page.letterSpacing}
         unit="percent"
         allowAuto
         min={-1}
         max={2}
         fps={fps}
-        disabled={disabled}
+        disabled={off("letterSpacing")}
         tip={auto("Space between letters, as a percentage of the font size")}
         onReset={() => set({ letterSpacing: null })}
         onCommit={(letterSpacing) => set({ letterSpacing })}
+        {...live(onDraft, (letterSpacing) => ({ letterSpacing }))}
       />
       <ValueField
         key={`${clip.id}:leading`}
         label="Leading"
         value={style.lineHeight ?? null}
+        unset={page.lineHeight}
         unit="percent"
         allowAuto
         min={0.5}
         max={5}
         fps={fps}
-        disabled={disabled}
+        disabled={off("lineHeight")}
         tip={auto("Line height, as a percentage of the font size")}
         onReset={() => set({ lineHeight: null })}
         onCommit={(lineHeight) => set({ lineHeight })}
+        {...live(onDraft, (lineHeight) => ({ lineHeight }))}
       />
       <ColourRow
         key={`${clip.id}:colour`}
         label="Colour"
         value={style.color}
+        unset={page.color}
         initial={DEFAULT_COLOUR}
-        disabled={disabled}
+        disabled={off("color")}
         onCommit={(color) => set({ color })}
+        {...pick(onDraft, (color) => ({ color }))}
       />
       <ChoiceRow
         label="Align"
         value={style.textAlign}
+        unset={page.textAlign}
         options={STYLE_ALIGNMENTS}
         labels={ALIGN_LABELS}
-        disabled={disabled}
+        disabled={off("textAlign")}
         onChange={(textAlign) => set({ textAlign })}
       />
       <ChoiceRow
         label="Case"
         value={style.textTransform}
+        unset={page.textTransform}
         options={STYLE_CASES}
         labels={CASE_LABELS}
-        disabled={disabled}
+        disabled={off("textTransform")}
         onChange={(textTransform) => set({ textTransform })}
+      />
+      <LineRows
+        key={`${clip.id}:stroke`}
+        label="Stroke"
+        value={style.stroke}
+        unset={page.stroke}
+        initial={DEFAULT_STROKE}
+        tip={auto("Thickness outside the letters in composition pixels")}
+        fps={fps}
+        disabled={off("stroke")}
+        onEdit={(stroke) => set({ stroke })}
+        onDraft={onDraft && ((stroke) => onDraft(stroke && { stroke }))}
       />
     </>
   );
@@ -272,29 +396,47 @@ function TextStyleFields({
 
 /**
  * The look of any visual clip that is not a title: its words' style when it has words, then its
- * box, fill, corners, shadow and blur. Each row starts at Auto, where the composition's own
- * styles decide; setting one writes it inline on the clip.
+ * box, fill, border, corners, shadow and blur. Each row starts with what the composition's own
+ * styles give the clip, dimmed; setting one writes it inline on the clip.
  */
 export function StyleSection({
   projectId,
   clip,
+  picture,
   fps,
   fonts,
   disabled,
+  scripted = [],
   open,
   onToggle,
+  onEdit: set,
+  onDraft,
 }: Props & {
   fonts: readonly string[];
   open: boolean;
   onToggle(open: boolean): void;
 }) {
   const style = clip.style;
-  const set = (change: ElementStyleEdit) => edit(projectId, clip, change);
+  const page = usePageLook(picture.clipId, picture.partId, open);
+  const off = (field: StyleField) => disabled || scripted.includes(field);
   const media = clip.kind === "video" || clip.kind === "image";
   const { fill, shadow } = style;
-  const gradient = typeof fill === "object" ? fill : null;
+  // Image is chosen before the image is, and nothing is saved until there is one.
+  const [choosing, setChoosing] = useState<string | null>(null);
+  const image = typeof fill === "object" && "src" in fill ? fill : undefined;
+  const picturing = image !== undefined || choosing === clip.id;
+  const gradient =
+    typeof fill === "object" && !("src" in fill)
+      ? wholeGradient(fill)
+      : fill === undefined
+        ? page.gradient
+        : undefined;
+  const pageFill = page.fill?.startsWith("#") ? page.fill : undefined;
+  const plain = typeof fill === "object" ? undefined : (fill ?? pageFill);
   // Composite holds the blend mode.
-  const fields = Object.keys(style).filter((field) => field !== "blend");
+  const fields = Object.keys(style).filter(
+    (field) => field !== "blend" && !scripted.includes(field),
+  );
   return (
     <details
       open={open}
@@ -321,14 +463,18 @@ export function StyleSection({
         <TextStyleFields
           projectId={projectId}
           clip={clip}
+          page={page}
           fps={fps}
           fonts={fonts}
           disabled={disabled}
+          scripted={scripted}
+          onEdit={set}
+          onDraft={onDraft}
         />
       )}
       <FieldRow
         label="Box"
-        disabled={disabled}
+        disabled={off("width")}
         onReset={() => set({ width: null, height: null })}
       >
         {(["width", "height"] as const).map((field) => (
@@ -337,14 +483,16 @@ export function StyleSection({
             axis={field === "width" ? "W" : "H"}
             label={field === "width" ? "Width" : "Height"}
             value={style[field] ?? null}
+            unset={page[field]}
             unit="pixels"
             allowAuto
             bare
             max={100_000}
             fps={fps}
-            disabled={disabled}
+            disabled={off(field)}
             tip={auto(`Layout ${field} in composition pixels`)}
             onCommit={(value) => set({ [field]: value })}
+            {...live(onDraft, (value) => ({ [field]: value }))}
           />
         ))}
       </FieldRow>
@@ -352,96 +500,117 @@ export function StyleSection({
         <ChoiceRow
           label="Fit"
           value={style.objectFit}
+          unset={page.objectFit}
           options={STYLE_FITS}
           labels={FIT_LABELS}
-          disabled={disabled}
+          disabled={off("objectFit")}
           onChange={(objectFit) => set({ objectFit })}
         />
       )}
       <Row label="Fill">
         <SelectMenu
           label="Fill"
-          value={fill === undefined ? "" : gradient ? "gradient" : "colour"}
-          disabled={disabled}
+          value={
+            picturing
+              ? "image"
+              : fill === undefined
+                ? ""
+                : gradient
+                  ? "gradient"
+                  : "colour"
+          }
+          unset={pageFill ? "Colour" : page.fill}
+          disabled={off("fill")}
           options={[
             { value: "", label: "Auto" },
             { value: "colour", label: "Colour" },
             { value: "gradient", label: "Gradient" },
+            { value: "image", label: "Image" },
           ]}
-          onChange={(kind) =>
+          onChange={(kind) => {
+            setChoosing(kind === "image" ? clip.id : null);
+            // Leaving Image before choosing one goes back to the saved fill.
+            if (kind === "image" || (!kind && fill === undefined)) return;
             set({
               fill:
                 kind === "colour"
-                  ? (gradient?.from ?? DEFAULT_FILL)
+                  ? (gradient?.stops[0]?.color ?? plain ?? DEFAULT_FILL)
                   : kind === "gradient"
-                    ? typeof fill === "string"
-                      ? { ...DEFAULT_GRADIENT, from: fill }
-                      : DEFAULT_GRADIENT
+                    ? (gradient ?? {
+                        ...DEFAULT_GRADIENT,
+                        from: plain ?? DEFAULT_GRADIENT.from,
+                      })
                     : null,
-            })
-          }
+            });
+          }}
         />
       </Row>
-      {typeof fill === "string" && (
+      {!picturing && plain !== undefined && (
         <Row label="Colour">
           <ColourFields
             key={`${clip.id}:fill`}
             label="Fill"
-            value={fill}
-            disabled={disabled}
+            value={plain}
+            unset={fill === undefined}
+            disabled={off("fill")}
             onCommit={(next) => set({ fill: next })}
+            {...pick(onDraft, (fill) => ({ fill }))}
           />
         </Row>
       )}
-      {gradient && (
-        <>
-          {(["from", "to"] as const).map((stop) => (
-            <Row key={stop} label={stop === "from" ? "From" : "To"}>
-              <ColourFields
-                key={`${clip.id}:${stop}`}
-                label={`Gradient ${stop}`}
-                value={gradient[stop]}
-                disabled={disabled}
-                onCommit={(next) =>
-                  set({ fill: { ...gradient, [stop]: next } })
-                }
-              />
-            </Row>
-          ))}
-          <ValueField
-            key={`${clip.id}:angle`}
-            label="Angle"
-            value={gradient.angle}
-            unit="degrees"
-            max={360}
-            fps={fps}
-            disabled={disabled}
-            tip="Gradient direction: 90° runs left to right, 180° top to bottom."
-            onCommit={(angle) => {
-              if (angle !== null) set({ fill: { ...gradient, angle } });
-            }}
-          />
-        </>
+      {picturing && (
+        <ImageRows
+          key={`${clip.id}:image`}
+          value={image}
+          fps={fps}
+          disabled={off("fill")}
+          onEdit={(fill) => {
+            setChoosing(null);
+            set({ fill });
+          }}
+          onDraft={onDraft && ((fill) => onDraft(fill && { fill }))}
+        />
       )}
-      <ValueField
-        key={`${clip.id}:radius`}
-        label="Radius"
-        value={style.borderRadius ?? null}
-        unit="pixels"
-        allowAuto
-        max={10_000}
+      {!picturing && gradient && (
+        <GradientRows
+          key={`${clip.id}:gradient`}
+          value={gradient}
+          unset={fill === undefined}
+          fps={fps}
+          disabled={off("fill")}
+          onEdit={(fill) => set({ fill })}
+          onDraft={onDraft && ((fill) => onDraft(fill && { fill }))}
+        />
+      )}
+      <LineRows
+        key={`${clip.id}:border`}
+        label="Border"
+        value={style.border}
+        unset={page.border}
+        initial={DEFAULT_BORDER}
+        tip={auto("Thickness inside the box's edge in composition pixels")}
         fps={fps}
-        disabled={disabled}
+        disabled={off("border")}
+        onEdit={(border) => set({ border })}
+        onDraft={onDraft && ((border) => onDraft(border && { border }))}
+      />
+      <RadiusRow
+        key={`${clip.id}:radius`}
+        value={style.borderRadius ?? null}
+        unset={page.borderRadius}
+        fps={fps}
+        disabled={off("borderRadius")}
         tip={auto("Corner radius in composition pixels")}
-        onReset={() => set({ borderRadius: null })}
         onCommit={(borderRadius) => set({ borderRadius })}
+        onPreview={onDraft && ((borderRadius) => onDraft({ borderRadius }))}
+        onCancel={onDraft && (() => onDraft(null))}
       />
       <Row label="Shadow">
         <input
           type="checkbox"
           aria-label="Shadow"
           checked={shadow !== undefined}
-          disabled={disabled}
+          disabled={off("shadow")}
           onChange={(event) =>
             set({ shadow: event.target.checked ? DEFAULT_SHADOW : null })
           }
@@ -452,14 +621,15 @@ export function StyleSection({
             key={`${clip.id}:shadow`}
             label="Shadow"
             value={shadow.color}
-            disabled={disabled}
+            disabled={off("shadow")}
             onCommit={(color) => set({ shadow: { ...shadow, color } })}
+            {...pick(onDraft, (color) => ({ shadow: { ...shadow, color } }))}
           />
         )}
       </Row>
       {shadow && (
         <>
-          <FieldRow label="Offset" disabled={disabled}>
+          <FieldRow label="Offset" disabled={off("shadow")}>
             {(["x", "y"] as const).map((axis) => (
               <ValueCell
                 key={`${clip.id}:shadow-${axis}`}
@@ -471,11 +641,14 @@ export function StyleSection({
                 min={-2000}
                 max={2000}
                 fps={fps}
-                disabled={disabled}
+                disabled={off("shadow")}
                 onCommit={(value) => {
                   if (value !== null)
                     set({ shadow: { ...shadow, [axis]: value } });
                 }}
+                {...live(onDraft, (value) => ({
+                  shadow: { ...shadow, [axis]: value },
+                }))}
               />
             ))}
           </FieldRow>
@@ -486,11 +659,12 @@ export function StyleSection({
             unit="pixels"
             max={500}
             fps={fps}
-            disabled={disabled}
+            disabled={off("shadow")}
             tip="Shadow blur in composition pixels."
             onCommit={(blur) => {
               if (blur !== null) set({ shadow: { ...shadow, blur } });
             }}
+            {...live(onDraft, (blur) => ({ shadow: { ...shadow, blur } }))}
           />
         </>
       )}
@@ -498,14 +672,16 @@ export function StyleSection({
         key={`${clip.id}:blur`}
         label="Blur"
         value={style.blur ?? null}
+        unset={page.blur}
         unit="pixels"
         allowAuto
         max={500}
         fps={fps}
-        disabled={disabled}
+        disabled={off("blur")}
         tip={auto("Blur radius in composition pixels")}
         onReset={() => set({ blur: null })}
         onCommit={(blur) => set({ blur })}
+        {...live(onDraft, (blur) => ({ blur }))}
       />
     </details>
   );

@@ -15,7 +15,7 @@ import { defersMedia } from "./timedClipHide";
 import { capturePageIn, inPlayerFrame, servedToStudio } from "../studioPreviewMark";
 import { swallow } from "./diagnostics";
 import { runtimeLoad } from "./runtimeLoad";
-import { isChromium, isWebKit, seekMediaElement } from "./mediaClock";
+import { isChromium, isWebKit, seekMediaElement, browserReadyState } from "./mediaClock";
 import { setRuntimePreload } from "./runtimeAttributes";
 import { proxyBeforeLoad } from "./mediaProxy";
 
@@ -75,7 +75,7 @@ export function preloadMedia(media: PreloadableMedia): void {
   proxyBeforeLoad(media as HTMLMediaElement);
   // load() resets an in-flight video fetch, discarding its selected resource and buffered data.
   const videoAlreadyLoading = media.tagName === "VIDEO" && media.networkState === 2;
-  if (media.readyState < 3 && !videoAlreadyLoading) loadOncePerList(media, "auto");
+  if (browserReadyState(media) < 3 && !videoAlreadyLoading) loadOncePerList(media, "auto");
 }
 
 export function prefetchMedia(media: PreloadableMedia): void {
@@ -83,7 +83,8 @@ export function prefetchMedia(media: PreloadableMedia): void {
   if (isRenderFrameVideo(media) || isHeldSound(media)) return;
   if (media.preload !== "metadata") setRuntimePreload(media, "metadata");
   proxyBeforeLoad(media as HTMLMediaElement);
-  if (media.readyState === 0 && media.networkState !== 2) loadOncePerList(media, "metadata");
+  if (browserReadyState(media) === 0 && media.networkState !== 2)
+    loadOncePerList(media, "metadata");
 }
 
 const pendingPlaybackStart = new WeakMap<HTMLMediaElement, () => void>();
@@ -112,7 +113,7 @@ export function prepareUpcomingMedia(media: HTMLMediaElement, isUpcoming: () => 
       swallow("runtime.preload.playbackStart", error);
     }
   };
-  if (media.readyState > 0) {
+  if (browserReadyState(media) > 0) {
     prepare();
     return;
   }
@@ -187,7 +188,7 @@ export function silentVideoSection(element: Element): Element | null {
 }
 
 export function lengthIsAuthored(media: Element): boolean {
-  return parseStrictFiniteTimingNumber(media.getAttribute("data-duration")) != null;
+  return (parseStrictFiniteTimingNumber(media.getAttribute("data-duration")) ?? 0) > 0;
 }
 
 const LONG_SOURCE_BYTES = 32 * 1024 * 1024;

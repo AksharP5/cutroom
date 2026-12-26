@@ -151,6 +151,28 @@ test("a title goes above footage on a higher track, unless that footage is off o
   });
 });
 
+test("a title goes above a graphic on a higher track that shows at any point in its length", () => {
+  const graphic = (clip: object, at = 200) =>
+    applyAll(layout([0, 1, 4]), [
+      CommandSchema.parse({
+        type: "insert",
+        track: 4,
+        at,
+        clip: { id: "stats", duration: 60, ...clip },
+      }),
+    ]);
+  const scene = graphic({ kind: "composition", src: "stats.html" });
+  expect(add(scene)).toMatchObject({ title: { track: 5 }, madeTrack: true });
+  expect(add(graphic({ kind: "title", text: "Name" }))).toMatchObject({
+    title: { track: 5 },
+  });
+  expect(add(scene, 0)).toMatchObject({ title: { track: 1 } });
+  // An adjustment layer above still colours the title.
+  expect(add(graphic({ kind: "adjustment" }))).toMatchObject({
+    title: { track: 1 },
+  });
+});
+
 /** Camera on V1, B-roll from 90 to 240 on V2, captions throughout on a locked, named V3. */
 const captioned = (above: CommandInput[] = []): Timeline => {
   const built = applyAll(

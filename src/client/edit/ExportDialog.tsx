@@ -24,6 +24,7 @@ import {
   exportFilename,
   noCaptions,
 } from "../../shared/export";
+import type { CaptionsView } from "../../shared/captions";
 import type {
   ExportAngle,
   ExportDefaults,
@@ -33,8 +34,13 @@ import type {
   ExportScene,
   ExportSize,
   ResolveExport,
+  ResolveExportJob,
 } from "../../shared/export";
 import { api } from "../api";
+import {
+  CaptionsListSchema,
+  StaleCaptions,
+} from "../components/CaptionControls";
 import { FileDialog } from "../components/FileDialog";
 import { Modal } from "../components/Modal";
 import { SelectMenu } from "../components/SelectMenu";
@@ -160,13 +166,15 @@ function JobProgress({
     ExportJob,
     | "angles"
     | "status"
-    | "progress"
     | "stage"
     | "stageProgress"
     | "estimate"
     | "startedAt"
     | "finishedAt"
-  >;
+  > & {
+    /** Null while nothing says how far along the export is. */
+    progress: number | null;
+  };
 }) {
   const [now, setNow] = useState(Date.now());
   const active = exportActive(job);
@@ -178,7 +186,7 @@ function JobProgress({
   }, [active]);
   const elapsed = (job.finishedAt ?? now) - job.startedAt;
   const remaining = job.status === "rendering" ? job.estimate : null;
-  const percent = Math.floor(job.progress);
+  const percent = job.progress === null ? null : Math.floor(job.progress);
   const stageFrames =
     active &&
     job.stageProgress?.code !== "process_audio" &&
@@ -209,18 +217,22 @@ function JobProgress({
             <span className="export-progress-frames mono">{stageFrames}</span>
           )}
         </span>
-        <span className="export-progress-percent mono">{percent}%</span>
+        {percent !== null && (
+          <span className="export-progress-percent mono">{percent}%</span>
+        )}
       </div>
-      <div
-        className="export-bar"
-        role="progressbar"
-        aria-label="Export progress"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-      >
-        <span style={{ transform: `scaleX(${percent / 100})` }} />
-      </div>
+      {percent !== null && (
+        <div
+          className="export-bar"
+          role="progressbar"
+          aria-label="Export progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+        >
+          <span style={{ transform: `scaleX(${percent / 100})` }} />
+        </div>
+      )}
       <div className="export-clock mono">
         <span>
           {job.status === "complete"
@@ -236,6 +248,10 @@ function JobProgress({
     </div>
   );
 }
+
+/** Only a Resolve export's layers say how far along they are. Copying and converting do not. */
+const measuredProgress = (job: ResolveExportJob | null) =>
+  job?.progress || null;
 
 /** One entry point owns the dialog and shortcut; the job outlives either. */
 export function ExportControl({
@@ -275,9 +291,8 @@ export function ExportControl({
   }, []);
   const show = () => setDialog("open");
   const capture = () => void captureFrame(projectId);
-  const percent = Math.floor(
-    (resolving ? resolveJob?.progress : job?.progress) ?? 0,
-  );
+  const progress = resolving ? measuredProgress(resolveJob) : job?.progress;
+  const percent = active && progress != null ? Math.floor(progress) : null;
   const angle = resolving ? undefined : angleProgress(job);
   const failed =
     !active && (job?.status === "failed" || resolveOutcome instanceof Error);
@@ -300,7 +315,13 @@ export function ExportControl({
         aria-haspopup="dialog"
         aria-label={
           active
-            ? `Exporting ${angle ? `${angle} · ` : ""}${percent}%`
+            ? [
+                "Exporting",
+                angle && `${angle} ·`,
+                percent !== null && `${percent}%`,
+              ]
+                .filter(Boolean)
+                .join(" ")
             : complete
               ? (partial ?? "Export complete")
               : failed
@@ -315,17 +336,19 @@ export function ExportControl({
         {active ? (
           <span className="export-indicator-active">
             <span>{angle ?? "Exporting"}</span>
-            <span className="export-indicator-percent mono">{percent}%</span>
+            {percent !== null && (
+              <span className="export-indicator-percent mono">{percent}%</span>
+            )}
           </span>
         ) : (
           <span className="export-indicator-label">
             <span>{partial ?? "Export"}</span>
           </span>
         )}
-        {(active || complete) && (
+        {(complete || percent !== null) && (
           <span
             className="export-indicator-bar"
-            style={{ transform: `scaleX(${active ? percent / 100 : 1})` }}
+            style={{ transform: `scaleX(${(percent ?? 100) / 100})` }}
           />
         )}
       </button>
@@ -394,6 +417,68 @@ function SidecarCheck({
         </span>
       )}
     </label>
+  );
+}
+
+/** Offers to update captions that differ from what the timeline plays, before they are exported. */
+function CaptionsCheck({ projectId }: { projectId: string }) {
+  const composition = useTimeline((state) => state.composition);
+  const view = useTimeline((state) => state.view);
+  const [stale, setStale] = useState<CaptionsView[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const revision = view?.revision;
+  useEffect(() => {
+    let current = true;
+    api(`/projects/${projectId}/captions`, CaptionsListSchema)
+      .then(({ captions }) => {
+        if (current)
+          setStale(
+            captions.filter(
+              (item) => item.stale && item.sourceFile === composition,
+            ),
+          );
+      })
+      .catch(() => {
+        // Without an answer there is nothing to offer, and the export itself still works.
+      });
+    return () => {
+      current = false;
+    };
+  }, [projectId, composition, revision]);
+  // Captions on a track kept from following edits are meant to stay as they are.
+  const offered = stale.filter(({ clipId }) => {
+    const at = view?.timeline.clips.find(({ id }) => id === clipId)?.track;
+    return view?.timeline.tracks.some(
+      (track) => track.index === at && !track.locked && track.syncLock,
+    );
+  });
+  if (!offered.length) return null;
+  return (
+    <div role="status">
+      <StaleCaptions
+        projectId={projectId}
+        captions={offered}
+        disabled={busy}
+        run={(action) => {
+          setBusy(true);
+          setError("");
+          action()
+            .then(() => setStale([]))
+            .catch((problem: unknown) =>
+              setError(
+                problem instanceof Error ? problem.message : String(problem),
+              ),
+            )
+            .finally(() => setBusy(false));
+        }}
+      />
+      {error && (
+        <p className="export-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -1071,7 +1156,13 @@ function ExportDialog({
                 ))}
               </div>
             ) : resolveJob ? (
-              <JobProgress job={{ ...resolveJob, estimate: null }} />
+              <JobProgress
+                job={{
+                  ...resolveJob,
+                  progress: measuredProgress(resolveJob),
+                  estimate: null,
+                }}
+              />
             ) : resolving ? (
               <div role="status" className="export-result">
                 Writing the Resolve folder.
@@ -1460,6 +1551,9 @@ function ExportDialog({
                     </div>
                   </div>
                 </div>
+                {(video || forResolve) && (
+                  <CaptionsCheck projectId={projectId} />
+                )}
                 {failure && (
                   <div>
                     <p className="export-error" role="alert">

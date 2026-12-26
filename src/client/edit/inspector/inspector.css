@@ -155,6 +155,9 @@
 .inspector-parts .inspector-markers li > button::before {
   content: none;
 }
+.inspector-parts .inspector-markers li > button > span {
+  padding-inline-start: calc(var(--part-depth, 0) * var(--space-2));
+}
 .inspector-parts .inspector-markers li > button > svg {
   flex: none;
   color: var(--glyph);
@@ -223,6 +226,17 @@
   grid-column: 2;
   justify-self: start;
   margin-inline-start: calc(-1 * var(--space-1));
+}
+.inspector-part-back {
+  max-width: 100%;
+}
+.inspector-part-back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspector-part-blocked {
+  padding-inline: var(--space-3) var(--inspector-end);
 }
 .inspector-section {
   position: relative;
@@ -347,7 +361,7 @@ details.inspector-section:not([open]) {
   align-items: center;
   min-height: var(--size-ledger-row);
 }
-/* Agent work waiting for review carries the agent's dashed rule until it is accepted. */
+/* Marked rows match the dashed spans on the ruler. */
 .inspector-changes li[data-pending] {
   background: var(--agent-dash-y) left / var(--stroke-rail) 100% no-repeat;
 }
@@ -415,29 +429,14 @@ details.inspector-section:not([open]) {
   font-size: var(--type-xs);
   white-space: nowrap;
 }
-/* Both are always there: Undo quiet, Accept the step forward. */
-:is(.clip-inspector, .review-panel) .inspector-undo {
+:is(.clip-inspector, .review-panel) :is(.inspector-undo, .inspector-clear) {
   flex: none;
   color: var(--text-tertiary);
   font-weight: var(--weight-medium);
 }
-:is(.clip-inspector, .review-panel) .inspector-accept {
-  flex: none;
-  color: var(--text-primary);
-  font-weight: var(--weight-semibold);
-}
-:is(.clip-inspector, .review-panel) .inspector-accept[aria-disabled="true"] {
+:is(.clip-inspector, .review-panel) .inspector-clear[aria-disabled="true"] {
   cursor: default;
   opacity: 0.4;
-}
-/* Your settled changes, after the agent work that waits on you. */
-.inspector-subhead {
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  color: var(--text-tertiary);
-  font-size: var(--type-xs);
-  font-weight: var(--weight-regular);
-  line-height: var(--leading-body);
 }
 .inspector-show-all {
   color: var(--text-secondary);
@@ -534,12 +533,21 @@ details.inspector-section:not([open]) {
 .inspector-field input[data-default]:not(:focus, :disabled) {
   color: var(--text-secondary);
 }
+.inspector-value .select-trigger[data-unset]:not(:disabled),
+.inspector-colour[data-unset] input:not(:focus, :disabled) {
+  color: var(--text-secondary);
+}
+.inspector-colour {
+  display: contents;
+}
 .inspector-label {
   display: flex;
   align-items: center;
   gap: var(--space-1);
 }
-.clip-inspector .inspector-label button {
+.clip-inspector
+  :is(.inspector-label, .inspector-label-cell)
+  button:not(.inspector-keyframe) {
   display: grid;
   place-items: center;
   min-height: 0;
@@ -781,7 +789,7 @@ details.inspector-section:not([open]) {
   padding: 0;
   color: var(--text-secondary);
 }
-.inspector-segments button[aria-checked="true"] {
+.inspector-segments :is([aria-checked="true"], [aria-pressed="true"]) {
   background: var(--surface-active);
   color: var(--text-primary);
 }
@@ -808,6 +816,38 @@ details.inspector-section:not([open]) {
 }
 .inspector-swatch:disabled {
   opacity: 0.4;
+}
+/* A gradient's colours along it. A click between two adds one; the handles slide. */
+.inspector-gradient {
+  position: relative;
+  flex: 1;
+  height: var(--size-field);
+  margin-inline: var(--space-1);
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
+  cursor: copy;
+}
+.inspector-gradient[data-disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+.inspector-value .inspector-gradient button {
+  position: absolute;
+  top: calc(var(--stroke-hair) * -2);
+  bottom: calc(var(--stroke-hair) * -2);
+  width: var(--space-2);
+  min-height: 0;
+  padding: 0;
+  border: var(--stroke-hair) solid var(--text-secondary);
+  border-radius: var(--radius-control);
+  box-shadow: 0 0 0 var(--stroke-hair) var(--surface-panel);
+  translate: -50%;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.inspector-value .inspector-gradient button[aria-current] {
+  border-width: 2px;
+  border-color: var(--text-primary);
 }
 .inspector-value .inspector-alpha {
   flex: 0 0 calc(var(--size-row) * 2);

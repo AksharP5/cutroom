@@ -77,7 +77,7 @@ export type TrackGainPreview = z.infer<typeof TrackGainPreviewSchema>;
 export const PreviewStateSchema = z.object({
   adjustment: z.boolean().optional(),
   mixSignature: z.string().optional(),
-  rampPending: z.boolean().optional(),
+  audioPending: z.boolean().optional(),
   rampPrepared: z.boolean().optional(),
   ready: z.boolean(),
   root: z.boolean(),
@@ -98,6 +98,14 @@ export const PlaybackClockSchema = z.object({
   at: z.number().nonnegative().finite(),
 });
 export type PlaybackClock = z.infer<typeof PlaybackClockSchema>;
+
+/** How many frames past the requested one the preview had reached when playback stopped. */
+export const StoppedLaterSchema = z.object({
+  source: z.literal("cutroom-preview"),
+  type: z.literal("stopped-later"),
+  id: z.string(),
+  frames: z.number().int().positive(),
+});
 
 export const PreviewUnloadedSchema = z.object({
   source: z.literal("cutroom-preview"),
@@ -141,10 +149,29 @@ export const PictureBoxSchema = z.object({
 });
 export type PictureBox = z.infer<typeof PictureBoxSchema>;
 
-/** A clip under a point on the picture. `painted` is false where only its empty box is. */
+/** Stands for the clip where an element of the composition is in none, as most of a scene's are. */
+export const NO_CLIP = "cutroom-composition";
+
+/** A place inside a scene: its position among the elements its file holds, and its tag to check. */
+export const ScenePlaceSchema = z.object({
+  index: z.number().int().nonnegative(),
+  tag: z.string(),
+});
+export type ScenePlace = z.infer<typeof ScenePlaceSchema>;
+
+/**
+ * A clip under a point on the picture, or `NO_CLIP` and a part outside every clip. `painted` is
+ * false where only its empty box is.
+ */
 export const PictureHitSchema = z.object({
   clipId: z.string(),
   painted: z.boolean(),
+  /** The part of the clip drawn on top there, when it is not the clip itself. */
+  part: z.object({ id: z.string(), box: PictureBoxSchema }).optional(),
+  /** A script made what is drawn on top there, so the file does not hold it. */
+  built: z.literal(true).optional(),
+  /** What is drawn on top there, for a clip that plays a scene. */
+  scene: ScenePlaceSchema.optional(),
   box: PictureBoxSchema,
 });
 export type PictureHit = z.infer<typeof PictureHitSchema>;
@@ -270,6 +297,15 @@ export const PreviewSoundsSchema = z.object({
     }),
   ),
 });
+/** The scene layouts that take a page to a saved timeline that changed nothing else. */
+export const PreviewScenesSchema = z.object({
+  /** The saved source this was read from, and the mix signature of a page showing it. */
+  version: z.string(),
+  signature: z.string(),
+  layout: SceneLayoutUpdateSchema,
+});
+export type PreviewScenes = z.infer<typeof PreviewScenesSchema>;
+
 export type PreviewSounds = z.infer<typeof PreviewSoundsSchema>;
 export type PreviewSound = PreviewSounds["sounds"][number];
 
@@ -282,6 +318,8 @@ export const PreviewReplySchema = z.object({
   error: z.string().optional(),
   hits: z.array(PictureHitSchema).optional(),
   boxes: z.array(ShownClipSchema).optional(),
+  /** The part at a place asked for, or null when the page holds none there. */
+  part: z.object({ clipId: z.string(), id: z.string() }).nullable().optional(),
   timingRevision: z.string().optional(),
   timingScenes: z.record(z.string(), z.string()).optional(),
   mixApplied: z.boolean().optional(),
@@ -309,10 +347,21 @@ export const PreviewFootageSchema = z.object({
   pending: z.boolean(),
 });
 
+/** The computed styles of the observed clip or part, by CSS property, while the preview rests. */
+export const ClipLookSchema = z.object({
+  source: z.literal("cutroom-preview"),
+  type: z.literal("clip-look"),
+  clipId: z.string(),
+  partId: z.string().nullable(),
+  look: z.record(z.string(), z.string()),
+});
+
 export const ClipBoxSchema = z.object({
   source: z.literal("cutroom-preview"),
   type: z.literal("clip-box"),
   clipId: z.string(),
+  /** Set when the box is this part's, not the whole clip's. */
+  partId: z.string().nullable(),
   box: PictureBoxSchema.nullable(),
 });
 

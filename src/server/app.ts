@@ -11,14 +11,17 @@ import { NO_ENV_FILE } from "../local/server";
 import { version } from "../shared/version";
 import { createAgentRoutes, createAgentService } from "./agents";
 import { createHyperframesApi } from "./hyperframes/api";
+import { sweepStaging } from "./hyperframes/ownedDirectories";
 import { createMcpHttpHandler } from "./mcp/server";
 import { createReviewService } from "./projects/review";
 import { createProjectRoutes } from "./projects/routes";
 import { createMediaImportRoutes } from "./projects/mediaImportRoutes";
 import { createWebMediaRoutes } from "./projects/webMediaRoutes";
+import { sweepLeftovers } from "./projects/leftovers";
 import { sweepMediaImports } from "./projects/mediaImport";
 import { createDuplicateRoutes, sweepDuplicates } from "./projects/duplicate";
 import type { Project, RunningWork } from "../shared/project";
+import { projectStatePath, unavailableProjectFile } from "./projects/path";
 import { createProjectStore, trackEditReceipt } from "./projects/store";
 import {
   EDIT_HISTORY_HEADER,
@@ -30,7 +33,10 @@ import { createWorkspaceRoutes } from "./workspace";
 import { createVariableRoutes } from "./projects/variables";
 import { createMotionRoutes } from "./projects/motion";
 import { createLayerTextRoutes } from "./projects/layerText";
-import { createTranscriptService } from "./transcript/service";
+import {
+  createTranscriptService,
+  sweepTranscriptions,
+} from "./transcript/service";
 import { createMediaRoutes } from "./media/routes";
 import { createJoinRoutes } from "./timeline/joins";
 import { createSyncRoutes } from "./media/sync";
@@ -84,11 +90,33 @@ export async function createApp(
       ),
     ),
   );
+  await Promise.all(
+    listed.flatMap((project) =>
+      ["renders", ".cutroom/renders"].map((folder) =>
+        projectStatePath(project, folder)
+          .then(sweepStaging)
+          .catch((error: unknown) => {
+            if (!unavailableProjectFile(error))
+              console.warn(
+                `Could not clean up unfinished exports in ${project.path}:`,
+                error,
+              );
+          }),
+      ),
+    ),
+  );
   await sweepDownloads();
   await sweepDuplicates([
     projects.projectsDir,
     ...listed.map(({ path }) => dirname(path)),
   ]);
+  // In the background: a project can hold tens of gigabytes of them.
+  void (async () => {
+    await sweepTranscriptions();
+    for (const project of listed) await sweepLeftovers(project);
+  })().catch((error: unknown) =>
+    console.warn("Could not clear unfinished files:", error),
+  );
   const review = createReviewService(projects);
   const mediaImport = createMediaImportRoutes(projects, review);
   const agents = await createAgentService({
@@ -215,6 +243,7 @@ export async function createApp(
     projects,
     review,
     editor.checkPlacement,
+    media.media,
   );
   const transcripts = createTranscriptService(projects, timeline.editInWindow, {
     media: media.media,

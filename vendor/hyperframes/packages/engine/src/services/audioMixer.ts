@@ -1,10 +1,11 @@
 // Modified by Cutroom to read embedded audio from mix-owned scratch files, place tracks on the
 // sample grid, read local audio to the sample, let the host stretch ramped sound, report audio
-// progress, prepare 24-bit PCM, and keep a mix as float PCM without encoding it.
+// progress, prepare 24-bit PCM, keep a mix as float PCM without encoding it, and keep prepared clips.
 // fallow-ignore-file complexity code-duplication
 import { usableCpuCount } from "./systemMemory.js";
 import { isSelfOrAncestorHidden, memberGroupKey, isMemberGroupHidden } from "./mediaHidden.js";
 import { closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "fs";
+import { link } from "fs/promises";
 import { renameWithRetry } from "@hyperframes/core/rename-retry";
 import { removeScratch } from "@hyperframes/core/remove-scratch";
 import { join, dirname, isAbsolute, relative } from "path";
@@ -727,6 +728,18 @@ const FAIL_ON_READ_ERROR_INSTEAD_OF_ENDING_THERE = ["-xerror"];
 const SIDECAR_WARM_UP_SECONDS = 1;
 const LONGEST_OPUS_PACKET_SECONDS = 0.12;
 
+/** Two times rounded to the millisecond can be this far from the distance between them. */
+const ROUNDED_TIMES_SECONDS = 0.0011;
+
+/**
+ * Puts sound whose packet times were rounded back on its own samples. Packets of one length start at whole multiples of
+ * it, so the nearest multiple is the true time. One further off than rounding explains, as after a gap, keeps its time.
+ */
+function packetGridFilter(startSeconds: number): string {
+  const start = `round(${startSeconds}*SR)`;
+  return `asetpts='st(0,${start}+round((PTS-${start})/NB_SAMPLES)*NB_SAMPLES);if(lt(abs(ld(0)-PTS),${ROUNDED_TIMES_SECONDS}*SR),ld(0),PTS)'`;
+}
+
 /** Source seconds decoded before a seek point, so a codec's first frames there come out whole. */
 const SEEK_PREROLL = 0.25;
 
@@ -738,12 +751,16 @@ const SEEK_PREROLL = 0.25;
  * rather than `-start_at_zero`, which FFmpeg 7 and earlier place on the codec priming Matroska
  * stores before zero, a packet early. A read that would seek before a later stream's first packet
  * (`latestStreamLeadSeconds`) decodes from the start instead, since such a seek can skip samples;
- * the trim pads with silence where the sound starts after `from`.
+ * the trim pads with silence where the sound starts after `from`. Rounded packet times are corrected
+ * first, or two reads of one recording could skip or repeat a few samples where they meet.
  */
 export function exactAudioRead(
   from: number,
   seconds: number,
-  file: Pick<AudioMetadata, "startSeconds" | "latestStreamLeadSeconds">,
+  file: Pick<
+    AudioMetadata,
+    "startSeconds" | "latestStreamLeadSeconds" | "roundedAudioStartSeconds"
+  >,
 ) {
   const time = (value: number) => String(Number(value.toFixed(6)));
   const seek = from - SEEK_PREROLL;
@@ -754,6 +771,9 @@ export function exactAudioRead(
       ...(seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0) ? ["-ss", time(seek)] : []),
     ],
     filter: [
+      ...(file.roundedAudioStartSeconds === undefined
+        ? []
+        : [packetGridFilter(file.roundedAudioStartSeconds)]),
       `atrim=start=${time(at)}:end=${time(at + seconds)}`,
       `asetpts=PTS-${time(at)}/TB`,
       "aresample=async=1:first_pts=0",
@@ -1764,6 +1784,16 @@ async function renderAudioGroupBus(
   }
 }
 
+/** Everything a clip's prepared sound depends on; its level and place only where they are baked in. */
+type KeptClip = Pick<
+  AudioElement,
+  "src" | "type" | "mediaStart" | "playbackRate" | "loop" | "rampRun" | "fxChain"
+> & {
+  duration: number;
+  volume?: number;
+  envelope?: Pick<AudioElement, "start" | "end" | "automation" | "volumeKeyframes">;
+};
+
 export async function processCompositionAudio(
   elements: AudioElement[],
   baseDir: string,
@@ -1780,6 +1810,8 @@ export async function processCompositionAudio(
     /** Leave the mix at `keepEncoderInputAt` as float PCM and write no `outputPath`. */
     skipEncode?: boolean;
     onProgress?: AudioProgress;
+    /** Where a local clip's prepared sound stays for later mixes, named by all it was made from. */
+    keptClipPath?: (made: KeptClip) => Promise<string | undefined>;
     /** Folders a local source must be in; one outside them, or private there, is never opened. Unset allows any folder. */
     assetRoots?: readonly string[];
     /** Deliver only this part of the mix; the whole film is mixed first so effect tails cross into it. */
@@ -1972,7 +2004,43 @@ export async function processCompositionAudio(
               ? length
               : Math.min(length, Math.max(1, totalDuration - start + 1));
           let audioSrcPath = srcPath;
-          if (element.type === "video") {
+          const { mediaStart, playbackRate, loop, rampRun, fxChain, type } = element;
+          const { automation: lanes, volumeKeyframes } = element;
+          const enveloped = lanes !== undefined || (volumeKeyframes?.length ?? 0) > 0;
+          const keptPath =
+            isHttpUrl(srcPath) || srcPath.startsWith(workDir)
+              ? undefined
+              : await config?.keptClipPath?.({
+                  src: srcPath,
+                  type,
+                  mediaStart,
+                  duration,
+                  playbackRate,
+                  loop,
+                  rampRun,
+                  fxChain,
+                  ...(fxChain || enveloped ? { volume: element.volume } : {}),
+                  ...(enveloped
+                    ? {
+                        envelope: {
+                          start: element.start,
+                          end: element.end,
+                          automation: lanes,
+                          volumeKeyframes,
+                        },
+                      }
+                    : {}),
+                });
+          // Linked, so the kept clips can be cleared while this mix still reads its own.
+          const keptHere = join(workDir, `${mediaIdPathSegment(element.id)}-kept.wav`);
+          const kept =
+            keptPath !== undefined &&
+            (await link(keptPath, keptHere).then(
+              () => true,
+              () => false,
+            ));
+          if (kept) audioSrcPath = keptHere;
+          else if (element.type === "video") {
             const extractedPath = join(workDir, `${mediaIdPathSegment(element.id)}-extracted.wav`);
             const extractResult = await extractAudioSegment(
               srcPath,
@@ -2064,11 +2132,10 @@ export async function processCompositionAudio(
                 }
               : null;
 
-          let bakedEnvelope = false;
-          let tailSeconds = 0;
-          if (chain) {
-            // The rendered WAV is longer than the input by the chain's tail; the mix lets it through.
-            tailSeconds = chainTailSeconds(chain, automation ?? undefined);
+          let bakedEnvelope = kept && envelope !== null;
+          // The rendered WAV is longer than the input by the chain's tail; the mix lets it through.
+          const tailSeconds = chain ? chainTailSeconds(chain, automation ?? undefined) : 0;
+          if (chain && !kept) {
             const fxResult = await applyAudioFxChain(
               audioSrcPath,
               chain,
@@ -2094,6 +2161,9 @@ export async function processCompositionAudio(
               envelope.baseVolume,
             );
           }
+          // A disk without hard links keeps nothing, and every mix prepares its clips again.
+          if (keptPath && !kept && (!envelope || bakedEnvelope))
+            await link(audioSrcPath, keptPath).catch(() => {});
           const track: AudioTrack = {
             id: element.id,
             srcPath: audioSrcPath,

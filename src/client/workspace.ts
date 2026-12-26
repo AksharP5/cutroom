@@ -41,6 +41,7 @@ export const useWorkspace = create(() => ({
     : "focus") as "focus" | "split",
   /** The left column's panel. Media is one of them only in focus; split keeps it above. */
   leftPanel: "agent" as "agent" | "review" | "script" | "media",
+  agentEditsExpanded: false,
   /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
   scriptTranscript: null as string | null,
   showCutWords: localStorage.getItem("cutroom.showCutWords") !== "false",
@@ -112,6 +113,12 @@ export const useWorkspace = create(() => ({
   toastTone: "error" as "error" | "info",
   toastActions: [] as readonly ToastAction[],
 }));
+
+export const useAgentEditsVisible = () =>
+  useWorkspace(
+    ({ left, leftPanel, agentEditsExpanded }) =>
+      left && leftPanel === "review" && agentEditsExpanded,
+  );
 
 interface ToastAction {
   label: string;

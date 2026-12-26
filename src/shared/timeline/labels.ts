@@ -16,6 +16,7 @@ import { sceneName } from "./scene";
 import {
   BLEND_MODES,
   ElementStyleSchema,
+  cornersCss,
   styleDeclarations,
 } from "./elementStyle";
 import type { StyleField } from "./elementStyle";
@@ -26,12 +27,15 @@ const STYLE_NAMES = new Map<string, string>(
     fontFamily: "font",
     fontSize: "font size",
     fontWeight: "font weight",
+    italic: "italic",
     letterSpacing: "tracking",
     lineHeight: "leading",
     color: "text colour",
     textAlign: "text alignment",
     textTransform: "case",
+    stroke: "stroke",
     fill: "fill",
+    border: "border",
     borderRadius: "corner radius",
     shadow: "shadow",
     blur: "blur",
@@ -461,7 +465,15 @@ export function editLabel(
                   : `Set title ${name} to ${value}${field === "size" ? " px" : ""}`,
               );
             }
-            const { shadow, stroke } = look;
+            const { italic, radius, shadow, stroke } = look;
+            if (italic !== undefined)
+              parts.push(`Set title italic to ${italic ? "on" : "off"}`);
+            if (radius !== undefined)
+              parts.push(
+                radius === null
+                  ? "Reset title corner radius"
+                  : `Set title corner radius to ${cornersCss(radius)}`,
+              );
             if (shadow !== undefined)
               parts.push(
                 shadow === null
@@ -503,13 +515,30 @@ export function editLabel(
                   );
                   continue;
                 }
+                const { fill } = command.style;
+                const line =
+                  field === "stroke" || field === "border"
+                    ? command.style[field]
+                    : null;
+                const drawn =
+                  field === "fill" && typeof fill === "object" ? fill : null;
                 const written =
                   value !== null &&
-                  Object.values(
-                    styleDeclarations(
-                      ElementStyleSchema.parse({ [field]: value }),
-                    ),
-                  ).find((declaration) => declaration !== null);
+                  (line
+                    ? `${line.color}, ${line.width} px`
+                    : drawn && !("from" in drawn)
+                      ? "src" in drawn
+                        ? mediaName(drawn.src)
+                        : `a ${drawn.type} gradient of ${drawn.stops.length} colours`
+                      : typeof value === "boolean"
+                        ? value
+                          ? "on"
+                          : "off"
+                        : Object.values(
+                            styleDeclarations(
+                              ElementStyleSchema.parse({ [field]: value }),
+                            ),
+                          ).find((declaration) => declaration !== null));
                 parts.push(
                   written ? `Set ${name} to ${written}` : `Reset ${name}`,
                 );

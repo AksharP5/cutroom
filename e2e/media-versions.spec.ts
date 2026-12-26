@@ -1282,21 +1282,29 @@ test("a native hover draws a ready scrub while discovery and the original wait",
   }
 });
 
-test("a 4K alternate stays on native playback while a smaller take uses the GPU", async ({
+test("an alternate with alpha stays on native playback while an opaque take uses the GPU", async ({
   page,
   request,
 }) => {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
-        data: { name: "Mixed-size versions" },
+        data: { name: "Mixed versions" },
       })
     ).json(),
   );
-  for (const [file, size, colour] of [
-    ["take.mp4", "640x360", "red"],
-    ["close.mp4", "640x360", "blue"],
-    ["wide.mp4", "3840x2160", "lime"],
+  const h264 = [
+    ...["-c:v", "libx264", "-preset", "ultrafast"],
+    ...["-movflags", "+faststart"],
+  ];
+  const vp9 = [
+    ...["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p"],
+    ...["-deadline", "realtime", "-cpu-used", "8"],
+  ];
+  for (const [file, colour, encoder] of [
+    ["take.mp4", "red", h264],
+    ["close.mp4", "blue", h264],
+    ["cutout.webm", "lime", vp9],
   ] as const) {
     await run("ffmpeg", [
       "-v",
@@ -1304,24 +1312,19 @@ test("a 4K alternate stays on native playback while a smaller take uses the GPU"
       "-f",
       "lavfi",
       "-i",
-      `color=${colour}:s=${size}:r=30:d=3`,
-      "-c:v",
-      "libx264",
+      `color=${colour}:s=640x360:r=30:d=3`,
+      ...encoder,
       "-threads",
       "2",
-      "-preset",
-      "ultrafast",
       "-g",
       "15",
-      "-movflags",
-      "+faststart",
       join(project.path, file),
     ]);
   }
   const versions = JSON.stringify([
     { name: "Take", src: "take.mp4", sourceIn: 0 },
     { name: "Close", src: "close.mp4", sourceIn: 0 },
-    { name: "Wide 4K", src: "wide.mp4", sourceIn: 0 },
+    { name: "Cutout", src: "cutout.webm", sourceIn: 0 },
   ]);
   await writeFile(
     join(project.path, "index.html"),
@@ -1332,8 +1335,8 @@ test("a 4K alternate stays on native playback while a smaller take uses the GPU"
     localStorage.setItem("cutroom.footagePipeline", "true");
     const configure = VideoDecoder.prototype.configure;
     VideoDecoder.prototype.configure = function (config) {
-      if (config.codedHeight === 2160)
-        document.documentElement.setAttribute("data-probed-4k-decoder", "");
+      if (config.codec.startsWith("vp"))
+        document.documentElement.setAttribute("data-probed-alpha-decoder", "");
       return configure.call(this, config);
     };
   });
@@ -1368,8 +1371,8 @@ test("a 4K alternate stays on native playback while a smaller take uses the GPU"
 
     // A take the pipeline refuses must wait for its native audition document.
     await badge.click();
-    const wide = menu.getByRole("menuitemradio", { name: /Wide 4K/ });
-    await wide.hover();
+    const cutout = menu.getByRole("menuitemradio", { name: /Cutout/ });
+    await cutout.hover();
     await expect(stage).toHaveAttribute("data-pipeline", "off");
     await expect(play).toHaveAttribute("aria-pressed", "false");
 
@@ -1385,7 +1388,7 @@ test("a 4K alternate stays on native playback while a smaller take uses the GPU"
     await expect(play).toHaveAttribute("aria-pressed", "false");
 
     await badge.click();
-    await wide.hover();
+    await cutout.hover();
     await expect(play).toHaveAttribute("aria-pressed", "false");
     auditionDocument.resolve();
     await expect.poll(() => stageColour(page, stage)).toBe("lime");
@@ -1393,7 +1396,9 @@ test("a 4K alternate stays on native playback while a smaller take uses the GPU"
     await menu.getByRole("menuitemradio", { name: /^Take/ }).hover();
     await expect(stage).toHaveAttribute("data-pipeline", "on");
     await expect.poll(() => stageColour(page, stage)).toBe("red");
-    await expect(page.locator("html[data-probed-4k-decoder]")).toHaveCount(0);
+    await expect(page.locator("html[data-probed-alpha-decoder]")).toHaveCount(
+      0,
+    );
   } finally {
     auditionDocument.resolve();
   }

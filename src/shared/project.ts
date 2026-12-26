@@ -98,6 +98,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
             index: z.number().int(),
             timelineStart: z.number(),
             timelineEnd: z.number(),
+            scrap: z.boolean().optional(),
           }),
         ]),
       ),
@@ -106,9 +107,13 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
   words: z.array(
     WordSchema.extend({
       cut: z.boolean(),
+      /** Edited timeline edge to seek to for a word omitted from the recording. */
+      cutAt: z.number().optional(),
       timelineStart: z.number().nullable(),
       /** Where the word stops on the timeline; null with `timelineStart`. */
       timelineEnd: z.number().nullable(),
+      /** Under a quarter of the word plays: what a cut beside it left, at any speed. */
+      scrap: z.boolean().optional(),
       /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
       afterInsert: z.boolean().optional(),
       /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */
@@ -119,6 +124,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
 });
 /** An import's result: the script, whether it replaced the file's earlier words, and what its captions lost then. */
 export const TranscriptImportedSchema = TranscriptViewSchema.extend({
+  skippedWords: z.int().nonnegative().optional(),
   replaced: z.boolean(),
   captionCorrectionsCleared: z.number().int().nonnegative(),
   /** What the import replaced in captions someone had changed by hand. */
@@ -192,8 +198,6 @@ export const ProjectSummarySchema = z.object({
   /** Seconds. */
   duration: z.number().nonnegative(),
   clips: z.number().int().nonnegative(),
-  /** Agent edits on the root timeline still waiting for review, counted by pass. */
-  toReview: z.number().int().nonnegative(),
 });
 /** Control characters and bidirectional overrides would hide or reorder what a name shows. */
 const showsAsWritten = (name: string) =>

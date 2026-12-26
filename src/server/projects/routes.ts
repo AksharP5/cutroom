@@ -1,3 +1,5 @@
+import { ImportScriptSchema } from "../../shared/transcriptInput";
+import { importWords } from "../transcript/import";
 import {
   EDIT_HISTORY_HEADER,
   EDIT_SUMMARY_HEADER,
@@ -34,7 +36,6 @@ import {
   RenameTimelineSchema,
   SourceWriteSchema,
   TranscribeInputSchema,
-  TranscriptImportSchema,
   PROJECT_DOCUMENT_PATH,
 } from "../../shared/project";
 import {
@@ -65,6 +66,7 @@ import type { MediaClip, Project } from "../../shared/project";
 import { exportFolder, nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
+import { sweepLeftovers } from "./leftovers";
 import { listMedia } from "./media";
 import {
   emptyTrash,
@@ -153,13 +155,13 @@ export function createProjectRoutes(
       201,
     ),
   );
-  api.post("/projects/import", async (c) =>
-    c.json(
-      await store.importProject(
-        parseInput(ImportProjectSchema, await c.req.json()),
-      ),
-    ),
-  );
+  api.post("/projects/import", async (c) => {
+    const project = await store.importProject(
+      parseInput(ImportProjectSchema, await c.req.json()),
+    );
+    void sweepLeftovers(project);
+    return c.json(project);
+  });
   api.get("/projects/:id", async (c) =>
     c.json(await store.get(c.req.param("id"))),
   );
@@ -171,7 +173,9 @@ export function createProjectRoutes(
     if (c.req.header(AGENT_HEADER) !== undefined)
       throw new HttpError(403, "Only the owner can say where a project moved.");
     const { path } = parseInput(RelocateProjectSchema, await c.req.json());
-    return c.json(await store.relocate(c.req.param("id"), path));
+    const project = await store.relocate(c.req.param("id"), path);
+    void sweepLeftovers(project);
+    return c.json(project);
   });
   // Removing only forgets the registry entry and requires direct access.
   api.delete("/projects/:id", async (c) => {
@@ -783,14 +787,20 @@ export function createProjectRoutes(
   });
   api.post("/projects/:id/transcripts/import", async (c) => {
     const project = await store.get(c.req.param("id"));
-    return c.json(
-      await transcripts.importTranscript(
-        project,
-        parseInput(TranscriptImportSchema, await c.req.json()),
-        { who: agentWho(c, project) },
-      ),
-      201,
+    const request = parseInput(ImportScriptSchema, await c.req.json());
+    const { input, skippedWords } = await importWords(
+      project,
+      request.sourceFile,
+      request,
     );
+    // Preserve the original HTTP contract for callers sending complete, identified words.
+    const replace =
+      request.replace ?? request.words?.every((word) => "id" in word) ?? false;
+    const imported = await transcripts.importTranscript(project, input, {
+      who: agentWho(c, project),
+      replace,
+    });
+    return c.json({ ...imported, ...(skippedWords && { skippedWords }) }, 201);
   });
   api.post("/projects/:id/transcribe", async (c) => {
     const project = await store.get(c.req.param("id"));

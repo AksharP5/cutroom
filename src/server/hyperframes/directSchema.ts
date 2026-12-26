@@ -6,6 +6,7 @@ import {
 } from "../../shared/export.ts";
 import {
   BLEND_NAMES,
+  CornersSchema,
   ElementStyleSchema,
 } from "../../shared/timeline/elementStyle.ts";
 import { GradeSchema, VignetteSchema } from "../../shared/timeline/grade.ts";
@@ -28,8 +29,8 @@ const PlacementSchema = z.object({
   rotation: z.number(),
   crop: z.object({ top: edge, right: edge, bottom: edge, left: edge }),
   opacity: z.number().min(0).max(1),
-  /** The radius of the box's corners, in CSS pixels. */
-  radius: z.number().positive().optional(),
+  /** The radius of the box's corners, or of each, in CSS pixels. */
+  radius: CornersSchema.optional(),
   shadow: ElementStyleSchema.shape.shadow,
   /** The Gaussian blur of the box with its shadow, in CSS pixels. */
   blur: z.number().positive().optional(),
@@ -99,6 +100,8 @@ const SourceLayerSchema = z.object({
   blend: z.enum(BLEND_NAMES).optional(),
   /** The clip's colour grade, drawn as a 3D LUT baked from it before placement. */
   grade: GradeSchema.optional(),
+  /** The clip's vignette, which darkens its whole picture after the grade and before placement. */
+  ownVignette: VignetteSchema.optional(),
   /**
    * A zoom region's punch-in, in frame order and covering the run: from `start` to `end`, the
    * picture is scaled by `scale` about the frame's top left and moved by `x` and `y` pixels, as
@@ -170,13 +173,10 @@ const SourceSegmentSchema = SourceLayerSchema.extend({
   vignette: VignetteSchema.optional(),
   /** One on the pictures alone, under the overlays. */
   underVignette: VignetteSchema.optional(),
-  /** Captured overlay ids and prepared cutouts in paint order. */
+  /** Captured overlay ids, and the cutouts and stills between and above them, in paint order. */
   overlays: z
     .array(
-      z.union([
-        z.string(),
-        SourceLayerSchema.extend({ clipStart: frame, cutout: z.literal(true) }),
-      ]),
+      z.union([z.string(), SourceLayerSchema.extend({ clipStart: frame })]),
     )
     .min(1)
     .optional(),

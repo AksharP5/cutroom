@@ -163,6 +163,35 @@ test("a new title without a size takes one that suits its frame, and a size give
   expect(sizeOn({ width: 1080, height: 1920 }, { size: 64 })).toBe(64);
 });
 
+test("italic and plate corners read back and clear, and only a title using them changes the stylesheet", () => {
+  const plain = edit(page(shot), [lowerThird]);
+  const styled = edit(plain, [
+    {
+      type: "setClip",
+      clipId: "lower",
+      title: { italic: true, radius: [20, 20, 0, 0] },
+    },
+  ]);
+  expect(clips(styled).find(({ id }) => id === "lower")?.title).toMatchObject({
+    italic: true,
+    radius: [20, 20, 0, 0],
+  });
+  expect(styled).toContain('data-title-radius="20px 20px 0px 0px"');
+  expect(styled).toContain("[data-title-italic]{font-style:italic}");
+  // A sheet saved before these existed still matches, which the fast export needs.
+  expect(plain).toContain(TITLE_STYLE);
+  expect(TITLE_STYLE).not.toMatch(/data-title-(?:italic|radius)/);
+  expect(
+    edit(styled, [
+      {
+        type: "setClip",
+        clipId: "lower",
+        title: { italic: false, radius: null },
+      },
+    ]),
+  ).toBe(plain);
+});
+
 test("shadow and stroke are attributes on the title that read back, change and clear", () => {
   const inserted = edit(page(shot), [
     {
@@ -328,8 +357,8 @@ test.each(["fade", "slide", "scale", "wipe", "center"])(
       `<head><style>#${id}{color:red}</style>`,
     );
     expect(
-      clips(authored).find((clip) => clip.id === id)?.sourceRestrictions?.copy,
-    ).toContain("styled or animated by its id");
+      clips(authored).find((clip) => clip.id === id)?.sourceRestrictions,
+    ).toEqual({ ownIds: true });
   },
 );
 

@@ -31,6 +31,13 @@ import type {
   VariableBinding,
   VariableValue,
 } from "../../shared/variables";
+import {
+  changedChoices,
+  changedWords,
+  isWordChoices,
+  undoChoices,
+  undoWords,
+} from "../captions/wordChoices";
 import { freezeExportSource } from "../hyperframes/freezeSources";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import { readFadeSeconds } from "@hyperframes/core/audio-fade";
@@ -132,6 +139,7 @@ import {
 import {
   DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS,
   isSubCompositionHost,
+  encodeUrlPath,
   isTimedElement,
   parseNumeric,
   readClipTiming,
@@ -144,7 +152,15 @@ import {
 import type { ClipTiming, HtmlOpeningTagSpan } from "@hyperframes/parsers";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import type { LayerTextSnapshot } from "../../shared/layerText";
+import type {
+  ClipPart,
+  LayerTextSnapshot,
+  LayerTextUpdate,
+} from "../../shared/layerText";
+import {
+  editStyle,
+  styleDeclarations,
+} from "../../shared/timeline/elementStyle";
 import {
   TimelineError,
   canonicalSeconds,
@@ -204,6 +220,7 @@ import type {
   Fps,
   InsertClip,
   Timeline,
+  Title,
   TimelineSettings,
 } from "../../shared/timeline/schema";
 
@@ -1211,105 +1228,195 @@ export function compositionClipLocations(
   scope: CompositionScope = "document",
   mediaLengths: ReadonlyMap<string, number> = new Map(),
 ) {
-  return new Map(
-    projectComposition(compositionMarkup(html, scope), {
-      mediaLengths,
-    }).rows.map(({ id, element }) => [element.start, id]),
+  const markup = compositionMarkup(html, scope);
+  const { root, rows } = projectComposition(markup, { mediaLengths });
+  const counts = idCounts(markup.all);
+  const clips = new Set(rows.map(({ element }) => element));
+  const parts = [...clips]
+    .filter(isGraphic)
+    .concat(root)
+    .flatMap((owner) => partsIn(owner, counts, clips));
+  return {
+    clips: new Map(rows.map(({ id, element }) => [element.start, id])),
+    parts: new Map(parts.map(({ id, element }) => [element.start, id])),
+  };
+}
+
+function idCounts(all: readonly SourceElement[]) {
+  const counts = new Map<string, number>();
+  for (const { attrs } of all)
+    if (attrs.id) counts.set(attrs.id, (counts.get(attrs.id) ?? 0) + 1);
+  return counts;
+}
+
+const isGraphic = (element: SourceElement) =>
+  clipKind(element) === "element" &&
+  element.attrs[ADJUSTMENT_ATTRIBUTE] === undefined;
+
+/** Elements that draw nothing of their own. */
+const UNDRAWN = new Set([
+  "template",
+  "script",
+  "style",
+  "noscript",
+  "noembed",
+  "noframes",
+  "xmp",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "audio",
+  "br",
+  "wbr",
+  "hf-audio-group",
+]);
+/** Elements drawn as one picture, whose insides are not HTML boxes. */
+const WHOLE = new Set(["svg", "math", "canvas", "iframe"]);
+
+/**
+ * The elements inside a graphic, or loose in the composition, that are not clips or scenes of their
+ * own, in source order. One is addressed by its id when no other element has it, otherwise by its
+ * place in its owner.
+ */
+function partsIn(
+  owner: SourceElement,
+  counts: ReadonlyMap<string, number>,
+  clips: ReadonlySet<SourceElement>,
+) {
+  const parts: {
+    id: string;
+    element: SourceElement;
+    depth: number;
+    /** A variable writes the words. */
+    bound: boolean;
+  }[] = [];
+  const visit = (
+    parent: SourceElement,
+    place: string,
+    depth: number,
+    ancestorBound: boolean,
+  ) => {
+    for (const [index, element] of parent.children.entries()) {
+      if (
+        isSubCompositionHost(element) ||
+        clips.has(element) ||
+        element.attrs[LOOK_ATTRIBUTE] !== undefined ||
+        UNDRAWN.has(element.tag)
+      )
+        continue;
+      const at = `${place}${index}`;
+      const { id } = element.attrs;
+      const bound =
+        ancestorBound || element.attrs["data-var-text"] !== undefined;
+      parts.push({
+        id: id && counts.get(id) === 1 ? id : `@${at}`,
+        element,
+        depth,
+        bound,
+      });
+      if (!WHOLE.has(element.tag)) visit(element, `${at}.`, depth + 1, bound);
+    }
+  };
+  visit(owner, "", 0, owner.attrs["data-var-text"] !== undefined);
+  return parts;
+}
+
+/** What a part is called: its own words when it has a few, otherwise its id, class or kind. */
+function partName({ tag, attrs }: SourceElement, text: string | null) {
+  const words = text?.replace(/\s+/g, " ");
+  if (words && words.length <= 60) return words;
+  return (
+    attrs.id ||
+    attrs.class?.trim().split(/\s+/)[0] ||
+    (tag === "img" ? "Image" : tag === "svg" ? "Drawing" : "Box")
   );
 }
 
-/** Plain authored descendants are addresses within one timed source owner, not timeline clips. */
+/**
+ * Plain authored descendants are addresses within one timed source owner, not timeline clips.
+ * With no clip, they are the composition's own elements outside its clips.
+ */
 export function inspectLayerText(
   html: string,
   composition: string,
   lockedTracks: ReadonlySet<number>,
-  clipId: string,
-  staticSource: boolean,
+  clipId: string | undefined,
 ) {
   const scope = compositionScope(composition);
   const markup = compositionMarkup(html, scope);
   const { all, roots, nodes, owned } = markup;
-  const { rows } = projectComposition(markup);
-  const owner = rows.find(({ id }) => id === clipId);
-  if (!owner) throw new TimelineError("not_found", `No clip ${clipId}.`);
-  const locked = lockedTracks.has(owner.read.trackIndex);
+  const { root, rows } = projectComposition(markup);
+  const clip = rows.find(({ id }) => id === clipId);
+  if (!clip && clipId !== undefined)
+    throw new TimelineError("not_found", `No clip ${clipId}.`);
+  const locked = !!clip && lockedTracks.has(clip.read.trackIndex);
   const layers: LayerTextSnapshot["layers"] = [];
-  const targets = new Map<string, SourceElement>();
-  const write = (id: string, text: string) => {
-    const target = targets.get(id);
-    if (!target)
+  const parts: Omit<ClipPart, "replaced" | "scripted">[] = [];
+  const elements = new Map<string, SourceElement>();
+  const write = (
+    id: string,
+    {
+      text,
+      style,
+      opacity,
+    }: Pick<LayerTextUpdate, "text" | "style" | "opacity">,
+  ) => {
+    const element = elements.get(id);
+    if (!element)
       throw new TimelineError(
         "unsupported",
-        "This layer's words stay in Source.",
+        "This part cannot be edited here. Use Source.",
       );
-    return applyEdits(html, [textEdit({ html, nodes }, target, text)]);
+    const read = readElementStyle(element.attrs.style);
+    const before: Record<string, string | null> = styleDeclarations(read);
+    const after = styleDeclarations(style ? editStyle(read, style) : read);
+    const changes = Object.fromEntries(
+      Object.entries({
+        ...after,
+        ...(opacity !== undefined && {
+          opacity: opacity === null ? null : String(opacity),
+        }),
+      }).filter(([name, value]) => value !== before[name]),
+    );
+    return applyEdits(html, [
+      ...(text === undefined ? [] : [textEdit({ html, nodes }, element, text)]),
+      ...(Object.keys(changes).length
+        ? openingTagEdits(html, element, id, [
+            ["style", writeClipStyle(element.attrs.style, changes)],
+          ])
+        : []),
+    ]);
   };
-  const graphic = owner.element;
-  if (
-    owner.end === null ||
-    clipKind(graphic) !== "element" ||
-    graphic.attrs[ADJUSTMENT_ATTRIBUTE] !== undefined
-  )
-    return { locked, layers, write };
+  const scripts: { src: string | null; code: string }[] = [];
+  const found = { locked, layers, parts, elements, scripts, write };
+  if (clip && (clip.end === null || !isGraphic(clip.element))) return found;
 
-  const counts = new Map<string, number>();
-  for (const { attrs } of all)
-    if (attrs.id) counts.set(attrs.id, (counts.get(attrs.id) ?? 0) + 1);
-
-  const candidates: { element: SourceElement; bound: boolean }[] = [];
-  const visit = (parent: SourceElement, ancestorBound: boolean) => {
-    const bound = ancestorBound || parent.attrs["data-var-text"] !== undefined;
-    for (const element of parent.children) {
-      if (
-        isSubCompositionHost(element) ||
-        isTimedElement(element) ||
-        element.attrs["data-duration"] !== undefined ||
-        element.attrs["data-end"] !== undefined ||
-        [
-          "template",
-          "script",
-          "style",
-          "noscript",
-          "noembed",
-          "noframes",
-          "xmp",
-          "svg",
-          "math",
-          "canvas",
-          "iframe",
-        ].includes(element.tag)
-      )
-        continue;
-      if (element.attrs.id)
-        candidates.push({
-          element,
-          bound: bound || element.attrs["data-var-text"] !== undefined,
-        });
-      visit(element, bound);
-    }
-  };
-  visit(graphic, false);
   // HyperFrames can use declarations outside a scene's first template when it compiles it.
-  const sourceElements =
-    scope === "sub-composition"
-      ? [...all, ...scopeElements(roots, "document")]
-      : all;
-  const hasCustomBase = sourceElements.some(
-    ({ tag, attrs }) => tag === "base" && attrs.href !== undefined,
-  );
+  for (const { tag, attrs, openEnd, index } of scope === "sub-composition"
+    ? [...all, ...scopeElements(roots, "document")]
+    : all)
+    if (
+      tag === "script" &&
+      /^$|javascript$|^module$/i.test(attrs.type?.trim() ?? "")
+    )
+      scripts.push({
+        src: attrs.src ?? null,
+        code: html.slice(openEnd, nodes[index]!.own[1]?.[0] ?? openEnd),
+      });
+  const counts = idCounts(all);
   const restriction = (
     element: SourceElement,
     id: string,
     bound: boolean,
     text: string,
   ) => {
-    if (graphic.attrs.id !== clipId || counts.get(clipId) !== 1)
+    if (
+      clip &&
+      (clip.element.attrs.id !== clip.id || counts.get(clip.id) !== 1)
+    )
       return "The graphic needs a unique authored ID. Edit it in Source.";
-    if (counts.get(id) !== 1)
-      return "This layer ID appears more than once. Edit it in Source.";
     if (bound) return "A variable controls this text. Edit it in Source.";
-    if (!staticSource || hasCustomBase)
-      return "This composition can change its contents at runtime. Edit layer text in Source.";
     const reason = textMarkupRestriction(nodes, element);
     if (reason) return reason;
     if (!plainLayerRange(nodes, element))
@@ -1334,16 +1441,47 @@ export function inspectLayerText(
     return null;
   };
   const seen = new Set<string>();
-  for (const { element, bound } of candidates) {
-    const id = element.attrs.id!;
-    const text = elementText(element)?.text;
-    if (!text || seen.has(id)) continue;
-    seen.add(id);
-    const reason = restriction(element, id, bound, text);
-    if (!reason) targets.set(id, element);
-    layers.push({ id, text, reason });
+  for (const { id, element, depth, bound } of partsIn(
+    clip?.element ?? root,
+    counts,
+    new Set(rows.map(({ element }) => element)),
+  )) {
+    const text = WHOLE.has(element.tag)
+      ? null
+      : (elementText(element)?.text ?? null);
+    const reason = text ? restriction(element, id, bound, text) : null;
+    // A box is not its own words when every one of them belongs to a part inside it.
+    const own =
+      text &&
+      element.nodes.some(
+        (node) => defaultTreeAdapter.isTextNode(node) && node.value.trim(),
+      )
+        ? text
+        : null;
+    elements.set(id, element);
+    parts.push({
+      id,
+      name: partName(element, own),
+      tag: element.tag,
+      depth,
+      text: own,
+      reason: own && reason,
+      style: readElementStyle(element.attrs.style),
+      opacity: readClipStyle(element.attrs.style).opacity,
+    });
+    const authored = element.attrs.id;
+    if (!text || !authored || seen.has(authored)) continue;
+    seen.add(authored);
+    layers.push({
+      id: authored,
+      text,
+      reason:
+        authored === id
+          ? reason
+          : "This layer ID appears more than once. Edit it in Source.",
+    });
   }
-  return { locked, layers, write };
+  return found;
 }
 
 /** Confirm that parsing placed exactly the text and bare line breaks inside these tags. */
@@ -3621,9 +3759,14 @@ function cutAndTextRestrictions(
     return {
       ...(refusal && { split: refusal }),
       ...(check.tweened && { words: WORDS_LINE_UP }),
-      copy: referenced
-        ? `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that. Edit it in the source instead.`
-        : `Clip ${clip.id} contains elements with ids, which a pasted copy would duplicate. Edit it in the source instead.`,
+      ownIds: true,
+      ...(check.copy && {
+        copy: `${
+          referenced
+            ? `Clip ${clip.id} is styled or animated by its id, so a pasted copy would lose that.`
+            : `Clip ${clip.id} contains elements with ids, which a pasted copy would duplicate.`
+        } ${check.copy} Edit it in the source instead.`,
+      }),
       ...(text && { text }),
     };
   }
@@ -4483,29 +4626,26 @@ function generatedStyleEdits(
   let location: ReturnType<typeof stylesheetLocation> | undefined;
   const getLocation = () =>
     (location ??= stylesheetLocation(parsed.roots, parsed.scope));
-  let hasTitle = false;
   let hasTransition = false;
-  const titleFonts: string[] = [];
+  const titles: Title[] = [];
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i]!;
-    if (clip.title) {
-      hasTitle = true;
-      if (clip.title.font) titleFonts.push(clip.title.font);
-    }
+    if (clip.title) titles.push(clip.title);
     if (clip.transitionIn || clip.transitionOut) hasTransition = true;
   }
   const edits: Edit[] = [];
-  if (hasTitle)
+  if (titles.length)
     edits.push(
       ...managedStyleEdits(
         parsed,
         styles,
         "data-cutroom-titles",
         titleStyle(
-          titleFonts,
+          titles.flatMap(({ font }) => font ?? []),
           declaredFontsOf(
             markup ?? compositionMarkup(parsed.html, parsed.scope),
           ),
+          titles,
         ),
         false,
         getLocation,
@@ -5452,6 +5592,14 @@ export function patchComposition(
   const pendingNewClips: PendingNewClip[] = [];
   const pieces: SplitPiece[] = [];
 
+  const refuseNamed = (id: string) => {
+    if (pageNames(parsed.page, id))
+      throw new TimelineError(
+        "unsupported",
+        `The page's code already names ${id}. Give the new piece another ID.`,
+      );
+  };
+
   if (newClips.length > 1)
     newClips.sort((a, b) => a.start - b.start || a.track - b.track);
   for (let i = 0; i < newClips.length; i++) {
@@ -5551,6 +5699,16 @@ export function patchComposition(
           ? undefined
           : copied,
       );
+      const shift = shifts.get(clip.id) ?? 0;
+      let piece: SplitPiece | null = null;
+      if (template.sourceRestrictions?.ownIds) {
+        refuseNamed(clip.id);
+        piece = splitPiece(snapshot.page, templateEl, clip.id, takenIds, {
+          elapsed: 0,
+          shift,
+        });
+        pieces.push(piece);
+      }
       markup = copyMarkup(
         snapshot,
         template,
@@ -5561,7 +5719,8 @@ export function patchComposition(
         hostedComposition,
         implicit.get(clip.id),
         colorGroup,
-        shifts.get(clip.id) ?? 0,
+        shift,
+        piece,
       );
       audioGroupAfterPass1 =
         clip.authoredAudioGroupId !== template.authoredAudioGroupId
@@ -5580,14 +5739,10 @@ export function patchComposition(
         );
       const element = parsed.elements.get(template.id)!;
       const shift = shifts.get(clip.id) ?? 0;
-      const named = !!template.sourceRestrictions?.copy;
+      const named = !!template.sourceRestrictions?.ownIds;
       const css = cssCheck(parsed.page, element);
       const animated = css.animated || !!template.sourceRestrictions?.words;
-      if (named && pageNames(parsed.page, clip.id))
-        throw new TimelineError(
-          "unsupported",
-          `The page's code already names ${clip.id}. Give the new piece another ID.`,
-        );
+      if (named) refuseNamed(clip.id);
       if (
         animated &&
         (clip.playbackRate !== template.playbackRate ||
@@ -6007,16 +6162,21 @@ export function patchComposition(
     edits.push({ start: at, end: at, text: texts.join("") });
   edits.push(...addedGroupEdits);
 
-  if (pieces.length)
-    edits.push(
-      ...splitEdits(
-        parsed.page,
-        pieces,
-        before.clips.flatMap(({ id }) =>
-          current.has(id) ? [] : [parsed.elements.get(id)!],
-        ),
+  if (pieces.length) {
+    const pageEdits = splitEdits(
+      parsed.page,
+      pieces,
+      before.clips.flatMap(({ id }) =>
+        current.has(id) ? [] : [parsed.elements.get(id)!],
       ),
     );
+    if (!pageEdits)
+      throw new TimelineError(
+        "unsupported",
+        "This timeline doesn't have the code that styles or animates the copied clips, so a pasted copy would lose that. Copy them again if that code changed.",
+      );
+    edits.push(...pageEdits);
+  }
 
   const output = applyEdits(html, [...edits, ...animation]);
   // A clip that names no length and starts after the composition ends shows nothing. Once the
@@ -6058,13 +6218,7 @@ export function rebaseClipboard(
     const suffix = src.slice(
       src.search(/[?#]/) < 0 ? src.length : src.search(/[?#]/),
     );
-    return (
-      posix
-        .relative(posix.dirname(to), path)
-        .split("/")
-        .map(encodeURIComponent)
-        .join("/") + suffix
-    );
+    return encodeUrlPath(posix.relative(posix.dirname(to), path)) + suffix;
   };
   const edits: Edit[] = [];
   for (const element of descendants(parsed.roots, true)) {
@@ -6241,7 +6395,7 @@ const clipBody = (parsed: HistoryComposition, element: SourceElement) =>
     parsed.nodes[element.index]?.own[1]?.[0] ?? element.end,
   );
 
-/** The attributes an edit set on clips it kept, and whether it set their content. */
+/** The attributes and caption words an edit set on clips it kept, and whether it set their content. */
 export function changedFields(
   before: HistoryComposition,
   after: HistoryComposition,
@@ -6253,7 +6407,10 @@ export function changedFields(
     const names = [
       ...new Set([...Object.keys(old.attrs), ...Object.keys(element.attrs)]),
     ].filter((name) => old.attrs[name] !== element.attrs[name]);
-    const body = clipBody(before, old) !== clipBody(after, element);
+    const bodies = [clipBody(before, old), clipBody(after, element)] as const;
+    const words = bodies[0] !== bodies[1] && changedWords(...bodies);
+    if (words) names.push(...words.names);
+    const body = words && words.whole;
     return [{ id, names, body, raw: rawClip(after, element) }];
   });
 }
@@ -6305,9 +6462,12 @@ export function changesBetween(
     Object.keys({ ...before.root.attrs, ...after.root.attrs }).filter(
       (name) =>
         name !== "data-duration" &&
+        !isWordChoices(name) &&
         before.root.attrs[name] !== after.root.attrs[name],
     ),
   );
+  for (const choice of changedChoices(before.root.attrs, after.root.attrs))
+    page.add(choice);
   if (before.outside !== after.outside) page.add("outside");
   if (page.size) changes.set("", page);
   for (const { id, names, body } of changedFields(before, after))
@@ -6461,7 +6621,7 @@ export function reverseComposition(
   ])) {
     const original = before.root.attrs[name];
     const written = after.root.attrs[name];
-    if (original === written) continue;
+    if (original === written || isWordChoices(name)) continue;
     const standing = current.root.attrs[name];
     if (standing !== written) {
       if (name !== "data-duration") return null;
@@ -6478,12 +6638,30 @@ export function reverseComposition(
     }
     rootChanges.push([name, original ?? null]);
   }
+  const rootEdits: Edit[] = [];
   if (rootChanges.length) {
     const changes = restoreAttributes(current.root, rootChanges);
     if (!changes) return null;
-    edits.push(...changes);
+    rootEdits.push(...changes);
     structural = true;
   }
+  if (changedChoices(before.root.attrs, after.root.attrs).length) {
+    const { start, openEnd, attrs } = current.root;
+    const html = current.html.slice(start, openEnd);
+    const [span] = scanHtmlOpeningTags(html);
+    const choices = undoChoices(before.root.attrs, after.root.attrs, attrs);
+    if (!span || choices === null) return null;
+    for (const attribute of span.attributes)
+      if (isWordChoices(attribute.name))
+        rootEdits.push({
+          start: start + leadingSpace(html, attribute.start),
+          end: start + attribute.end,
+          text: "",
+        });
+    const at = start + span.attributes.at(-1)!.end;
+    rootEdits.push({ start: at, end: at, text: choices });
+  }
+  edits.push(...rootEdits);
   const beforeOrdered = before.clips;
   let parents: Map<SourceElement, SourceElement> | undefined;
   const owningElements = () => {
@@ -6607,12 +6785,16 @@ export function reverseComposition(
     const originalBody = clipBody(before, old);
     const editedBody = clipBody(after, edited);
     if (originalBody !== editedBody) {
-      if (clipBody(current, now) !== editedBody) return null;
-      structural ||= originalBody.includes("<") || editedBody.includes("<");
+      const body = clipBody(current, now);
+      const words = undoWords(originalBody, editedBody, body);
+      if (words === null && body !== editedBody) return null;
+      structural ||=
+        words === null &&
+        (originalBody.includes("<") || editedBody.includes("<"));
       edits.push({
         start: now.openEnd,
-        end: now.openEnd + editedBody.length,
-        text: originalBody,
+        end: now.openEnd + body.length,
+        text: words ?? originalBody,
       });
     }
     const parts = [...pieces].flatMap(([pieceId, { source, start }]) => {
@@ -6668,11 +6850,9 @@ export function reverseComposition(
       current.root.start,
       current.root.openEnd,
     );
-    const attributes = restoreAttributes(current.root, rootChanges);
-    if (!attributes) return null;
     const root = applyEdits(
       standingRoot,
-      attributes.map((edit) => ({
+      rootEdits.map((edit) => ({
         ...edit,
         start: edit.start - current.root.start,
         end: edit.end - current.root.start,

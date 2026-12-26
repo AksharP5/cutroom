@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { test, expect } from "./fixtures";
+import { test, expect, openAgentEdits } from "./fixtures";
 import {
   readTimeline,
   timelinePick,
@@ -912,6 +912,7 @@ test(
           },
         });
         expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
+        if (title === "title-1") await openAgentEdits(page);
         await expect(
           page.locator(`[data-agent-span~="${title}"]`).first(),
         ).toBeAttached();

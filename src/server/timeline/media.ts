@@ -2,13 +2,11 @@ import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { MEDIA_REFUSALS } from "@hyperframes/studio-server";
 import { z } from "zod";
-import {
-  FOOTAGE_PIXEL_LIMIT,
-  FootageColourSchema,
-} from "../../shared/pipeline";
+import { FootageColourSchema } from "../../shared/pipeline";
 import type { FootageColour } from "../../shared/pipeline";
 import type { Project } from "../../shared/project";
 import {
+  FOOTAGE_PIXEL_LIMIT,
   fileFingerprint,
   isWebAddress,
   localMediaPath,

@@ -18,7 +18,7 @@ import {
   toSeconds,
   trackLabel,
 } from "../../shared/timeline/apply";
-import { resolveClip } from "../../shared/timeline/clipTiming";
+import { framesAfterOut, resolveClip } from "../../shared/timeline/clipTiming";
 import { clipName } from "../../shared/timeline/labels";
 import {
   decimalFraction,
@@ -57,6 +57,10 @@ const frameOn = (clip: Clip, source: number, fps: Fps) =>
   Number(nearestFrame(positionAtSource(resolveClip(clip, fps), source), fps));
 
 const middle = (word: TranscriptWord) => (word.start + word.end) / 2;
+
+/** The word heard last: one that starts earlier can play on past the words after it. */
+const lastHeard = (words: readonly TranscriptWord[]) =>
+  words.reduce((last, word) => (word.end >= last.end ? word : last));
 
 /**
  * A transcript with the file each name its timeline's clips use plays, by the path it owns, so a
@@ -314,6 +318,8 @@ function placeWords(
         );
   };
   const spanning: Placed[] = [];
+  const cutAt: (number | undefined)[] = [];
+  let preceding: Placed | undefined;
   let next = 0;
   for (const { at, index } of order) {
     while (next < pieces.length && sourceVs(pieces[next]!.source.from, at) <= 0)
@@ -321,6 +327,7 @@ function placeWords(
     for (let item = spanning.length - 1; item >= 0; item--) {
       const piece = spanning[item]!;
       if (sourceVs(piece.source.to, at) <= 0) {
+        if (!preceding || piece.to > preceding.to) preceding = piece;
         spanning.splice(item, 1);
         continue;
       }
@@ -331,6 +338,9 @@ function placeWords(
       });
     }
     if (playing[index]!.length > 1) playing[index]!.sort(later);
+    // Use the clip edge, including any room tone after the preceding word.
+    if (!playing[index]!.length)
+      cutAt[index] = preceding?.end ?? pieces[next]?.start;
   }
   const places = playing.map((word) => word.map(({ piece }) => piece));
   const shown: (Placed | undefined)[] = [];
@@ -343,7 +353,7 @@ function placeWords(
     if (place) previous = place;
     shown[index] = place?.piece;
   }
-  return { places, playing, shown };
+  return { places, playing, shown, cutAt };
 }
 
 /**
@@ -362,7 +372,7 @@ function wordPlaces(
 ) {
   const { fps } = timeline;
   const { pieces, audible } = collectPieces(transcript, timeline);
-  const { places, playing, shown } = placeWords(
+  const { places, playing, shown, cutAt } = placeWords(
     transcript,
     pieces,
     sourceOrder,
@@ -431,7 +441,7 @@ function wordPlaces(
         Number(nearestFrame(positionAtSource(piece.line, source), fps)),
       ),
     );
-  return { pieces, audible, places, playing, shown, at, frameAt, reach };
+  return { pieces, audible, places, playing, shown, cutAt, at, frameAt, reach };
 }
 
 /**
@@ -554,7 +564,7 @@ export function transcriptView(
   transcript: PlayedTranscript,
   timeline: Timeline,
 ) {
-  const { pieces, audible, places, shown, at, reach } = wordPlaces(
+  const { pieces, audible, places, shown, cutAt, at, reach } = wordPlaces(
     transcript,
     timeline,
   );
@@ -568,32 +578,43 @@ export function transcriptView(
   }));
   const byId = new Map(clips.map((clip) => [clip.id, clip]));
   let previous: Placed | undefined;
+  const placed = (piece: Placed, word: TranscriptWord) => {
+    const whole = reach(piece);
+    const heard =
+      Math.min(word.end, whole.to) - Math.max(word.start, whole.from);
+    return {
+      timelineStart: at(piece, word.start),
+      timelineEnd: at(piece, word.end),
+      ...(heard < (word.end - word.start) / 4 && { scrap: true }),
+    };
+  };
   const words = transcript.words.map<TranscriptView["words"][number]>(
     (word, index) => {
       const piece = shown[index];
       if (!piece)
-        return { ...word, cut: true, timelineStart: null, timelineEnd: null };
+        return {
+          ...word,
+          cut: true,
+          cutAt: cutAt[index],
+          timelineStart: null,
+          timelineEnd: null,
+        };
       const afterInsert =
         !!previous &&
         previous !== piece &&
         holdsInsert(reach(previous).end, reach(piece).start);
       previous = piece;
       for (const play of places[index]!) {
-        byId.get(play.clip.id)!.words.push(
-          play === piece
-            ? index
-            : {
-                index,
-                timelineStart: at(play, word.start),
-                timelineEnd: at(play, word.end),
-              },
-        );
+        byId
+          .get(play.clip.id)!
+          .words.push(
+            play === piece ? index : { index, ...placed(play, word) },
+          );
       }
       return {
         ...word,
         cut: false,
-        timelineStart: at(piece, word.start),
-        timelineEnd: at(piece, word.end),
+        ...placed(piece, word),
         ...(afterInsert && { afterInsert }),
       };
     },
@@ -655,6 +676,10 @@ export function transcriptView(
 const QUIET_REACH = 0.12;
 const QUIET_WINDOW = 0.01;
 const QUIET_DB = 3;
+
+/** A long gap between words isn't evidence that the whole pause belonged to either one. */
+const recordingBreak = (a: TranscriptWord, b: TranscriptWord) =>
+  a.start - b.end >= 2 || b.start - a.end >= 2;
 
 /** The sound around each frame of a piece, as source seconds and the peak over `QUIET_WINDOW`. */
 function frameLevels(piece: Placed, fps: Fps, levels: Levels, frame: number) {
@@ -946,6 +971,9 @@ export function cutCommands(
     from: number;
     to: number;
     words: TranscriptWord[];
+    /** The words that still played, which the cut takes. */
+    taken: Set<string>;
+    last: TranscriptWord;
     shownPieces: Set<Placed>;
     before?: TranscriptWord;
     after?: TranscriptWord;
@@ -960,6 +988,8 @@ export function cutCommands(
   for (const { word, index } of sourceOrder) {
     const cut = !places[index]!.length;
     if (!wordIds.has(word.id)) {
+      // A cut word inside a longer one is no edge of the words around it.
+      if (cut && previous && word.end <= previous.end) continue;
       if (run) {
         run.after = word;
         if (cut) {
@@ -969,14 +999,16 @@ export function cutCommands(
       }
       run = undefined;
       cutBefore = cut ? word : undefined;
-      previous = word;
+      previous = previous ? lastHeard([previous, word]) : word;
       continue;
     }
     if (!run) {
       run = {
-        from: cutBefore?.end ?? word.start,
+        from: Math.min(cutBefore?.end ?? word.start, word.start),
         to: word.end,
         words: [],
+        taken: new Set(),
+        last: word,
         shownPieces: new Set(),
         before: previous,
         cutBefore,
@@ -985,15 +1017,18 @@ export function cutCommands(
     }
     run.to = Math.max(run.to, word.end);
     run.words.push(word);
+    if (!cut) run.taken.add(word.id);
+    run.last = lastHeard([run.last, word]);
     const shownPiece = shown[index];
     if (shownPiece) run.shownPieces.add(shownPiece);
     cutBefore = cut ? word : undefined;
-    previous = word;
+    previous = previous ? lastHeard([previous, word]) : word;
   }
   type Range = { from: number; to: number; also: boolean; words: Set<string> };
   /**
    * A run's frames in a piece. Beside a cut word, the edge goes to where a cut of that word left
    * the piece, or stays at the run's own word when the piece's edge lies partway into the pause.
+   * A cut word that overlaps the run leaves no pause there, only a scrap of itself.
    * Quiet never moves an edge onto the piece's own first or last frame, which would erase it.
    * Razors are not edges: the pieces a razor leaves count as one.
    */
@@ -1002,7 +1037,11 @@ export function cutCommands(
     const end = start + piece.clip.duration;
     const whole = reach(piece);
     const first = run.words[0]!;
-    const last = run.words.at(-1)!;
+    const { last } = run;
+    const overlapsBefore =
+      !!run.cutBefore && run.cutBefore.end > first.start + NEAR;
+    const overlapsAfter =
+      !!run.cutAfter && run.cutAfter.start < last.end - NEAR;
     const midpoint = (word: TranscriptWord | undefined, or: number) =>
       word ? middle(word) : or;
     const own = (
@@ -1021,9 +1060,13 @@ export function cutCommands(
         : moved;
     };
     const before =
-      run.cutBefore && cutEdge(piece, fps, run.cutBefore, first, quiet);
+      run.cutBefore && !overlapsBefore
+        ? cutEdge(piece, fps, run.cutBefore, first, quiet)
+        : undefined;
     const after =
-      run.cutAfter && cutEdge(piece, fps, run.cutAfter, last, quiet);
+      run.cutAfter && !overlapsAfter
+        ? cutEdge(piece, fps, run.cutAfter, last, quiet)
+        : undefined;
     const scrap = (frames: number) =>
       keepsWords &&
       toSeconds(frames, fps) < SCRAP &&
@@ -1031,11 +1074,11 @@ export function cutCommands(
     // A take that opens on its recording's own first frame keeps it, and its clip.
     const takesStart =
       (run.before
-        ? run.before.end <= whole.from + NEAR
+        ? overlapsBefore || run.before.end <= whole.from + NEAR
         : whole.from > toSeconds(1, fps) + NEAR) &&
       scrap(frameAt(piece, first.start) - whole.start);
     const takesEnd =
-      (run.after?.start ?? Infinity) >= whole.to - NEAR &&
+      (overlapsAfter || (run.after?.start ?? Infinity) >= whole.to - NEAR) &&
       scrap(whole.end - frameAt(piece, last.end));
     return {
       from: takesStart
@@ -1084,14 +1127,14 @@ export function cutCommands(
       if (last && stretch.from <= last.to) {
         last.to = Math.max(last.to, stretch.to);
         last.also &&= stretch.also;
-        for (const word of stretch.run.words) last.words.add(word.id);
+        for (const id of stretch.run.taken) last.words.add(id);
       } else if (stretch.to > stretch.from) {
         const { from, to, also, run } = stretch;
         ranges.push({
           from,
           to,
           also,
-          words: new Set(run.words.map(({ id }) => id)),
+          words: new Set(run.taken),
         });
       }
     }
@@ -1216,31 +1259,45 @@ export function cutCommands(
     const piece = shown[index];
     if (!piece || !wordIds.has(word.id)) continue;
     const whole = reach(piece);
-    const last = { word, piece, at };
-    taken.set(whole, { first: taken.get(whole)?.first ?? last, last });
+    const before = taken.get(whole);
+    const last = before ? lastHeard([before.last.word, word]) : word;
+    taken.set(whole, {
+      first: before?.first ?? { word, piece, at },
+      last: { word: last, piece, at },
+    });
   }
   const covered = (frame: number) => hasOverlap(removed, frame, frame + 1);
-  // Restore finds an edge an earlier cut of the next word left by itself.
+  // Restore can infer an earlier cut's edge across a short pause. Across a
+  // recording break it needs a note to give back the full pause we took.
   const leftByCut = ({ word, piece }: Taken, beside: number, frame: number) => {
     const next = sourceOrder[beside];
     return (
       next !== undefined &&
       !places[next.index]!.length &&
+      !recordingBreak(word, next.word) &&
       [levels, undefined].some(
         (quiet) => cutEdge(piece, fps, next.word, word, quiet) === frame,
       )
     );
   };
   const silences = [...taken].flatMap(([whole, { first, last }]): CutNote[] => [
-    ...(whole.from < first.word.start - NEAR &&
-    covered(whole.start) &&
-    !leftByCut(first, first.at - 1, whole.start)
-      ? [{ words: [first.word.id], edges: [], from: whole.from }]
+    ...(covered(whole.start) && !leftByCut(first, first.at - 1, whole.start)
+      ? [
+          {
+            words: [first.word.id],
+            edges: [],
+            from: Math.min(whole.from, first.word.start),
+          },
+        ]
       : []),
-    ...(whole.to > last.word.end + NEAR &&
-    covered(whole.end - 1) &&
-    !leftByCut(last, last.at + 1, whole.end)
-      ? [{ words: [last.word.id], edges: [], to: whole.to }]
+    ...(covered(whole.end - 1) && !leftByCut(last, last.at + 1, whole.end)
+      ? [
+          {
+            words: [last.word.id],
+            edges: [],
+            to: Math.max(whole.to, last.word.end),
+          },
+        ]
       : []),
   ]);
   const commands = scriptRanges(transcript, timeline, removed);
@@ -1547,7 +1604,7 @@ export function cutEdges(
         total += x - removed[low]!.from;
       return total;
     };
-    const visible = removed.filter(({ also }) => !also);
+    const visible = removed.filter(({ also, words }) => !also && words.size);
     if (!visible.length) return [];
     const edgesByRange: CutEdge[][] = visible.map(() => []);
     for (const clip of before.clips) {
@@ -1634,7 +1691,7 @@ export function cutEdges(
       0,
     );
   return removed
-    .filter(({ also }) => !also)
+    .filter(({ also, words }) => !also && words.size)
     .map(({ from, to, words }) => ({
       words: [...words],
       edges: before.clips.flatMap((clip): CutEdge[] => {
@@ -1899,8 +1956,9 @@ export function restoreTake(
 
 /**
  * A Script restore as engine commands, the inverse of a cut. Each stretch of selected cut words
- * comes back with the silence beside it: up to a kept piece it touches, or up to the edge a cut of
- * the cut word beside it leaves. The piece it touches plays on into the words, a ripple trim: the
+ * comes back with the silence beside it, up to a kept piece it touches or the adjacent cut word.
+ * Across recording breaks only a cut note can restore the whole pause beside a cut word.
+ * The piece it touches plays on into the words, a ripple trim: the
  * kept piece just before them in source time, which rejoins the piece after it where the file runs
  * on, or else the first one after them. Otherwise a copy of the nearest piece, with its settings,
  * plays them as its own piece, ripple-inserted at its end, or before it when it is the later one.
@@ -1968,7 +2026,7 @@ export function restoreCommands(
       open.from === from &&
       open.to === to &&
       !startsAt.has(word.id) &&
-      !endsAt.has(open.words.at(-1)!.id)
+      mid < (endsAt.get(lastHeard(open.words).id) ?? Infinity)
     )
       open.words.push(word);
     else {
@@ -2032,6 +2090,7 @@ export function restoreCommands(
   /** Ripple-inserts a copy of `clip` at `at`, its start or end, playing `length` frames. */
   const copy = (clip: Clip, at: "start" | "end", length: number) => {
     const end = clip.start + clip.duration;
+    const before = state.clips;
     run({
       type: "trim",
       clipId: clip.id,
@@ -2055,6 +2114,15 @@ export function restoreCommands(
         .map((other) => [other.id, [newId(other.id)]]),
     );
     run({ type: "split", at: cutAt, clipIds: [clip.id], ids });
+    // A split normally leaves continuous sound. This copy slips to another part
+    // of the recording, so keep the old edge fade and mirror it across the join.
+    for (const original of before) {
+      const right = ids[original.id]?.[0];
+      const fade = at === "end" ? original.fadeOut : original.fadeIn;
+      if (!right || !fade) continue;
+      run({ type: "setClip", clipId: original.id, fadeOut: fade });
+      run({ type: "setClip", clipId: right, fadeIn: fade });
+    }
     return at === "end" ? ids[clip.id]![0]! : clip.id;
   };
   /**
@@ -2263,7 +2331,7 @@ export function restoreCommands(
   /** The pieces either side of a stretch, and the ones it touches. */
   const around = ({ words: stretch, at }: (typeof stretches)[number]) => {
     const first = stretch[0]!;
-    const last = stretch.at(-1)!;
+    const last = lastHeard(stretch);
     const stretchSet = new Set(stretch);
     const currentPieces = activePieces(state);
     let cachedShown: (Placed | undefined)[] | undefined;
@@ -2330,16 +2398,17 @@ export function restoreCommands(
     // So does silence that was not playing when the cut took them.
     const startAt = startsAt.get(first.id);
     const endAt = endsAt.get(last.id);
-    const halfFrame = toSeconds(1, fps) / 2;
+    const halfFrame = (piece: LightPiece) =>
+      (toSeconds(1, fps) / 2) * piece.clip.playbackRate;
     const touchesEarlier =
       earlier &&
-      (startAt === undefined || earlier.to >= startAt - halfFrame) &&
+      (startAt === undefined || earlier.to > startAt - halfFrame(earlier)) &&
       !apart(earlier.to, first.start, stretchSet)
         ? earlier
         : undefined;
     const touchesLater =
       later &&
-      (endAt === undefined || later.from <= endAt + halfFrame) &&
+      (endAt === undefined || later.from < endAt + halfFrame(later)) &&
       !apart(last.end, later.from, stretchSet)
         ? later
         : undefined;
@@ -2396,7 +2465,7 @@ export function restoreCommands(
   for (const entry of stretches.toReversed()) {
     const { words: stretch, at } = entry;
     const first = stretch[0]!;
-    const last = stretch.at(-1)!;
+    const last = lastHeard(stretch);
     const {
       stretchSet,
       earlier,
@@ -2439,6 +2508,10 @@ export function restoreCommands(
       quiet: Levels | undefined,
     ) => {
       if (!entry || places[entry.index]!.length) return own;
+      if (recordingBreak(word, entry.word))
+        return word.start > entry.word.end
+          ? own - QUIET_REACH
+          : own + QUIET_REACH;
       const frame = cutEdge(neighbour, fps, entry.word, word, quiet);
       return outer(
         own,
@@ -2540,8 +2613,11 @@ export function restoreCommands(
               edge.clipId === clip.id &&
               edge.edge === (touchesEarlier ? "end" : "start"),
           );
+    // A transcript can end its last word after the file does.
+    const mediaEnd = clipEnd(clip) + framesAfterOut(clip, fps);
     const length =
-      own?.frames ?? frameOn(clip, to, fps) - frameOn(clip, from, fps);
+      own?.frames ??
+      Math.min(frameOn(clip, to, fps), mediaEnd) - frameOn(clip, from, fps);
     if (length < 1) continue;
     /** Gives back the edges the cut noted on other media, such as a title that started inside it. */
     const lengths = new Map(

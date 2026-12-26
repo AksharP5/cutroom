@@ -127,14 +127,24 @@ test("an agent's level change on a playing linked clip, and its Undo, keep the p
       },
       { type: "setTrack", index: 1, volume: 0.8 },
     ]);
-    // Open the project once its footage is prepared, so the preview plays it from the start.
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator(".edit-stage")).toHaveAttribute(
       "data-pipeline",
       "on",
     );
     await expect(page.locator(".tl-preparing")).toHaveCount(0);
-    await page.reload();
+    const voice = page
+      .locator("iframe[data-live]")
+      .contentFrame()
+      .locator("audio#camera-sound");
+    // The first preview picks up both WAVs without the user reopening the project.
+    await expect(voice).toHaveAttribute(
+      "src",
+      "assets/camera.mkv?cutroom-sound=1",
+    );
+    await expect(
+      page.frameLocator("iframe[data-live]").locator("audio#screen-sound"),
+    ).toHaveAttribute("src", "assets/screen.mkv?cutroom-sound=1");
     await waitForPreview(page, { timing: true });
     await expect(page.locator(".edit-stage")).toHaveAttribute(
       "data-pipeline",
@@ -143,10 +153,6 @@ test("an agent's level change on a playing linked clip, and its Undo, keep the p
     await page.getByRole("button", { name: "Play", exact: true }).click();
     const clock = page.locator(".edit-timecode button");
     await expect(clock).not.toHaveText("00:00:00:00");
-    const voice = page
-      .locator("iframe[data-live]")
-      .contentFrame()
-      .locator("audio#camera-sound");
     const opened = await voice.evaluate(() => performance.timeOrigin);
 
     await edit([{ type: "setClip", clipId: "camera-sound", volume: 0.5 }]);

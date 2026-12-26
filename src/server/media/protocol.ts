@@ -99,23 +99,27 @@ export const MediaTaskSchema = z.object({
     .optional(),
 });
 export type MediaTask = z.infer<typeof MediaTaskSchema>;
-export const FillTaskSchema = z.object({
+export const TranscribeTaskSchema = z.object({
   source: z.string(),
   directory: z.string(),
   model: z.string(),
   language: z.string(),
-  gaps: z.array(
-    z.object({
-      start: z.number(),
-      end: z.number(),
-      before: z.string().optional(),
-      after: z.string().optional(),
-    }),
-  ),
+  /** Where to look for missing words; the whole recording is transcribed without them. */
+  gaps: z
+    .array(
+      z.object({
+        start: z.number(),
+        end: z.number(),
+        before: z.string().optional(),
+        after: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
-export type FillTask = z.infer<typeof FillTaskSchema>;
+export type TranscribeTask = z.infer<typeof TranscribeTaskSchema>;
 export const MediaEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("progress"), progress: z.number().min(0).max(1) }),
+  z.object({ type: z.literal("status"), message: z.string() }),
   z.object({ type: z.literal("piece"), index: z.number().int().nonnegative() }),
   /** A filmstrip sheet's decoded tiles, fewer than its slots where the video ends. */
   z.object({ type: z.literal("tiles"), count: z.number().int().nonnegative() }),

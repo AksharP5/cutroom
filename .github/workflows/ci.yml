@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  FFMPEG_RELEASE: b6.1.1
+
 # A newer push to a PR replaces its older run. A run on main finishes even while more lands; only the
 # newest commit waits behind it, so main keeps getting results during a burst of merges.
 concurrency:
@@ -127,18 +130,26 @@ jobs:
           key: *hyperframes-key
           path: *hyperframes-paths
       - run: bun install --frozen-lockfile
-      # Static FFmpeg from GitHub instead of apt: Ubuntu mirrors can stall apt-get until the job times out.
+      # Keep the compressed downloads so every shard can check them before use.
+      - uses: actions/cache@v4
+        with:
+          key: ffmpeg-linux-x64-${{ env.FFMPEG_RELEASE }}
+          path: ~/ffmpeg/*.gz
       - name: Install FFmpeg
         timeout-minutes: 3
         run: |
           mkdir -p ~/ffmpeg && cd ~/ffmpeg
-          release=https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
-          curl -fsSL --retry 3 --max-time 60 -o ffmpeg.gz "$release/ffmpeg-linux-x64.gz" -o ffprobe.gz "$release/ffprobe-linux-x64.gz"
+          release="https://github.com/eugeneware/ffmpeg-static/releases/download/$FFMPEG_RELEASE"
+          for tool in ffmpeg ffprobe; do
+            if [ ! -f "$tool.gz" ]; then
+              curl -fsSL --retry 3 --retry-all-errors --max-time 60 -o "$tool.gz" "$release/$tool-linux-x64.gz"
+            fi
+          done
           sha256sum -c <<'EOF'
           bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa  ffmpeg.gz
           25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067  ffprobe.gz
           EOF
-          gunzip ffmpeg.gz ffprobe.gz
+          gunzip -k ffmpeg.gz ffprobe.gz
           chmod +x ffmpeg ffprobe
           ./ffmpeg -version | head -1
           echo "$PWD" >> "$GITHUB_PATH"

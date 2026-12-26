@@ -51,7 +51,6 @@ import { ContextMenuHost, revealAction } from "./components/ContextMenu";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { saveReviewNote, toReviewStatuses } from "./review";
-import { useProjectReviewChanges } from "./edit/reviewChanges";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
 import { Toast } from "./components/Toast";
@@ -219,7 +218,6 @@ export function App() {
   const [mode, setMode] = useState<EditorMode>("select");
   const editorTools = { mode, setMode };
   const [sourceRevision, setSourceRevision] = useState(0);
-  const reviewTab = useRef<HTMLButtonElement>(null);
   const panelTabs = useRef<HTMLElement>(null);
   const [promptState, setPromptState] = useState<{
     projectId: string;
@@ -285,19 +283,12 @@ export function App() {
   const newNotes = projectDocument.items.filter(
     (item) => item.review.status === "open",
   );
-  // The Review tab says what waits on you, one number at a time: the agent's work (passes you have
-  // not accepted, and notes it answered or asked about) on a chip, or once none of that waits,
-  // your unsent notes in paper.
-  const reviewChanges = useProjectReviewChanges(projectId ?? "", !!projectId);
-  const agentWaiting =
-    (reviewChanges?.pending ?? 0) +
-    projectDocument.items.filter((item) =>
-      toReviewStatuses.includes(item.review.status),
-    ).length;
-  // Until the agent's passes are read, a paper count could be wrong a moment later.
+  const agentWaiting = projectDocument.items.filter((item) =>
+    toReviewStatuses.includes(item.review.status),
+  ).length;
   const reviewCount = agentWaiting
     ? { tone: "agent", count: agentWaiting }
-    : reviewChanges && newNotes.length
+    : newNotes.length
       ? { tone: "human", count: newNotes.length }
       : null;
   const workingIndex = projectDocument.items.findIndex(
@@ -509,7 +500,11 @@ export function App() {
         return;
       showToast(error instanceof Error ? error.message : String(error));
     });
-    useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
+    useWorkspace.setState({
+      agentEditsExpanded: false,
+      fileChanges: {},
+      fileListingCompositions: {},
+    });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = 0;
@@ -719,40 +714,48 @@ export function App() {
     },
     [projectId],
   );
-  const seek = useCallback(async (time: number, compositionPath?: string) => {
-    const expectedProject = activeProjectId.current;
-    const [
-      { transport, useTransport },
-      { openComposition },
-      { currentCompositionEpoch, loadTimeline, useTimeline },
-    ] = await Promise.all([
-      import("./edit/transport"),
-      import("./edit/compositions"),
-      import("./edit/timeline"),
-    ]);
-    if (!expectedProject || activeProjectId.current !== expectedProject) return;
-    // A note opens its composition before seeking to its frame.
-    if (
-      compositionPath &&
-      compositionPath !== useTimeline.getState().composition
-    ) {
-      openComposition(expectedProject, compositionPath, time);
-      return;
-    }
-    const frame = () => toFrames(time, useTransport.getState().fps);
-    // A place past the end can be on a timeline the editor has yet to read, as a word restored
-    // a moment ago is, so the editor reads it before the seek stops at the end.
-    if (frame() >= useTransport.getState().duration) {
-      const epoch = currentCompositionEpoch();
-      await loadTimeline(expectedProject, projectRequests.current.signal);
-      if (
-        activeProjectId.current !== expectedProject ||
-        currentCompositionEpoch() !== epoch
-      )
+  const seek = useCallback(
+    async (time: number, compositionPath?: string, reveal = false) => {
+      const expectedProject = activeProjectId.current;
+      const [
+        { transport, useTransport },
+        { openComposition },
+        { currentCompositionEpoch, loadTimeline, useTimeline },
+      ] = await Promise.all([
+        import("./edit/transport"),
+        import("./edit/compositions"),
+        import("./edit/timeline"),
+      ]);
+      if (!expectedProject || activeProjectId.current !== expectedProject)
         return;
-    }
-    transport.seek(frame());
-  }, []);
+      // A note opens its composition before seeking to its frame.
+      if (
+        compositionPath &&
+        compositionPath !== useTimeline.getState().composition
+      ) {
+        openComposition(expectedProject, compositionPath, time);
+        return;
+      }
+      const frame = () => toFrames(time, useTransport.getState().fps);
+      // A place past the end can be on a timeline the editor has yet to read, as a word restored
+      // a moment ago is, so the editor reads it before the seek stops at the end.
+      if (frame() >= useTransport.getState().duration) {
+        const epoch = currentCompositionEpoch();
+        await loadTimeline(expectedProject, projectRequests.current.signal);
+        if (
+          activeProjectId.current !== expectedProject ||
+          currentCompositionEpoch() !== epoch
+        )
+          return;
+      }
+      transport.seek(frame());
+      if (reveal) {
+        const from = useTransport.getState().frame;
+        useTimeline.setState({ reveal: { from, to: from + 1, quiet: true } });
+      }
+    },
+    [],
+  );
   // The server adds the review queue digest to each message.
   function getContext() {
     return JSON.stringify(
@@ -1020,7 +1023,6 @@ export function App() {
                 Agent
               </button>
               <button
-                ref={reviewTab}
                 aria-label="Review"
                 title="Review"
                 className={leftPanel === "review" ? "active" : ""}
@@ -1069,7 +1071,6 @@ export function App() {
                     key={project.id}
                     projectId={project.id}
                     visible={leftOpen && leftPanel === "review"}
-                    reviewChanges={reviewChanges}
                     items={projectDocument.items}
                     reviewError={projectDocument.reviewError}
                     onSeek={(item) =>
@@ -1083,7 +1084,7 @@ export function App() {
                       );
                       await refreshDocument();
                     }}
-                    onAcceptChanges={async () => {
+                    onClearMarks={async () => {
                       await api(
                         `/projects/${projectId}/review/changes/accept-all`,
                         z.unknown(),
@@ -1153,11 +1154,6 @@ export function App() {
                 onPromptConsumed={consumePrompt}
                 workingNote={workingIndex < 0 ? null : workingIndex + 1}
                 waitingNotes={newNotes}
-                toReview={reviewChanges?.pending ?? 0}
-                onOpenReview={() => {
-                  showPanel("review");
-                  reviewTab.current?.focus();
-                }}
                 onOpenNote={(note) => {
                   openReview(note.id);
                   void seek(note.time, note.compositionPath);
@@ -1446,7 +1442,9 @@ export function App() {
                                 desktopUpdate.availableVersion
                               ? `${desktopUpdate.availableVersion} ready`
                               : desktopUpdate.status === "error"
-                                ? "Couldn't check for updates"
+                                ? desktopUpdate.availableVersion
+                                  ? `Couldn't download ${desktopUpdate.availableVersion}`
+                                  : "Couldn't check for updates"
                                 : desktopUpdate.checked
                                   ? "Up to date"
                                   : null;

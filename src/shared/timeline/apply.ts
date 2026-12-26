@@ -1515,11 +1515,8 @@ function run(
       const ranges = mergeRanges(
         removing.map((clip) => [clip.start, clipEnd(clip)] as const),
       );
-      const report = rippleObserver(
-        timeline,
-        named.map((clip) => clip.track),
-        batch.onRippleCut,
-      );
+      // A target's own track counts too when closing the time cuts another clip on it.
+      const report = rippleObserver(timeline, [], batch.onRippleCut);
       // Close the selected intervals once on every participating track. Working right to left
       // keeps earlier ranges in the original timeline's coordinates.
       const whole = new Map<number, Clip[]>();
@@ -4493,7 +4490,7 @@ export function rangeTracks(timeline: Timeline, ripple: boolean): Set<number> {
 }
 
 /** Sync lock admits following tracks. A locked track cannot be a target or a follower. */
-function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
+export function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
   const tracks = new Set(own);
   for (const { index, locked, syncLock } of timeline.tracks) {
     if (locked) tracks.delete(index);
@@ -4802,7 +4799,7 @@ export function trackLabel(timeline: Pick<Timeline, "tracks">, index: number) {
   return `${kind === "audio" ? "A" : "V"}${number}`;
 }
 
-const trackName = (timeline: Timeline, index: number) =>
+export const trackName = (timeline: Timeline, index: number) =>
   timeline.tracks.find((track) => track.index === index)?.name ||
   trackLabel(timeline, index);
 
@@ -6472,8 +6469,8 @@ function playOn(
     next &&
     gap > 0 &&
     sameVersions(clip, next, gap, fps) &&
-    !clip.sourceRestrictions?.copy &&
-    !next.sourceRestrictions?.copy &&
+    !clip.sourceRestrictions?.ownIds &&
+    !next.sourceRestrictions?.ownIds &&
     !next.sourceRestrictions?.remove &&
     (!canRejoin || canRejoin(clip, next))
       ? { next, gap }

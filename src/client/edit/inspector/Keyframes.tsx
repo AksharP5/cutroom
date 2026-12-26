@@ -13,12 +13,15 @@ import type { KeyframeValues } from "../../../shared/timeline/keyframes";
 import { editTimeline } from "../timeline";
 import {
   cancelPositionPreview,
+  cancelPositionsPreview,
   cancelTransformPreview,
   commitKeyframePreview,
   commitPositionPreview,
   commitTransformPreview,
   previewKeyframe,
+  previewKeyframes,
   previewPosition,
+  previewPositions,
   previewTransform,
 } from "../preview";
 import { editTransform } from "../../../shared/timeline/transform";
@@ -61,6 +64,75 @@ export const draftKeyframe = <P extends KeyframeProperty>(
   const [name, css] = keyframeCss(property, value, shadowFilter(clip));
   previewKeyframe(clip.id, { [name]: css });
 };
+
+interface Offset {
+  x: number;
+  y: number;
+}
+const byKeyed = <Placed extends { clip: Clip }>(placed: readonly Placed[]) =>
+  [
+    placed.filter(({ clip }) => isKeyed(clip, "position")),
+    placed.filter(({ clip }) => !isKeyed(clip, "position")),
+  ] as const;
+
+/** Draws a move of one or more clips, each as its Position will save. */
+export function draftPositions(placed: readonly { clip: Clip; to: Offset }[]) {
+  const [keyed, free] = byKeyed(placed);
+  if (keyed.length)
+    previewKeyframes(
+      keyed.map(({ clip, to }) => {
+        const [name, css] = keyframeCss("position", to);
+        return { clipId: clip.id, style: { [name]: css } };
+      }),
+    );
+  if (free.length)
+    previewPositions(free.map(({ clip, to }) => ({ clipId: clip.id, ...to })));
+}
+
+export function cancelPositions(
+  placed: readonly { clip: Clip; from: Offset }[],
+) {
+  const [keyed, free] = byKeyed(placed);
+  if (keyed.length)
+    previewKeyframes(
+      keyed.map(({ clip }) => ({ clipId: clip.id, style: null })),
+    );
+  if (free.length)
+    cancelPositionsPreview(
+      free.map(({ clip, from }) => ({ clipId: clip.id, ...from })),
+    );
+}
+
+/** Saves a move of several clips as one edit, so one undo step. */
+export function commitPositions(
+  projectId: string,
+  timeline: Timeline,
+  placed: readonly { clip: Clip; to: Offset; local: number }[],
+) {
+  const [keyed, free] = byKeyed(placed);
+  const saved = editTimeline(
+    projectId,
+    { name: `Move ${placed.length} clips` },
+    () => [
+      ...keyed.map(({ clip, to, local }) => ({
+        type: "setKeyframe" as const,
+        clipId: clip.id,
+        property: "position" as const,
+        frame: local,
+        value: to,
+      })),
+      ...free.map(({ clip, to }) => ({
+        type: "setClip" as const,
+        clipId: clip.id,
+        ...to,
+      })),
+    ],
+    timeline,
+  );
+  const commit = () => saved;
+  if (keyed.length) void commitKeyframePreview(commit);
+  if (free.length) void commitPositionPreview(commit);
+}
 
 /**
  * Draws several of a clip's values at once, each as it will save: a keyframed property as the

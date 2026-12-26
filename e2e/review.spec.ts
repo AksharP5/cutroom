@@ -63,13 +63,17 @@ test("an invalid clip envelope keeps the picture, Review, and Undo usable", asyn
   await expect(
     page.getByText(/Clip voice has invalid audio automation/).first(),
   ).toBeVisible();
-  const openReview = () =>
-    page.getByRole("button", { name: "Review", exact: true }).click();
+  const openReview = async () => {
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Agent edits", exact: true })
+      .click();
+  };
   const changes = page.getByRole("list", { name: "Agent changes" });
-  const accept = page.getByRole("button", { name: "Accept all agent changes" });
+  const clearAll = page.getByRole("button", { name: "Clear all marks" });
   await openReview();
   await expect(changes).toContainText("Edited index.html composition");
-  await expect(accept).toBeVisible();
+  await expect(clearAll).toBeVisible();
   await expect
     .poll(() => readRow(page, "Project", /^Undo/))
     .toMatchObject({ enabled: true });
@@ -115,8 +119,8 @@ test("an invalid clip envelope keeps the picture, Review, and Undo usable", asyn
   await expect(
     page.getByText(/Clip voice has invalid audio automation/).first(),
   ).toBeVisible();
-  await expect(accept).toBeVisible();
-  await accept.click();
+  await expect(clearAll).toBeVisible();
+  await clearAll.click();
   await page.mouse.move(0, 0);
   await expect(changes).toHaveCount(0);
   await expect(
@@ -187,12 +191,12 @@ test("review notes stay grouped by state until the owner accepts, answers, or re
     page.getByRole("region", { name: `${name} notes`, exact: true });
   const waiting = group("To review").locator(".review-group-head .mono");
   await expect(waiting).toHaveText("1");
-  await expect(
-    page.locator(".review-group-head h3 > span:first-child"),
-  ).toHaveText(["To review", "Queued", "New", "Withdrawn"]);
-  await expect(group("Queued").locator(".review-group-head .mono")).toHaveText(
-    "2",
-  );
+  await expect(page.locator(".review-panel").getByRole("heading")).toHaveText([
+    "To review 1",
+    "Queued 2",
+    "New 1",
+    "Withdrawn 1",
+  ]);
   await expect(group("New")).toContainText("Not sent yet");
   await expect(group("Queued")).toContainText("Move the title up");
   await expect(group("Queued")).toContainText("Fade the music out");
@@ -355,7 +359,7 @@ test("typing a note after a stroke never drives the editor, and another note kee
   await untouched("look in to play");
 });
 
-test("owner queue order and withdrawal survive reload, and Accept clears the agent span", async ({
+test("owner queue order and withdrawal survive reload, and accepting a note clears its edit marks", async ({
   page,
   request,
 }) => {
@@ -411,7 +415,13 @@ test("owner queue order and withdrawal survive reload, and Accept clears the age
     page
       .locator(".review-row")
       .filter({ has: page.locator(".review-row-body", { hasText: body }) });
-  await expect(page.locator('[data-agent-span~="headline"]')).toBeVisible();
+  const marks = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${base}/timeline`)).json(),
+    ).agentChanges ?? [];
+  expect(await marks()).toContain("headline");
+  await expect(page.locator(".tl-pin.review")).toBeVisible();
+  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   await row("First note")
     .getByRole("button", { name: "Move note down" })
     .click();
@@ -433,10 +443,10 @@ test("owner queue order and withdrawal survive reload, and Accept clears the age
   await row("First note")
     .getByRole("button", { name: "Accept", exact: true })
     .click();
-  await expect(page.locator("[data-agent-span]")).toHaveCount(0);
+  await expect.poll(marks).not.toContain("headline");
 });
 
-test("Review counts the agent's passes on a chip, then your unsent notes in paper, and the reply opens it", async ({
+test("applied agent edits need no review and the badge counts only notes", async ({
   page,
   request,
   baseURL,
@@ -483,26 +493,36 @@ test("Review counts the agent's passes on a chip, then your unsent notes in pape
   const count = page
     .getByRole("button", { name: "Review", exact: true })
     .locator(".note-count");
-  await expect(count).toHaveText("1");
-  await expect(count).toHaveAttribute("data-tone", "agent");
-
-  // Under the agent's reply, the change it left opens Review, where it is a row of its own.
-  await page
-    .getByRole("complementary", { name: "Agent chat" })
-    .getByRole("button", { name: "1 change to review", exact: true })
-    .click();
-  const changes = page.getByRole("list", { name: "Agent changes" });
-  await expect(changes.getByRole("listitem")).toHaveCount(1);
-  await expect(changes).toContainText("Fade the cards");
+  const chat = page.getByRole("complementary", { name: "Agent chat" });
+  await expect(chat.getByText(/Applied the note\./)).toBeVisible();
+  const marks = page.locator("[data-agent-span], .programme-agent");
+  await expect(marks).toHaveCount(0);
   await expect(
-    page
-      .getByRole("region", { name: "To review notes", exact: true })
-      .locator(".review-group-head .mono"),
-  ).toHaveText("1");
-  await changes.getByRole("button", { name: "Accept", exact: true }).click();
+    chat.getByRole("button", { name: /changes? to review/ }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.getByText("Nothing to review")).toBeVisible();
+  const edits = page.getByRole("button", { name: "Agent edits", exact: true });
+  await expect(edits).toHaveAttribute("aria-expanded", "false");
+  await expect(marks).toHaveCount(0);
   await expect(count).toHaveCount(0);
+  const panel = page.getByRole("region", { name: "Review notes", exact: true });
+  await expect(panel.getByRole("listitem")).toHaveCount(0);
+  await edits.click();
+  await expect(page.locator("[data-agent-span]").first()).toBeVisible();
+  await expect(page.locator(".programme-agent").first()).toBeVisible();
+  await expect(panel.getByRole("listitem")).toContainText("Fade the cards");
+  await expect(panel.getByRole("button", { name: /^Accept/ })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: /^Undo/ })).toBeVisible();
 
-  // With nothing from the agent waiting, an unsent note is counted, in paper.
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(marks).toHaveCount(0);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.locator("[data-agent-span]").first()).toBeVisible();
+  await edits.click();
+  await expect(marks).toHaveCount(0);
+
+  // The marks are still there when a new note arrives.
   AnnotationSchema.parse(
     await (
       await request.post(`${base}/annotations`, {
@@ -515,7 +535,7 @@ test("Review counts the agent's passes on a chip, then your unsent notes in pape
   await expect(count).toHaveAttribute("data-tone", "human");
 });
 
-test("a pass made for a note counts as the note while it is in play, and on its own once the note is withdrawn", async ({
+test("withdrawing a note never turns its edits into new review tasks", async ({
   page,
   request,
 }) => {
@@ -564,17 +584,18 @@ test("a pass made for a note counts as the note while it is in play, and on its 
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(changes).toHaveCount(0);
 
-  // A withdrawn note leaves its pass waiting on its own: still counted, now as a row.
+  // The finished note is the only one that still needs a decision.
   const withdrawn = await passFor("Fade it further", 0.3);
   await agent(withdrawn, { type: "withdraw", reason: "Kept the first fade." });
   await page.reload();
   await page.getByRole("button", { name: "Review", exact: true }).click();
-  await expect(count).toHaveText("2");
+  await expect(count).toHaveText("1");
   await expect(count).toHaveAttribute("data-tone", "agent");
+  await page.getByRole("button", { name: "Agent edits", exact: true }).click();
   await expect(changes.getByRole("listitem")).toHaveCount(1);
 });
 
-test("parent Review updates live on child composition agent edits and clears on Accept all", async ({
+test("child composition edits appear in Agent edits without adding a badge", async ({
   page,
   request,
 }) => {
@@ -617,8 +638,8 @@ test("parent Review updates live on child composition agent edits and clears on 
     .getByRole("button", { name: "Review", exact: true })
     .locator(".note-count");
   const changes = page.getByRole("list", { name: "Agent changes" });
-  const acceptAll = page.getByRole("button", {
-    name: "Accept all agent changes",
+  const clearAll = page.getByRole("button", {
+    name: "Clear all marks",
   });
   await expect(changes).toHaveCount(0);
   await expect(count).toHaveCount(0);
@@ -641,19 +662,19 @@ test("parent Review updates live on child composition agent edits and clears on 
   });
   expect(edited.ok(), await edited.text()).toBe(true);
 
-  await expect(count).toHaveText("1");
-  // The count arrives without moving the tabs after it from under the pointer.
+  await page.getByRole("button", { name: "Agent edits", exact: true }).click();
+  await expect(count).toHaveCount(0);
   expect(await script.boundingBox()).toEqual(scriptTab);
   await expect(changes).toContainText("Edited compositions/scene.html");
-  await expect(acceptAll).toBeVisible();
+  await expect(clearAll).toBeVisible();
 
-  await acceptAll.click();
+  await clearAll.click();
   await page.mouse.move(0, 0);
   await expect(changes).toHaveCount(0);
   await expect(count).toHaveCount(0);
 });
 
-test("Review holds the agent's rows while you read them and hands keyboard focus on after Accept", async ({
+test("Review holds the agent's rows while you read them and hands keyboard focus on after clearing a mark", async ({
   page,
   request,
   baseURL,
@@ -707,10 +728,13 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
     await pass("Dim the second card", 1);
     await page.goto(`/#project/${project.id}`);
     await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Agent edits", exact: true })
+      .click();
     const changes = page.getByRole("list", { name: "Agent changes" });
     const rows = changes.getByRole("listitem");
-    const acceptAll = page.getByRole("button", {
-      name: "Accept all agent changes",
+    const clearAll = page.getByRole("button", {
+      name: "Clear all marks",
     });
     await expect(rows).toHaveCount(2);
     // A row that changed one clip shows it.
@@ -718,20 +742,20 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
       rows.nth(0).getByRole("button", { name: /Dim the second card/ }),
     ).toBeVisible();
 
-    // Changes landing under a resting pointer wait; nothing moves under it, and Accept all
+    // Changes landing under a resting pointer wait; nothing moves under it, and Clear all
     // can't take them unseen.
-    const accept = rows
+    const clearMark = rows
       .nth(1)
-      .getByRole("button", { name: "Accept", exact: true });
+      .getByRole("button", { name: "Clear mark", exact: true });
     // Measured against the panel in one frame, as the panel may still be finishing its entrance.
     const offset = () =>
-      accept.evaluate(
+      clearMark.evaluate(
         (button) =>
           button.getBoundingClientRect().y -
           button.closest(".review-panel")!.getBoundingClientRect().y,
       );
     const before = await offset();
-    const box = (await accept.boundingBox())!;
+    const box = (await clearMark.boundingBox())!;
     const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.mouse.move(point.x, point.y);
     await pass("Dim the third card", 2);
@@ -741,61 +765,61 @@ test("Review holds the agent's rows while you read them and hands keyboard focus
     await pass("Add a title", 3);
     const shown = page.getByRole("button", { name: "Show 2 new" });
     await expect(shown).toBeVisible();
-    await expect(acceptAll).toHaveAttribute("aria-disabled", "true");
+    await expect(clearAll).toHaveAttribute("aria-disabled", "true");
     await expect(rows).toHaveCount(2);
     expect(await offset()).toBeCloseTo(before, 0);
 
-    // Accept all does nothing while changes are held back.
-    await acceptAll.click({ force: true });
-    const settled = await accept.boundingBox();
-    if (!settled) throw new Error("Accept all took the held changes");
+    // Clear all does nothing while changes are held back.
+    await clearAll.click({ force: true });
+    const settled = await clearMark.boundingBox();
+    if (!settled) throw new Error("Clear all took the held changes");
     point.x = settled.x + settled.width / 2;
     point.y = settled.y + settled.height / 2;
     await page.mouse.move(point.x, point.y);
 
-    // Accept leaves the row in place, so a second click lands on nothing.
+    // Clearing a mark leaves the row in place, so a second click lands on nothing.
     await page.mouse.click(point.x, point.y);
-    await expect(rows.nth(1)).toContainText("Accepted");
+    await expect(rows.nth(1)).toContainText("Cleared");
     await page.mouse.click(point.x, point.y);
     await expect(
-      rows.nth(0).getByRole("button", { name: "Accept", exact: true }),
+      rows.nth(0).getByRole("button", { name: "Clear mark", exact: true }),
     ).toBeVisible();
 
-    // A double-click on Show shows the new rows and accepts nothing.
+    // A double-click on Show shows the new rows and clears nothing.
     await shown.dblclick();
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText("Add a title");
     await expect(
-      rows.getByRole("button", { name: "Accept", exact: true }),
+      rows.getByRole("button", { name: "Clear mark", exact: true }),
     ).toHaveCount(3);
-    await expect(acceptAll).toHaveAttribute("aria-disabled", "false");
+    await expect(clearAll).toHaveAttribute("aria-disabled", "false");
 
-    // Keyboard Accept moves to the next change, then to the heading once none wait.
+    // Keyboard focus moves to the next mark and then back to the disclosure.
     await page.mouse.move(1, 1);
     await rows.nth(0).getByRole("button", { name: /^Undo/ }).focus();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    await expect(rows.nth(0)).toContainText("Accepted");
+    await expect(rows.nth(0)).toContainText("Cleared");
     await expect(
-      rows.nth(1).getByRole("button", { name: "Accept", exact: true }),
+      rows.nth(1).getByRole("button", { name: "Clear mark", exact: true }),
     ).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(
-      rows.nth(2).getByRole("button", { name: "Accept", exact: true }),
+      rows.nth(2).getByRole("button", { name: "Clear mark", exact: true }),
     ).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(
-      page.getByRole("heading", { name: /To review/ }),
+      page.getByRole("button", { name: "Agent edits", exact: true }),
     ).toBeFocused();
     await expect(
-      rows.getByRole("button", { name: "Accept", exact: true }),
+      rows.getByRole("button", { name: "Clear mark", exact: true }),
     ).toHaveCount(0);
   } finally {
     await client.close();
   }
 });
 
-test("Review keeps waiting changes and note times right while you move between timelines", async ({
+test("Review keeps agent edits and note times right while you move between timelines", async ({
   page,
   request,
 }) => {
@@ -837,11 +861,15 @@ test("Review keeps waiting changes and note times right while you move between t
 
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Agent edits", exact: true }).click();
   const change = page
     .getByRole("list", { name: "Agent changes" })
     .getByRole("listitem");
-  const accept = change.getByRole("button", { name: "Accept", exact: true });
-  await expect(accept).toBeVisible();
+  const clearMark = change.getByRole("button", {
+    name: "Clear mark",
+    exact: true,
+  });
+  await expect(clearMark).toBeVisible();
   const time = (body: string) =>
     page
       .locator(".review-row")
@@ -855,7 +883,7 @@ test("Review keeps waiting changes and note times right while you move between t
   await expect(change.getByText("Resolved")).toHaveCount(0);
   await time("Trim the opening").click();
   await expect(second).toHaveCount(0);
-  await expect(accept).toBeVisible();
+  await expect(clearMark).toBeVisible();
 
   // A new frame rate shows on notes for the open timeline and for the others.
   await expect(time("Trim the opening")).toHaveText("00:00:02:15");
@@ -919,6 +947,9 @@ test("Review's Undo sends one undo until its row leaves review, and works again 
     await addTitle("Second title");
     await page.goto(`/#project/${project.id}`);
     await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Agent edits", exact: true })
+      .click();
     const rows = page
       .getByRole("list", { name: "Agent changes" })
       .getByRole("listitem");
@@ -958,12 +989,12 @@ test("Review's Undo sends one undo until its row leaves review, and works again 
       page.getByText("The selected history action is no longer available."),
     ).toHaveCount(0);
     await expect(
-      rows.nth(1).getByRole("button", { name: "Accept", exact: true }),
+      rows.nth(1).getByRole("button", { name: "Clear mark", exact: true }),
     ).toBeVisible();
 
     // Redone while the rows are held, the change comes back with an Undo that works again.
     await page.keyboard.press("Control+Shift+Z");
-    await expect(rows.nth(0)).toContainText("Accept");
+    await expect(rows.nth(0)).toContainText("Clear mark");
     await undo.click();
     await expect(rows.nth(0)).toContainText("Undone");
     expect(undos).toHaveLength(3);

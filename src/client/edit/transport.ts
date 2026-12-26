@@ -81,10 +81,22 @@ export interface RuntimePlayer {
    * may show a quicker stand-in picture first, as long as the exact frame replaces it at rest.
    */
   seek(seconds: number, moving?: boolean): void;
+  /**
+   * Stops playback on the frame at `seconds`, or on the later one it shows by the time it stops,
+   * up to `last`. `later` hears how many frames later.
+   */
+  settle?(
+    seconds: number,
+    stop: { last: number; step: number },
+    later: (frames: number) => void,
+  ): void;
   /** Seconds on the runtime's own clock, which leads at 1x so audio stays in sync. */
   time(at?: DOMHighResTimeStamp): number;
   /** Continuous playback time paired with the instant it was observed in the preview. */
   clock(): PlaybackClock | null;
+  status?(): { buffering: boolean; seeking: boolean; runtimeTime: number };
+  /** Runs playback on from `clock` at 1x, waiting for no media, until called with null. */
+  followClock?(clock: PlaybackClock | null): void;
   /** False once the runtime stops by itself at the end of the composition. */
   playing(): boolean;
   setMuted(muted: boolean): void;
@@ -142,11 +154,14 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     blocked: false,
     /** Counts frame steps, so a step's sound can follow it. */
     steps: 0,
+    /** A preview can finish a few frames past Pause. This is still playback, not a seek. */
+    corrections: 0,
   }));
 
   const get = use.getState;
   const set = use.setState;
   let player: RuntimePlayer | null = null;
+  let followed: PlaybackClock | null = null;
   let tick = 0;
   let follows = 0;
   let origin = { frame: 0, at: 0 };
@@ -163,7 +178,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let opening: object | null = null;
   /** How the start waiting on `opening` plays: at the speed the last press asked for. */
   let opensInto = stopped;
-  let observer: ((now: number) => void) | null = null;
+  let observer: ((now: number, stall?: string) => void) | null = null;
+  let lastTick = 0;
+  let waitingSince = 0;
+  let retried = false;
 
   const endWait = () => {
     waiting = 0;
@@ -209,6 +227,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   }
 
   function restart(frame: number) {
+    waitingSince = 0;
+    retried = false;
     origin = { frame, at: performance.now() };
     set({ frame });
     show(frame);
@@ -247,7 +267,32 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       set({ frame });
       if (state.kind !== "playing") show(frame);
     }
-    observer?.(now);
+    // A suspended window has no display ticks. Only recover a clock that stood still
+    // through continuous visible playback, once until the playhead moves again.
+    const visible = typeof document === "undefined" || !document.hidden;
+    if (
+      !runtime ||
+      frame !== previousFrame ||
+      !visible ||
+      now - lastTick > 1000 ||
+      // Seeking again would restart the read that the preview is waiting for.
+      runtime.status?.().buffering
+    ) {
+      waitingSince = 0;
+      retried = false;
+    } else if (!waitingSince) waitingSince = now;
+    lastTick = now;
+    const retry =
+      runtime &&
+      waitingSince &&
+      !retried &&
+      !followed &&
+      now - waitingSince >= Math.max(2000, (2000 * fps.den) / fps.num);
+    observer?.(now, retry ? "Restarted stalled preview clock" : undefined);
+    if (retry) {
+      restart(previousFrame);
+      retried = true;
+    }
     tick = requestAnimationFrame(advance);
   }
 
@@ -269,11 +314,25 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
           : clamp(frame);
     }
     cancelAnimationFrame(tick);
-    player?.pause();
-    set({ state: next, frame, held: false, momentary: false });
     const speed = velocity(next);
+    const settles = !speed && previous.kind === "playing" && player?.settle;
+    if (!settles) player?.pause();
+    set({ state: next, frame, held: false, momentary: false });
     if (!speed) {
-      show(frame);
+      if (!settles) return show(frame);
+      const last =
+        settleWithin && settleWithin.first < settleWithin.end
+          ? Math.max(frame, settleWithin.end - 1)
+          : duration - 1;
+      const { fps } = get();
+      settles(
+        frameTime(frame, fps),
+        { last: frameTime(last, fps), step: frameTime(1, fps) },
+        (frames) => {
+          if (get().state === next && get().frame === frame)
+            set({ frame: frame + frames, corrections: get().corrections + 1 });
+        },
+      );
       return;
     }
     const { first, end } = bounds();
@@ -293,6 +352,25 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   const transport = {
     use,
     clock: () => player?.clock() ?? null,
+    playbackStatus() {
+      const clock = player?.clock();
+      return {
+        ...player?.status?.(),
+        runtimePlaying: player?.playing(),
+        clockAgeMs: clock
+          ? Math.max(
+              0,
+              Math.round(performance.timeOrigin + performance.now() - clock.at),
+            )
+          : null,
+      };
+    },
+    /** Playback keeps time with `clock`, through a new document too, until called with null. */
+    followClock(clock: PlaybackClock | null) {
+      if (followed === clock) return;
+      followed = clock;
+      player?.followClock?.(clock);
+    },
     playBounds: bounds,
     /**
      * Where a shuttle's playhead is at page time `at`, in frames between whole ones; the frame
@@ -386,7 +464,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       if (get().blocked !== blocked) set({ blocked });
     },
     /** Calls `next` on every display frame of playback, once the playhead has moved. */
-    observe(next: ((now: number) => void) | null) {
+    observe(next: typeof observer) {
       observer = next;
     },
     setMomentary(momentary: boolean) {
@@ -526,6 +604,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         next !== previous &&
         get().state.kind === "playing";
       if (!handoff) previous?.pause();
+      if (followed && next !== previous) {
+        previous?.followClock?.(null);
+        next?.followClock?.(followed);
+      }
       player = next;
       if (!next) return park(get().frame);
       next.setVolume?.(get().volume);

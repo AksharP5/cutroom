@@ -1,3 +1,11 @@
+import type { Transcript } from "../../shared/project";
+import { AttachmentSchema } from "../../shared/transcriptInput";
+import {
+  importWords,
+  existingScript,
+  preparedScript,
+  transcriptMedia,
+} from "../transcript/import";
 import { ProjectFormatSchema } from "../../shared/projectFormat";
 import { planFormat } from "./format";
 import { extname } from "node:path";
@@ -31,6 +39,7 @@ import type { ReviewService } from "../projects/review";
 import type { Movement } from "../projects/reviewLedger";
 import { z } from "zod";
 import { Hono } from "hono";
+import type { MediaService } from "../media/service";
 import type { PlacementCheck } from "../hyperframes/placement";
 import { appliedHint } from "../hyperframes/placement";
 import { slowExportNotice } from "../hyperframes/browserFrames";
@@ -85,7 +94,6 @@ import {
 import type {
   Clip,
   Command,
-  CommandBatch,
   CommandInput,
   RippleCut,
   Timeline,
@@ -120,6 +128,7 @@ import {
   projectPath,
   projectWritePath,
 } from "../projects/path";
+import { checkFillImage } from "../projects/media";
 import type { ProjectStore } from "../projects/store";
 import {
   compositionScope,
@@ -448,6 +457,11 @@ function rippleDiff(
 /** Who History names for the stylesheets Cutroom rewrites after an upgrade. */
 const GENERATED_STYLES: HistoryWho = { kind: "outside", name: "Cutroom" };
 
+const TimelineEditSchema = CommandBatchSchema.extend({
+  transcript: AttachmentSchema.optional(),
+});
+type TimelineEdit = z.infer<typeof TimelineEditSchema>;
+
 /** An agent's edit is answered with what it changed rather than the whole timeline. */
 const AgentReplySchema = z.object({
   reply: TimelineReplyFormatSchema.optional(),
@@ -465,6 +479,7 @@ export function createTimelineRoutes(
   store: ProjectStore,
   reviews: ReviewService,
   checkPlacement?: PlacementCheck,
+  media?: Pick<MediaService, "request">,
 ) {
   const listeners = new Map<
     string,
@@ -503,6 +518,31 @@ export function createTimelineRoutes(
    * Undo never steps back to. If the write fails the file stays as it was, and the next edit
    * rewrites the sheets anyway.
    */
+  /** Footage above the pipeline's size limit draws from its editing proxy once that is made. */
+  const largeFootage = async (
+    project: Project,
+    composition: string,
+    refusals: ReadonlyMap<string, string>,
+  ) => {
+    const left = new Map(refusals);
+    const preparing: string[] = [];
+    await Promise.all(
+      [...refusals.keys()].map(async (src) => {
+        const path = localMediaPath(composition, src);
+        if (path === null || !media) return;
+        const proxy = await media
+          .request(project, path, "proxy")
+          .catch((error: unknown) => {
+            if (!(error instanceof HttpError))
+              console.warn("Could not make an editing proxy:", error);
+            return null;
+          });
+        if (proxy?.artifact) left.delete(src);
+        else if (proxy && proxy.state.status !== "failed") preparing.push(path);
+      }),
+    );
+    return { refusals: left, preparing };
+  };
   const readCurrent = async (project: Project, composition: string) => {
     const current = await read(project, composition);
     if (refreshGeneratedStyles(current.parsed) === null) return current;
@@ -616,7 +656,7 @@ export function createTimelineRoutes(
 
   const prepareEdit = async (
     project: Project,
-    batch: CommandBatch,
+    batch: TimelineEdit,
     agent: boolean,
     origin?: string,
     /** The composition as the caller read it in the same window. */
@@ -714,6 +754,9 @@ export function createTimelineRoutes(
           undeclaredFontReason(missing, declared),
         );
     }
+    for (const command of batch.commands)
+      if (command.type === "setClip")
+        await checkFillImage(project, composition, command.style?.fill);
     const notices = new Set<string>();
     const skippedClips = new Map<
       string,
@@ -1307,6 +1350,29 @@ export function createTimelineRoutes(
         },
         animation.followed,
       );
+    let attachment: Transcript | undefined;
+    if (batch.transcript) {
+      const { input, skippedWords } = await importWords(
+        project,
+        composition,
+        batch.transcript,
+      );
+      const mediaPath = await transcriptMedia(
+        project,
+        composition,
+        input.mediaPath,
+        written,
+      );
+      attachment = preparedScript({ ...input, mediaPath });
+      labels.push("Attached transcript");
+      summaries.push("Attached transcript");
+      notices.add(
+        `Attached ${input.words.length} words to ${mediaPath}.` +
+          (skippedWords
+            ? ` Skipped ${skippedWords} words without usable times.`
+            : ""),
+      );
+    }
     const agentLabel =
       agent && batch.label ? agentLabelSuffix(batch.label) : "";
     const label = agent
@@ -1337,7 +1403,10 @@ export function createTimelineRoutes(
     );
     // The save writes nothing, so no edit happened whatever the commands asked for.
     const unchanged =
-      settingsKept && html === current.source.content && !captionFiles.length;
+      !attachment &&
+      settingsKept &&
+      html === current.source.content &&
+      !captionFiles.length;
     const summary = unchanged
       ? "Changed nothing"
       : factual + cutSuffix + agentLabel;
@@ -1402,11 +1471,13 @@ export function createTimelineRoutes(
       shifts,
       splitClipIds,
       history: {
-        category: markers
-          ? ("marker" as const)
-          : text
-            ? ("text" as const)
-            : undefined,
+        category: attachment
+          ? undefined
+          : markers
+            ? ("marker" as const)
+            : text
+              ? ("text" as const)
+              : undefined,
       },
       summary,
       encodedSummary,
@@ -1425,7 +1496,10 @@ export function createTimelineRoutes(
             rangeCut,
             current.parsed.timeline,
             await Promise.all(
-              current.document.transcripts
+              (attachment
+                ? [...current.document.transcripts, attachment]
+                : current.document.transcripts
+              )
                 .filter((transcript) => transcript.sourceFile === composition)
                 .map((transcript) =>
                   playedTranscript(
@@ -1464,6 +1538,10 @@ export function createTimelineRoutes(
             409,
             "The timeline changed since it was read. Read it again before editing.",
           );
+        if (attachment) {
+          await existingScript(project, attachment, document.transcripts);
+          document.transcripts.push(attachment);
+        }
         // Recorded before the write, so an id is spent even if the write fails.
         await recordClipIds(
           project,
@@ -1514,6 +1592,7 @@ export function createTimelineRoutes(
                 timeline,
                 ripples,
               ) ||
+              attachment ||
               !Bun.deepEquals(
                 settings,
                 timelines[composition] ?? emptyTimelineSettings(),
@@ -1724,7 +1803,7 @@ export function createTimelineRoutes(
         reviews.list(project),
       ]);
       const passes = pendingPasses(edits);
-      // A pass made for a note waits as the note while the note is in play, so it counts once.
+      // Edits for active notes are already represented by those notes.
       const holding = new Set(
         notes
           .filter((note) =>
@@ -1743,11 +1822,7 @@ export function createTimelineRoutes(
             frames: members.flatMap(({ frames }) => frames ?? []),
           };
         });
-      return c.json({
-        hasChanges: passes.length > 0,
-        pending: changes.length,
-        changes,
-      } satisfies ReviewChanges);
+      return c.json({ changes } satisfies ReviewChanges);
     }
     const snapshot = await reviews.readComposition(
       project,
@@ -1905,6 +1980,11 @@ export function createTimelineRoutes(
         facts,
         revision,
       } = await readCurrent(project, composition);
+      const { refusals, preparing } = await largeFootage(
+        project,
+        composition,
+        footageRefusals,
+      );
       const libraries = new Set<string>();
       await Promise.all(
         ["assets/vendor/gsap.min.js", "gsap.min.js"].map(async (path) => {
@@ -1923,7 +2003,7 @@ export function createTimelineRoutes(
           source.content,
           parsed.timeline.fps,
           libraries,
-          footageRefusals,
+          refusals,
           new Map(
             parsed.timeline.clips.flatMap((clip) =>
               clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
@@ -1961,7 +2041,8 @@ export function createTimelineRoutes(
         revision: source.version,
         timelineRevision: revision,
         colours: Object.fromEntries(footageColours),
-        sourceRefusals: Object.fromEntries(footageRefusals),
+        sourceRefusals: Object.fromEntries(refusals),
+        preparing,
         plan: boxes && "reason" in plan ? classify() : plan,
         placement,
       });
@@ -1978,15 +2059,11 @@ export function createTimelineRoutes(
         const value = Number(root.attrs[name]);
         return Number.isFinite(value) && value > 0 ? value : fallback;
       };
-      const passes = pendingPasses(
-        await reviews.changeDetails(project, "index.html"),
-      );
       return c.json({
         width: size("data-width", 1920),
         height: size("data-height", 1080),
         duration: toSeconds(timeline.duration, timeline.fps),
         clips: timeline.clips.length,
-        toReview: passes.length,
       } satisfies ProjectSummary);
     } catch (error) {
       return refused(c, error);
@@ -2227,7 +2304,7 @@ export function createTimelineRoutes(
   const commitBatch = async (
     c: Context,
     project: Project,
-    batch: CommandBatch,
+    batch: TimelineEdit,
     match?: Awaited<ReturnType<typeof matchGrade>>,
   ) => {
     const { composition } = batch;
@@ -2371,7 +2448,7 @@ export function createTimelineRoutes(
   };
   api.post("/projects/:id/commands", async (c) => {
     const project = await store.get(c.req.param("id"));
-    const input = parseInput(CommandBatchSchema, await c.req.json());
+    const input = parseInput(TimelineEditSchema, await c.req.json());
     return commitBatch(c, project, {
       ...input,
       composition: canonicalProjectPath(input.composition),

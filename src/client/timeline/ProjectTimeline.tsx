@@ -29,7 +29,7 @@ import {
   editKeys,
   editedPlayhead,
 } from "../edit/keys";
-import { placeImported } from "../edit/placeMedia";
+import { placeImported, playheadPlacementFrame } from "../edit/placeMedia";
 import { useTextEdit } from "../edit/preview";
 import { showSource, useSource } from "../edit/source";
 import { pendingBatchLabel } from "../edit/reviewChanges";
@@ -38,12 +38,16 @@ import {
   clipboardEdit,
   editTimeline,
   finishHeldEdit,
+  showEditNote,
+  tracksTold,
   useTimeline,
 } from "../edit/timeline";
 import { transport, useTransport, velocity } from "../edit/transport";
 import { isTyping, keymap, runAction, useKeymap } from "../keymap";
 import type { HeldKey } from "../keymap";
 import { leaveComposition, openClip } from "../edit/compositions";
+import { selectPart } from "../edit/parts";
+import { NO_CLIP } from "../../shared/preview";
 import { transitionEdit } from "../edit/transitionEdit";
 import { noteNumbers } from "../review";
 import type { Action } from "../keymap";
@@ -216,6 +220,22 @@ export function ProjectTimeline({
     else return false;
     return true;
   };
+  /** A part can't be removed by itself, and removing its whole clip instead would surprise. */
+  const keepsPart = () => {
+    const { part } = useTimeline.getState().selection;
+    if (!part) return false;
+    showToast(
+      part.clip === NO_CLIP
+        ? "Only clips can be removed here. Remove this part in Source."
+        : "Only whole clips can be removed. Press Esc to select the clip.",
+      null,
+      {
+        tone: "info",
+        transient: true,
+      },
+    );
+    return true;
+  };
   /** Pastes copied keyframes at the playhead onto the clip selected there. */
   const pastesKeyframes = () => {
     const { view, selection } = useTimeline.getState();
@@ -233,8 +253,14 @@ export function ProjectTimeline({
       (_binding: number, heldKey?: HeldKey) => {
         revealTimeline();
         if (editsKeyframes(action, heldKey)) return;
+        if (
+          (action === "editDelete" || action === "editBackspace") &&
+          keepsPart()
+        )
+          return;
         // The store's selection, not this render's: a click just before the key has not rendered.
         const {
+          composition,
           selection: { ids, transition, gap, editPoint, scene },
           linkedSelection: linked,
           trimKeys,
@@ -246,16 +272,20 @@ export function ProjectTimeline({
           editPoint,
           scene,
           linked,
+          told: tracksTold(composition),
           ...(tool === "trim" && { trim: trimKeys }),
           frame: clock.frame(),
         };
         let parked: number | null = null;
         let saved = () => {};
-        let note = "";
+        let tell = () => {};
         void editTimeline(
           projectId,
           label,
-          (current) => commands(current, target, (text) => (note = text)),
+          (current) =>
+            commands(current, target, (text, tracks) => {
+              tell = () => showEditNote(composition, text, tracks);
+            }),
           undefined,
           (next, built) => {
             const frame = editedPlayhead(next, built);
@@ -276,8 +306,7 @@ export function ProjectTimeline({
           },
         ).then((accepted) => {
           saved();
-          if (accepted && note)
-            showToast(note, null, { tone: "info", transient: true });
+          if (accepted) tell();
           if (
             !accepted &&
             parked !== null &&
@@ -387,7 +416,13 @@ export function ProjectTimeline({
     action: Exclude<Parameters<typeof clipboardEdit>[1], "copy">,
   ) => {
     revealTimeline();
-    clipboardEdit(projectId, action, clock.frame());
+    clipboardEdit(
+      projectId,
+      action,
+      action === "overwrite" || action === "insert"
+        ? playheadPlacementFrame()
+        : clock.frame(),
+    );
   };
   const chooseDestination = ({
     kind,
@@ -476,10 +511,12 @@ export function ProjectTimeline({
         copyKeyframes(picked.clip, picked.keys);
         return deleteKeyframes(projectId, picked.clip, picked.keys);
       }
+      if (keepsPart()) return;
       forgetKeyframes();
       clipboard("cut");
     },
     editRippleCut: () => {
+      if (keepsPart()) return;
       forgetKeyframes();
       clipboard("rippleCut");
     },
@@ -563,9 +600,9 @@ export function ProjectTimeline({
     },
     editDeselectAll: (key) => {
       // Esc with nothing selected steps out of a sub-composition, as in Studio.
-      const { ids, transition, gap, editPoint, keyframes, anchor } =
+      const { ids, transition, gap, editPoint, keyframes, part, anchor } =
         useTimeline.getState().selection;
-      if (keyframes) return setSelection({ ids, anchor });
+      if (keyframes || part) return setSelection({ ids, anchor });
       if (
         keymap.editDeselectAll.keys[key] === "Esc" &&
         !ids.size &&
@@ -901,6 +938,26 @@ export function ProjectTimeline({
           />
         )}
         viewSettings={viewSettings}
+        empty={
+          view.drawsOutsideClips ? (
+            <>
+              No clips here. Click anything on the picture to edit it, or{" "}
+              <button
+                type="button"
+                className="text-button"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => {
+                  selectPart(NO_CLIP, null);
+                  useWorkspace.setState({ inspector: true });
+                }}
+              >
+                Show parts
+              </button>
+            </>
+          ) : (
+            "Drop media here"
+          )
+        }
         onViewSettings={saveViewSettings}
         destinations={{
           video: destinations.videoEnabled ? destinations.video.index : null,

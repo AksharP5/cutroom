@@ -1,3 +1,4 @@
+import { AttachmentSchema } from "../../shared/transcriptInput";
 import { ClipBackgroundSchema, cutoutWait } from "../../shared/matte";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
@@ -238,7 +239,7 @@ export function registerTimelineTools(
         "A field means what the field of the same name in timeline_edit's setClip, setTrack, setAudioGroup, setMaster, setLook, setKeyframe and setSpeed says (see timeline_commands), with null for none: x and y are additive offsets, not coordinates, volume is linear gain (1 = 0 dB), and keyframe, automation and speed frames are clip-local. The rest can only be read. " +
         "sourceRestrictions.transform, .text and .grade say why setClip would refuse that change. While a property has keyframes, its static field reads null. text holds a text element's words, with <br> and preserved source line breaks as newlines. title holds a Cutroom title's look and motion; style holds any other visual clip's inline look, with only the fields set inline, and the composition's stylesheets decide the rest. " +
         "authoredAudioGroupId names the clip's bus. timeline.authoredAudioGroups lists every bus, including empty ones, with automated (an automation lane owns its gain) and members (clips routed to it). Clips with trackGainWarning keep their authored audio group and skip their track's gain and effects. automation.lanes names effect-parameter lanes, which setClip.automation keeps. Each fx entry leaves out params at their defaults, has enabled false when bypassed, and preset names the preset that added it. timeline.main is the master bus and timeline.look the grade over the whole timeline; neither is listed as a track or clip. " +
-        "link groups clips that edit as one. transitionIn and transitionOut hold a cut's transition on both clips that meet there; clip start and duration stay at the cut, and the media running past it under the transition is not counted. syncOffset, present only when linked picture and sound of one file have drifted apart, is how many frames this clip plays its source later than its partner (negative is earlier); moving it by -syncOffset frames or slipping it by syncOffset resyncs it. " +
+        "link groups clips that edit as one. transitionIn and transitionOut hold a cut's transition on both clips that meet there; clip start and duration stay at the cut, and the media running past it under the transition is not counted. A clip out of sync has syncOffset in frames (positive is late, negative is early). Linked picture and sound compare to each other. Other files in a synced take compare to the linked camera, even when it has no separate sound clip. To realign just this clip, move it by -syncOffset or slip it by syncOffset with linked: false. " +
         "A speed-ramped clip has speed.points, and its playbackRate does not apply. A point's frame can be fractional where the lane was authored in seconds, and ease custom is a shape authored in the source. Describe a ramp to the user in their words, such as slowed to 25% on the punch, not as points. sourceOut is the source frame on the clip's last frame. " +
         "A clip with adjustment true draws nothing itself and applies its region to every picture on the video tracks below it while it plays. region.zoomWindow {offset, duration, in, out}, on a piece split from a clip during its zoom, is where the piece sits in the original zoom, so the motion runs on through the cut. It follows trims and ramp edits; a speed change leaves it counted on the piece's frames before the change, so setting the speed back restores the motion. " +
         "background is null when a video keeps its background; once removed it has state: ready (the cutout shows), waiting, running (progress 0 to 1), needs-model (matte_download first) or failed (error says why).",
@@ -270,7 +271,7 @@ export function registerTimelineTools(
           .boolean()
           .default(false)
           .describe(
-            "Include the owner and agent edit ledger behind agentChanges and agentMarks. Every read has those two: agentChanges lists the returned clips still awaiting the owner's review, and agentMarks where pending agent ripples closed inside from/to (clipSummary counts both instead), each with frame, its edit's label and, for a single ripple removeRange or removeRanges such as a Script cut, length (frames removed) and words (script words cut)",
+            "Include the edit history behind agentChanges and agentMarks. Edits are already applied. agentChanges lists highlighted clips in this result. agentMarks lists ripple cuts inside from/to with the frame and edit label. A single removeRange or removeRanges command also includes length (frames removed) and words (script words cut). clipSummary gives counts instead.",
           ),
       },
       annotations: readOnly,
@@ -357,14 +358,16 @@ export function registerTimelineTools(
     "timeline_edit",
     {
       description:
-        "Apply a batch of timeline commands as one undo step, in order and atomically: a command that cannot apply exactly fails the whole batch, naming its index. Pass the revision from timeline_read; stale revisions are refused. " +
-        `The commands: ${commandNames.join(", ")}. Before using one not shown here, or another of its fields, read it with timeline_commands. The most used, with ? marking optional fields: ` +
+        "Apply commands in order as one undo step. A failure names its index and cancels the batch. Pass the current revision from timeline_read. " +
+        "Before cutting, attach the full source script with transcript_import or transcript:{mediaPath, file} here (also accepts words or whisperX). Omit if attached. " +
+        `The commands: ${commandNames.join(", ")}. Read other commands or fields with timeline_commands. Common forms (? optional): ` +
         '{type: "insert", track, at, clip: {kind: "video" | "audio" | "image", src, duration, mediaStart?}, mode?: "place" | "overwrite" | "insert"}, {type: "remove", clipIds, ripple?}, {type: "split", at, clipIds?}, {type: "removeRanges", ranges: [{from, to}], ripple?}, {type: "setTiming", clipId, playbackRate?, mediaStart?}, {type: "setClip", clipId, volume?, opacity?, x?, y?, scale?, rotation?, text?}. Times are frames, mediaStart seconds. ' +
-        "The reply has the next revision and only what changed: changes.clips, changes.tracks, changes.markers and changes.authoredAudioGroups each list added (complete, with new IDs), changed (new values of changed fields; null means cleared) and removed. skippedClips names clips an auto-select razor left whole, with the reason. notices explains adjustments. warnings names clips on an edited track that track gain skips; tell the user, and keep their authored group. When the edit made a history entry, the line after the JSON reads historyId: <id>; pass it to history_undo as entryId to undo this edit. The last text line says what the edit did, or Changed nothing when the timeline already matched; the revision then stays the same. " +
-        'Linked clips edit together. Ripple edits move their targets and unlocked tracks with syncLock on; auto-select controls targeting. rippleCuts gives every other track that was cut: index, name, cut count and framesRemoved. A ripple refuses when a participating clip cannot be cut exactly, or when it would remove a whole clip outside its targets ("Would also remove N clips on V2..."). The error\'s clipIds names those clips: for remove, add them to its clipIds; for a trim, a setTiming or a speed that shortens, remove or move them first, or send a trim with ripple: false. A lift cannot leave a linked partner behind, and a ripple cannot break linked sync. For several ranges, send one removeRanges with each range as the timeline is now. Tracks stay when emptied. ' +
+        "The reply has the next revision and only what changed: changes.clips, changes.tracks, changes.markers and changes.authoredAudioGroups each list added (complete, with new IDs), changed (new values of changed fields; null means cleared) and removed. skippedClips names clips an auto-select razor left whole, with the reason. notices explains adjustments. warnings names clips on an edited track that track gain skips; tell the user, and keep their authored group. Pass historyId after the JSON to history_undo as entryId. The last line summarizes the edit. Changed nothing keeps the revision. " +
+        'Linked clips edit together. Ripple edits move their targets and unlocked tracks with syncLock on; auto-select controls targeting. rippleCuts gives every other track cut, and for remove a target track when another clip on it was: index, name, cut count and framesRemoved. A ripple refuses when a participating clip cannot be cut exactly, or when it would remove a whole clip outside its targets ("Would also remove N clips on V2..."). The error\'s clipIds names those clips: for remove, add them to its clipIds; for a trim, a setTiming or a speed that shortens, remove or move them first, or send a trim with ripple: false. A lift cannot leave a linked partner behind, and a ripple cannot break linked sync. For several ranges, send one removeRanges with each range as the timeline is now. Tracks stay when emptied. ' +
         'For a lower third, name or heading, insert a clip {kind: "title", text, duration}. To zoom into part of the picture ("zoom into the button"), blur it or highlight it, look first with timeline_view and turn what you saw into a region box. For everything on screen at that moment, insert a clip of kind adjustment with that region on a video track above the pictures; to zoom one clip, use setClip.region. Check the result with timeline_view at the ramp\'s end. ' +
-        "Cutting a clip that the page's styles or tweens name by ID gives the second piece its own copies of them, so both pieces play as before; when Cutroom can't be sure of that, it refuses and says why. Moving a clip moves the start times of the page's GSAP tweens on it too, when they are plain numbers in a script without labels, loops or functions; otherwise its animation stays behind. The reply never says so; afterwards the server may send a notifications/message warning from logger cutroom.animation with event animation-left-behind, projectId, the originating requestId, revision, composition and the clips' ids and labels. Put bespoke animation in clip-local sub-composition files, which follow their host clips.",
+        "Cutting a clip that the page's styles or tweens name by ID gives the second piece its own copies of them, so both pieces play as before; when Cutroom can't be sure of that, it refuses and says why. Moving a clip moves the start times of the page's GSAP tweens on it too, when it can follow the script and each start is a written number that nothing else depends on; otherwise its animation stays behind. The reply never says so; afterwards the server may send a notifications/message warning from logger cutroom.animation with event animation-left-behind, projectId, the originating requestId, revision, composition and the clips' ids and labels. Put bespoke animation in clip-local sub-composition files, which follow their host clips.",
       inputSchema: CommandBatchSchema.extend({
+        transcript: AttachmentSchema.optional(),
         projectId: input.projectId,
         commands: z
           .array(CommandSchema.meta(commandInput))
@@ -676,7 +679,7 @@ export function registerTimelineTools(
     "audio_loudness",
     {
       description:
-        "Measure loudness with an EBU R128 meter (FFmpeg ebur128). With clipIds, set clip gains from source levels in one undo step, up to +12 dB. By default, normalize each clip to target LUFS (default -16); measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With mode 'even', halve loudness differences instead and hold sample peaks at or below -2 dBFS. Short clips follow the nearest measurable clip on their track. measured.clips includes gainDb and linear volume; measured.spread gives the standard deviation of clip LUFS before and after. For many clips, measured gives clipCount and the min and max of measured, reaches and volume instead of clips. With jobId, measure a finished export's file and change nothing: lufs (integrated) and truePeak (dBTP). To deliver a mix at a loudness, pass loudness to export_start. With neither, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is measured before the AAC export peak guard at -1 dBTP. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.",
+        "Measure loudness with an EBU R128 meter (FFmpeg ebur128). With clipIds, set clip gains from source levels in one undo step, up to +12 dB. By default, normalize each clip to target LUFS (default -16); measured.clips gives each clip's measured LUFS, true peak, and the level it reaches. With mode 'even', halve loudness differences instead and hold sample peaks at or below -2 dBFS. Short clips follow the nearest measurable clip on their track. measured.clips includes gainDb and linear volume; measured.spread gives the standard deviation of clip LUFS before and after. For many clips, measured gives clipCount and the min and max of measured, reaches and volume instead of clips. With path, measure a file from export_list, however long ago it was exported, and change nothing: lufs (integrated) and truePeak (dBTP). jobId does the same for an export finished in the last five minutes. To deliver a mix at a loudness, pass loudness to export_start. With none of these, measure the timeline's mix without changing anything: an audio-only render of its sound, cached by everything that affects it, returns integrated lufs, range (LRA, LU) and truePeak (dBTP) after Main, the three loudest and three quietest 3-second stretches above -50 LUFS as frames {start, end, lufs}, and stems dialogue, music and effects measured before Main, each with lufs, sample peak (dBFS) and the tracks in it. A track's role picks its stem; without one, voice and picture sound is dialogue and other sound music. truePeak is measured before the AAC export peak guard at -1 dBTP. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.",
       inputSchema: {
         ...input,
         mode: LoudnessRequestSchema.shape.mode,
@@ -686,16 +689,28 @@ export function registerTimelineTools(
           .string()
           .min(1)
           .optional()
-          .describe("A finished export whose file to measure"),
+          .describe(
+            "An export finished in the last five minutes whose file to measure",
+          ),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Absolute path of a saved export, from export_list"),
         noteId: CommandBatchSchema.shape.noteId,
       },
       annotations: edits,
     },
     async (
-      { projectId, composition, mode, target, clipIds, jobId, noteId },
+      { projectId, composition, mode, target, clipIds, jobId, path, noteId },
       { signal },
     ) => {
-      if (clipIds && !jobId)
+      if ([clipIds, jobId, path].filter(Boolean).length > 1)
+        return failed(
+          400,
+          "Pass clipIds for clips, path or jobId for an export, or none of them to measure the timeline's mix.",
+        );
+      if (clipIds)
         return applyPlan(
           projectId,
           composition,
@@ -707,13 +722,16 @@ export function registerTimelineTools(
           },
           noteId,
         );
-      if (clipIds && jobId)
-        return failed(
-          400,
-          "Pass clipIds for clips, jobId for an export, or neither to measure the timeline's mix.",
-        );
+      const saved = path
+        ? `/api/projects/${id(projectId)}/exports/loudness?path=${id(path)}`
+        : jobId && `/api/render/${id(jobId)}/loudness`;
+      if (saved) {
+        const measuring = await fetchLocal(saved, { signal });
+        if (!measuring.ok) return failedResponse(measuring);
+        return measurement(measuring);
+      }
       // A cold scan of a long timeline outlasts one request, which answers 202 while it runs.
-      while (!jobId) {
+      while (true) {
         const scan = await fetchLocal(
           `/api/projects/${id(projectId)}/loudness?composition=${id(composition)}`,
           { signal },
@@ -722,11 +740,6 @@ export function registerTimelineTools(
         if (scan.status === 200) return measurement(scan);
         await scan.body?.cancel();
       }
-      const measuring = await fetchLocal(`/api/render/${id(jobId)}/loudness`, {
-        signal,
-      });
-      if (!measuring.ok) return failedResponse(measuring);
-      return measurement(measuring);
     },
   );
   server.registerTool(

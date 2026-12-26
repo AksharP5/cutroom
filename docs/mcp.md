@@ -8,7 +8,7 @@ You can also connect over HTTP with the **MCP address** in Settings. Cutroom mus
 
 ## Run tools from a shell
 
-An installed copy of Cutroom also runs every tool as a command, with no MCP setup and no window. `cutroom help` explains all of it.
+An installed copy of Cutroom also runs every tool as a command, with no MCP setup and no window. `cutroom help` or `cutroom --help` lists the commands. `cutroom --version` prints the installed version. You can pass `--help` or `--version` after a command without running it.
 
 ```sh
 cutroom tools                      # every tool, one line each
@@ -47,14 +47,14 @@ History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use anot
 | `source_marks`                                                  | Read a media file's saved In and Out marks.                                    |
 | `source_read`, `source_write`                                   | Read source and save with its exact expected version.                          |
 | `motion_read`, `motion_update`, `motion_add_fade`               | Inspect inline GSAP motion, edit one authored literal, or add a fade-in.       |
-| `layer_text_list`, `layer_text_update`                          | Edit one authored text layer inside a timed graphic.                           |
+| `layer_text_list`, `layer_text_update`                          | Edit the words and look of one part inside a timed graphic.                    |
 | `annotation_add`, `annotation_update`, `annotation_remove`      | Add a new timed note, edit its content, or remove an unsent note.              |
 | `review_list`, `review_add`                                     | Read the review queue or add a queued request.                                 |
 | `review_claim`, `review_complete`, `review_block`               | Start, finish, or ask a question about a queued note.                          |
 | `review_reorder`                                                | Move a note before another or to the end (outside clients only).               |
 | `review_withdraw`                                               | Withdraw a note cancelled by a newer message.                                  |
 | `review_accept`, `review_send_back`, `review_reply`             | Accept, send back, or answer notes (outside clients only).                     |
-| `review_accept_all`                                             | Accept pending agent edits in a composition or project (outside clients only). |
+| `review_accept_all`                                             | Clear all agent edit marks in a composition or project (outside clients only). |
 | `review_restore`, `review_release`                              | Re-queue a withdrawn note or a stuck claim.                                    |
 | `transcripts_list`, `transcript_import`, `transcript_edit`      | Read word timing, import a script, cut or restore words, tighten pauses.       |
 | `transcription_start`, `transcription_status`                   | Run and inspect local transcription.                                           |
@@ -155,7 +155,7 @@ A project's timelines are its root-level compositions. `index.html` is the main 
 
 Keep root timelines to clip markup and timing data, the starter stylesheet and the local GSAP script tag. Set clip style and motion with `timeline_edit`, and add fonts with `fonts_add`. Put custom stylesheets, scripts and event handlers in a scene under `compositions/` and place it as a clip. A clip with layout inside it, such as a heading in a `<section>`, plays and exports, but reads better as a scene too. `project_lint` lists this advice as notes, not warnings, so a stock HyperFrames folder lints as `hyperframes lint` does.
 
-`project_lint` also warns, on a timeline, about edits that read as mistakes, each message naming the timecode: `sliver_gap` for one to three empty frames between clips on a track, listed once per gap with the clip after it; `scene_flash` when a layout shows for one to three frames beside a cut because a scene change misses it; `scene_head_cropped` when a scene's camera box cannot show a head box set with `setSource`, once per file and scene with how many pieces share it; and `scene_empty_lead_in` when a run of Camera half pieces starts more than 0.25 s before a clip on a higher video track appears over it, or nothing does. Adjustment layers and captions do not count as that graphic.
+`project_lint` also warns, on a timeline, about edits that read as mistakes, each message naming the timecode: `sliver_gap` for one to three empty frames between clips on a track, listed once per gap with the clip after it; `scene_flash` when a layout shows for one to three frames beside a cut because a scene change misses it; `scene_head_cropped` when a scene's camera box cannot show a head box set with `setSource`, once per file and scene with how many pieces share it; and `scene_empty_lead_in` when a run of Camera half pieces starts more than 0.25 s before a clip on a higher video track appears over it, or nothing does. Adjustment layers and captions do not count as that graphic. `captions_out_of_date` names each transcript whose captions don't match the words its timeline plays or its picture size, with the `captions_edit` call that updates them. Captions on a locked track, or one with sync lock off, are left out.
 
 When `timeline_edit` moves a clip, it moves the start times of the page's GSAP animation of that clip with it, where it can be sure of them; see [Timeline commands](editing.md#timeline-commands). Nothing else in your script changes. Cutting a clip that the page's styles or tweens name by ID adds what the second piece needs to look and move the same, or refuses with the reason; see [Cutting clips your code names](editing.md#cutting-clips-your-code-names). When a clip moves and its animation can't follow, the server sends the MCP caller a `notifications/message` warning from logger `cutroom.animation` with `event: "animation-left-behind"`, `projectId`, the originating `requestId`, `revision`, `composition`, and the clips' ids and labels. When you make such an edit in the editor, your tab shows a notice with **Ask agent**, which adds a review note. Detection is best-effort. Put bespoke animation in a clip-local scene instead, as [Animated titles](#animated-titles) shows.
 
@@ -226,7 +226,7 @@ Gap, slip, slide and link edits, each one undo step:
 ]
 ```
 
-The editor and MCP share one ripple rule: the edit's targets ripple, as do unlocked tracks with `syncLock` on. Read `syncLock` in `timeline_read` and change it with `setTrack {index, syncLock}`. A range delete or lift is aimed at its picture: the lowest video track it cuts with that picture's linked sound, or the lowest track it cuts when it cuts no picture. A scene that spans the range is cut like footage when it plays video or audio, itself or through a scene inside it; other scenes, titles, shapes and stills get shorter and stay one clip. `timeline.footageScenes` in `timeline_read` lists the first kind by `src`. An element that holds a video, or sound and no text, is cut like footage too, and has `holdsFootage` in `timeline_read`. The reply's `rippleCuts` lists each other track cut, with its index, name, number of places and frames removed, and the reply and Changes row say so, such as "also cut Voiceover in 23 places". A ripple `trim` or a slower `setTiming`/`setSpeed` that lengthens a clip lengthens what plays across its old edge on other tracks instead of cutting it, and names a track where it leaves a gap, such as "left a gap on V2 in 1 place". It never plays words cut from a file's script on those tracks: it leaves that time empty, and `notices` names the tracks. Locked tracks keep their clips and timing.
+The editor's Delete key removes a clip that only lies over the talk without closing the time ([Keyboard](keyboard.md)); `remove` with `ripple: true` always closes it. Otherwise the editor and MCP share one ripple rule: the edit's targets ripple, as do unlocked tracks with `syncLock` on. Read `syncLock` in `timeline_read` and change it with `setTrack {index, syncLock}`. A range delete or lift is aimed at its picture: the lowest video track it cuts with that picture's linked sound, or the lowest track it cuts when it cuts no picture. A scene that spans the range is cut like footage when it plays video or audio, itself or through a scene inside it; other scenes, titles, shapes and stills get shorter and stay one clip. `timeline.footageScenes` in `timeline_read` lists the first kind by `src`. An element that holds a video, or sound and no text, is cut like footage too, and has `holdsFootage` in `timeline_read`. The reply's `rippleCuts` lists each other track cut, and for `remove` a target's own track when another clip on it was cut, with its index, name, number of places and frames removed, and the reply and Changes row say so, such as "also cut Voiceover in 23 places". A ripple `trim` or a slower `setTiming`/`setSpeed` that lengthens a clip lengthens what plays across its old edge on other tracks instead of cutting it, and names a track where it leaves a gap, such as "left a gap on V2 in 1 place". It never plays words cut from a file's script on those tracks: it leaves that time empty, and `notices` names the tracks. Locked tracks keep their clips and timing.
 
 A ripple refuses with `unsupported` if it would remove a whole clip outside its targets, such as "Would also remove 72 clips on V1, A1. Select them too, or lift with X.", and the refusal's `clipIds` names those clips:
 
@@ -238,7 +238,7 @@ A [Script cut](editing.md#script) with `transcript_edit` ripples the same tracks
 
 `closeGap` closes the gap around a frame on a track and refuses if a participating clip is in the gap. `closeGaps` closes every gap at once and leaves those that a title, B-roll or sound plays across; `notices` gives how many and on which tracks. Generated captions follow their words through both. `removeRange` cuts the marked time on unlocked auto-select tracks and, with `ripple`, closes it on sync-locked tracks too. `removeRanges` takes several ranges in one command, each in the frames before the edit; with `ripple`, pass clip IDs in `shortenThrough` to trim their tails instead of splitting them where they span a whole range. `join` puts a razored clip and its linked partners back together when the second piece continues the first's source unchanged. `slip` shows later source with a positive `by`, with linked partners unless `linked: false`. `slide` moves clips between their neighbours, which trim to follow. Both refuse with how far the clip can go, and keyframes and volume points follow slipped content. A slide never passes a neighbour, even when the clips would land in empty space; `move` with `mode: "place"` changes their order.
 
-A linked picture and sound that play different moments of their file carry `syncOffset`, the frames the clip plays its source later than its partner; moving it by `-syncOffset`, or slipping it by `syncOffset`, puts it back in sync.
+A clip that plays out of sync carries `syncOffset` in frames. Positive means late and negative means early. Linked picture and sound compare to each other. In a [synced take](#sync-by-sound), other files compare to the linked camera, even when its sound is part of the video clip. To realign one clip, set `linked: false` and move it by `-syncOffset` or slip it by `syncOffset`.
 
 `roll {from, to, by}` moves the cut between adjacent clips by a signed number of frames. `swap {from, to}` exchanges adjacent clips without changing their lengths and refuses cuts with a transition. Both, and `trim`, include linked partners unless `linked: false`. For a J or L cut on a synced take, send one `roll` with `linked: false` per sound cut, all with the same `by`, in one `timeline_edit`: the sound moves and the picture stays, as an Alt-drag does. `trimPlayhead {clipIds, edge, at, ripple}` trims clips on several tracks to the playhead. Ripple refuses edits that would break linked sync.
 
@@ -301,7 +301,7 @@ A new constant speed on a video clip over a video or scene on a lower track, suc
 
 `points` replaces the ramp. Frames are clip-local, and `ease` (`linear`, `ease-in`, `ease-out`, `ease-in-out` or `hold`) shapes the change to the next point; two points on one frame are refused. A ramp keeps the clip's length and first source frame. A ramp that runs past the end of the source is refused with how much the point can take, such as "runs past the end of its source at frame 283; the most the point at frame 270 can take is 174%". Clips with the background removed refuse ramps. `preset` is `speed-into-cut`, `speed-out-of-cut`, `slow-mo-hit`, `speed-through` or `ease-in-out`; `slow-mo-hit` slows to 25% at `at`, a clip-local frame (the middle by default), and `notices` says when the source forces a gentler hit. `speed` on a clip without a ramp is `setTiming.playbackRate`; on a ramp it replaces the ramp with that constant speed at the clip's length. `speed: 1` resets. Compositions, captions included, refuse every speed but `speed: 1`, and refuse that too when the reset would shorten the clip. A ramped clip reads `speed: {points}` and `sourceOut`, its last source frame, and ignores `playbackRate`. Describe a ramp to the user in their words, such as "slowed to 25% on the punch". [The rules](editing.md).
 
-Reads include `agentChanges`, the clips still marked for review, and `agentMarks`, where a pending ripple closed: each mark's `frame` and `label`, and for a range delete or Script cut, `length` in frames and the `words` it cut. The frame follows later ripple edits. The length still describes the original cut. Marks inside ripple-deleted ranges disappear. Edits without a ripple leave cut marks in place. A read filtered by `from`/`to` or `tracks` lists only the changed clips it returns and the marks between those frames, and a `clipSummary` gives `agentChangeCount` and `agentMarkCount` instead. `clipEdits: true` adds the recent edit ledger behind them.
+Reads include `agentChanges`, clips with agent highlights, and `agentMarks`, where a ripple edit closed. Each mark has a `frame` and `label`, and for a range delete or Script cut, `length` in frames and the `words` it cut. The frame follows later ripple edits. The length still describes the original cut. Marks inside ripple-deleted ranges disappear. Edits without a ripple leave cut marks in place. A read filtered by `from`/`to` or `tracks` lists only the changed clips it returns and the marks between those frames, and a `clipSummary` gives `agentChangeCount` and `agentMarkCount` instead. `clipEdits: true` adds the recent edit ledger behind them.
 
 ### Audio buses and Main
 
@@ -381,9 +381,9 @@ In even mode, each entry in `measured.clips` gives `clipId`, source LUFS `measur
 
 For many clips, a duck, carve or loudness reply stays short: `measured` has `voiceCount` in place of `voices`, and `clipCount` with the `min` and `max` of `measured`, `reaches` and `volume` in place of `clips`. Read a clip's saved gain with `timeline_read`. `timeline_add_transitions` and `timeline_sync` shorten a long list of changes as `timeline_edit` does.
 
-With `jobId`, `audio_loudness` changes nothing and measures a finished export's file: `lufs` (integrated) and `truePeak` (dBTP). To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).
+With `path`, `audio_loudness` changes nothing and measures a saved export: `lufs` (integrated) and `truePeak` (dBTP). `path` is any video or WAV `export_list` returns, however long ago it was exported. `jobId` does the same for an export that finished in the last five minutes. To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).
 
-With neither `clipIds` nor `jobId`, `audio_loudness` changes nothing and measures the timeline's mix, the same figures the Mixer's Main strip shows: `lufs` (integrated), `range` (LRA) and `truePeak` (dBTP) after Main; `loudest` and `quietest`, up to three 3-second stretches above -50 LUFS as `{start, end, lufs}` in frames; and `stems.dialogue`, `stems.music` and `stems.effects` before Main, each with `lufs`, `peak` and its `tracks`. A track's role picks its stem; without one, voice and camera sound is dialogue and other sound is music. `truePeak` is the mix before the export's peak guard. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.
+Without `clipIds`, `path` or `jobId`, `audio_loudness` changes nothing and measures the timeline's mix, the same figures the Mixer's Main strip shows: `lufs` (integrated), `range` (LRA) and `truePeak` (dBTP) after Main; `loudest` and `quietest`, up to three 3-second stretches above -50 LUFS as `{start, end, lufs}` in frames; and `stems.dialogue`, `stems.music` and `stems.effects` before Main, each with `lufs`, `peak` and its `tracks`. A track's role picks its stem; without one, voice and camera sound is dialogue and other sound is music. `truePeak` is the mix before the export's peak guard. Cutroom caches the sound before the bus faders; after a bus fader or Main change, it reuses that sound and measures the new mix. Scans run in the background and can take longer during playback or export.
 
 ### Beats
 
@@ -411,19 +411,21 @@ A title is words on screen with a preset entrance and exit: a lower third, a nam
 
 `clip.title` takes any of these:
 
-| Field      | Values                                                                                | Default      |
-| ---------- | ------------------------------------------------------------------------------------- | ------------ |
-| `position` | `lower-left`, `lower-center`, `lower-right`, `center`, `top`                          | `lower-left` |
-| `font`     | a family the project declares with `@font-face`, or `null`                            | `null`       |
-| `size`     | whole composition pixels, 8 to 2000                                                   | by the frame |
-| `weight`   | `400`, `500`, `600`, `700`                                                            | `600`        |
-| `color`    | `#rrggbb`                                                                             | `#ffffff`    |
-| `align`    | `left`, `center`, `right`                                                             | `left`       |
-| `plate`    | `#rrggbbaa` background behind the words, or `null`                                    | `null`       |
-| `shadow`   | `{ "color": "#rrggbbaa", "blur": 0 to 200 px }` under the words, or `null`            | `null`       |
-| `stroke`   | `{ "color": "#rrggbb", "width": 1 to 100 px }` outline outside the letters, or `null` | `null`       |
-| `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`         | fade, 0.4 s  |
-| `out`      | the same                                                                              | fade, 0.3 s  |
+| Field      | Values                                                                                                      | Default      |
+| ---------- | ----------------------------------------------------------------------------------------------------------- | ------------ |
+| `position` | `lower-left`, `lower-center`, `lower-right`, `center`, `top`                                                | `lower-left` |
+| `font`     | a family the project declares with `@font-face`, or `null`                                                  | `null`       |
+| `size`     | whole composition pixels, 8 to 2000                                                                         | by the frame |
+| `weight`   | `400`, `500`, `600`, `700`                                                                                  | `600`        |
+| `italic`   | `true`, `false`                                                                                             | `false`      |
+| `color`    | `#rrggbb`                                                                                                   | `#ffffff`    |
+| `align`    | `left`, `center`, `right`                                                                                   | `left`       |
+| `plate`    | `#rrggbbaa` background behind the words, or `null`                                                          | `null`       |
+| `radius`   | the plate's corners: pixels, or four as in [`borderRadius`](#style), or `null` for a tenth of the font size | `null`       |
+| `shadow`   | `{ "color": "#rrggbbaa", "blur": 0 to 200 px }` under the words, or `null`                                  | `null`       |
+| `stroke`   | `{ "color": "#rrggbb", "width": 1 to 100 px }` outline outside the letters, or `null`                       | `null`       |
+| `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`                               | fade, 0.4 s  |
+| `out`      | the same                                                                                                    | fade, 0.3 s  |
 
 When a title you add or change looks to cover the speaker's head in a synced camera's picture, the reply's `notices` names the title and the time. The head is where the file's `head` box is (see `setSource`), or the middle of the picture when it has none.
 
@@ -467,25 +469,81 @@ A title is one text element marked `data-cutroom-title`. It must hold non-empty 
 }
 ```
 
-| Field             | Value                                                     | Written as                                                                        |
-| ----------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `fontFamily`      | a family in `timeline.fonts`                              | `font-family: "Oswald", sans-serif`                                               |
-| `fontSize`        | composition pixels, 1 to 2000                             | `font-size: 140px`                                                                |
-| `fontWeight`      | 100 to 900 in hundreds                                    | `font-weight: 700`                                                                |
-| `letterSpacing`   | em, -1 to 2: 0.08 is 8% of the font size                  | `letter-spacing: 0.08em`                                                          |
-| `lineHeight`      | multiple of the font size, 0.5 to 5                       | `line-height: 1.1`                                                                |
-| `color`           | `#rrggbb` or `#rrggbbaa`                                  | `color: #ffcc00`                                                                  |
-| `textAlign`       | `left`, `center`, `right`, `justify`                      | `text-align`                                                                      |
-| `textTransform`   | `none`, `uppercase`, `lowercase`, `capitalize`            | `text-transform`                                                                  |
-| `fill`            | a colour, or `{from, to, angle}` with colours and degrees | `background: #000000b3` or `background: linear-gradient(90deg, #ff0000, #0000ff)` |
-| `borderRadius`    | pixels                                                    | `border-radius: 24px`                                                             |
-| `shadow`          | `{x, y, blur, color}`, pixels and a colour                | `filter: drop-shadow(0px 4px 12px #000000b3)`                                     |
-| `blur`            | pixels                                                    | `filter: blur(2px)`, after any shadow                                             |
-| `width`, `height` | composition pixels                                        | `width: 480px`                                                                    |
-| `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`          | `object-fit: cover`                                                               |
-| `blend`           | a [blend mode](#blend-modes)                              | `mix-blend-mode: screen`                                                          |
+| Field             | Value                                                                                                | Written as                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `fontFamily`      | a family in `timeline.fonts`                                                                         | `font-family: "Oswald", sans-serif`                                               |
+| `fontSize`        | composition pixels, 1 to 2000                                                                        | `font-size: 140px`                                                                |
+| `fontWeight`      | 100 to 900 in hundreds                                                                               | `font-weight: 700`                                                                |
+| `italic`          | `true`, or `false` for upright letters                                                               | `font-style: italic`                                                              |
+| `letterSpacing`   | em, -1 to 2: 0.08 is 8% of the font size                                                             | `letter-spacing: 0.08em`                                                          |
+| `lineHeight`      | multiple of the font size, 0.5 to 5                                                                  | `line-height: 1.1`                                                                |
+| `color`           | `#rrggbb` or `#rrggbbaa`                                                                             | `color: #ffcc00`                                                                  |
+| `textAlign`       | `left`, `center`, `right`, `justify`                                                                 | `text-align`                                                                      |
+| `textTransform`   | `none`, `uppercase`, `lowercase`, `capitalize`                                                       | `text-transform`                                                                  |
+| `stroke`          | `{color, width}`: a line outside the letters, 0 to 500 pixels wide                                   | `-webkit-text-stroke: 6px #000000; paint-order: stroke fill` for a width of 3     |
+| `fill`            | a colour, `{from, to, angle}` for two colours, a [gradient](#gradients), or an [image](#image-fills) | `background: #000000b3` or `background: linear-gradient(90deg, #ff0000, #0000ff)` |
+| `border`          | `{color, width}`: a line just inside the box's edge, 0 to 500 pixels wide                            | `border-color: transparent; outline: 4px solid #ffffff; outline-offset: -4px`     |
+| `borderRadius`    | pixels, or four: `[top left, top right, bottom right, bottom left]`                                  | `border-radius: 24px` or `border-radius: 24px 24px 0px 0px`                       |
+| `shadow`          | `{x, y, blur, color}`, pixels and a colour                                                           | `filter: drop-shadow(0px 4px 12px #000000b3)`                                     |
+| `blur`            | pixels                                                                                               | `filter: blur(2px)`, after any shadow                                             |
+| `width`, `height` | composition pixels                                                                                   | `width: 480px`                                                                    |
+| `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`                                                     | `object-fit: cover`                                                               |
+| `blend`           | a [blend mode](#blend-modes)                                                                         | `mix-blend-mode: screen`                                                          |
 
-Text fields need a text element and `objectFit` a video or image; other clips and audio are refused with `unsupported`, as is an undeclared font. A title takes only `blend`; the rest of its look is `setClip.title`. Each field is written into the clip's own `style` attribute, leaving every other declaration, stylesheet and script alone. Inline style beats the composition's stylesheets but not its animation of the same property, so check with `timeline_view`. `timeline_read` returns `style` with the fields set inline in this form; a value written another way, such as `color: var(--accent)`, is left out and kept until you set that field. Shadow and blur share `filter`, and a dip transition hides them while it runs, except on a cropped clip with a shadow. There the crop is written in `filter` too, as `url(...#crop)` ahead of the shadow, because a `clip-path` would cut the shadow off; set it with `setClip.crop`.
+`stroke` and `border` are set whole. A width of 0 hides a line the composition's styles draw, while `null` brings it back. Neither moves anything around it.
+
+Text fields, `stroke` included, need a text element and `objectFit` a video or image; other clips and audio are refused with `unsupported`, as is an undeclared font. A title takes only `blend`; the rest of its look is `setClip.title`. Each field is written into the clip's own `style` attribute, leaving every other declaration, stylesheet and script alone. Inline style beats the composition's stylesheets but not its animation of the same property, so check with `timeline_view`. `timeline_read` returns `style` with the fields set inline in this form; a value written another way, such as `color: var(--accent)`, is left out and kept until you set that field. Shadow and blur share `filter`, and a dip transition hides them while it runs, except on a cropped clip with a shadow. There the crop is written in `filter` too, as `url(...#crop)` ahead of the shadow, because a `clip-path` would cut the shadow off; set it with `setClip.crop`.
+
+#### Gradients
+
+`fill` with a `type` is a gradient of 2 to 12 colours. Each of its `stops` has a `color` and a `position` in percent:
+
+```json
+{
+  "type": "setClip",
+  "clipId": "badge",
+  "style": {
+    "fill": {
+      "type": "radial",
+      "x": 30,
+      "stops": [
+        { "color": "#ffd166", "position": 0 },
+        { "color": "#ef476f", "position": 60 },
+        { "color": "#26324a", "position": 100 }
+      ]
+    }
+  }
+}
+```
+
+| Type     | Its own fields                                                                                                                                                                   |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `linear` | `angle`: 90 runs left to right, 180, the default, top to bottom                                                                                                                  |
+| `radial` | `shape`: `ellipse` (the default) or `circle`; `size`, what the last colour reaches: `farthest-corner` (the default), `farthest-side`, `closest-corner`, `closest-side`; `x`, `y` |
+| `conic`  | `angle` where the first colour starts, clockwise from the top, 0 by default; `x`, `y`                                                                                            |
+
+`x` and `y` place the centre in percent of the box, 50 by default. `repeat: true` starts over past the last colour, for stripes and rings. `fill` is set whole, and stops come back sorted by position. A linear gradient of two colours at 0 and 100 reads back as `{from, to, angle}`.
+
+#### Image fills
+
+`fill` with a `src` draws an image from the project:
+
+```json
+{
+  "type": "setClip",
+  "clipId": "badge",
+  "style": { "fill": { "src": "assets/paper.jpg", "fit": "cover", "y": 0 } }
+}
+```
+
+| Field    | Value                                                                                                                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src`    | the image's path from the composition's own folder: `assets/paper.jpg` in `index.html`, `../assets/paper.jpg` in `compositions/scene.html`. A file the project doesn't have is refused with `not_found` |
+| `fit`    | `cover` (the default) fills the box and crops, `contain` shows all of it, `fill` stretches it, `none` keeps its own size                                                                                |
+| `x`, `y` | percent, 50 by default: 0 lines up the left or top edges, 100 the right or bottom                                                                                                                       |
+| `repeat` | `true` tiles it across the box, for textures                                                                                                                                                            |
+
+`fill` is set whole. `media_rename` and `media_relink` keep it pointing at its file.
 
 #### Blend modes
 
@@ -549,7 +607,7 @@ The stages run in that order on display-referred BT.709 RGB ([details](architect
 
 For a soft vignette over the whole edit, use `{"type":"setLook","grade":{"details":{"vignette":0.4,"vignetteFeather":0.8}}}`. Set `vignette` to 0 to turn it off and keep the shape.
 
-Some grades make an MP4 export much slower, such as a vignette on a clip that plays under a title, because the browser then has to draw those frames. When an edit adds five seconds or more of them, the reply's `notices` gives the number of frames and the reason.
+Some grades make an MP4 export much slower, such as grain or a vignette on a zoomed clip, because the browser then has to draw those frames. When an edit adds five seconds or more of them, the reply's `notices` gives the number of frames and the reason.
 
 `lut_import` copies a `.cube` 3D LUT from a full path on this computer into `luts/` and returns its path for `grade.lut.src`. It takes up to 65 points per axis and 16 MB, every value a finite number within ±4. `luts_list` lists the LUTs in `luts/`. `grade_save_lut` bakes a clip's grade into a new LUT there, at `size` 33 or 65, to reuse the look on other clips. It refuses spatial effects such as a vignette or scanlines, and source-only LUTs. History records the new file as the caller's import, so undo leaves it in `luts/`, as it leaves imported media.
 
@@ -754,7 +812,7 @@ Only the active version plays and exports. Names are 1 to 60 characters, distinc
 
 For motion the title presets do not cover, write the animation yourself as below.
 
-Animation in the root script sits at times on the whole video. Cutroom moves those times with a clip where it can be sure of them, but not in scripts with loops or functions, and pasted copies get new IDs those tweens do not target. Give each animated title its own scene file instead. HyperFrames places a scene's timeline at its host clip's start, so every edit carries the animation with it.
+Animation in the root script sits at times on the whole video. Cutroom moves those times with a clip where it can be sure of them, but not in scripts with conditions or callbacks, and pasted copies get new IDs those tweens do not target. Give each animated title its own scene file instead. HyperFrames places a scene's timeline at its host clip's start, so every edit carries the animation with it.
 
 Keep the `<script src="assets/vendor/gsap.min.js"></script>` a new project's `index.html` carries, so preview, thumbnails and export work offline. Imported projects may have no local copy, and their titles stay static. To fix one, copy `node_modules/gsap/dist/gsap.min.js` from the Cutroom install to `assets/vendor/gsap.min.js` in the project, and add that script tag to `index.html` before any script that uses GSAP.
 
@@ -836,15 +894,15 @@ Captions come from a transcript: transcribe a clip with `transcription_start`, i
 
 `edit.action` is one of:
 
-| Action      | Fields                                        | Does                                                                                                                                                                                                                                                                   |
-| ----------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `generate`  | `transcriptId`, `style?`, `replaceHandEdits?` | Without captions, writes them and places one Captions clip on the Captions track if it has room, else on a new one with `autoSelect` off. With captions, rewrites them to follow the words where they now play. Captions edited by hand need `replaceHandEdits: true`. |
-| `style`     | `transcriptId`, `style`                       | `karaoke` (each word lights up as it is spoken), `highlight` (a colour block behind the spoken word) or `plain`. Timing stays.                                                                                                                                         |
-| `font`      | `transcriptId`, `font`                        | A family the project declares with `@font-face` (`fonts_list`; add one with `fonts_add`), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Timing stays.                                                                      |
-| `word`      | `transcriptId`, `wordId`, text                | Changes how captions show one word. The transcript keeps its own text, and regenerating keeps the correction.                                                                                                                                                          |
-| `words`     | `transcriptId`, `wordIds`, text               | Shows one corrected word for several transcript words, such as a name misheard throughout. Give the text without punctuation: each word keeps its own. Cut words are corrected too.                                                                                    |
-| `transform` | `transcriptId`, `wordIds`, `transform`        | Sets the selected words' X and Y offsets in composition pixels, uniform scale and rotation in degrees. Omitted fields stay as saved. Pass null to reset.                                                                                                               |
-| `layout`    | `transcriptId`, optional settings below       | Split, join or hold lines and set position, size, colours and words per line. Omit fields to leave them alone.                                                                                                                                                         |
+| Action      | Fields                                        | Does                                                                                                                                                                                                                                                                                            |
+| ----------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generate`  | `transcriptId`, `style?`, `replaceHandEdits?` | Without captions, writes them and places one Captions clip on the Captions track if it has room, else on a new one with `autoSelect` off. With captions, rewrites them to follow the words where they now play. Captions edited by hand need `replaceHandEdits: true`.                          |
+| `style`     | `transcriptId`, `style`                       | `karaoke` (each word lights up as it is spoken), `highlight` (a colour block behind the spoken word) or `plain`. Timing stays.                                                                                                                                                                  |
+| `font`      | `transcriptId`, `font`                        | A family the project declares with `@font-face` (`fonts_list`; add one with `fonts_add`), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter. Timing stays.                                                                                               |
+| `word`      | `transcriptId`, `wordId`, text                | Changes how captions show one word. The transcript keeps its own text, and regenerating keeps the correction.                                                                                                                                                                                   |
+| `words`     | `transcriptId`, `wordIds`, text               | Corrects several words at once, such as a name misheard throughout. For a name heard as two to four words, give a list of their ids, neighbours in the transcript and in order: `[["w1","w2"],"w9"]`. Give the text without punctuation: each place keeps its own. Cut words are corrected too. |
+| `transform` | `transcriptId`, `wordIds`, `transform`        | Sets the selected words' X and Y offsets in composition pixels, uniform scale and rotation in degrees. Omitted fields stay as saved. Pass null to reset.                                                                                                                                        |
+| `layout`    | `transcriptId`, optional settings below       | Split, join or hold lines and set position, size, colours and words per line. Omit fields to leave them alone.                                                                                                                                                                                  |
 
 `captions_list` takes `transcriptId` for one transcript's captions, and `from` and `to` in composition seconds for the lines of a stretch. Without `from` or `to`, captions with more than 16 KB of lines, about seven minutes of speech, leave out `cues` and `layout.lines` and give `lineCount` and `linesLeftOut` instead. `captions_edit` answers the same way.
 
@@ -871,7 +929,7 @@ Captions come from a transcript: transcribe a clip with `transcription_start`, i
 }
 ```
 
-Each call is one undo step and returns what `captions_list` does: the captions clip and file, the style, `layout`, `font` (null for the default), `fonts` (the families `font` can name), each line in composition seconds, `edits` (corrected words by id), `stale`, and `handEdits`. `stale` is true when the captions no longer show the words where they play, or were made for another picture size; how lines break and how long they stay up does not count. `handEdits` lists what `generate` would replace in a file changed by hand: `lines` (breaks and timing) and `styling` (the stylesheet and markup). `notices` says when lines run across the camera in an Inset scene, how short a line must be to clear it, and the `bottom` that lifts every line above it. A `setScene` to `inset` that puts the camera under caption lines says the same in its own `notices`.
+Each call is one undo step and returns what `captions_list` does: the captions clip and file, the style, `layout`, `font` (null for the default), `fonts` (the families `font` can name), each line in composition seconds, `edits` (corrected words by id, empty for a word that shows as part of the one before it when both play), `stale`, and `handEdits`. `stale` is true when the captions no longer show the words where they play, or were made for another picture size; how lines break and how long they stay up does not count. `handEdits` lists what `generate` would replace in a file changed by hand: `lines` (breaks and timing) and `styling` (the stylesheet and markup). `notices` says when lines run across the camera in an Inset scene, how short a line must be to clear it, and the `bottom` that lifts every line above it. A `setScene` to `inset` that puts the camera under caption lines says the same in its own `notices`.
 
 The captions file is `compositions/captions.html` beside the composition (`captions-2.html` and so on when taken), a HyperFrames scene with one `<div class="caption-group clip">` per line. Its host clip carries `data-track-kind="captions"`, which HyperFrames reads as the caption track.
 
@@ -884,14 +942,26 @@ Captions follow edits:
 - Other edits that change where the words play, such as a ripple delete, move, trim or mute of the footage, rewrite the captions in the same undo step. A razor leaves them alone. On a locked Captions track, or one with sync lock off, they stay put and `captions_list` reports `stale: true`; call `generate` again, or choose **Update captions** in the Script panel.
 - `setFormat` with a new size lays captions out for it in the same undo step, and scales the X and Y of moved words with the text. Captions on a locked track, or one with sync lock off, keep their lines. Line breaks set by hand stay. A captions file whose styling was changed by hand stays as it is: the reply's `notices` names it and `captions_list` reports `stale: true`.
 - A layout saved with `captions_edit` or recognised exactly in an older file follows edits and survives `generate`. Font size scales with the picture's shorter side. Other hand edits stay protected: when a cut, restore or timeline edit moves their words, the file stays as it is, the reply's `notices` names it, and `captions_list` reports `stale: true`.
-- `style`, `font`, `word` and `transform` keep hand edits, or refuse with 409 when the change would have to replace one.
+- `style`, `font`, `word`, `words` and `transform` keep hand edits, or refuse with 409 when the change would have to replace one. Correcting a name to fewer words than it was heard as lays the lines out again.
 - Regenerating rewrites the file and keeps word corrections, the style, the font and the clip's look. A captions file Cutroom cannot read back is refused rather than overwritten.
 
 `captions_export` returns `{ format, filename, text }` for `format` `srt` or `vtt`: one cue per line, in the composition's seconds, from every piece of a split captions clip and clipped to each piece's edges. A line a split divides stays one cue while its pieces meet, and becomes one cue per part once they are moved apart.
 
 Import the entire recording in source seconds, including words left out of the edit. For a rough cut, use `transcripts_list` to read the word IDs and `transcript_edit` to cut or restore them. A partial import leaves those words out of Script until [local transcription](transcription.md) finds them. The import reply includes `wordCount`, `cutCount` and a `next` reminder.
 
-`transcript_import` and `transcription_start` take `mediaPath`, the file as `media_list` names it, and `sourceFile`, the timeline whose clips play it (`index.html` by default). A file has one script per timeline, and a clip that plays it through a link plays its words. Importing again replaces the words, keeps the transcript's id, and clears its captions' corrections and transforms, along with hand edits to the captions file. The reply's `replaced`, `captionCorrectionsCleared` and `captionHandEditsReplaced` say whether that happened.
+`transcript_import` and `transcription_start` take `mediaPath`, the file as `media_list` names it, and `sourceFile`, the timeline whose clips play it (`index.html` by default). A file has one script per timeline, and a clip that plays it through a link plays its words. To replace an existing script with `transcript_import`, explicitly set `replace: true`. Replacing keeps the transcript's id and clears its captions' corrections and transforms, along with hand edits to the captions file. The reply's `replaced`, `captionCorrectionsCleared` and `captionHandEditsReplaced` say whether that happened.
+
+If you used WhisperX to plan cuts, attach the full transcript to the source mic with your first `timeline_edit`. Include this field alongside `commands` and `expectedRevision`. A single `history_undo` reverses the edit and attachment. For later edits, omit `transcript`. The batch fails if the recording already has a script or does not play in the resulting timeline.
+
+```json
+{ "transcript": { "mediaPath": "assets/mic.wav", "file": "words.json" } }
+```
+
+Both `transcript_import` and the `transcript` field accept one of the following inputs alongside `mediaPath` and optional `language`.
+
+- `file` names a project-relative JSON file up to 32 MB. It can contain a WhisperX result, a word list, or an object with a `words` list.
+- `whisperX` accepts the result directly. Cutroom uses `word_segments` or, if empty or absent, `segments[].words`. Untimed words are skipped and counted.
+- `words` accepts entries with `id, text, start, end` or `w, s, e`. Use original media seconds for all times.
 
 `subtitles_import` takes the file as `transcript_import` does, with `format` and the file's `text`. Cue times are seconds into the media file. Each cue's words share its time in proportion to their length, so Script cuts and karaoke work word by word, roughly. Styling tags are dropped. A file is refused, with the line at fault, when a time is malformed or past 24 hours, a cue ends before it starts, an SRT cue has no number, a WebVTT file lacks its `WEBVTT` header, a cue holds over 2,000 characters, or the file is over 2 MB or 20,000 cues.
 
@@ -926,7 +996,7 @@ Each message from Cutroom's agent panel includes the project ID and a digest of 
 
 Claim a note before working on it, then complete it with a short note or block it with a question. To claim a blocked note answered in chat, pass the answer; it is saved on the note. `review_complete` records the latest history entry unless you pass a `revision`. A claim lasts for the current Cutroom run, or until the server stops for an outside client; unfinished claims then return to the queue. Once sent, a note cannot be edited with `annotation_update` or removed with `annotation_remove`; withdraw it instead.
 
-An outside client may also accept, send back, answer, reorder, restore and release notes, and `review_accept_all` accepts every pending agent edit in a `composition`, or the whole project without one, returning `{ accepted }`. Cutroom's own agent may release its claim but cannot accept, send back, answer, reorder or restore. `review_reorder` takes `noteId` and `beforeId`, another unfinished note or `null` for the end.
+An outside client may also accept, send back, answer, reorder, restore and release notes. `review_accept_all` clears agent edit marks in a `composition` or the whole project and returns `{ accepted }`. The edits are already applied. Clearing marks preserves the edits, Undo history and note statuses. Cutroom's own agent may release its claim but cannot accept, send back, answer, reorder or restore. `review_reorder` takes `noteId` and `beforeId`, another unfinished note or `null` for the end.
 
 When a run has several claimed notes, pass `noteId` to each tool that edits a timeline, scene or script, such as `source_write`, `timeline_edit` or `captions_edit`. With one claimed note it is automatic, and ambiguous edits are refused before writing, so accepting one note never accepts another note's clips.
 
@@ -963,7 +1033,7 @@ One export runs at a time across all projects, from the editor or MCP. A second 
 
 When an MP4 export draws overlays separately, `export_status` includes the same counts as the editor in `notes`, for example `"Overlays: 1 rendered, 3 reused."`.
 
-`export_status` takes `jobId`, or `projectId` alone for that project's latest export, and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. An export started with `loudness` returns `loudness`: `lufs` and `truePeak` (dBTP) measured from the file, the `gainDb` applied, and `limitedDb`, the most the limiter lowered a peak. Up to four videos and stills of any shape, placed with `x`, `y`, `scale` and `crop`, draw from their sources too, at any speed or with a ramp. When a span needs the whole frame captured, such as a dip or blur over footage or a picture rotated, faded or zoomed over another, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
+`export_status` takes `jobId`, or `projectId` alone for that project's latest export, and returns `status` (`complete`, `failed` or `cancelled` when done), `stage`, `progress` from 0 to 100, `estimate` (`{ milliseconds, stage }` or null), `outputPath`, `sizeBytes`, `error` with a next step, `format`, `size`, `fps`, `range`, and once an export drawn from its sources finishes, `encoder`, with `gpuFailure` when NVENC failed and libx264 took over. An export started with `loudness` returns `loudness`: `lufs` and `truePeak` (dBTP) measured from the file, the `gainDb` applied, and `limitedDb`, the most the limiter lowered a peak. Up to four videos and stills of any shape, placed with `x`, `y`, `scale` and `crop`, draw from their sources too, at any speed or with a ramp. When a span needs the whole frame captured, such as a dip or blur over footage or a picture rotated, faded or zoomed over another, `captureNotes` lists it with the reason. Finished jobs stay readable for five minutes; after that, `export_list` still has the file. Jobs started in the editor show here too, and agent jobs show in the editor's Export indicator.
 
 For MP4, MOV and WebM, `status: "complete"` means the file is ready to open. Keep polling `export_status` by `jobId` while `checks.status` is `"checking"` to get the saved file's results:
 
@@ -1021,8 +1091,8 @@ Use `side: "from"` for a `from` tween's properties or a `fromTo` tween's startin
 
 When `motion_read` gives `fadeReason: null`, `motion_add_fade` adds a fade-in to the clip: pass `composition`, `clipId`, `expectedVersion` and a `frame` on the clip. It adds one linear opacity tween lasting half a second, or what remains of the clip, as one undo step.
 
-## Authored text layers
+## Parts of a graphic
 
-`layer_text_list` takes `projectId`, a timed graphic's `clipId` and its HTML `composition` (`index.html` by default). It returns the source `version` and each text layer's `id`, `text`, and `reason` when it can only be edited in Source. Nested timed elements and scenes are edited on their own.
+`layer_text_list` takes `projectId`, an HTML `composition` (`index.html` by default) and a timed graphic's `clipId`. Leave `clipId` out for the elements outside every clip, as most of a scene's are. It returns the source `version` and `parts`: every element inside the graphic, or outside the clips, in source order, with its `id`, `name`, `tag`, `depth`, own `text`, `style` and `opacity`. `reason` says why its words can only be edited in Source, `replaced` that a script shows other words in their place later on, and `scripted` names the look fields a script sets, which `layer_text_update` refuses. A script in the file is no other obstacle. A part without an authored ID gets one such as `@2.0`, its place in the graphic or the composition, so list again after adding or removing elements. `layers` holds only the texts with an authored ID. Nested scenes are edited on their own.
 
-`layer_text_update` takes the same fields with `layerId`, `expectedVersion` and the new `text`, and replaces that layer's words as one undo step. The clip must be on an unlocked track. List again after a conflict.
+`layer_text_update` takes the same fields, with the same `clipId` or none, and `layerId`, `expectedVersion` and any of `text`, `style` and `opacity`, and changes that part as one undo step. `layerId` is the `id` of a part or layer. `style` takes the same fields as `setClip.style`, which `timeline_commands` gives for `setClip`, written inline on the part, and `null` puts a field or the opacity back to the composition's styles. The clip must be on an unlocked track. List again after a conflict.

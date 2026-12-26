@@ -55,7 +55,15 @@ export function ImageVariableMenu({
       options={
         selected
           ? images
-          : [{ value, label: value || "Choose image" }, ...images]
+          : [
+              {
+                value,
+                label:
+                  value ||
+                  (images.length ? "Choose image" : "No images in Media"),
+              },
+              ...images,
+            ]
       }
       readOnly={images.length === 0}
       onChange={(next) => {

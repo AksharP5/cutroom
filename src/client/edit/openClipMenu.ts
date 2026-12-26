@@ -151,9 +151,18 @@ function muteCamera(
     run: () => {
       onRun();
       if (useTimeline.getState().view?.composition !== view.composition) return;
-      void editTimeline(projectId, { name: label }, (current) =>
-        silenceUnderRecording(current, files),
-      );
+      void editTimeline(projectId, { name: label }, (current) => {
+        const commands = silenceUnderRecording(current, files);
+        if (!commands.length)
+          showToast(
+            "Camera sound unchanged. Check the linked recording.",
+            null,
+            {
+              tone: "info",
+            },
+          );
+        return commands;
+      });
     },
   };
 }
@@ -187,6 +196,9 @@ export function openClipMenu(
 ) {
   const { view, selection, keyframeRows } = useTimeline.getState();
   if (!view) return;
+  // The menu acts on the whole clip, so a part of it is let go.
+  const { part, ...clips } = selection;
+  if (part) useTimeline.setState({ selection: clips });
   const { gap } = selection;
   const row = mediaRow(
     view.composition,

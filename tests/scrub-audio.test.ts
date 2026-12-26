@@ -389,6 +389,33 @@ test("the cache fetches what is wanted nearest first and lets go of the least re
   cache.close();
 });
 
+test("chunks decoded while their file is made play at once, nearest first and one at a time", async () => {
+  const fetched: number[] = [];
+  let loading = 0;
+  let most = 0;
+  let making = true;
+  const cache = createChunkCache({
+    load: async ({ index }) => {
+      fetched.push(index);
+      loading++;
+      if (making) most = Math.max(most, loading);
+      await Bun.sleep(1);
+      loading--;
+      if (index === 2) making = false;
+      return { kind: "samples", samples: new Int16Array(8), making };
+    },
+    send() {},
+    drop() {},
+  });
+  cache.want(chunks(1, 0, 2, 3, 4));
+  await until(() => cache.held().length === 5);
+  await Bun.sleep(20);
+  // The file is made by the third chunk: it replaces the first two, and the rest follow.
+  expect(fetched).toEqual([1, 0, 2, 1, 0, 3, 4]);
+  expect(most).toBe(1);
+  cache.close();
+});
+
 test("a source being made or failing is read one chunk at a time until it answers", async () => {
   const fetched: number[] = [];
   let failures = 0;

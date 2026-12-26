@@ -339,6 +339,14 @@ test("a restored Script word opens its timeline at the word, past the cached end
   await root.dblclick();
   await expect(root).toHaveAttribute("aria-current", "true");
 
+  // Even a struck word opens its timeline. Return to the root with the
+  // selection intact to exercise a restore on a background timeline.
+  await end.click();
+  await expect(composition).toHaveText("Cut");
+  await expect(duration).toHaveText("00:00:02:00");
+  await root.dblclick();
+  await expect(root).toHaveAttribute("aria-current", "true");
+
   const timeline = `**${url}/timeline?composition=Cut.html`;
   const held = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
@@ -347,7 +355,6 @@ test("a restored Script word opens its timeline at the word, past the cached end
     await held.promise;
     await route.continue();
   });
-  await end.click();
   await panel.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(end).not.toHaveClass(/word-cut/);
   await expect(root).toHaveAttribute("aria-current", "true");
@@ -1117,4 +1124,93 @@ test("cutting a word a tag repeats cuts both places, and the panel says where th
   await page.keyboard.press("Control+z");
   await expect(word("two")).not.toHaveClass(/word-cut/);
   await expect(panel.getByRole("status")).toHaveCount(0);
+});
+
+test("Script opens the microphone transcript attached with a linked cut and imports a WhisperX replacement", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Attached script" },
+      })
+    ).json(),
+  );
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=blue:s=320x180:r=30:d=4",
+    "-c:v",
+    "libx264",
+    join(project.path, "screen.mp4"),
+  ]);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=4",
+    join(project.path, "mic.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="4"><video id="screen" muted src="screen.mp4" data-start="0" data-duration="4" data-track-index="0" data-link="pair"></video><audio id="mic" src="mic.wav" data-start="0" data-duration="4" data-track-index="1" data-link="pair"></audio></main></body></html>',
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(url + "/timeline")).json(),
+  );
+  const edited = await request.post(url + "/commands", {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { type: "removeRanges", ranges: [{ from: 30, to: 60 }], ripple: true },
+      ],
+      transcript: {
+        mediaPath: "mic.wav",
+        words: [
+          { w: "Start", s: 0.1, e: 0.9 },
+          { w: "repeat", s: 1.2, e: 1.6 },
+          { w: "here", s: 2.1, e: 2.4 },
+        ],
+      },
+    },
+  });
+  expect(edited.ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(page.getByLabel("Footage", { exact: true })).toHaveText(
+    "mic.wav",
+  );
+  const panel = page.getByRole("region", { name: "Script editor" });
+  await expect(panel.locator(".word-cut")).toHaveText("repeat");
+  await panel.getByRole("button", { name: "repeat", exact: true }).click();
+  await expect(
+    panel.getByRole("button", { name: "Restore", exact: true }),
+  ).toBeEnabled();
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: "mic.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        segments: [
+          {
+            words: [
+              { word: "New", start: 0.1, end: 0.6 },
+              { word: "take", start: 1.25, end: 1.8 },
+            ],
+          },
+        ],
+      }),
+    ),
+  });
+  await expect(panel.locator(".word-cut")).toHaveText("take");
+  await expect(
+    panel.getByRole("button", { name: "New", exact: true }),
+  ).toBeVisible();
 });

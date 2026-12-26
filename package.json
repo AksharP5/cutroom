@@ -1,6 +1,6 @@
 {
   "name": "cutroom",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "private": true,
   "description": "A local video studio with native agents, visual review, and script editing.",
   "type": "module",
@@ -56,7 +56,7 @@
     "acorn-walk": "8.3.5",
     "gsap": "3.15.0",
     "hono": "4.13.17",
-    "hyperframes": "0.10.69",
+    "hyperframes": "0.10.72",
     "lightningcss": "1.33.0",
     "linkedom": "0.18.12",
     "parse5": "8.1.1",

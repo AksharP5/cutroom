@@ -5,7 +5,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { APIRequestContext } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 
 /** A project of cards on V1, each `[id, start, duration]` in seconds, and a way to read its timeline. */
 async function cardProject(
@@ -95,7 +95,7 @@ test("an agent edit shows while its author is loading and can still be undone fr
       "intro",
     ]);
     await expect(label).toContainText("INTRO");
-    await expect(page.locator('[data-agent-span="intro"]')).toBeVisible();
+    await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   } finally {
     details.resolve();
   }
@@ -134,6 +134,8 @@ test("agent work shows as one ruler span per run of changed clips, and Show reve
   await expect(first).toBeInViewport();
   await expect(time).toHaveText(playhead);
   await page.screenshot({ path: info.outputPath("span-shown.png") });
+  await expect(first).toHaveCount(0);
+  await openAgentEdits(page);
   await first.hover();
   await expect(first).toHaveAttribute(
     "title",
@@ -144,7 +146,9 @@ test("agent work shows as one ruler span per run of changed clips, and Show reve
   await expect(time).not.toHaveText(playhead);
   const changes = page.locator(".inspector-history");
   await expect(changes).toContainText("Retitle the cards");
-  await expect(changes.getByRole("button", { name: "Accept" })).toBeVisible();
+  await expect(
+    changes.getByRole("button", { name: "Clear mark" }),
+  ).toBeVisible();
   await page.keyboard.press("Control+Minus");
   await page.keyboard.press("Shift+z");
   await expect(page.locator("[data-agent-span]")).toHaveCount(2);
@@ -152,7 +156,7 @@ test("agent work shows as one ruler span per run of changed clips, and Show reve
   await expect(page.locator('[data-agent-span~="c"]')).toHaveCount(0);
 });
 
-test("a span too narrow for its brackets is a tick, and a drag from it scrubs without opening it", async ({
+test("a narrow span shows as a dot, and a drag from it scrubs without opening it", async ({
   page,
   request,
   baseURL,
@@ -166,6 +170,7 @@ test("a span too narrow for its brackets is a tick, and a drag from it scrubs wi
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator('[data-clip="a"]')).toBeVisible();
   await agentRetitle(baseURL!, project.id, (await read()).revision, ["b"]);
+  await openAgentEdits(page);
   const tick = page.locator('[data-agent-span="b"]');
   await expect(tick).toHaveClass(/\btick\b/);
   const box = (await tick.boundingBox())!;
@@ -222,6 +227,7 @@ test("an agent ripple delete marks a single tick at the cut point instead of spa
   );
   expect(response.ok()).toBe(true);
 
+  await openAgentEdits(page);
   const tick = page.locator('[data-agent-span="frame:300"]');
   await expect(tick).toBeVisible();
   await expect(tick).toHaveClass(/\btick\b/);

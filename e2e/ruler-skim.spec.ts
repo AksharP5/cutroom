@@ -10,7 +10,7 @@ import { makeScaleProject } from "../scripts/scale-performance-project";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 import { waitForTimelineBodies } from "./timeline-picks";
 import { installWorkCounters, settle } from "./work-counts";
 
@@ -113,6 +113,7 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   await labels;
+  await openAgentEdits(page);
   await filmstripSettle(page, view.timeline.clips);
 
   const ruler = page.locator(".tl-ruler");

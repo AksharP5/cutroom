@@ -258,6 +258,9 @@ test("slowing a clip in the Inspector and through MCP plays a bed under it on an
       "Set speed to 50% for take.mp4, left a gap on V2 in 1 place",
     );
     await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Agent edits", exact: true })
+      .click();
     const row = page
       .getByRole("list", { name: "Agent changes" })
       .getByRole("listitem")

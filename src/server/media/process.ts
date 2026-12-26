@@ -1,10 +1,11 @@
 import { fileURLToPath } from "node:url";
+import { tiedBun } from "../tied";
 import { MediaEventSchema } from "./protocol";
-import type { FillTask, MediaTask } from "./protocol";
+import type { MediaTask, TranscribeTask } from "./protocol";
 import type { z } from "zod";
 
 export function startMediaWorker(
-  task: MediaTask | FillTask,
+  task: MediaTask | TranscribeTask,
   workerUrl: URL,
   stopTimeoutMs: number,
   /** Progress, each piece of an editing proxy as it is made, and a filmstrip sheet's tiles. */
@@ -15,7 +16,7 @@ export function startMediaWorker(
     >,
   ) => void = () => {},
 ) {
-  const child = Bun.spawn([process.execPath, fileURLToPath(workerUrl)], {
+  const child = Bun.spawn([...tiedBun, fileURLToPath(workerUrl)], {
     // Bun owns a Blob's write, so a worker stopped before it reads a long proxy plan cannot fail the server.
     stdin: new Blob([JSON.stringify(task)]),
     stdout: "pipe",

@@ -47,11 +47,13 @@ Cutroom's reads and review bookkeeping run without asking. Edits, withdrawals an
 
 A timeline approval lists each command in plain words, such as "Move Call to action to 00:00:24:00". Other approvals ask a short question, such as "Run this command?", with the command in full. **Details** shows the exact request. On an edit approval, choose **Always allow Cutroom edits** to allow Cutroom's own edit tools for this project. Shell commands and other MCP servers keep their own permissions, and project creation and import still ask. The Agent panel shows the saved choice with **Revoke**, which also stops any active run.
 
+The loudness tool can measure or edit audio. **Measure** reads the mix or a saved export. **Normalize** and **Even out** change clip gains.
+
 Cutroom only lets agents edit composition HTML, CSS, JavaScript, TypeScript, SVG and JSON. Hidden paths, agent instructions and tooling configuration are refused even after an approval; edit those outside Cutroom.
 
-The timeline ruler marks clips an agent changed with a dashed span, one per unbroken run of changed clips. A ripple delete leaves a cut mark where it closed. Hover a cut mark for the edit's label and, for a range delete or Script cut, how much it removed and which words, such as `Cut every pause · 0.4 s · "um,"`. Alt+' and Alt+; jump to the next or previous span or cut mark.
+Expand **Review → Agent edits** to see marks on the timeline ruler and the strip below the viewer. Collapse the list or switch panels to hide the marks and keep the edits. A thin grey line on the ruler marks each unbroken run of clips an agent changed. A ripple delete leaves a dot where the cut closed. Hover a cut mark for the edit's label and, for a range delete or Script cut, how much it removed and which words, such as `Cut every pause · 0.4 s · "um,"`. Even with the list closed, `Alt+'` and `Alt+;` jump to the next or previous change and briefly highlight it on the ruler.
 
-Accepting a completed review note clears the marks of the edits made for it. **Accept all agent changes** in Review accepts every pending agent edit in the project, including direct chat edits, and leaves note statuses alone. Returning a clip to its accepted state also clears its span.
+Agent edits take effect immediately. In Review, expand **Agent edits** to jump to a change or undo it. **Clear mark** removes its highlight and **Clear all marks** removes highlights across the project. Both keep the edits, Undo history and note statuses. Accepting a completed review note also clears the marks of edits made for that note.
 
 ## Review queue
 

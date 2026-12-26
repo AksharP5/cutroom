@@ -9,6 +9,7 @@ import {
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
 import type { CommandInput, Transition } from "../src/shared/timeline/schema";
+import type { Scene } from "../src/shared/timeline/scene";
 import {
   parseComposition,
   patchComposition,
@@ -405,6 +406,73 @@ test("a linked transition edit refuses a locked or concurrently changed partner"
     })),
   };
   expect(() => applyAll(locked, commands)).toThrow("locked");
+});
+
+test("Alt+T dissolves the picture on show when a camera and screen take or B-roll share a cut", () => {
+  const cut = (name: string, src: string, track: number) =>
+    [0, 3]
+      .map(
+        (start, i) =>
+          `<video id="${name}${i}" src="${src}" muted data-start="${start}" data-duration="3" data-media-start="${start + 2}" data-track-index="${track}" data-link="take${i}"></video>`,
+      )
+      .join("\n");
+  const take = [cut("screen", "screen.mp4", 0), cut("camera", "camera.mp4", 1)];
+  const picked = (
+    commands: CommandInput[] = [],
+    { above = "", selection = [] as string[] } = {},
+  ) => {
+    const { timeline } = parseComposition(
+      page([...take, above].join("\n")),
+      emptyTimelineSettings(),
+      {
+        mediaLengths: new Map(
+          ["screen.mp4", "camera.mp4", "broll.mp4"].map((src) => [src, 20]),
+        ),
+      },
+    );
+    const edited = applyAll(
+      timeline,
+      [
+        { type: "setSource", src: "camera.mp4", role: "camera" } as const,
+        { type: "setSource", src: "screen.mp4", role: "screen" } as const,
+        ...commands,
+      ].map((command) => CommandSchema.parse(command)),
+      { frameSize: { width: 1920, height: 1080 } },
+    );
+    return addTransition(
+      edited,
+      { selection: new Set(selection), frame: 80 },
+      "video",
+    ).commands;
+  };
+  const on = (name: string) => [
+    expect.objectContaining({ from: `${name}0`, to: `${name}1` }),
+  ];
+  const scene = (scene: Scene, from = 0, to = 180): CommandInput => ({
+    type: "setScene",
+    from,
+    to,
+    scene,
+  });
+  // With no scene the camera above covers the screen.
+  expect(picked()).toEqual(on("camera"));
+  expect(picked([scene("camera")])).toEqual(on("camera"));
+  // The screen selected by itself is still what gets it.
+  expect(picked([scene("camera")], { selection: ["screen0"] })).toEqual(
+    on("screen"),
+  );
+  expect(
+    picked([scene("camera")], { selection: ["screen0", "camera0"] }),
+  ).toEqual(on("camera"));
+  expect(picked([scene("camera", 60, 120)])).toEqual(on("camera"));
+  expect(picked([scene("screen")])).toEqual(on("screen"));
+  expect(picked([scene("camera"), scene("screen", 60, 120)])).toEqual(
+    on("screen"),
+  );
+  expect(picked([scene("inset", 60, 120)])).toEqual(on("screen"));
+  expect(
+    picked([scene("screen")], { above: cut("broll", "broll.mp4", 2) }),
+  ).toEqual(on("broll"));
 });
 
 test("a selected sound run crossfades each cut for 2 frames, skips a continuing source and a cut without handles, and fades its open start", () => {

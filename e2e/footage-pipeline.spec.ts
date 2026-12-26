@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import sharp from "sharp";
 import { z } from "zod";
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
 import {
@@ -17,6 +18,7 @@ import {
   type Project,
 } from "../src/shared/project";
 import { PipelineResponseSchema } from "../src/shared/pipeline";
+import { PlaybackSampleSchema } from "../src/shared/playbackLog";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
@@ -639,6 +641,81 @@ test("the default viewer shows footage when WebGL2 is unavailable", async ({
   const [picture] = await compare(page, [shot], [shot]);
   expect(picture?.numbers[0]).toBe(48);
   expect(errors).toEqual([]);
+});
+
+test("a stalled GPU upload hands playback back to the preview until a fresh frame is ready", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 60, den: 1 },
+    () =>
+      [0, 3, 1, 4, 0, 2, 1, 3]
+        .map(
+          (from, i) =>
+            `<video id="part${i}" src="a.mp4" muted data-start="${i}" data-duration="1" data-media-start="${from}" data-track-index="0" style="${fill}"></video>`,
+        )
+        .join(""),
+    "",
+    480,
+  );
+  await numbered(
+    join(created.path, "a.mp4"),
+    "60/1",
+    undefined,
+    "format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+  );
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const copyTo = VideoFrame.prototype.copyTo;
+    VideoFrame.prototype.copyTo = async function (...args) {
+      const planes = await copyTo.apply(this, args);
+      const canvas = document.querySelector<HTMLCanvasElement>(
+        ".edit-pipeline[data-hold]",
+      );
+      if (canvas) {
+        delete canvas.dataset.hold;
+        await new Promise<void>((resolve) => {
+          window.addEventListener("release-upload", () => resolve(), {
+            once: true,
+          });
+        });
+      }
+      return planes;
+    };
+  });
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  const canvas = page.locator(".edit-pipeline");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await page.keyboard.press("Space");
+  await expect
+    .poll(async () => Number(await canvas.getAttribute("data-frame")))
+    .toBeGreaterThan(15);
+  const written = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/playback-log") &&
+      PlaybackSampleSchema.parse(
+        response.request().postDataJSON(),
+      ).stall?.includes("GPU upload") === true,
+  );
+  const held = await canvas.evaluate((canvas: HTMLCanvasElement) => {
+    canvas.dataset.hold = "";
+    return Number(canvas.dataset.frame);
+  });
+  await expect(canvas).not.toHaveAttribute("data-hold", "");
+  await expect(stage).toHaveAttribute("data-pipeline", "off", {
+    timeout: 4000,
+  });
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect((await written).ok()).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("release-upload")));
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect
+    .poll(async () => Number(await canvas.getAttribute("data-frame")))
+    .toBeGreaterThan(held + 60);
 });
 
 test("GPU context loss during a frame upload leaves the native picture visible", async ({
@@ -1444,7 +1521,7 @@ test("a look drawn before the file listing arrives is drawn again then, not on t
   expect(await draws()).toBe(early + 1);
 });
 
-test("a cutout without its matte stays on screen when the title under it is lifted and restored at rest", async ({
+test("a cutout stays visible through GPU context loss and edits to the title beneath it", async ({
   page,
   request,
 }) => {
@@ -1507,6 +1584,36 @@ test("a cutout without its matte stays on screen when the title under it is lift
     }, shot);
     return red! < 100 && bluePart! > 150;
   };
+  expect(await blue()).toBe(true);
+
+  // The page takes back the whole picture while the upper canvas is unavailable.
+  const above = page.locator(".edit-pipeline-above");
+  const loss = await above.evaluateHandle(async (canvas: HTMLCanvasElement) => {
+    const extension = canvas
+      .getContext("webgl2")
+      ?.getExtension("WEBGL_lose_context");
+    if (!extension) throw new Error("Cannot force context loss");
+    await new Promise<void>((resolve) => {
+      canvas.addEventListener("webglcontextlost", () => resolve(), {
+        once: true,
+      });
+      extension.loseContext();
+    });
+    return extension;
+  });
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await blue()).toBe(true);
+  await typeFrame(page, 21, 30);
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await blue()).toBe(true);
+  await loss.evaluate((extension) => extension.restoreContext());
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(page.locator(".edit-pipeline")).toHaveAttribute(
+    "data-frame",
+    "21",
+  );
+  await expect(above).toBeVisible();
   expect(await blue()).toBe(true);
 
   // Without the title the cutout moves from the canvas above the page to the one below it.
@@ -2174,7 +2281,7 @@ test("the original benchmark markup draws graded cuts under two GSAP scene mount
   ]);
 });
 
-test("a 4K60 source stays native while overlapping HD footage and after a cut", async ({
+test("a 4K60 source over HD footage draws the same frames before and after its editing proxy is made", async ({
   page,
   request,
 }) => {
@@ -2208,8 +2315,81 @@ test("a 4K60 source stays native while overlapping HD footage and after a cut", 
     },
   });
   const shots = await pictures(page, created, 60, [24, 31, 82, 26], true, true);
+  await expect
+    .poll(
+      async () =>
+        PipelineResponseSchema.parse(
+          await (
+            await request.get(`/api/cutroom/projects/${created.id}/pipeline`)
+          ).json(),
+        ).plan,
+      { timeout: 60_000 },
+    )
+    .toMatchObject({
+      drawable: { hd: "fill", uhd: "fill" },
+      hyperframes: {},
+    });
+  shots.push(
+    ...(await pictures(page, created, 60, [24, 31, 82, 26], true, true)),
+  );
   const result = await compare(page, shots, shots);
-  expect(result.map(({ numbers }) => numbers[1])).toEqual([24, 61, 112, 26]);
+  expect(result.map(({ numbers }) => numbers[1])).toEqual([
+    24, 61, 112, 26, 24, 61, 112, 26,
+  ]);
+});
+
+test("stopping on an enlarged 4K clip draws the detail its editing proxy lost", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  // Lines one source pixel wide average to grey in a 1080p proxy.
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      `<video id="lines" src="lines.mp4" muted data-start="0" data-duration="${seconds(60)}" data-track-index="0" style="${fill}"></video>`,
+  );
+  await edit(request, created, [
+    { type: "setClip", clipId: "lines", scaleX: 8, scaleY: 8 },
+  ]);
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i"],
+    "color=black:s=3840x2160:r=30:d=2,format=gray,geq=lum='255*mod(X\\,2)',format=yuv420p",
+    ...["-c:v", "libx264", "-preset", "ultrafast", "-qp", "10"],
+    ...["-threads", "4", "-g", "15", join(created.path, "lines.mp4")],
+  ]);
+  const proxy = `/api/cutroom/projects/${created.id}/media/proxy?path=lines.mp4`;
+  await expect
+    .poll(async () => (await request.get(proxy)).status(), { timeout: 60_000 })
+    .toBe(200);
+  const spread = async () => {
+    const { data, info } = await sharp(
+      await capture(page.locator(".edit-picture")),
+    )
+      .greyscale()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const row = data.subarray(
+      info.width * (info.height >> 1),
+      info.width * ((info.height >> 1) + 1),
+    );
+    return Math.max(...row) - Math.min(...row);
+  };
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "true");
+  });
+  await page.goto(`/#project/${created.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  await typeFrame(page, 20, 30);
+  await expect(
+    page.locator('.edit-pipeline[data-standin="false"]'),
+  ).toHaveAttribute("data-frame", "20");
+  await expect.poll(spread, { timeout: 20_000 }).toBeGreaterThan(100);
 });
 
 for (const { name, file, encoder } of [

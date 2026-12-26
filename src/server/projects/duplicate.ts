@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants, createWriteStream, readFileSync } from "node:fs";
+import { constants, createWriteStream } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import {
   chmod,
@@ -44,6 +44,7 @@ import { projectMutationGuard } from "./authorization";
 import { projectStatePath, unavailableProjectFile } from "./path";
 import { onCopyQueue, stagedName } from "./mediaImport";
 import { reviewNotesOnly } from "./review";
+import { RENDER_STAGING_PREFIX, bootId } from "../hyperframes/ownedDirectories";
 import { projectOutputs } from "../hyperframes/renders";
 import type { ReviewService } from "./review";
 import { projectSlug } from "./store";
@@ -132,15 +133,6 @@ export function copyName(name: string, taken: Iterable<string>) {
 const inside = (root: string, path: string) =>
   path === root || path.startsWith(`${root}${sep}`);
 
-/** Identifies this boot, so a staging folder from before a restart is known to be abandoned. */
-const bootId = () => {
-  try {
-    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  } catch {
-    return null;
-  }
-};
-
 /**
  * Walks real directories through open handles, refusing a folder swapped for a link mid-walk.
  */
@@ -176,8 +168,7 @@ async function snapshot(root: string) {
   let outputs: Set<string> | undefined;
   const skip = (path: string, parent: string, name: string) =>
     LEFT_BEHIND.has(path) ||
-    (path.startsWith("renders/") &&
-      /^\.cutroom-render-[\da-z]{6}$/i.test(name)) ||
+    (path.startsWith("renders/") && name.startsWith(RENDER_STAGING_PREFIX)) ||
     stagedName.test(name) ||
     // Atomic writes in progress.
     (parent === ".cutroom" && name.endsWith(".tmp"));

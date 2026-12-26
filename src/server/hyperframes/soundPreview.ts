@@ -4,7 +4,7 @@ import { requestSubPath } from "@hyperframes/studio-server";
 import { isPrivateProjectFile } from "@hyperframes/studio-server/safe-path";
 import { mediaKind } from "../../shared/media";
 import type { Project } from "../../shared/project";
-import type { MediaService, OriginalSounds, RampPins } from "../media/service";
+import type { MediaService, SoundOptions } from "../media/service";
 
 /** The query that asks for a preview video's sound alone. */
 export const SOUND_PARAM = "cutroom-sound";
@@ -16,15 +16,14 @@ export function previewSound(
   media: Pick<MediaService, "sound">,
   project: Project,
   path: string,
-  pins?: RampPins,
-  originals?: OriginalSounds,
+  options?: SoundOptions,
 ) {
   if (
     mediaKind(path)?.kind !== "video" ||
     isPrivateProjectFile(project.path, join(project.path, path))
   )
     return Promise.resolve(null);
-  return media.sound(project, path, pins, originals);
+  return media.sound(project, path, options);
 }
 
 /**
@@ -49,11 +48,13 @@ export async function soundResponse(
 /**
  * Points each `<audio>` that plays a project video whose sound the media service copies at that
  * copy once it is made, and starts the copies not made yet, so the next page the preview loads
- * plays them. `pins` keep the copies it names through cache eviction while the document is open:
+ * plays them. For MKV recordings the viewer can prepare that page when the WAV is ready.
+ * `pins` keep the copies it names through cache eviction while the document is open:
  * an element whose URL served the video file and then the copy, or the reverse, stalls or fails
  * to decode. A seek in the video file reads the picture's bytes
  * around the sound it needs, which can hold play for half a second or more. The copy has the same
- * packets on the same clock. Export and every other reader keep the video file.
+ * packets on the same clock. `copied` records which URLs this page uses so a live gain edit
+ * checks the same URL even if another copy has finished since. Export keeps the video file.
  */
 export async function soundPreview(
   html: string,
@@ -61,8 +62,7 @@ export async function soundPreview(
   prefix: string,
   project: Project,
   media: Pick<MediaService, "sound">,
-  pins?: RampPins,
-  originals?: OriginalSounds,
+  { copied, ...options }: SoundOptions & { copied: Set<string> },
 ) {
   if (!html.includes("<audio")) return html;
   let base: string | null = null;
@@ -104,7 +104,7 @@ export async function soundPreview(
         async (path) =>
           [
             path,
-            await previewSound(media, project, path, pins, originals).catch(
+            await previewSound(media, project, path, options).catch(
               (error: unknown) => {
                 console.warn("Could not copy the preview's sound:", error);
                 return null;
@@ -114,11 +114,8 @@ export async function soundPreview(
       ),
     ),
   );
-  const copied = new Set(
-    [...paths]
-      .filter(([, path]) => copies.get(path)?.artifact)
-      .map(([src]) => src),
-  );
+  for (const [src, path] of paths)
+    if (copies.get(path)?.artifact) copied.add(src);
   if (!copied.size) return html;
   return new HTMLRewriter()
     .on("audio[src]", {

@@ -1,4 +1,4 @@
-import { test as base, type BrowserContext } from "@playwright/test";
+import { test as base, type BrowserContext, type Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { addStarterClips } from "../tests/starter-clips";
 
@@ -58,3 +58,8 @@ export const test = base.extend<{ leftLayout: "focus" | "split" | null }>({
   },
 });
 export { expect } from "@playwright/test";
+
+export async function openAgentEdits(page: Page) {
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Agent edits", exact: true }).click();
+}

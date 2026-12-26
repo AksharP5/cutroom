@@ -69,6 +69,11 @@ export function renderFailure(reported: ExportStage["code"], cause: string) {
     return `${label} failed. The pictures extracted for clip ${missing} were not where frame capture looked for them. This is a Cutroom bug; try again, and report it if it repeats.`;
   if (/\[BrowserManager\] No verified browser/.test(cause))
     return MISSING_BROWSER;
+  if (/Page crashed/i.test(cause))
+    return "The browser page drawing the export crashed. Try again, and report it if it repeats.";
+  const busy = /kept the page busy for (\d+)ms/.exec(cause)?.[1];
+  if (busy)
+    return `The browser page drawing the export did not respond for ${Math.round(Number(busy) / 1000)} seconds, so the export stopped. A script that never finishes or many videos playing at once can cause this.`;
   const prefix = `${label} failed.`;
   if (diskFull(cause))
     return `${prefix} Free space on the export and Cutroom data drives, then try again.`;

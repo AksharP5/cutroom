@@ -14,6 +14,7 @@ import { createMatteRoutes } from "../src/server/matte/routes";
 import { createMatteService } from "../src/server/matte/service";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
+import { reservePort } from "./reserve-port";
 
 const tools = !!Bun.which("ffmpeg") && !!Bun.which("ffprobe");
 
@@ -151,13 +152,7 @@ test.skipIf(!tools)(
 
 test("in the whole app, an agent's matte writes reach the matte routes rather than the agents' guard", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-matte-agent-"));
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const port = probe.port;
-  await probe.stop(true);
+  const port = await reservePort();
   const runtime = await createApp({
     dataDir: root,
     projectsDir: join(root, "projects"),

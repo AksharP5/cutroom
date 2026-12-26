@@ -5,7 +5,9 @@ import type { Fps, Title } from "../../shared/timeline/schema";
 import { PROJECT_FONT } from "../../shared/fonts";
 import { KEYFRAME_ANIMATION } from "./keyframes";
 import { REGION_ANIMATION } from "../../shared/timeline/regionStyle";
+import { cornersCss } from "../../shared/timeline/elementStyle";
 import { LOWER_THIRD_INSET } from "../../shared/safeZones";
+import { readCorners } from "./style";
 
 /** Marks an element as a Cutroom title; the value is the attribute format's version. */
 export const TITLE_ATTRIBUTE = "data-cutroom-title";
@@ -72,6 +74,21 @@ const TITLE_RULES = [
 ];
 
 /**
+ * Rules only a title that uses them brings, so a sheet written before they existed still matches
+ * the one Cutroom writes for the same titles, which the fast export checks.
+ */
+const USED_RULES = [
+  {
+    used: (title: Title) => title.italic,
+    css: "[data-title-italic]{font-style:italic}",
+  },
+  {
+    used: (title: Title) => title.radius !== null,
+    css: "[data-title-radius]{border-radius:attr(data-title-radius type(<length>+),0px)}",
+  },
+];
+
+/**
  * The stylesheet block for a composition whose titles use `fonts`. Each family gets a literal
  * rule, because HyperFrames resolves the fonts a render needs from `font-family` values it can
  * read. A family passed the title schema, so it holds no quote, backslash or markup.
@@ -79,9 +96,11 @@ const TITLE_RULES = [
 export const titleStyle = (
   fonts: Iterable<string>,
   declared: readonly string[] = [],
+  titles: readonly Title[] = [],
 ) =>
   `<style data-cutroom-titles="${TITLE_VERSION}">\n${[
     ...TITLE_RULES,
+    ...USED_RULES.flatMap(({ used, css }) => (titles.some(used) ? [css] : [])),
     `[${TITLE_ATTRIBUTE}]{font-family:${defaultFontFamily(declared)}}`,
     ...[...new Set(fonts)]
       .sort()
@@ -106,9 +125,11 @@ const FIELD_ATTRIBUTES: Record<string, string> = {
   font: "data-title-font",
   size: "data-title-size",
   weight: "data-title-weight",
+  italic: "data-title-italic",
   color: "data-title-color",
   align: "data-title-align",
   plate: "data-title-plate",
+  radius: "data-title-radius",
   shadow: "data-title-shadow",
   "shadow.color": "data-title-shadow",
   "shadow.blur": "data-title-shadow-blur",
@@ -133,6 +154,7 @@ export function readTitle(
 ): { title: Title } | { reason: string } | null {
   if (attrs[TITLE_ATTRIBUTE] === undefined) return null;
   const weight = attrs["data-title-weight"];
+  const radius = attrs["data-title-radius"];
   const shadow = attrs["data-title-shadow"];
   const stroke = attrs["data-title-stroke"];
   const parsed = TitleSchema.safeParse({
@@ -140,9 +162,11 @@ export function readTitle(
     font: attrs["data-title-font"] ?? null,
     size: pixels(attrs["data-title-size"]),
     weight: weight && /^\d+$/.test(weight) ? Number(weight) : weight,
+    italic: attrs["data-title-italic"] !== undefined,
     color: attrs["data-title-color"],
     align: attrs["data-title-align"],
     plate: attrs["data-title-plate"] ?? null,
+    radius: radius === undefined ? null : readCorners(radius),
     shadow:
       shadow === undefined
         ? null
@@ -192,9 +216,14 @@ export function titleAttributes(
     ["data-title-font", title.font],
     ["data-title-size", `${title.size}px`],
     ["data-title-weight", String(title.weight)],
+    ["data-title-italic", title.italic ? "" : null],
     ["data-title-color", title.color],
     ["data-title-align", title.align],
     ["data-title-plate", title.plate],
+    [
+      "data-title-radius",
+      title.radius === null ? null : cornersCss(title.radius),
+    ],
     ["data-title-shadow", title.shadow?.color ?? null],
     ["data-title-shadow-blur", title.shadow ? `${title.shadow.blur}px` : null],
     ["data-title-stroke", title.stroke?.color ?? null],
@@ -217,12 +246,14 @@ export function writtenTitleStyle(
 ) {
   const declared = declaredFonts(html);
   const known = new Set(declared);
+  const titles = clips.flatMap((attrs) => {
+    const read = readTitle(attrs, fps, known);
+    return read && "title" in read ? [read.title] : [];
+  });
   return titleStyle(
-    clips.flatMap((attrs) => {
-      const read = readTitle(attrs, fps, known);
-      return (read && "title" in read && read.title.font) || [];
-    }),
+    titles.flatMap(({ font }) => font ?? []),
     declared,
+    titles,
   );
 }
 
