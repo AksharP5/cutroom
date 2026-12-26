@@ -969,7 +969,8 @@ export function ProjectTimeline({
         pins={pins}
         agentChanges={changed}
         agentMarks={view.agentMarks}
-        onOpenAgentSpan={({ clips }) => {
+        onOpenAgentSpan={({ clips, from }) => {
+          if (!clips.length) return transport.seek(from);
           setSelection({ ids: new Set(clips), anchor: clips[0] ?? null });
           useWorkspace.setState({ inspector: true });
         }}

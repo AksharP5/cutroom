@@ -120,7 +120,7 @@
   --on-agent: #111111; /* text on --agent, 16.1 */
   --agent-dash-x: repeating-linear-gradient(
     to right,
-    var(--text-secondary) 0 3px,
+    var(--agent-ruler) 0 3px,
     transparent 3px 7px
   ); /* a long agent rule, sparse and quiet: the programme rail */
   --agent-dash-y: repeating-linear-gradient(
@@ -334,7 +334,7 @@
   --size-queue-thumb-h: 27px;
   --size-pin-viewer: 16px;
   --size-pin-ruler: 6px;
-  --size-agent-tick: 10px; /* hit width and minimum spacing for grouped cuts */
+  --size-agent-tick: 10px; /* hit width for grouped cuts */
   --size-playhead-head-w: 11px;
   --size-playhead-head-h: 9px; /* in the flag band; the stem starts at its tip */
   --size-zoom-slider: 48px;
