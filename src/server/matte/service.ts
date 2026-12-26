@@ -779,8 +779,8 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     /**
      * Stops the jobs a composition's clips asked for that neither `needed` nor another
      * composition covers any more: the clip went back to Keep, was deleted, or an undo took its
-     * Remove away. Frames already made are kept. A needed job that is stopping has ended when this
-     * returns, so asking again makes the frames it left.
+     * Remove away. Wait for a stopped worker to save its frames before a rapid switch back
+     * to Remove can count them or request what is missing.
      */
     async release(
       project: MatteProject,
@@ -799,12 +799,16 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           ),
         ),
       );
+      // Only one job runs at a time. Drop all unwanted queued work before
+      // waiting for that worker, or it can start the next job on its way out.
+      let stopping: Promise<void> | undefined;
       for (const job of jobs.filter(
         (job) =>
           job.project.id === project.id &&
-          job.compositions?.has(composition) &&
+          (job.compositions?.has(composition) || job.stopping) &&
           (job.status === "waiting" ||
             job.status === "needs-model" ||
+            job.status === "failed" ||
             job.status === "running"),
       )) {
         const used = needed.some(
@@ -815,15 +819,18 @@ export function createMatteService(options: MatteServiceOptions = {}) {
               Math.floor((need.from - job.start) * job.rate + 1e-6),
         );
         if (used) {
-          await job.stopping;
+          stopping ??= job.stopping;
           continue;
         }
-        job.compositions!.delete(composition);
-        if (job.compositions!.size) continue;
-        if (job.stop) job.stop();
-        else jobs.splice(jobs.indexOf(job), 1);
+        if (!job.compositions?.delete(composition) || job.compositions.size)
+          continue;
+        if (job.status === "running") {
+          job.stop?.();
+          stopping = ended;
+        } else jobs.splice(jobs.indexOf(job), 1);
         changed(project.id);
       }
+      await stopping;
     },
 
     /** The fresh mattes of a source, for the viewer and export. */

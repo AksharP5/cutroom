@@ -220,7 +220,7 @@ A video clip's Composite section has a Background row: Keep or Remove. Remove cu
 
 To put text behind a subject, place the clip on V1, the title on V2, and a copy of the clip on V3 with Remove. The copy reuses V1's matte, so its cutout is ready at once.
 
-- The Composite section's Reset button goes back to Auto opacity, Normal blending and Keep. Stop goes back to Keep and keeps the frames already made, so turning Remove on again only makes the rest.
+- The Composite section's Reset button goes back to Auto opacity, Normal blending and Keep. Stop returns the clip to Keep. If another clip or timeline still needs the same frames, removal continues for it. Otherwise Cutroom saves the finished frames and makes only the rest when you turn Remove on again.
 - Remove background also needs the ONNX runtime HyperFrames uses. If it is missing, the row says so. Run `npx hyperframes remove-background` on any picture once to install it.
 - A clip with no person in it says so and goes back to Keep, and a clip whose removal failed exports as shot. If the viewer can't draw the cutout, the row says so. A clip with a speed ramp cannot remove its background.
 - Mattes cover what the clip plays plus a second on each side, so small trims and slips need no new work; a longer trim or another version queues the frames it lacks. They are saved in the project's `mattes` folder, and stock HyperFrames shows the original picture.
