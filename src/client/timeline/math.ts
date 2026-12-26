@@ -712,7 +712,7 @@ export interface AgentSpan {
 }
 
 /**
- * Agent work awaiting review as stretches of the ruler: one per run of changed clips that meet or
+ * Agent edits on the ruler: one per run of changed clips that meet or
  * overlap, on any track. A span never crosses time where no changed clip plays, so it never
  * claims footage the agent left alone.
  */

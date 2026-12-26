@@ -154,7 +154,7 @@ test("agent work shows as one ruler span per run of changed clips, and Show reve
   await expect(page.locator('[data-agent-span~="c"]')).toHaveCount(0);
 });
 
-test("a span too narrow for its brackets is a tick, and a drag from it scrubs without opening it", async ({
+test("a narrow span shows as a dot, and a drag from it scrubs without opening it", async ({
   page,
   request,
   baseURL,

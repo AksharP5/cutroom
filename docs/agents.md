@@ -51,7 +51,7 @@ The loudness tool can measure or edit audio. **Measure** reads the mix or a save
 
 Cutroom only lets agents edit composition HTML, CSS, JavaScript, TypeScript, SVG and JSON. Hidden paths, agent instructions and tooling configuration are refused even after an approval; edit those outside Cutroom.
 
-The timeline ruler marks clips an agent changed with a dashed span, one per unbroken run of changed clips. A ripple delete leaves a cut mark where it closed. Hover a cut mark for the edit's label and, for a range delete or Script cut, how much it removed and which words, such as `Cut every pause · 0.4 s · "um,"`. Alt+' and Alt+; jump to the next or previous span or cut mark.
+A thin grey line on the timeline ruler marks each unbroken run of clips an agent changed. A ripple delete leaves a dot where the cut closed. Hover a cut mark for the edit's label and, for a range delete or Script cut, how much it removed and which words, such as `Cut every pause · 0.4 s · "um,"`. Alt+' and Alt+; jump to the next or previous span or cut mark.
 
 Agent edits take effect immediately. In Review, expand **Agent edits** to jump to a change or undo it. **Clear mark** removes its highlight and **Clear all marks** removes highlights across the project. Both keep the edits, Undo history and note statuses. Accepting a completed review note also clears the marks of edits made for that note.
 

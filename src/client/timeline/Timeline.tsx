@@ -271,8 +271,6 @@ const pinLabels = {
 
 /** A clip's fade handles, speed points and keyframes show once it is this wide. */
 const MARKS_MIN_WIDTH = 28;
-/** Narrower agent spans draw as a tick, since their bracket ends would meet. */
-const SPAN_TICK_WIDTH = 10;
 /** A press on a span that travels this far scrubs instead of opening it. */
 const SPAN_CLICK_SLOP = 3;
 /** Keep positioned boxes once a fitted clip spans three CSS pixels. */
@@ -313,7 +311,7 @@ function readSizes(): {
       video: px("--size-track-video-tall"),
       audio: px("--size-track-audio-tall"),
     },
-    tick: px("--size-pin-ruler"),
+    tick: px("--size-agent-tick"),
   };
 }
 
@@ -770,8 +768,7 @@ const Ruler = memo(function Ruler({
   const inView = drawn.filter(
     (span) => span.to >= frames.from && span.from <= frames.to,
   );
-  const wide = (span: AgentSpan) =>
-    (span.to - span.from) * ppf >= SPAN_TICK_WIDTH;
+  const wide = (span: AgentSpan) => (span.to - span.from) * ppf >= tickWidth;
   const spanKey = (span: AgentSpan) =>
     span.clips.length ? span.clips.join(" ") : `frame:${span.from}`;
   const spanButton = (span: AgentSpan, tick: boolean) => (
