@@ -77,7 +77,7 @@ export type TrackGainPreview = z.infer<typeof TrackGainPreviewSchema>;
 export const PreviewStateSchema = z.object({
   adjustment: z.boolean().optional(),
   mixSignature: z.string().optional(),
-  rampPending: z.boolean().optional(),
+  audioPending: z.boolean().optional(),
   rampPrepared: z.boolean().optional(),
   ready: z.boolean(),
   root: z.boolean(),

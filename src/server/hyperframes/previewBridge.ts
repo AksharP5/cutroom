@@ -301,7 +301,7 @@ function installPreviewBridge(
         })[];
       })
     | null,
-  rampPending: boolean,
+  audioPending: boolean,
   rampWindows: [src: string, seconds: number][],
   /** Every placed video of this document, to select its resting picture as export does. */
   initialPictures: PictureTable | null,
@@ -2209,7 +2209,7 @@ function installPreviewBridge(
     };
     return {
       ...adjustmentState,
-      rampPending,
+      audioPending,
       rampPrepared: rampFiles.size > 0,
       mixSignature:
         document
@@ -8161,7 +8161,7 @@ export function previewDocument(
   composition = "index.html",
   dependencies: string | null = null,
   mixSignature?: string,
-  rampPending = false,
+  audioPending = false,
   rampWindows: [src: string, seconds: number][] = [],
   capture = false,
   /** The source's zoom stylesheet text, so its timing can change in place. */
@@ -8312,7 +8312,7 @@ export function previewDocument(
         ),
       })),
     },
-    rampPending,
+    audioPending,
     rampWindows,
     pictures,
     PREVIEW_FRAME_TIMEOUT,

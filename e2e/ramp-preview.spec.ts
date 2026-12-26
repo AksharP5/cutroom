@@ -152,7 +152,7 @@ for (const mode of [
     const release = Promise.withResolvers<void>();
     let prepared = false;
     await page.route(
-      (url) => url.searchParams.get("cutroom-ramp") === "1",
+      (url) => url.searchParams.get("cutroom-audio-ready") === "1",
       async (route) => {
         const response = await route.fetch({ timeout: 30_000 });
         prepared = (await response.json()).ready === true;
@@ -292,7 +292,7 @@ for (const mode of [
       });
       const beforeReady = (await time.textContent())?.trim();
       const reply = page.waitForResponse((response) =>
-        response.request().url().includes("cutroom-ramp=1"),
+        response.request().url().includes("cutroom-audio-ready=1"),
       );
       release.resolve();
       await reply;

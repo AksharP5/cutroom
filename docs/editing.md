@@ -11,7 +11,7 @@ Media above and Left panel stay as you set them in this browser, and the editor 
 
 **Draw footage on the GPU**, under **Settings > Playback**, is on by default. Footage the GPU cannot draw, such as HDR and transparent video, plays through HyperFrames. So does footage above 1080p, until Cutroom has made a [1080p editing proxy](architecture.md#editing-proxies) of it.
 
-For a video with a separate audio clip, Cutroom caches a copy of the sound when it can. This lets playback jump straight to a distant word without reading the intervening picture. MKV recordings qualify with one little-endian PCM track starting at zero and small enough for a WAV under 4 GiB. A preview opened while the copy is being made uses the original until the next preview load. Export always uses the original.
+For a video with a separate audio clip, Cutroom caches a copy of the sound when it can. This lets playback jump straight to a distant word without reading the intervening picture. MKV recordings qualify with one little-endian PCM track starting at zero and small enough for a WAV under 4 GiB. If you open an MKV while Cutroom is making the WAV, the preview switches to it automatically when playback is stopped. Export always uses the original.
 
 ## Project format
 

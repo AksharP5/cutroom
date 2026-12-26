@@ -1589,8 +1589,8 @@ export function connectPreview(
       return clock.time + (now - clock.at) / 1000;
     },
     checkRampAudio: async () => void (await request("check-ramp")),
-    async waitForRamp() {
-      const response = await fetch(`${frame.src}&cutroom-ramp=1`, {
+    async waitForAudio() {
+      const response = await fetch(`${frame.src}&cutroom-audio-ready=1`, {
         signal: closing.signal,
       });
       return (

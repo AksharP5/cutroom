@@ -265,8 +265,8 @@ export function Viewer({
   );
   /** A document loaded during a footage hold ends it once it is the confirmed picture. */
   const releasesHold = useRef<number | null>(null);
-  const [rampReady, setRampReady] = useState<number | null>(null);
-  const rampSwap = useRef<{ gen: number; previous: number } | null>(null);
+  const [audioReady, setAudioReady] = useState<number | null>(null);
+  const audioSwap = useRef<{ gen: number; previous: number } | null>(null);
   const nativeRampDocuments = useRef(new Set<number>());
   const [separateFrom] = useState(createPageSeparation);
   const [mixedRevision, setMixedRevision] = useState<number | null>(null);
@@ -303,7 +303,7 @@ export function Viewer({
       : null;
   const live =
     handoff.kind === "promoting" &&
-    rampSwap.current?.gen !== handoff.candidate.gen
+    audioSwap.current?.gen !== handoff.candidate.gen
       ? handoff.candidate
       : handoff.confirmed;
   const fallback = usePipeline((state) => state.fallback);
@@ -759,7 +759,7 @@ export function Viewer({
           !change.version ||
           connections.current.get(confirmed.gen)?.saved?.source !==
             change.version)) ||
-      rampSwap.current?.gen === gen ||
+      audioSwap.current?.gen === gen ||
       loadingRevision.current?.revision === revision ||
       useTransport.getState().state.kind !== "stopped" ||
       previewQuery(gen) !== previewQuery(confirmed.gen) ||
@@ -779,16 +779,16 @@ export function Viewer({
   const reload = (
     revision: number,
     deadline = performance.now() + READY_TIMEOUT,
-    ramp?: { previous: number } | "native",
+    audio?: { previous: number } | "native",
     attempt?: number,
   ) => {
     starting.current?.attempt.abort();
     latest.current = ++generation.current;
-    rampSwap.current =
-      ramp && ramp !== "native"
-        ? { gen: latest.current, previous: ramp.previous }
+    audioSwap.current =
+      audio && audio !== "native"
+        ? { gen: latest.current, previous: audio.previous }
         : null;
-    if (ramp === "native") nativeRampDocuments.current.add(latest.current);
+    if (audio === "native") nativeRampDocuments.current.add(latest.current);
     documentCompositions.current.set(latest.current, shownComposition.current);
     documentVariables.current.set(
       latest.current,
@@ -799,21 +799,21 @@ export function Viewer({
     transition({ type: "navigate", gen: latest.current, deadline, attempt });
   };
   const canPromote = (gen: number) => {
-    const ramp = rampSwap.current;
+    const audio = audioSwap.current;
     const transport = useTransport.getState();
     if (
-      ramp?.gen !== gen ||
+      audio?.gen !== gen ||
       (transport.state.kind === "stopped" && !transport.held)
     )
       return true;
     // Keep the same running player if Play arrives while the prepared document warms.
-    rampSwap.current = null;
-    setRampReady(ramp.previous);
+    audioSwap.current = null;
+    setAudioReady(audio.previous);
     transition({ type: "cancelled", gen });
     return false;
   };
   useLayoutEffect(() => {
-    if (!candidate || rampSwap.current?.gen !== candidate.gen) return;
+    if (!candidate || audioSwap.current?.gen !== candidate.gen) return;
     if (!canPromote(candidate.gen)) return;
     return useTransport.subscribe(() => {
       canPromote(candidate.gen);
@@ -821,9 +821,9 @@ export function Viewer({
   }, [candidate?.gen]);
   useEffect(() => {
     if (
-      rampReady === null ||
+      audioReady === null ||
       handoff.kind !== "showing" ||
-      handoff.confirmed?.gen !== rampReady
+      handoff.confirmed?.gen !== audioReady
     )
       return;
     const apply = () => {
@@ -835,14 +835,14 @@ export function Viewer({
         editPicture()
       )
         return;
-      setRampReady(null);
+      setAudioReady(null);
       stop();
-      reload(shownRevision.current, undefined, { previous: rampReady });
+      reload(shownRevision.current, undefined, { previous: audioReady });
     };
     const stop = useTransport.subscribe(apply);
     apply();
     return stop;
-  }, [rampReady, handoff]);
+  }, [audioReady, handoff]);
   useLayoutEffect(() => {
     const closing = new AbortController();
     refresh.current = previewRefresh(
@@ -1516,7 +1516,7 @@ export function Viewer({
         !!change.version &&
         change.version === shownRootVersion(handoff.confirmed) &&
         latest.current === candidate.gen &&
-        rampSwap.current?.gen !== candidate.gen &&
+        audioSwap.current?.gen !== candidate.gen &&
         !needsPage &&
         useTransport.getState().state.kind === "playing" &&
         previewQuery(candidate.gen) === previewQuery(handoff.confirmed.gen)
@@ -1743,13 +1743,13 @@ export function Viewer({
     const timer = window.setTimeout(() => {
       if (gen !== latest.current || requestedRevision !== shownRevision.current)
         return;
-      const ramp =
-        rampSwap.current?.gen === gen
-          ? { previous: rampSwap.current.previous }
+      const audio =
+        audioSwap.current?.gen === gen
+          ? { previous: audioSwap.current.previous }
           : nativeRampDocuments.current.has(gen)
             ? "native"
             : undefined;
-      reload(requestedRevision, undefined, ramp, attempt);
+      reload(requestedRevision, undefined, audio, attempt);
     }, delay);
     return () => clearTimeout(timer);
   }, [handoff, revision, composition]);
@@ -1859,7 +1859,7 @@ export function Viewer({
     if (!picture) return;
     const preview = connections.current.get(picture.gen);
     if (!preview) return;
-    if (rampSwap.current?.gen === picture.gen) rampSwap.current = null;
+    if (audioSwap.current?.gen === picture.gen) audioSwap.current = null;
     if (loadingRevision.current?.gen === picture.gen)
       loadingRevision.current = null;
     useWorkspace.setState({
@@ -1894,8 +1894,8 @@ export function Viewer({
     const useAuthoredAudio = () => {
       const shown = shownHandoff.current.confirmed;
       if (gen !== latest.current && shown?.gen !== gen) return;
-      if (rampSwap.current?.gen === gen) {
-        rampSwap.current = null;
+      if (audioSwap.current?.gen === gen) {
+        audioSwap.current = null;
         loadingRevision.current = null;
         transition({ type: "cancelled", gen });
         return;
@@ -1943,16 +1943,16 @@ export function Viewer({
       const inspection = await preview.inspect();
       preview.resize();
       // A pending footage-pipeline reply can keep inspection out of transport state.
-      if (inspection.rampPending) {
+      if (inspection.audioPending) {
         void preview
-          .waitForRamp()
+          .waitForAudio()
           .then((ready) => {
             if (ready && gen === latest.current && !preview.signal.aborted)
-              setRampReady(gen);
+              setAudioReady(gen);
           })
           .catch((error: unknown) => {
             if (!preview.signal.aborted)
-              console.debug("Ramp audio could not be prepared:", error);
+              console.debug("Preview audio could not be prepared:", error);
           });
       }
       showCaptionLine.current?.();
