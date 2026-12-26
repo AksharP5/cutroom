@@ -151,9 +151,18 @@ function muteCamera(
     run: () => {
       onRun();
       if (useTimeline.getState().view?.composition !== view.composition) return;
-      void editTimeline(projectId, { name: label }, (current) =>
-        silenceUnderRecording(current, files),
-      );
+      void editTimeline(projectId, { name: label }, (current) => {
+        const commands = silenceUnderRecording(current, files);
+        if (!commands.length)
+          showToast(
+            "Camera sound unchanged. Check the linked recording.",
+            null,
+            {
+              tone: "info",
+            },
+          );
+        return commands;
+      });
     },
   };
 }

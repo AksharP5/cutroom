@@ -13,6 +13,8 @@ import { mediaName } from "../media";
 import { TimelineError } from "./errors";
 import { isAudioKind } from "./schema";
 import type { Clip, CommandInput, Fps, Timeline } from "./schema";
+import { groupClips } from "./tailShift";
+import { mixSilences, trackMix } from "./tracks";
 
 type Line = SourceMap & { curve: Curve };
 
@@ -414,7 +416,30 @@ export function silenceUnderRecording(
   const pictured = new Set(
     take.flatMap(({ kind, src }) => (isAudioKind(kind) ? [] : [src])),
   );
-  const recording = take.filter(({ src }) => !pictured.has(src));
+  const mix = trackMix(timeline);
+  const recordings = groupClips(
+    take.filter((clip) => {
+      if (
+        pictured.has(clip.src) ||
+        !clip.link ||
+        !clip.enabled ||
+        !clip.hasAudio ||
+        clip.volume === 0 ||
+        mixSilences(mix, clip)
+      )
+        return false;
+      if (clip.authoredAudioGroupId) {
+        const bus = timeline.authoredAudioGroups?.find(
+          ({ id }) => id === clip.authoredAudioGroupId,
+        );
+        return !bus?.muted && bus?.volume !== 0;
+      }
+      return (
+        timeline.tracks.find(({ index }) => index === clip.track)?.volume !== 0
+      );
+    }),
+    (clip) => clip.link,
+  );
   return take
     .filter(
       (clip) =>
@@ -422,11 +447,15 @@ export function silenceUnderRecording(
         clip.hasAudio &&
         clip.enabled &&
         !clip.audioMuted &&
-        recording.some(
-          (other) =>
-            other.start < clip.start + clip.duration &&
-            clip.start < other.start + other.duration,
-        ),
+        // Sync splits at file edges. If a later edit trimmed or unlinked the
+        // recording, muting a whole piece could leave a gap in the sound.
+        recordings
+          .get(clip.link)
+          ?.some(
+            (other) =>
+              other.start <= clip.start &&
+              other.start + other.duration >= clip.start + clip.duration,
+          ),
     )
     .map((clip) => ({
       type: "setClip",

@@ -259,11 +259,12 @@ test("Undo pressed while a cut or paste is still copying takes back that cut or 
   }
 });
 
-test("Mute camera sound is offered only on the timeline that was synced", async ({
+test("Mute camera sound respects Undo and stays on the synced timeline", async ({
   page,
   request,
 }, info) => {
-  const { open, select } = await twoTimelines(page, request);
+  const { open, select, read } = await twoTimelines(page, request);
+  const before = await read();
   const sync = async () => {
     await select(["shot", "recording"], true);
     await page.getByRole("menuitem", { name: "Sync by sound" }).click();
@@ -273,6 +274,9 @@ test("Mute camera sound is offered only on the timeline that was synced", async 
   await sync();
   await expect(mute).toBeVisible();
   await historyStep(page, "Undo");
+  await mute.click();
+  await expect(toast).toContainText("Camera sound unchanged");
+  expect(await read()).toEqual(before);
   await toast.getByRole("button", { name: "Dismiss" }).click();
   const release = await hold(page, "**/commands", "POST");
   const saving = page.waitForRequest("**/commands");
