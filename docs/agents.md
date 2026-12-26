@@ -47,6 +47,8 @@ Cutroom's reads and review bookkeeping run without asking. Edits, withdrawals an
 
 A timeline approval lists each command in plain words, such as "Move Call to action to 00:00:24:00". Other approvals ask a short question, such as "Run this command?", with the command in full. **Details** shows the exact request. On an edit approval, choose **Always allow Cutroom edits** to allow Cutroom's own edit tools for this project. Shell commands and other MCP servers keep their own permissions, and project creation and import still ask. The Agent panel shows the saved choice with **Revoke**, which also stops any active run.
 
+The loudness tool can measure or edit audio. **Measure** reads the mix or a saved export. **Normalize** and **Even out** change clip gains.
+
 Cutroom only lets agents edit composition HTML, CSS, JavaScript, TypeScript, SVG and JSON. Hidden paths, agent instructions and tooling configuration are refused even after an approval; edit those outside Cutroom.
 
 The timeline ruler marks clips an agent changed with a dashed span, one per unbroken run of changed clips. A ripple delete leaves a cut mark where it closed. Hover a cut mark for the edit's label and, for a range delete or Script cut, how much it removed and which words, such as `Cut every pause · 0.4 s · "um,"`. Alt+' and Alt+; jump to the next or previous span or cut mark.
