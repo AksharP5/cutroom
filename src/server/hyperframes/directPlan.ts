@@ -1665,6 +1665,24 @@ export function planDirectExport(
   };
 
   const box = { left: 0, top: 0, right: width, bottom: height, width, height };
+  const darkenedFirst = (layer: PictureLayer): PictureLayer => {
+    const { grade, ...picture } = layer;
+    if (
+      !grade?.details?.vignette ||
+      layer.still ||
+      layer.shape ||
+      layer.cutout ||
+      layer.blend ||
+      layer.zoom
+    )
+      return layer;
+    const colour = colourOnly(grade);
+    return {
+      ...picture,
+      ...(colour && { grade: colour }),
+      ownVignette: grade.details,
+    };
+  };
   const segments: DirectPlan["segments"] = [];
   let reason: string | undefined;
   for (let index = 0; index < boundaries.length - 1; index++) {
@@ -2001,6 +2019,17 @@ export function planDirectExport(
       capture(drawn.reason);
       continue;
     }
+    const [sole] = drawn;
+    const whole =
+      drawn.length === 1 &&
+      !sole!.placement &&
+      !sole!.shape &&
+      !sole!.dissolve &&
+      !sole!.dip &&
+      !sole!.still &&
+      !sole!.cutout;
+    // A clip's vignette darkens its own picture, which only a clip filling the frame alone shares.
+    if (!whole) drawn = drawn.map(darkenedFirst);
     const { clip: picture, ...layer } = drawn.at(-1)!;
     const beneath =
       drawn.length > 1
@@ -2063,14 +2092,6 @@ export function planDirectExport(
       Math.min(under[0]?.track ?? Infinity, lowestOverlay, highest),
     );
     const overTitle = overlays ? gradesBetween(track, highest) : [];
-    const whole =
-      !beneath.length &&
-      !layer.placement &&
-      !layer.shape &&
-      !layer.dissolve &&
-      !layer.dip &&
-      !layer.still &&
-      !layer.cutout;
     // A look over a clip's own vignette grades the darkened picture.
     if (
       whole &&

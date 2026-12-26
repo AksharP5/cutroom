@@ -607,7 +607,7 @@ The stages run in that order on display-referred BT.709 RGB ([details](architect
 
 For a soft vignette over the whole edit, use `{"type":"setLook","grade":{"details":{"vignette":0.4,"vignetteFeather":0.8}}}`. Set `vignette` to 0 to turn it off and keep the shape.
 
-Some grades make an MP4 export much slower, such as a vignette on a clip that plays under a title, because the browser then has to draw those frames. When an edit adds five seconds or more of them, the reply's `notices` gives the number of frames and the reason.
+Some grades make an MP4 export much slower, such as grain or a vignette on a zoomed clip, because the browser then has to draw those frames. When an edit adds five seconds or more of them, the reply's `notices` gives the number of frames and the reason.
 
 `lut_import` copies a `.cube` 3D LUT from a full path on this computer into `luts/` and returns its path for `grade.lut.src`. It takes up to 65 points per axis and 16 MB, every value a finite number within ±4. `luts_list` lists the LUTs in `luts/`. `grade_save_lut` bakes a clip's grade into a new LUT there, at `size` 33 or 65, to reuse the look on other clips. It refuses spatial effects such as a vignette or scanlines, and source-only LUTs. History records the new file as the caller's import, so undo leaves it in `luts/`, as it leaves imported media.
 
