@@ -80,6 +80,8 @@ async function open(
       const shown = [...document.querySelectorAll("video")].filter(
         (video) =>
           getComputedStyle(video).visibility !== "hidden" &&
+          // A piece a cut just added has no picture to show yet.
+          video.videoWidth > 0 &&
           // The next video paints behind a mask before its cut.
           !video.hasAttribute("data-hf-paints-early"),
       );
