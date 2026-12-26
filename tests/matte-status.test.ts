@@ -47,7 +47,7 @@ test("matte status follows observation order across HTTP, events and project ope
   const reopened = new AbortController();
 
   try {
-    const { retryMatte, stopMatte, useMattes, watchMattes } =
+    const { retryMatte, syncMattes, useMattes, watchMattes } =
       await import("../src/client/edit/mattes");
     const observation = () => useMattes.getState().status?.observation;
 
@@ -68,11 +68,11 @@ test("matte status follows observation order across HTTP, events and project ope
     await Bun.sleep(0);
     expect(observation()).toBe(5);
 
-    const stop = stopMatte("project", "job");
+    const sync = syncMattes("project");
     first.abort();
     watchMattes("project", reopened.signal);
     reply(6); // This response belongs to the previous open.
-    await stop;
+    await sync;
     expect(useMattes.getState().status).toBeNull();
     reply(1);
     await Bun.sleep(0);

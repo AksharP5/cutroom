@@ -334,6 +334,38 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
     .toBe(false);
 });
 
+test("keeping one clip's background lets another timeline finish the same cutout", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithSubject(request);
+  const endpoint = `/api/cutroom/projects/${project.id}/mattes`;
+  const status = async () =>
+    MatteStatusSchema.parse(await (await request.get(endpoint)).json());
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await page.locator('.tl-clip[data-clip="subject"]').click();
+  const background = page.getByRole("radiogroup", { name: "Background" });
+  await background.getByRole("radio", { name: "Remove" }).click();
+  await expect(page.locator(".matte-status")).toContainText("Removing");
+
+  const timeline = await readFile(join(project.path, "index.html"), "utf8");
+  await writeFile(join(project.path, "promo.html"), timeline);
+  const promo = await request.post(endpoint + "/sync?composition=promo.html");
+  expect(promo.ok()).toBe(true);
+  const [job] = MatteStatusSchema.parse(await promo.json()).jobs;
+  expect(job?.status).toBe("running");
+  const released = page.waitForResponse((response) =>
+    response.url().includes(endpoint + "/sync"),
+  );
+  await background.getByRole("radio", { name: "Keep" }).click();
+  await expect(background.getByRole("radio", { name: "Keep" })).toBeChecked();
+  await released;
+  await expect
+    .poll(async () => (await status()).jobs, { timeout: 15_000 })
+    .toMatchObject([{ id: job!.id, status: "done", done: 120 }]);
+});
+
 test("a cutout shows when its job ends, even if its matte was listed first", async ({
   page,
   request,

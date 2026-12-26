@@ -16,13 +16,20 @@ const hasTrackMix = ({ enabled, muted, solo, volume, fx }: Track) =>
   !enabled || muted || solo || volume !== 1 || fx.length > 0;
 
 /** Only settings the preview projects onto the composition. */
-export function trackMixStamp(document: ProjectDocument) {
+export function trackMixStamp(
+  document: ProjectDocument,
+  ignoreLevelsOn?: string,
+) {
   const compositions = Object.entries(document.timelines).sort(([a], [b]) =>
     a.localeCompare(b),
   );
   return JSON.stringify(
     compositions.flatMap(([composition, settings]) => {
-      const tracks = settings.tracks
+      const tracks = (
+        composition === ignoreLevelsOn
+          ? settings.tracks.map((track) => ({ ...track, volume: 1 }))
+          : settings.tracks
+      )
         .filter(hasTrackMix)
         .map(({ index, kind, enabled, muted, solo, volume, fx }) => [
           index,

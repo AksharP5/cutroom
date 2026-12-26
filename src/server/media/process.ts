@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { hasCode } from "../../local/mediaImport";
 import { tiedBun } from "../tied";
 import { MediaEventSchema } from "./protocol";
 import type { MediaTask, TranscribeTask } from "./protocol";
@@ -24,25 +26,45 @@ export function startMediaWorker(
     detached: process.platform !== "win32",
   });
   let stopTimeout: ReturnType<typeof setTimeout> | undefined;
-  const signal = (signal: NodeJS.Signals) => {
+  const signal = (signal: NodeJS.Signals, pid = -child.pid) => {
     try {
       if (process.platform === "win32") child.kill(signal);
-      else process.kill(-child.pid, signal);
+      else process.kill(pid, signal);
     } catch (error) {
-      if (!(
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ESRCH"
-      ))
-        throw error;
+      if (!hasCode(error, "ESRCH")) throw error;
     }
   };
-  // The group remains addressable after the worker dies, including an FFmpeg child it orphaned.
-  const exited = child.exited.finally(() => signal("SIGKILL"));
   // SIGSTOP before Bun starts its --no-orphans watcher can strand a stopped
   // worker after a crash. Remember playback's latest request until startup.
-  let started = false;
-  let paused = false;
+  let status: "starting" | "started" | "exited" = "starting";
+  let pause: symbol | undefined;
+  // The group remains addressable after the worker dies, including an FFmpeg child it orphaned.
+  const exited = child.exited.finally(() => {
+    status = "exited";
+    pause = undefined;
+    signal("SIGKILL");
+  });
+  const stop = async (request: symbol) => {
+    try {
+      if (process.platform === "linux") {
+        // During vfork, a group stop can freeze the new child before Bun
+        // arms its parent-death signal. The worker can only stop once the
+        // spawn finishes. A resume or cancel invalidates the pending stop.
+        signal("SIGSTOP", child.pid);
+        while (pause === request) {
+          const stat = await readFile(`/proc/${child.pid}/stat`, "utf8");
+          const state = stat[stat.lastIndexOf(")") + 2];
+          if (state === "T") break;
+          if (state === "Z" || state === "X") return;
+          await Bun.sleep(5);
+        }
+      }
+      if (pause === request) signal("SIGSTOP");
+    } catch (error) {
+      if (hasCode(error, "ENOENT", "ESRCH")) return;
+      console.warn("Could not pause the media worker.", error);
+    }
+  };
   // One JSON event per line: progress while it works, then done or error.
   const output = (async () => {
     let raw = "";
@@ -52,8 +74,9 @@ export function startMediaWorker(
       if (!text.trim()) return;
       const event = MediaEventSchema.parse(JSON.parse(text));
       if (event.type === "started") {
-        started = true;
-        if (paused && !stopTimeout) signal("SIGSTOP");
+        if (status !== "starting") return;
+        status = "started";
+        if (pause) void stop(pause);
         return;
       }
       raw = (raw + text + "\n").slice(-8000);
@@ -79,13 +102,22 @@ export function startMediaWorker(
   })();
   return {
     pause(value: boolean) {
-      if (process.platform === "win32" || stopTimeout || paused === value)
+      if (
+        process.platform === "win32" ||
+        status === "exited" ||
+        stopTimeout ||
+        !!pause === value
+      )
         return;
-      paused = value;
-      if (started) signal(value ? "SIGSTOP" : "SIGCONT");
+      pause = value ? Symbol() : undefined;
+      if (status === "starting") return;
+      if (pause) void stop(pause);
+      else signal("SIGCONT");
     },
     cancel() {
-      if (started && paused) signal("SIGCONT");
+      if (status === "exited") return;
+      if (status === "started" && pause) signal("SIGCONT");
+      pause = undefined;
       signal("SIGTERM");
       stopTimeout ??= setTimeout(() => signal("SIGKILL"), stopTimeoutMs);
     },

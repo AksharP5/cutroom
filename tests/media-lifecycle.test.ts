@@ -16,13 +16,13 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
   }
 }
 async function controlledFixture(
-  mode: "queue" | "crash" | "frames" | "no-stream" = "queue",
+  mode: "queue" | "crash" | "encode" | "frames" | "no-stream" = "queue",
   failCleanup = false,
 ) {
   const fixture = await projectFixture();
   const workerPath = join(fixture.directory, "worker.ts");
   const log = join(fixture.directory, "events.jsonl");
-  const marker = join(fixture.directory, "crashed");
+  const marker = join(fixture.directory, "encoder.pid");
   const release = join(fixture.directory, "release");
   await writeFile(
     workerPath,
@@ -36,12 +36,14 @@ if(task.kind === "probe") {
  await Bun.write(join(task.directory,"probe.json"), JSON.stringify(${JSON.stringify(mode)} === "no-stream" ? {} : {channels:1,video:{width:160,height:90,pixelAspect:1,fps:30,duration:source.startsWith("short-") ? 20 : 600,codec:"h264",alpha:false,hdr:false}}));
 } else {
  await appendFile(${JSON.stringify(log)}, JSON.stringify({kind:task.kind,source:task.source,time:task.time})+"\\n");
- if(${JSON.stringify(mode)} === "crash" && !await Bun.file(${JSON.stringify(marker)}).exists()) {
-  const child=Bun.spawn(["ffmpeg","-v","error","-re","-f","lavfi","-i","color=black:size=32x32:rate=1","-f","null","-"],{stdin:"ignore",stdout:"ignore",stderr:"ignore"});
+ const mode = ${JSON.stringify(mode)};
+ let child;
+ if((mode === "crash" || mode === "encode") && !await Bun.file(${JSON.stringify(marker)}).exists()) {
+  child=Bun.spawn(["ffmpeg","-v","error","-re","-f","lavfi","-i","color=black:size=32x32:rate=1","-f","null","-"],{stdin:"ignore",stdout:"ignore",stderr:"ignore"});
   await Bun.write(${JSON.stringify(marker)},String(child.pid));
-  process.exit(42);
+  if(mode === "crash") process.exit(42);
  }
- if(${JSON.stringify(mode)} === "frames" && task.kind !== "filmstrip") {
+ if(mode === "frames" && task.kind !== "filmstrip") {
   let cancelled=false;
   process.on("SIGTERM",()=>cancelled=true);
   while(!cancelled && !await Bun.file(${JSON.stringify(release)}+"-"+task.time).exists()) await Bun.sleep(5);
@@ -52,6 +54,10 @@ if(task.kind === "probe") {
   process.on("SIGTERM",()=>cancelled=true);
   await Bun.write(join(task.directory,"partial"),"partial");
   while(!cancelled && !await Bun.file(${JSON.stringify(release)}+"-"+source).exists()) await Bun.sleep(5);
+  if(child) {
+   child.kill("SIGTERM");
+   await child.exited;
+  }
   if(!cancelled && task.kind === "filmstrip") {
    await Bun.write(join(task.directory,"sprite-"+task.sheet+".jpg"),"fixture");
    console.log(JSON.stringify({type:"tiles",count:1}));
@@ -166,11 +172,22 @@ test.skipIf(!Bun.which("ffmpeg"))(
 test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
   "playback holds a running filmstrip until the viewer goes quiet",
   async () => {
-    const f = await controlledFixture();
+    const f = await controlledFixture("encode");
     try {
       const strip = () => f.media.request(f.project, "one.mp4", "filmstrip");
       await strip();
-      await until(() => Bun.file(f.log).exists(), Boolean);
+      const pid = await until(
+        async () => Number(await readFile(f.marker, "utf8").catch(() => "")),
+        Boolean,
+      );
+      if (process.platform === "linux")
+        await until(
+          () => {
+            f.media.viewerActive();
+            return readFile(`/proc/${pid}/stat`, "utf8");
+          },
+          (stat) => stat.includes(") T "),
+        );
       f.media.viewerActive();
       await writeFile(`${f.release}-one.mp4`, "");
       await Bun.sleep(250);
