@@ -1,5 +1,6 @@
 import type { TranscribeOptions, TranscribeResult } from "hyperframes/api";
 import { z } from "zod";
+import { speechInput } from "./audio";
 import { WordSchema } from "../../shared/project";
 
 // Whisper can give whole runs of words the same start and end. Only the
@@ -27,8 +28,8 @@ export type Recognizer = (
 export async function recognize(
   options: Pick<
     TranscribeOptions,
-    "input" | "dir" | "model" | "language" | "timeoutMs"
-  >,
+    "input" | "model" | "language" | "timeoutMs"
+  > & { dir: string },
   controller: AbortController,
   onWords: (through: number) => void,
   onStatus?: (message: string) => void,
@@ -38,6 +39,7 @@ export async function recognize(
   controller.signal.throwIfAborted();
   const result = await transcribe({
     ...options,
+    input: await speechInput(options.input, options.dir, controller.signal),
     engine: "whisper",
     installRuntime: false,
     signal: controller.signal,

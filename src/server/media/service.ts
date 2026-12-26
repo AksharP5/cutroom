@@ -21,6 +21,7 @@ import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import type { JobState } from "../../shared/jobs";
 import type { Project } from "../../shared/project";
+import { isMkvRecording } from "./input";
 import { projectPath } from "../projects/store";
 import { projectStatePath } from "../projects/path";
 import {
@@ -188,12 +189,11 @@ export type SoundOptions = {
   /** The viewer can switch to the recording's WAV on its next pause. */
   pending?: Promise<boolean>[];
 };
-const recording = (path: string) => /\.mkv$/i.test(path);
 // A linked MKV can keep playing the original while its WAV is prepared.
 export const canKeepSound = (
   path: string,
   format: "m4a" | "wav" | null | undefined,
-) => format === null || (format === "wav" && recording(path));
+) => format === null || (format === "wav" && isMkvRecording(path));
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = "ramp-runs";
 const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
@@ -1362,7 +1362,7 @@ export function createMediaService(
             job.machine.state.status === "done" &&
             canKeepSound(path, await checked()),
         );
-        if (pending && recording(path) && job.ready)
+        if (pending && isMkvRecording(path) && job.ready)
           pending.push(
             job.ready.promise
               .then(async (done) => {
@@ -1384,7 +1384,7 @@ export function createMediaService(
         return null;
       }
       const { artifact, state, job } = await copy();
-      if (format === "wav" && recording(path) && job?.ready)
+      if (format === "wav" && isMkvRecording(path) && job?.ready)
         pending?.push(job.ready.promise);
       return { format, artifact: artifact ?? null, state };
     },
