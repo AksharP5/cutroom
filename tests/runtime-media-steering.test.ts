@@ -166,6 +166,40 @@ test("the sound after a split is held back into step with the sound before it", 
   expect(held).toBeCloseTo(after.currentTime - before.currentTime, 3);
 });
 
+test("a sound that carries on after a split is cued just before it, so it is heard as the one before it ends", () => {
+  const cuedFor = (mediaStart: number) => {
+    const before = playingAudio(4.5);
+    const after = Object.assign(playingAudio(0), { paused: true });
+    Object.defineProperty(after, "HAVE_METADATA", { value: 1 });
+    const piece = { duration: 6, playbackRate: 1, loop: false };
+    const page = globalThis as Record<string, unknown>;
+    const previousDocument = page.document;
+    page.document = { visibilityState: "visible" };
+    try {
+      syncRuntimeMedia({
+        clips: [
+          { ...piece, el: before, start: 0, end: 5.5, mediaStart: 0 },
+          { ...piece, el: after, start: 5.5, end: 11.5, mediaStart },
+        ],
+        timeSeconds: 4.5,
+        playing: true,
+        playbackRate: 1,
+        isWebAudioMediaElement: () => true,
+        gateElement: () => {},
+        getCompositionDuration: () => 12,
+      });
+    } finally {
+      page.document = previousDocument;
+    }
+    return after.currentTime;
+  };
+  // An element's sound reaches the mix 10 to 25 ms after the time it reports.
+  expect(cuedFor(5.5)).toBeGreaterThan(5.4);
+  expect(cuedFor(5.5)).toBeLessThan(5.475);
+  // After a jump cut, sound from before the clip's start would not belong.
+  expect(cuedFor(20)).toBeCloseTo(20, 3);
+});
+
 test("a sound whose early start the page misses plays from its clip's start without a seek", () => {
   const seeks: number[] = [];
   let at = 0;

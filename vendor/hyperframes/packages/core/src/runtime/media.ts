@@ -582,17 +582,28 @@ function soundCarriedOn(
   clips: RuntimeMediaClip[],
 ): RuntimeMediaClip | undefined {
   const { el, start, playbackRate } = clip;
+  if (el.tagName !== "AUDIO") return;
   const from = mediaSourceTimeAt(clip, start);
   return clips.find(
     (other) =>
       other.el !== el &&
       other.el.tagName === "AUDIO" &&
-      !other.el.paused &&
+      Math.abs(other.end - start) < 0.001 &&
       other.el.currentSrc === el.currentSrc &&
       other.playbackRate === playbackRate &&
-      Math.abs(other.end - start) < 0.001 &&
       Math.abs(mediaSourceTimeAt(other, start) - from) < 0.001,
   );
+}
+
+/**
+ * Source seconds before its clip that a sound carried on from another starts. A routed sound reaches the mix a few
+ * milliseconds after the time its element reports, so one started right at a split leaves a gap there. What it plays
+ * before the split is what the sound before it plays too.
+ */
+const CARRIED_ON_RUN_UP_SECONDS = 0.04;
+function soundRunUp(clip: RuntimeMediaClip, clips: RuntimeMediaClip[]): number {
+  if (clip.loop || isWebKit() || !soundCarriedOn(clip, clips)) return 0;
+  return Math.min(CARRIED_ON_RUN_UP_SECONDS * clip.playbackRate, mediaSourceTimeAt(clip, clip.start));
 }
 
 /** Timeline seconds before its clip that a sound may start. */
@@ -636,6 +647,7 @@ export function pictureTimeAt(clip: RuntimeMediaClip, timeSeconds: number, fps?:
 
 function prepareUpcomingMedia(
   clip: RuntimeMediaClip,
+  clips: RuntimeMediaClip[],
   time: number,
   playing: boolean,
   rate: number,
@@ -654,7 +666,7 @@ function prepareUpcomingMedia(
     ("__HF_EXPORT_RENDER_SEEK_CONFIG" in window && window.__HF_EXPORT_RENDER_SEEK_CONFIG)
   )
     return;
-  const target = mediaSourceTimeAt(clip, clip.start);
+  const target = mediaSourceTimeAt(clip, clip.start) - soundRunUp(clip, clips);
   if (!Number.isFinite(target) || target < 0 || Math.abs(el.currentTime - target) <= 0.001) return;
   // Safari can leave a seek past the buffer pending through the cut. Elsewhere the seek fetches the in-point in time.
   if (isWebKit() && !isBufferedAt(el, mediaElementTime(target))) return;
@@ -867,13 +879,15 @@ export function syncRuntimeMedia(params: {
     const leadDue =
       !inWindow && dueIn > 0 && dueIn <= lead && el.readyState >= el.HAVE_FUTURE_DATA;
     // Resting at its clip's start, a sound whose early start the page misses is still in place when it is due.
-    if (leadDue && !leading.has(el))
+    if (leadDue && !leading.has(el)) {
+      const runUp = Math.min(soundRunUp(clip, params.clips), dueIn * clip.playbackRate);
       leading.set(el, {
-        aim: dueIn / params.playbackRate,
-        from: clipSource,
+        aim: dueIn / params.playbackRate - runUp / soundRate,
+        from: clipSource - runUp,
         late: Infinity,
         ahead: Infinity,
       });
+    }
     const soundLeading = leading.get(el);
     const startsEarly =
       leadDue ||
@@ -1208,7 +1222,7 @@ export function syncRuntimeMedia(params: {
           : null;
       if (aims && isPlayingMedia && !hardSync) {
         const before = soundCarriedOn(clip, params.clips);
-        const ahead = before
+        const ahead = before && !before.el.paused
           ? (mediaSourceTimeAt(before, params.timeSeconds) -
               (params.soundTime?.(before.el) ?? before.el.currentTime)) /
               baseRate +
@@ -1345,6 +1359,12 @@ export function syncRuntimeMedia(params: {
     if (remainsInsideAuthoredWindow) lastRelativeTime.set(el, relTime);
     if (!el.paused) el.pause();
     if (!leadDue)
-      prepareUpcomingMedia(clip, params.timeSeconds, params.playing, params.playbackRate);
+      prepareUpcomingMedia(
+        clip,
+        params.clips,
+        params.timeSeconds,
+        params.playing,
+        params.playbackRate,
+      );
   }
 }
