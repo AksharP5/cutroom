@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
@@ -28,6 +28,7 @@ async function openScript(
   text: (index: number) => string,
   count: number,
   length: number,
+  mode: "select" | "edit" | "scene" = "select",
 ) {
   const project = ProjectSchema.parse(
     await (
@@ -58,15 +59,20 @@ async function openScript(
     "libopus",
     join(project.path, "speech.webm"),
   ]);
+  const scene = mode === "scene";
+  const sourceFile = scene ? "compositions/intro.html" : "index.html";
+  if (scene)
+    await mkdir(join(project.path, "compositions"), { recursive: true });
   await writeFile(
-    join(project.path, "index.html"),
-    `<!doctype html><html><body><main data-composition-id="main" data-width="64" data-height="36" data-fps="30" data-duration="${seconds}"><video id="speech" class="clip" src="speech.webm" data-start="0" data-duration="${seconds}" data-track-index="0"></video></main></body></html>`,
+    join(project.path, sourceFile),
+    `<!doctype html><html><body><main data-composition-id="${scene ? "intro" : "main"}" data-width="64" data-height="36" data-fps="${scene ? 24 : 30}" data-duration="${seconds}"><video id="speech" class="clip" src="${scene ? "../" : ""}speech.webm" data-start="0" data-duration="${seconds}" data-track-index="0"></video></main></body></html>`,
   );
   const imported = await request.post(
     `/api/cutroom/projects/${project.id}/transcripts/import`,
     {
       data: {
         mediaPath: "speech.webm",
+        sourceFile,
         words: Array.from({ length: count }, (_, index) => ({
           id: `w${index}`,
           text: text(index),
@@ -81,6 +87,8 @@ async function openScript(
   await page.getByRole("button", { name: "Script", exact: true }).click();
   const panel = page.getByRole("region", { name: "Script editor" });
   await expect(panel.getByText(`${count} words`)).toBeVisible();
+  if (mode === "select")
+    await panel.getByRole("button", { name: "Quick edit" }).click();
   return panel;
 }
 
@@ -91,6 +99,14 @@ async function centre(page: Page, name: string) {
     .boundingBox();
   if (!box) throw new Error(`The word ${name} is not on screen.`);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+async function dragWords(page: Page, from: string, to: string) {
+  const start = await centre(page, from);
+  const end = await centre(page, to);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 6 });
 }
 
 async function selectedWords(page: Page) {
@@ -447,6 +463,203 @@ test("hidden cut words stay out of Restore across a reload until shown again", a
     "echo",
     "foxtrot",
   ]);
+});
+
+test("Quick edit cuts or restores in one gesture and leaves other words alone", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => NAMES[i]!,
+    12,
+    0.5,
+    "edit",
+  );
+  await waitForPreview(page);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const cutWords = panel.locator(".word-cut");
+  await expect(button("Quick edit")).toHaveAttribute("aria-pressed", "true");
+  await button("delta").click();
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  await expect(cutWords).toHaveText(["delta"]);
+  await expect(clock).toHaveText("00:00:01:15");
+  await dragWords(page, "charlie", "echo");
+  await expect(panel.getByText("Release to cut 2 words")).toBeVisible();
+  await expect(cutWords).toHaveText(["delta"]);
+  await page.mouse.up();
+  await expect(cutWords).toHaveText(["charlie", "delta", "echo"]);
+  await expect(clock).toHaveText("00:00:00:15");
+  await dragWords(page, "echo", "bravo");
+  await expect(panel.getByText("Release to restore 3 words")).toBeVisible();
+  await page.mouse.up();
+  await expect(cutWords).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cutWords).toHaveText(["charlie", "delta", "echo"]);
+  await button("delta").click();
+  await expect(cutWords).toHaveText(["charlie", "echo"]);
+  await button("charlie").click({ modifiers: ["Shift"] });
+  await button("echo").click({ modifiers: ["Shift"] });
+  await expect(button("Listen")).toBeVisible();
+  await expect(button("Cut 1")).toBeVisible();
+  await expect(button("Restore 2")).toBeVisible();
+  await expect(cutWords).toHaveText(["charlie", "echo"]);
+});
+
+test("Quick edit follows a cut in another timeline and waits for it before playing", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => NAMES[i]!,
+    12,
+    0.5,
+    "scene",
+  );
+  await waitForPreview(page);
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  // Expiring both one-shot routes lets Playwright resume the pending save when
+  // the timeline read continues. Keep both handlers until the page closes.
+  const timeline = "**/timeline?composition=compositions%2Fintro.html";
+  const cuts = "**/transcripts/*/cuts";
+  const opening = Promise.withResolvers<void>();
+  const saved = Promise.withResolvers<void>();
+  await page.route(timeline, async (route) => {
+    await opening.promise;
+    await route.continue();
+  });
+  await page.route(cuts, async (route) => {
+    await saved.promise;
+    await route.continue();
+  });
+  const pending = Promise.all([
+    page.waitForRequest(timeline),
+    page.waitForRequest(cuts),
+  ]);
+  await dragWords(page, "delta", "echo");
+  await page.mouse.up();
+  await pending;
+  await page.keyboard.press("Space");
+  opening.resolve();
+  await expect(page.locator('.tl-clip[data-clip="speech"]')).toBeVisible();
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await expect(play).toHaveAttribute("aria-busy", "true");
+  await expect(clock).toHaveText("00:00:01:12");
+  const start = await play.evaluateHandle((button) => {
+    const result: string[] = [];
+    const observer = new MutationObserver(() => {
+      if (button.getAttribute("aria-pressed") !== "true") return;
+      result.push(document.querySelector(".edit-now")!.textContent!);
+      observer.disconnect();
+    });
+    observer.observe(button, { attributeFilter: ["aria-pressed"] });
+    return result;
+  });
+  saved.resolve();
+  await expect(button("delta")).toHaveClass(/word-cut/);
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  expect(await start.jsonValue()).toEqual(["00:00:01:00"]);
+});
+
+test("Quick edit accepts the end of a line and starts a fresh Shift-drag", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => NAMES[i]!,
+    6,
+    0.5,
+    "edit",
+  );
+  await waitForPreview(page);
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await word("alpha").click({ modifiers: ["Shift"] });
+  await page.keyboard.down("Shift");
+  await dragWords(page, "echo", "foxtrot");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  expect(await selectedWords(page)).toEqual(["echo", "foxtrot"]);
+  await dragWords(page, "echo", "foxtrot");
+  const end = (await word("foxtrot").boundingBox())!;
+  await page.mouse.move(end.x + end.width + 6, end.y + end.height / 2);
+  await expect(panel.getByText("Release to cut 2 words")).toBeVisible();
+  await page.mouse.up();
+  await expect(panel.locator(".word-cut")).toHaveText(["echo", "foxtrot"]);
+});
+
+test("Escape cancels a Quick edit before the open note", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => NAMES[i]!,
+    12,
+    0.5,
+    "edit",
+  );
+  await waitForPreview(page);
+  await page.keyboard.press("c");
+  await page.getByLabel("Pin a comment on the composition").click();
+  const note = page.getByLabel("What should change?");
+  await note.fill("Keep this take");
+  const from = await centre(page, "delta");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await expect(panel.getByText("Release to cut 1 word")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(note).toHaveValue("Keep this take");
+  await expect(panel.locator(".word-cut")).toHaveCount(0);
+});
+
+test("Quick edit cancels on Escape or release outside Script and remembers selection mode", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => NAMES[i]!,
+    12,
+    0.5,
+    "edit",
+  );
+  await waitForPreview(page);
+  const quick = panel.getByRole("button", { name: "Quick edit" });
+  const edits: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/cuts")) edits.push(r.url());
+  });
+  for (const cancel of ["Escape", "outside"]) {
+    await dragWords(page, "charlie", "echo");
+    await expect(panel.getByText("Release to cut 3 words")).toBeVisible();
+    if (cancel === "Escape") await page.keyboard.press("Escape");
+    else await page.mouse.move(900, 300);
+    await expect(panel.getByText("Release to cut 3 words")).toHaveCount(0);
+    await page.mouse.up();
+  }
+  await quick.click();
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(quick).toHaveAttribute("aria-pressed", "false");
+  await panel.getByRole("button", { name: "delta", exact: true }).click();
+  await expect(
+    panel.getByRole("button", { name: "Cut", exact: true }),
+  ).toBeVisible();
+  expect(edits).toEqual([]);
 });
 
 test("dragging across words selects them live", async ({ page, request }) => {
@@ -978,6 +1191,7 @@ test("the script keeps the word under the playhead in view, unless you scroll aw
     (index) => `w${index}`,
     400,
     0.3,
+    "edit",
   );
   await waitForPreview(page);
   const current = panel.locator("[data-current]");
@@ -1003,14 +1217,16 @@ test("the script keeps the word under the playhead in view, unless you scroll aw
   await expect(current).toBeInViewport({ ratio: 1 });
 
   // With the current word on the last visible line, playback turns the page.
-  await pane.evaluate((element) => {
-    const bar = element.querySelector(".script-selection-bar")!;
-    const marked = element.querySelector("[data-current]")!;
-    element.scrollTop -=
-      bar.getBoundingClientRect().top -
-      marked.getBoundingClientRect().bottom -
-      4;
-  });
+  const placeOnLastLine = () =>
+    pane.evaluate((element) => {
+      const bar = element.querySelector(".script-selection-bar")!;
+      const marked = element.querySelector("[data-current]")!;
+      element.scrollTop -=
+        bar.getBoundingClientRect().top -
+        marked.getBoundingClientRect().bottom -
+        4;
+    });
+  await placeOnLastLine();
   const lastLine = await scrolled();
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect.poll(scrolled, { timeout: 15_000 }).toBeGreaterThan(lastLine);
@@ -1025,6 +1241,19 @@ test("the script keeps the word under the playhead in view, unless you scroll aw
   await goTo("00:00:45:00");
   await expect(current).toHaveText("w150");
   await expect(current).toBeInViewport({ ratio: 1 });
+
+  // Playback crossing the same boundary must not move the words under a held pointer.
+  await placeOnLastLine();
+  const readingAt = await scrolled();
+  await dragWords(page, "w148", "w150");
+  await expect(panel.getByText("Release to cut 3 words")).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect.poll(word, { timeout: 15000 }).toBeGreaterThan(160);
+  expect(await scrolled()).toBe(readingAt);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.keyboard.press("Space");
+  await expect(panel.locator(".word-cut")).toHaveCount(0);
 });
 
 test("a razor starts a new timed line, even for one word, until Undo", async ({

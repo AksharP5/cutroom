@@ -14,7 +14,7 @@ import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
-import { expect, test } from "./fixtures";
+import { expect, selectScriptWords, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
 const FPS = 30;
@@ -148,6 +148,8 @@ const shownAt = async (
   await seek(page, frame);
   await expect.poll(() => shownLines(preview)).toBe(expected);
 };
+
+test.beforeEach(selectScriptWords);
 
 test("a person imports subtitles, adds captions, restyles and corrects them, and they follow a script cut", async ({
   page,

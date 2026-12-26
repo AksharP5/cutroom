@@ -44,6 +44,7 @@ export const useWorkspace = create(() => ({
   agentEditsExpanded: false,
   /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
   scriptTranscript: null as string | null,
+  scriptQuickEdit: localStorage.getItem("cutroom.scriptQuickEdit") !== "false",
   showCutWords: localStorage.getItem("cutroom.showCutWords") !== "false",
   scriptLayout: (localStorage.getItem("cutroom.scriptLayout") === "Paragraphs"
     ? "Paragraphs"
@@ -80,7 +81,7 @@ export const useWorkspace = create(() => ({
   } | null,
   /** The chat panel's selected native agent, once its configuration is read. */
   agent: null as { name: string; available: boolean } | null,
-  /** A press is under way in the timeline. Esc cancels it and does nothing else. */
+  /** An editor gesture is under way. Esc cancels it and does nothing else. */
   gesture: false,
   /**
    * Media's own import, while it is there: the files given, or the ones picked from its dialog.
@@ -267,6 +268,7 @@ useWorkspace.subscribe((state, previous) => {
     "tightenLeave",
     "scriptLayout",
     "showCutWords",
+    "scriptQuickEdit",
   ] as const)
     if (state[key] !== previous[key])
       localStorage.setItem(`cutroom.${key}`, String(state[key]));

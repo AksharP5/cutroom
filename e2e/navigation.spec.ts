@@ -360,12 +360,10 @@ test("Footage keeps a file's script selected through a cut and restore", async (
       .map((clip) => clip.uses);
   // Cutting "room" leaves two clips of the file, listed once.
   await page.getByRole("button", { name: "room", exact: true }).click();
-  await page.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(page.locator(".word-cut")).toHaveCount(1);
   await expect(footage).toHaveAttribute("value", file);
   expect(await uses()).toEqual([2]);
   await page.getByRole("button", { name: "room", exact: true }).click();
-  await page.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(page.locator(".word-cut")).toHaveCount(0);
   await expect(footage).toHaveAttribute("value", file);
   // The starter composition's styles keep Join Clips from joining the pieces; still one entry.

@@ -415,7 +415,6 @@ test("restoring a linked scene in Script keeps the preview and plays the restore
   await expect(stage).toHaveAttribute("data-pipeline", "on");
   const before = await stage.getAttribute("data-preview-ready");
   await word.click();
-  await panel.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(word).toHaveClass(/word-cut/);
   await waitForPreview(page, { timing: true, after: before });
 
@@ -426,7 +425,6 @@ test("restoring a linked scene in Script keeps the preview and plays the restore
     .locator(':is(video,audio)[data-start="2"][data-media-start="2.2"]');
   await expect(shot).toHaveCount(0);
   await word.click();
-  await panel.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(word).not.toHaveClass(/word-cut/);
   const play = page.getByRole("button", { name: "Play", exact: true });
   await play.click();

@@ -338,7 +338,9 @@ export function EditPage({
         edit.cutAt == null
           ? undefined
           : transport.followCut(
-              edit.cutAt === "selection" ? frame : toFrames(edit.cutAt, fps),
+              typeof edit.cutAt === "number"
+                ? toFrames(edit.cutAt, fps)
+                : frame,
             );
       latest = edit;
       setScriptRevision("saving");

@@ -229,9 +229,8 @@ for (const scenario of [
     // A Script cut while paused, before Screen draws, replaces the held picture.
     if (scenario === "cut") {
       await page.keyboard.press("Space");
-      await script.getByRole("button", { name: "w5" }).click();
       const cut = page.waitForResponse("**/transcripts/*/cuts");
-      await script.getByRole("button", { name: "Cut", exact: true }).click();
+      await script.getByRole("button", { name: "w5" }).click();
       expect((await cut).ok()).toBe(true);
     }
     await page.waitForTimeout(300);
