@@ -240,12 +240,13 @@ export function attachPipeline(
   /** LUT files the viewer has drawn with. */
   const looks = new Set<string>();
   // A GPU under memory pressure can drop the context; HyperFrames draws until it comes back.
+  const contextLost = "the GPU dropped its drawing context";
   canvas.addEventListener(
     "webglcontextlost",
     (event) => {
       event.preventDefault();
       compositor.dispose();
-      stop("the GPU dropped its drawing context");
+      stop(contextLost);
     },
     { signal: closing.signal },
   );
@@ -264,8 +265,8 @@ export function attachPipeline(
       aboveContextLost = true;
       aboveCompositor?.dispose();
       aboveCompositor = null;
+      if (!aboveCanvas.hidden) stop(contextLost);
       aboveDrawn = false;
-      aboveCanvas.hidden = true;
     },
     { signal: closing.signal },
   );
@@ -1402,11 +1403,14 @@ export function attachPipeline(
         fused ? undefined : effects,
         picture,
       );
+      // A lost or retired lower canvas must not start an upload above the preview.
+      if (!canPaint()) return;
       const upper = keep(drawn.slice(lowerCount));
-      if (!aboveContextLost && (upper.length || aboveDrawn)) {
-        aboveCompositor ??= createCompositor(aboveCanvas);
-        if (aboveCompositor.isAvailable()) {
-          await aboveCompositor.draw(
+      if (upper.length || aboveDrawn) {
+        if (aboveContextLost) return stop(contextLost);
+        const overlay = (aboveCompositor ??= createCompositor(aboveCanvas));
+        if (overlay.isAvailable())
+          await overlay.draw(
             upper,
             null,
             drawingPlan.width,
@@ -1414,14 +1418,11 @@ export function attachPipeline(
             undefined,
             picture,
           );
-          if (!aboveContextLost) {
-            aboveDrawn = upper.length > 0;
-            aboveCanvas.hidden = !aboveDrawn;
-          }
-        }
+        if (!canPaint()) return;
+        if (!overlay.isAvailable()) return stop(contextLost);
+        aboveDrawn = upper.length > 0;
+        aboveCanvas.hidden = !aboveDrawn;
       }
-      // HyperFrames keeps the picture if this upload lost its drawing context.
-      if (!canPaint()) return;
       still =
         state.kind === "stopped" && !standIn
           ? { revision: view.revision, frame }
