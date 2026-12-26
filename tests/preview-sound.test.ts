@@ -425,7 +425,7 @@ test.each<
 ])("%s leaves the sounds to a fresh page", async (...args) => {
   const [, before, after, files, saved] = args;
   const { response } = await readings(before, after, files, saved);
-  expect(response.status).toBe(409);
+  expect(response.status).toBe(204);
 });
 
 test("an Undo gives back the loaded page's own mix, and only the page that holds it", async () => {
@@ -437,7 +437,7 @@ test("an Undo gives back the loaded page's own mix, and only the page that holds
   const { signature } = PreviewSoundsSchema.parse(await undone.clone().json());
   expect(signature).toBe(loaded.signature);
   expect(await played(undone)).toEqual(loaded.sounds);
-  expect((await read("another page's mix")).status).toBe(409);
+  expect((await read("another page's mix")).status).toBe(204);
 });
 
 test("only an edit to sounds alone needs no other page", async () => {

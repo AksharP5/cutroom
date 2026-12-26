@@ -2341,9 +2341,7 @@ export function createHyperframesApi(
         !url.searchParams.has(AUDITION_PARAM)
           ? await playedSounds(await store.get(projectId), page)
           : null;
-      return answer
-        ? c.json(answer)
-        : c.json({ error: "These sounds need a fresh document." }, 409);
+      return answer ? c.json(answer) : c.body(null, 204);
     }
     // An open page asks whether the edit only changes scene layouts, sooner than a compile
     // could answer. The page keeps its elements and their sound, and moves its pictures. Most
