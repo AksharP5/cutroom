@@ -44,6 +44,7 @@ export const useWorkspace = create(() => ({
   agentEditsExpanded: false,
   /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
   scriptTranscript: null as string | null,
+  scriptQuickEdit: localStorage.getItem("cutroom.scriptQuickEdit") !== "false",
   showCutWords: localStorage.getItem("cutroom.showCutWords") !== "false",
   scriptLayout: (localStorage.getItem("cutroom.scriptLayout") === "Paragraphs"
     ? "Paragraphs"
@@ -267,6 +268,7 @@ useWorkspace.subscribe((state, previous) => {
     "tightenLeave",
     "scriptLayout",
     "showCutWords",
+    "scriptQuickEdit",
   ] as const)
     if (state[key] !== previous[key])
       localStorage.setItem(`cutroom.${key}`, String(state[key]));

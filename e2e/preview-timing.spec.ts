@@ -1407,6 +1407,7 @@ async function scriptCut(
   const play = page.locator('.shell-transport [aria-label="Play"]');
   await page.getByRole("button", { name: "Script", exact: true }).click();
   const panel = page.getByRole("region", { name: "Script editor" });
+  await panel.getByRole("button", { name: "Quick edit" }).click();
   await panel.getByRole("button", { name: "First", exact: true }).click();
   await waitForPreview(page, { timing: true });
   await expect(page.locator(".edit-stage")).toHaveAttribute(

@@ -3147,6 +3147,37 @@ button.chat-steps[data-finished]:hover {
   background: var(--surface-panel);
   padding: 6px 0 12px;
 }
+.script-quick {
+  height: var(--size-row);
+  padding: 0 6px;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+  font-size: var(--type-xs);
+}
+.script-quick[aria-pressed="true"] {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+@container left (width < 414px) {
+  .script-quick span {
+    display: none;
+  }
+}
+.script-full-short {
+  display: none;
+}
+@container left (width < 355px) {
+  .script-full-short {
+    display: inline;
+  }
+  .script-full-detail {
+    display: none;
+  }
+  .script-layout .panel-views .panel-view {
+    padding-inline: 4px;
+  }
+}
 .script-layout .script-full {
   margin-left: auto;
 }
@@ -3271,6 +3302,18 @@ button.chat-steps[data-finished]:hover {
   text-decoration-color: currentColor;
   text-decoration-thickness: 1px;
 }
+.transcript-words[data-quick] [data-word-id] {
+  cursor: pointer;
+}
+.transcript-words[data-quick][aria-busy="true"] [data-word-id] {
+  cursor: progress;
+}
+.transcript-words[data-stroke="cut"] button.word-selected {
+  text-decoration: line-through;
+}
+.transcript-words[data-stroke="restore"] button.word-selected {
+  text-decoration: none;
+}
 .script-selection-bar {
   position: sticky;
   bottom: 0;
@@ -3282,6 +3325,20 @@ button.chat-steps[data-finished]:hover {
   padding: var(--space-2) var(--panel-edge);
   border-top: var(--stroke-hair) solid var(--line-subtle);
   background: var(--surface-panel);
+}
+.script-stroke {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--panel-edge);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
+.script-stroke strong {
+  color: var(--text-primary);
 }
 .script-selection-bar > span {
   padding-right: 6px;

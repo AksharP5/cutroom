@@ -10,8 +10,10 @@ import {
   TranscriptViewSchema,
 } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { expect, test } from "./fixtures";
+import { expect, selectScriptWords, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
+
+test.beforeEach(selectScriptWords);
 
 test("Script and MCP protect overlapping words and allow editing them together", async ({
   page,

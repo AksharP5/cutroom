@@ -17,6 +17,7 @@ import {
   ClosedCaptioning,
   FileArrowUp,
   MagnifyingGlass,
+  Scissors,
   Waveform,
   X,
 } from "@phosphor-icons/react";
@@ -115,6 +116,11 @@ const wordAt = (target: EventTarget | null) => {
       : undefined;
   return index === undefined ? null : Number(index);
 };
+
+function wordRange(words: ScriptWord[], from: number, to: number) {
+  const range = words.slice(Math.min(from, to), Math.max(from, to) + 1);
+  return [...new Map(range.map((word) => [word.id, word])).values()];
+}
 
 /** The timeline skips cut words. In the recording, split at hidden words and gaps between matches. */
 function selectedPassages(
@@ -436,8 +442,12 @@ export const ScriptPanel = memo(function ScriptPanel({
   /** The end of the selection that Shift-click, a drag, and Shift+Left/Right move. */
   const focus = useRef<ScriptWord | null>(null);
   const focusedButton = useRef<HTMLElement | null>(null);
-  /** Set as a drag ends, so the click the browser sends after it changes nothing. */
-  const dragged = useRef(false);
+  const ignoreClick = useRef(false);
+  const drag = useRef<{ words: ScriptWord[]; stop: () => void } | null>(null);
+  const [stroke, setStroke] = useState<{
+    action: "cut" | "restore";
+    words: ScriptWord[];
+  }>();
   const pendingTranscript = useRef<string | null>(null);
 
   const refreshRequest = useRef<AbortController | null>(null);
@@ -644,6 +654,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       ? pendingLayout?.change
       : undefined;
   const layout = useWorkspace((state) => state.scriptLayout);
+  const quickEdit = useWorkspace((state) => state.scriptQuickEdit);
   const showCutWords = useWorkspace((state) => state.showCutWords);
   const hidden = useHiddenCuts(projectId, active);
   const { lines, words, playing } = useMemo(
@@ -809,6 +820,21 @@ export const ScriptPanel = memo(function ScriptPanel({
   useLayoutEffect(() => {
     const list = wordList.current;
     buttons.current = list?.querySelectorAll<HTMLElement>("[data-word-id]");
+    // A save's follow-up read can arrive during the next drag. Cancel only if the text changed.
+    const before = drag.current?.words;
+    if (
+      before &&
+      (before.length !== words.length ||
+        before.some((word, i) => {
+          const next = words[i]!;
+          return (
+            word.id !== next.id ||
+            word.cut !== next.cut ||
+            word.text !== next.text
+          );
+        }))
+    )
+      drag.current?.stop();
   }, [words]);
   useLayoutEffect(() => {
     let frame: number | undefined;
@@ -846,7 +872,9 @@ export const ScriptPanel = memo(function ScriptPanel({
     };
   }, [locate, selectedWords]);
   useLayoutEffect(() => {
-    const marked = selected.flatMap(({ id }) => byId.get(id) ?? []);
+    const marked = (stroke?.words ?? selected).flatMap(
+      ({ id }) => byId.get(id) ?? [],
+    );
     const mark = (pressed: boolean) => {
       for (const word of marked) {
         const button = buttons.current?.[word.index];
@@ -857,7 +885,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     };
     mark(true);
     return () => mark(false);
-  }, [selected, byId]);
+  }, [selected, byId, stroke]);
+  useLayoutEffect(
+    () => () => drag.current?.stop(),
+    [active?.id, active?.createdAt, layout, visible, quickEdit, busy],
+  );
   const [query, setQuery] = useState<string | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
@@ -969,7 +1001,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         followed.current = { script: active.id, frame };
         const nearest = buttons.current?.[(found ?? placed[0])?.index ?? -1];
         if (nearest !== near) {
-          if ((moved || onScreen(near)) && !onScreen(nearest))
+          if (!drag.current && (moved || onScreen(near)) && !onScreen(nearest))
             nearest?.scrollIntoView({ block: "center" });
           near = nearest;
         }
@@ -1010,8 +1042,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       const from = anchor.current?.index;
       if (from === undefined || !words[from] || !words[to]) return;
       focus.current = words[to];
-      const range = words.slice(Math.min(from, to), Math.max(from, to) + 1);
-      setSelected([...new Map(range.map((word) => [word.id, word])).values()]);
+      setSelected(wordRange(words, from, to));
     },
     [words],
   );
@@ -1024,7 +1055,6 @@ export const ScriptPanel = memo(function ScriptPanel({
   );
   const onWordClick = useCallback(
     (word: ScriptWord, extend: boolean, toggle: boolean) => {
-      if (dragged.current) return;
       if (toggle && selectedWords.length === 1 && selectedWords[0] === word) {
         setSelected([]);
         return;
@@ -1226,8 +1256,10 @@ export const ScriptPanel = memo(function ScriptPanel({
     input:
       | { action: "cut" | "restore" }
       | { action: "tighten"; leave: number; edges: TightenEdges },
+    direct?: ScriptWord[],
   ) {
-    const wordIds = selectedWords
+    const target = direct ?? selectedWords;
+    const wordIds = target
       .filter((word) => word.cut === (input.action === "restore"))
       .map((word) => word.id);
     if (
@@ -1243,8 +1275,10 @@ export const ScriptPanel = memo(function ScriptPanel({
     try {
       const word =
         input.action === "cut"
-          ? selectedWords.find((item) => item.timelineStart !== null)
+          ? target.find((item) => item.timelineStart !== null)
           : undefined;
+      if (direct && useTimeline.getState().composition !== active.sourceFile)
+        seekTo(target[0]);
       // An Undo pressed before the reply waits for it, so it takes back this cut.
       const edit = queueNoteChange(projectId, async () => {
         const source = await api(
@@ -1301,9 +1335,11 @@ export const ScriptPanel = memo(function ScriptPanel({
         projectId,
         composition: active.sourceFile,
         cutAt:
-          input.action === "restore" || (word && selectedWords.length > 1)
+          input.action === "restore" || (word && target.length > 1)
             ? "selection"
-            : word?.timelineStart,
+            : direct
+              ? "word"
+              : word?.timelineStart,
         saved: edit.then(
           ({ saved }) => saved,
           (error: unknown) =>
@@ -1420,8 +1456,12 @@ export const ScriptPanel = memo(function ScriptPanel({
   const showTime = (target: EventTarget) => {
     const index = wordAt(target);
     if (index === null || !(target instanceof HTMLElement)) return;
-    const time = words[index]!.timelineStart;
-    target.title = time === null ? "Cut from the timeline" : timecode(time);
+    const word = words[index]!;
+    const time = word.timelineStart;
+    const where = time === null ? "Cut from the timeline" : timecode(time);
+    target.title = quickEdit
+      ? `${word.cut ? "Restore" : "Cut"} · Shift to select · ${where}`
+      : where;
   };
   return (
     <section
@@ -1680,16 +1720,30 @@ export const ScriptPanel = memo(function ScriptPanel({
                 </button>
               ))}
             </div>
+            <button
+              className="text-button script-quick"
+              aria-label="Quick edit"
+              aria-pressed={quickEdit}
+              data-tip="Click or drag to cut or restore words. Hold Shift to select."
+              onClick={() =>
+                useWorkspace.setState({ scriptQuickEdit: !quickEdit })
+              }
+            >
+              <Scissors size={15} />
+              <span>Quick edit</span>
+            </button>
             <label className="script-full">
               <input
                 type="checkbox"
+                aria-label="Show cut words"
                 checked={showCutWords}
                 onChange={(event) => {
                   rememberPosition(!event.target.checked);
                   useWorkspace.setState({ showCutWords: event.target.checked });
                 }}
               />
-              Show cut words
+              <span className="script-full-detail">Show cut words</span>
+              <span className="script-full-short">Show cuts</span>
             </label>
             <button
               ref={findButton}
@@ -1777,6 +1831,9 @@ export const ScriptPanel = memo(function ScriptPanel({
             className="transcript-words"
             style={{ "--time-width": `${timeWidth}ch` }}
             aria-label="Transcript words"
+            data-quick={quickEdit || undefined}
+            data-stroke={stroke?.action}
+            aria-busy={busy}
             onMouseOver={(event) => showTime(event.target)}
             onFocus={(event) => {
               focusedButton.current = event.target;
@@ -1786,6 +1843,8 @@ export const ScriptPanel = memo(function ScriptPanel({
               if (event.relatedTarget) focusedButton.current = null;
             }}
             onClick={(event) => {
+              // Space can also send a keyboard click while the mouse button is held.
+              if (drag.current || (event.detail && ignoreClick.current)) return;
               const index = wordAt(event.target);
               if (index !== null)
                 onWordClick(
@@ -1834,16 +1893,28 @@ export const ScriptPanel = memo(function ScriptPanel({
             onMouseDown={(event) => {
               const start = wordAt(event.target);
               if (event.button !== 0 || start === null) return;
-              // A press on a word selects words, so the browser starts no text selection, and
-              // the word takes focus itself so Shift+Left/Right can extend from it.
+              // Keep native selection out of the drag, but preserve keyboard focus.
               event.preventDefault();
               if (event.target instanceof Element)
                 event.target.closest("button")?.focus({ preventScroll: true });
+              const list = event.currentTarget;
+              const direct =
+                quickEdit &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.metaKey &&
+                !event.ctrlKey;
+              drag.current?.stop();
+              ignoreClick.current = direct;
+              if (direct && busy) return;
+              const first = words[start]!;
               const extend = event.shiftKey && anchor.current !== null;
               const from = { x: event.clientX, y: event.clientY };
+              const action = first.cut ? "restore" : "cut";
               let over: number | null = null;
+              let target = [first];
+              if (direct) setStroke({ action, words: target });
               const move = (moved: MouseEvent) => {
-                // A release outside the window, such as after switching apps, never reaches it.
                 if (!(moved.buttons & 1)) return stop();
                 if (
                   over === null &&
@@ -1853,26 +1924,52 @@ export const ScriptPanel = memo(function ScriptPanel({
                   return;
                 const word = wordAt(moved.target) ?? over ?? start;
                 if (word === over) return;
-                if (over === null && !extend) anchor.current = words[start]!;
+                if (direct) {
+                  // The first word sets the intent for the entire stroke, in either direction.
+                  target = wordRange(words, start, word).filter(
+                    (w) => w.cut === first.cut,
+                  );
+                  setStroke({ action, words: target });
+                } else {
+                  if (over === null && !extend) anchor.current = first;
+                  extendTo(word);
+                }
                 over = word;
-                extendTo(word);
               };
-              const release = () => {
+              const release = (up: MouseEvent) => {
+                if (up.button !== 0) return;
                 stop();
-                if (over === null) return;
-                // The browser sends that click in this same task.
-                dragged.current = true;
-                setTimeout(() => (dragged.current = false));
-                seekTo(words[over]);
+                if (direct) {
+                  if (
+                    up.target instanceof Element &&
+                    list.contains(up.target) &&
+                    up.target.closest(".script-run")
+                  )
+                    void cut({ action }, target);
+                } else if (over !== null) {
+                  ignoreClick.current = true;
+                  seekTo(words[over]);
+                }
+              };
+              const escape = (key: KeyboardEvent) => {
+                if (key.key !== "Escape") return;
+                key.preventDefault();
+                key.stopPropagation();
+                stop();
               };
               const stop = () => {
+                drag.current = null;
+                if (direct) setStroke(undefined);
                 window.removeEventListener("mousemove", move);
                 window.removeEventListener("mouseup", release);
                 window.removeEventListener("blur", stop);
+                window.removeEventListener("keydown", escape, true);
               };
+              drag.current = { words, stop };
               window.addEventListener("mousemove", move);
               window.addEventListener("mouseup", release);
               window.addEventListener("blur", stop);
+              if (direct) window.addEventListener("keydown", escape, true);
             }}
           >
             {rows}
@@ -2072,6 +2169,15 @@ export const ScriptPanel = memo(function ScriptPanel({
                 )
               }
             />
+          )}
+          {stroke && (
+            <div className="script-stroke">
+              <strong>
+                Release to {stroke.action} {stroke.words.length}{" "}
+                {stroke.words.length === 1 ? "word" : "words"}
+              </strong>
+              Esc to cancel
+            </div>
           )}
         </div>
       )}
