@@ -26,6 +26,7 @@ import { documentRampRuns, runId } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import { speedPoints, withRateLane } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
+import { readProjectLut } from "../grade/luts";
 import { sliceRun } from "../hyperframes/rampAudio";
 import { prepareLocalRun } from "../hyperframes/rampSource";
 import { localMediaInputOptions } from "../media/input";
@@ -389,6 +390,19 @@ export async function exportResolve(
       422,
       `Resolve timeline export cannot preserve the timing of "${oneLine(label(variable))}" because its source uses a variable frame rate. Export MP4 or MOV to keep Cutroom’s timing, or use a constant-frame-rate source for an editable Resolve timeline.`,
     );
+
+  // A LUT that can't be read stops the export here, before hours of layers.
+  const luts = new Set(
+    clips.flatMap(({ id, kind, grade }) =>
+      grade?.lut &&
+      (baked.has(id) || (!isAudioKind(kind) && found.media.has(id)))
+        ? [grade.lut.src]
+        : [],
+    ),
+  );
+  for (const src of luts)
+    await readProjectLut(source.project, source.composition, src);
+  options.signal?.throwIfAborted();
 
   if (requested === own) {
     directory = await projectStatePath(source.project, renders, true);

@@ -507,3 +507,68 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
   60_000,
 );
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a missing LUT stops the export before any layer is drawn",
+  async () => {
+    const f = await projectFixture();
+    try {
+      const project = await f.store.create({
+        name: "Graded",
+        width: 320,
+        height: 240,
+        duration: 2,
+      });
+      const child = Bun.spawn([
+        "ffmpeg",
+        ...["-v", "error", "-nostdin", "-f", "lavfi"],
+        ...["-i", "color=c=red:s=320x240:r=30:d=2", "-pix_fmt", "yuv420p"],
+        join(project.path, "camera.mp4"),
+      ]);
+      expect(await child.exited).toBe(0);
+      const lut = { src: "luts/gone.cube" };
+      const parsed = parseComposition(
+        `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="2">
+          <h1 id="title" data-start="0" data-duration="1" data-track-index="1">Title</h1>
+          <video id="camera" muted src="camera.mp4" data-start="0" data-duration="1" data-track-index="0"></video>
+          <video id="drawn" muted src="camera.mp4" data-start="1" data-duration="1" data-track-index="0"></video>
+        </main>`,
+        emptyTimelineSettings(),
+      );
+      const drawn: string[] = [];
+      for (const [id, grade] of [
+        ["camera", { lut }],
+        ["drawn", { lut, details: { vignette: 0.4 } }],
+      ] as const)
+        await expect(
+          exportResolve(
+            {
+              project,
+              composition: "index.html",
+              name: "Graded",
+              timeline: {
+                ...parsed.timeline,
+                clips: parsed.timeline.clips.map((clip) =>
+                  clip.id === id ? { ...clip, grade } : clip,
+                ),
+              },
+              size: { width: 320, height: 240 },
+              images: new Map(),
+            },
+            {
+              directory: f.directory,
+              copyMedia: false,
+              render: async (layer) => {
+                drawn.push(...layer.clips.map(({ id }) => id));
+                throw new Error("No layer should be drawn.");
+              },
+            },
+          ),
+        ).rejects.toThrow("The LUT luts/gone.cube is not in the project.");
+      expect(drawn).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  30_000,
+);
