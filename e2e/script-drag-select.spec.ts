@@ -190,6 +190,122 @@ test("dismissing audio without words keeps the selected word", async ({
   expect(await selectedWords(page)).toEqual(["charlie"]);
 });
 
+test("Space plays from the selected word, pauses and resumes without reselecting it", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 8, 1);
+  await waitForPreview(page);
+  const word = panel.getByRole("button", { name: "charlie", exact: true });
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await word.click();
+  await expect(clock).toHaveText("00:00:02:00");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.locator("[data-current]")).toHaveText("delta");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect(clock).toHaveText(/^00:00:03:/);
+  await expect(word).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(panel.locator("[data-current]")).toHaveText("echo");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+
+  await word.click();
+  await expect(word).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  expect(await selectedWords(page)).toEqual([]);
+
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Space");
+  expect(await selectedWords(page)).toEqual(["delta"]);
+  await expect(clock).toHaveText("00:00:03:00");
+});
+
+test("Space plays the matched source and takes over from Listen without switching viewers", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 1);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const source = page.getByRole("group", { name: "Source" });
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  const select = async () => {
+    await button("charlie").click();
+    await button("golf").click({ modifiers: ["Shift"] });
+  };
+  await select();
+  await button("Cut").click();
+  await expect(panel.locator(".word-cut")).toHaveCount(5);
+  await waitForPreview(page);
+  await select();
+  await page.keyboard.press("f");
+  await expect(source).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(source.locator("video")).toHaveJSProperty("paused", false);
+
+  await button("Listen").click();
+  await expect(button("Stop")).toBeVisible();
+  await expect(source.locator("video")).toHaveJSProperty("paused", true);
+  await page.keyboard.press("Space");
+  await expect(button("Listen")).toBeVisible();
+  await expect(source.locator("video")).toHaveJSProperty("paused", false);
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect(button("Listen")).toBeVisible();
+  await expect(source).toBeVisible();
+});
+
+test("Listen plays all selected speech across audio chunks and skips hidden words", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 1);
+  await waitForPreview(page);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const range = async () => {
+    await button("bravo").click();
+    await button("kilo").click({ modifiers: ["Shift"] });
+  };
+  await range();
+  await button("Cut").click();
+  await expect(panel.locator(".word-cut")).toHaveCount(10);
+  await waitForPreview(page);
+  await button("delta").click();
+  await button("Hide").click();
+  await range();
+  await expect(panel.getByText("9 words, 9.0 s")).toBeVisible();
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const at = await clock.textContent();
+  // Observe the actual Web Audio sources without replacing playback or the PCM reads.
+  const played = await page.evaluateHandle(() => {
+    const runs: number[] = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
+      if (this.buffer)
+        runs.push(duration ?? this.buffer.duration - (offset ?? 0));
+      start.call(this, when, offset, duration);
+    };
+    return runs;
+  });
+  await button("Listen").click();
+  await expect(button("Stop")).toBeVisible();
+  await expect(button("Listen")).toBeVisible();
+  expect(
+    await played.evaluate((times) => times.reduce((a, b) => a + b, 0)),
+  ).toBeCloseTo(9, 4);
+  await expect(clock).toHaveText(at!);
+  await expect(panel.locator(".word-cut")).toHaveCount(9);
+});
+
 test("clicking the only selected word again clears it without seeking or restoring", async ({
   page,
   request,
