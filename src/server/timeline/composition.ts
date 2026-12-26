@@ -92,7 +92,12 @@ import {
   regionZooms,
 } from "../../shared/timeline/regionStyle";
 import { LOOK_ATTRIBUTE, LOOK_ID, lookTrack } from "../../shared/timeline/look";
-import { SCENES, sceneRuns } from "../../shared/timeline/scene";
+import {
+  SCENES,
+  cameraCloseUps,
+  samePlacement,
+  sceneRuns,
+} from "../../shared/timeline/scene";
 import { clipName } from "../../shared/timeline/labels";
 import { readRegion, regionAttribute } from "./regions";
 import {
@@ -1555,6 +1560,8 @@ type ProjectionOptions = {
   rootId?: string;
   /** Font faces available from this composition and the project's entry document. */
   fonts?: ReadonlySet<string>;
+  /** Measured sizes for camera roles saved before source dimensions were recorded. */
+  mediaSizes?: ReadonlyMap<string, { width: number; height: number }>;
   /** Measured source lengths in seconds, by `src`. */
   mediaLengths?: ReadonlyMap<string, number>;
   /** Every `src` that was read and holds no audio stream. */
@@ -1611,6 +1618,12 @@ export function projectTimeline(
     sorted(options.fonts),
     options.mediaLengths &&
       [...options.mediaLengths].sort(([a], [b]) => (a < b ? -1 : 1)),
+    settings.sources &&
+      Object.entries(settings.sources).flatMap(([src, source]) =>
+        source.role === "camera" && !source.size
+          ? [options.mediaSizes?.get(src)]
+          : [],
+      ),
     sorted(options.silentMedia),
     sorted(options.mediaFiles),
     sorted(options.footageScenes),
@@ -1629,6 +1642,7 @@ function projectMarkup(
   settings: TimelineSettings,
   {
     mediaLengths,
+    mediaSizes,
     rootId,
     fonts = new Set(declaredFontsOf(markup)),
     silentMedia = new Set(),
@@ -2137,7 +2151,12 @@ function projectMarkup(
           0,
         ),
     tracks: settings.tracks,
-    clips: adoptLayouts(clips, settings.sources, compositionSize(root)),
+    clips: adoptLayouts(
+      clips,
+      settings.sources,
+      compositionSize(root),
+      mediaSizes,
+    ),
     markers: settings.markers.map(({ time, duration, ...marker }) => ({
       ...marker,
       frame: toFrames(time, fps),
@@ -2567,24 +2586,36 @@ function adoptLayouts(
   clips: Clip[],
   sources: Timeline["sources"],
   size: { width: number; height: number },
+  measured: ProjectionOptions["mediaSizes"],
 ): Clip[] {
-  if (!clips.some((c) => c.sceneSteps)) return clips;
-  const runs = sceneRuns({ clips, sources }, size);
+  if (!clips.some((c) => c.sceneSteps || (c.scene && (c.scaleX ?? 1) > 1)))
+    return clips;
+  const closeUp = cameraCloseUps(sources, size, measured);
+  let runs: ReturnType<typeof sceneRuns> | undefined;
   return clips.map((clip) => {
-    if (!clip.sceneSteps) return clip;
+    if (!clip.sceneSteps) {
+      if (!clip.scene || (clip.scaleX ?? 1) <= 1) return clip;
+      const close = closeUp(clip.src);
+      return close && samePlacement(clip, close)
+        ? { ...clip, cameraCloseUp: true }
+        : clip;
+    }
     const { position, scale, crop, ...own } = clip.keyframes ?? {};
-    const matches = (() => {
+    const saved = JSON.stringify({ position, scale, crop });
+    const matches = (candidate: Clip) => {
       try {
-        return (
-          JSON.stringify({ position, scale, crop }) ===
-          JSON.stringify(layoutKeyframes(runs, clip, size))
-        );
+        runs ??= sceneRuns({ clips, sources }, size);
+        return saved === JSON.stringify(layoutKeyframes(runs, candidate, size));
       } catch {
         return false;
       }
-    })();
-    if (matches)
-      return { ...clip, keyframes: Object.keys(own).length ? own : null };
+    };
+    const keyframes = Object.keys(own).length ? own : null;
+    if (matches(clip)) return { ...clip, keyframes };
+    if (closeUp(clip.src)) {
+      const close = { ...clip, cameraCloseUp: true as const, keyframes };
+      if (matches(close)) return close;
+    }
     const { sceneSteps: _, ...plain } = clip;
     return plain;
   });

@@ -533,6 +533,12 @@ export const ClipSchema = z.object({
     .describe(
       "A video's background is removed: only the subject shows, over the tracks below, with its edge pulled in by shrink and feathered by soften, in source pixels. null keeps the background. Change it with setClip.background; the matte is made after the edit, and stock HyperFrames shows the original picture.",
     ),
+  cameraCloseUp: z
+    .literal(true)
+    .optional()
+    .describe(
+      "An older Camera shot with an automatic close-up. Reset the source head box to return to full frame.",
+    ),
   sceneSteps: SceneStepsSchema.optional().describe(
     "Present instead of scene when a synced camera or screen clip's layout changes inside it: ordered changes at clip-local frames, each a scene name or a frozen placement left by releasing that interval, held until the next. Frames before 0 are kept for trimming back. Change it with setScene",
   ),
@@ -764,7 +770,7 @@ export const SourceSchema = z.object({
     .optional()
     .describe("What the file shows: the camera or the screen"),
   head: HeadBoxSchema.optional().describe(
-    "Where the head and headphones sit in a camera's picture, as fractions of its frame; scenes centre the camera on it. Omitted is 0.33, 0.10, 0.34, 0.65",
+    "The subject's box as fractions of the source picture. Without a box, Camera fills the frame without extra zoom. Side by side, Inset and Camera half assume 0.33, 0.10, 0.34, 0.65.",
   ),
   /** The picture's size in pixels, measured when its role is set; scenes need it to place the file. */
   size: z

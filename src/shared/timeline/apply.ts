@@ -164,11 +164,13 @@ import {
   paintScene,
   placeScenes,
   scenePartners,
+  sceneSpans,
   holdIfNeeded,
   joinScenes,
   sceneRuns,
   retimeScenes,
   windowScenes,
+  resetCameraFraming,
 } from "./scene";
 import type { Scene } from "./scene";
 import { formatTimecode } from "./timecode";
@@ -1720,10 +1722,9 @@ function run(
     }
     case "join": {
       const pairs = throughEdits(
-        clips,
+        timeline,
         find(command.from),
         find(command.to),
-        fps,
       );
       for (const [from] of pairs)
         if (trackAt(from.track)?.locked)
@@ -3529,6 +3530,8 @@ function run(
           : others;
       const { sources: _, ...rest } = timeline;
       const kept = Object.keys(sources).length ? { ...rest, sources } : rest;
+      if (role && (command.head !== undefined || role !== current?.role))
+        kept.clips = resetCameraFraming(kept.clips, command.src);
       // A file's pieces start on Camera when it becomes an angle, and are handed back, placed as
       // they stand, when it stops being one.
       const scene = (clip: Clip) =>
@@ -6261,6 +6264,7 @@ function samePiece(a: Clip, b: Clip): boolean {
         link: null,
         start: null,
         sceneSteps: null,
+        cameraCloseUp: null,
         duration: null,
         mediaStart: null,
         keyframes: null,
@@ -6742,7 +6746,7 @@ function openTime(
   report: ReportCut | undefined,
   gap: ReportGap,
   joined: Map<string, string>,
-  canRejoin: Batch["canRejoin"],
+  sourceCanRejoin: Batch["canRejoin"],
   limits: ReturnType<typeof followerLimits>,
   taken?: ReadonlySet<number>,
 ): Clip[] {
@@ -6754,6 +6758,11 @@ function openTime(
   const silenced = new Set<number>();
   let next = clips;
   for (let opened = 0; opened < duration;) {
+    // All tracks in this step check their linked angles before any of them moves.
+    const beforeStep = { ...timeline, clips: next };
+    const canRejoin = (left: Clip, right: Clip) =>
+      compatibleFraming(beforeStep, left, right) &&
+      (!sourceCanRejoin || sourceCanRejoin(left, right));
     const point = (track: number) => at(track) + opened;
     let step = duration - opened;
     const stopped = new Set<string>();
@@ -7058,9 +7067,29 @@ function windowClip(
   return result;
 }
 
+/** A split can leave the close-up on just one piece. Reuniting them must not zoom a wide
+ * shot on the other piece, including a camera that fills in when the screen has a gap. */
+function compatibleFraming(timeline: Timeline, left: Clip, right: Clip) {
+  if (left.cameraCloseUp === right.cameraCloseUp) return true;
+  const other = left.cameraCloseUp ? right : left;
+  // A trim keeps layout changes beyond either edge so the shot can be extended again.
+  if (
+    other.scene === "camera" ||
+    other.sceneSteps?.some(({ value }) => value === "camera")
+  )
+    return false;
+  const screens = mergeRanges(
+    scenePartners(timeline)(other, "camera").map((c) => [c.start, clipEnd(c)]),
+  );
+  return sceneSpans(other).every(({ from, to }) =>
+    screens.some(([start, end]) => start <= from && end >= to),
+  );
+}
+
 const joinedClip = (from: Clip, to: Clip): Clip => ({
   ...from,
   ...joinScenes(from, to),
+  ...(to.cameraCloseUp && { cameraCloseUp: true }),
   duration: from.duration + to.duration,
   fadeOut: to.fadeOut,
   transitionOut: to.transitionOut,
@@ -7082,6 +7111,7 @@ const canonical = (value: unknown): unknown =>
 /** A scene derives these fields; the scene itself is compared instead. */
 const placedBy = (clip: Clip) =>
   (clip.scene || clip.sceneSteps) && {
+    cameraCloseUp: null,
     ...(!clip.hasAudio && { enabled: null }),
     x: null,
     y: null,
@@ -7152,7 +7182,8 @@ function notThroughEdit(from: Clip, to: Clip, fps: Fps): string | null {
 }
 
 /** The cut to join and its linked partners' cuts, all through edits, or a refusal saying why. */
-function throughEdits(clips: Clip[], from: Clip, to: Clip, fps: Fps) {
+function throughEdits(timeline: Timeline, from: Clip, to: Clip) {
+  const { clips, fps } = timeline;
   if (from.track !== to.track || clipEnd(from) !== to.start)
     throw new TimelineError(
       "unsupported",
@@ -7167,7 +7198,9 @@ function throughEdits(clips: Clip[], from: Clip, to: Clip, fps: Fps) {
       `Can't join ${clipName(from)}: its linked clips are not cut at the same frame.`,
     );
   for (const [left, right] of pairs) {
-    const reason = notThroughEdit(left, right, fps);
+    const reason = compatibleFraming(timeline, left, right)
+      ? notThroughEdit(left, right, fps)
+      : "their Camera framing differs";
     const names =
       clipName(left) === clipName(right)
         ? `these pieces of ${clipName(left)}`
