@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -168,6 +168,71 @@ test("scene keys during Play change the picture on the page that is playing, wit
   }
 });
 
+test("scene keys while stopped keep the open page, and so does the cut after them", async ({
+  page,
+  request,
+  context,
+}) => {
+  const project = await take(request);
+  const file = join(project.path, "index.html");
+  // A page with a speed ramp waits for that ramp's sound, which is not what this checks.
+  await writeFile(
+    file,
+    (await readFile(file, "utf8")).replace(/<audio id="ramped".*<\/audio>/, ""),
+  );
+  await open(page, project.id);
+  const stage = page.locator(".edit-stage");
+  const press = async (key: string) => {
+    await expect(stage).toHaveAttribute("data-preview-ready");
+    const shown = await stage.getAttribute("data-preview-ready");
+    await page.keyboard.press(key);
+    await expect(stage).not.toHaveAttribute("data-preview-ready", shown!);
+    await expect(stage).toHaveAttribute("data-preview-ready");
+  };
+  // The first edit also writes the track stylesheet, which needs a page of its own.
+  await seek(page, "00001200");
+  await press("e");
+  await seek(page, "00000100");
+  await expect.poll(() => angles(page)).toEqual(["cam", "cam", "cam"]);
+  let pages = 0;
+  page.on("frameattached", () => pages++);
+  await press("5");
+  expect(await angles(page)).toEqual(["screen", "cam", "cam"]);
+  await press("6");
+  expect(await angles(page)).toEqual(["screen", "cam", "screen"]);
+  const timing = page.waitForResponse((response) =>
+    response.url().includes("cutroom-timing=1"),
+  );
+  await press("2");
+  expect(await angles(page)).toEqual(["screen", "screen", "screen"]);
+  await (await timing).finished();
+  await seek(page, "00001400");
+  const cuts = page.frameLocator("iframe[data-live]").locator("video");
+  await press("e");
+  await expect(cuts).toHaveCount(10);
+  await press("Control+z");
+  await expect(cuts).toHaveCount(8);
+  await seek(page, "00000100");
+  await press("Control+z");
+  expect(await angles(page)).toEqual(["screen", "cam", "screen"]);
+  expect(pages).toBe(0);
+  const reopened = await context.newPage();
+  await open(reopened, project.id);
+  for (const at of ["00000100", "00000315", "00000500", "00001500"]) {
+    const [live, saved] = await Promise.all(
+      [page, reopened].map(async (shown) => {
+        await seek(shown, at);
+        await expect(shown.locator(".edit-stage")).toHaveAttribute(
+          "data-preview-ready",
+        );
+        await shown.waitForTimeout(500);
+        return angles(shown);
+      }),
+    );
+    expect(live, at).toEqual(saved!);
+  }
+});
+
 for (const during of ["an undo", "newer sounds"] as const)
   test(`${during} while the new angle waits for its first frame ends on the saved scene`, async ({
     page,
@@ -203,12 +268,15 @@ for (const during of ["an undo", "newer sounds"] as const)
       await preview
         .locator('meta[name="cutroom-mix-signature"]')
         .evaluate((mix) => mix.setAttribute("content", "sound:newer"));
-    // Only a page loaded after both can show and play what is saved.
-    await expect(page.locator("iframe[data-live]")).not.toHaveAttribute(
-      "src",
-      playing!,
-      { timeout: 20_000 },
-    );
+    // The stopped page takes back the scene itself. Newer sounds need a page loaded after both.
+    if (during === "an undo")
+      await expect(screen).toHaveAttribute("data-hidden");
+    else
+      await expect(page.locator("iframe[data-live]")).not.toHaveAttribute(
+        "src",
+        playing!,
+        { timeout: 20_000 },
+      );
     await expect
       .poll(() => angles(page))
       .toEqual(

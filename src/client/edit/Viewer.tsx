@@ -890,13 +890,12 @@ export function Viewer({
         try {
           const { kind } = useTransport.getState().state;
           // Without the footage pipeline a playing page can take an edit further ahead.
-          const playing =
-            kind === "playing" &&
-            !usePipeline.getState().active &&
-            change.path === ROOT_COMPOSITION;
+          const native =
+            !usePipeline.getState().active && change.path === ROOT_COMPOSITION;
+          const playing = kind === "playing" && native;
           if (
             preview &&
-            playing &&
+            (playing || (kind === "stopped" && native && !editPicture())) &&
             documentCompositions.current.get(picture.gen) ===
               ROOT_COMPOSITION &&
             !owner.current.retained
@@ -912,6 +911,15 @@ export function Viewer({
               setMixedRevision(change.revision);
               transition({ type: "mixed", revision: change.revision });
               reportEditorError("viewer", null);
+              if (!playing)
+                await preview
+                  .confirmScenes(signal)
+                  .catch((reason: unknown) =>
+                    console.debug(
+                      "The next edit needs a fresh document:",
+                      reason,
+                    ),
+                  );
               return;
             }
           }
