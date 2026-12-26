@@ -308,6 +308,35 @@ test("a scene opened on its own loads the scene it plays as written, without a s
   ).toBeAttached();
 });
 
+test("a scene that declares no size and fills its frame shows when it is opened on its own", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  await writeFile(
+    join(project.path, "compositions", "intro.html"),
+    `<template>
+  <div id="intro-root" data-composition-id="intro" data-duration="6">
+    <style>#intro-root { position: absolute; inset: 0; } #intro-card { position: absolute; inset: 0; background: #1b2a3a; }</style>
+    <div id="intro-card" class="clip" data-start="0" data-duration="6" data-track-index="0">Northlight</div>
+  </div>
+</template>
+`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  await page.locator('.tl-lanes [data-clip="intro"]').dblclick();
+  await expect
+    .poll(() =>
+      page
+        .frameLocator(".edit-frame[data-live]")
+        .locator("body > #intro-root > #intro-card")
+        .evaluate((card) => [card.clientWidth, card.clientHeight])
+        .catch(() => null),
+    )
+    .toEqual([1920, 1080]);
+});
+
 test("a scene opened on its own plays the scene inside it without a load warning, and names one that is missing or empty", async ({
   page,
   request,
