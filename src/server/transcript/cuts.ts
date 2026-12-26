@@ -665,6 +665,10 @@ const QUIET_REACH = 0.12;
 const QUIET_WINDOW = 0.01;
 const QUIET_DB = 3;
 
+/** A long gap between words isn't evidence that the whole pause belonged to either one. */
+const recordingBreak = (a: TranscriptWord, b: TranscriptWord) =>
+  a.start - b.end >= 2 || b.start - a.end >= 2;
+
 /** The sound around each frame of a piece, as source seconds and the peak over `QUIET_WINDOW`. */
 function frameLevels(piece: Placed, fps: Fps, levels: Levels, frame: number) {
   // A constant speed plays source in step with frames, which spares an exact lookup per frame.
@@ -1251,12 +1255,14 @@ export function cutCommands(
     });
   }
   const covered = (frame: number) => hasOverlap(removed, frame, frame + 1);
-  // Restore finds an edge an earlier cut of the next word left by itself.
+  // Restore can infer an earlier cut's edge across a short pause. Across a
+  // recording break it needs a note to give back the full pause we took.
   const leftByCut = ({ word, piece }: Taken, beside: number, frame: number) => {
     const next = sourceOrder[beside];
     return (
       next !== undefined &&
       !places[next.index]!.length &&
+      !recordingBreak(word, next.word) &&
       [levels, undefined].some(
         (quiet) => cutEdge(piece, fps, next.word, word, quiet) === frame,
       )
@@ -1938,8 +1944,9 @@ export function restoreTake(
 
 /**
  * A Script restore as engine commands, the inverse of a cut. Each stretch of selected cut words
- * comes back with the silence beside it: up to a kept piece it touches, or up to the edge a cut of
- * the cut word beside it leaves. The piece it touches plays on into the words, a ripple trim: the
+ * comes back with the silence beside it, up to a kept piece it touches or the adjacent cut word.
+ * Across recording breaks only a cut note can restore the whole pause beside a cut word.
+ * The piece it touches plays on into the words, a ripple trim: the
  * kept piece just before them in source time, which rejoins the piece after it where the file runs
  * on, or else the first one after them. Otherwise a copy of the nearest piece, with its settings,
  * plays them as its own piece, ripple-inserted at its end, or before it when it is the later one.
@@ -2479,6 +2486,10 @@ export function restoreCommands(
       quiet: Levels | undefined,
     ) => {
       if (!entry || places[entry.index]!.length) return own;
+      if (recordingBreak(word, entry.word))
+        return word.start > entry.word.end
+          ? own - QUIET_REACH
+          : own + QUIET_REACH;
       const frame = cutEdge(neighbour, fps, entry.word, word, quiet);
       return outer(
         own,
