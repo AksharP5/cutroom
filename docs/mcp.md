@@ -8,7 +8,7 @@ You can also connect over HTTP with the **MCP address** in Settings. Cutroom mus
 
 ## Run tools from a shell
 
-An installed copy of Cutroom also runs every tool as a command, with no MCP setup and no window. `cutroom help` explains all of it.
+An installed copy of Cutroom also runs every tool as a command, with no MCP setup and no window. `cutroom help` or `cutroom --help` lists the commands. `cutroom --version` prints the installed version. You can pass `--help` or `--version` after a command without running it.
 
 ```sh
 cutroom tools                      # every tool, one line each

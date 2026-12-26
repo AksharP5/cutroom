@@ -127,6 +127,7 @@ test.skipIf(process.platform === "win32")(
     const file = join(created.result.path, "note.css");
     expect(await readFile(file, "utf8").catch(() => "gone")).toBe("gone");
 
+    expect((await run(["stop", "--help"])).out).toContain("cutroom stop");
     expect(JSON.parse((await run(["status"])).out)).toMatchObject({
       running: true,
       work: [],
