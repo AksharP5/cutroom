@@ -68,6 +68,7 @@ import {
   useTimeline,
 } from "../edit/timeline";
 import { transport, velocity } from "../edit/transport";
+import { comboOf } from "../keymap";
 import { keepCaptionLines } from "../edit/nearbyCaptions";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
@@ -114,6 +115,32 @@ const wordAt = (target: EventTarget | null) => {
       : undefined;
   return index === undefined ? null : Number(index);
 };
+
+/** The timeline skips cut words. In the recording, split at hidden words and gaps between matches. */
+function selectedPassages(
+  words: readonly ScriptWord[],
+  sourceOrder?: ReadonlyMap<string, number>,
+) {
+  const passages: { start: number; end: number }[] = [];
+  let current: (typeof passages)[number] | undefined;
+  let previous = -1;
+  for (const word of words) {
+    const index = sourceOrder?.get(word.id) ?? word.index;
+    if (index !== previous + 1) current = undefined;
+    previous = index;
+    if (!sourceOrder && word.cut) continue;
+    const start = sourceOrder ? word.start : (word.timelineStart ?? word.start);
+    const end = sourceOrder ? word.end : (word.timelineEnd ?? word.end);
+    if (!current) {
+      current = { start, end };
+      passages.push(current);
+      continue;
+    }
+    current.start = Math.min(current.start, start);
+    current.end = Math.max(current.end, end);
+  }
+  return passages;
+}
 
 function lineTime(line: ScriptLine, index: number, lines: ScriptLine[]) {
   if (!line.clip) return line.start === null ? "" : durationLabel(line.start);
@@ -651,6 +678,10 @@ export const ScriptPanel = memo(function ScriptPanel({
     [locate, selected],
   );
   if (selectedWords.length !== selected.length) setSelected(selectedWords);
+  const sourceOrder = useMemo(
+    () => new Map(active?.words.map(({ id }, index) => [id, index])),
+    [active],
+  );
   const captionToEdit = useMemo(() => {
     const [first] = selectedWords;
     if (!activeCaptions || !first) return null;
@@ -671,12 +702,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     );
     if (!active || !times) return null;
     // A name said around a cut "um" takes the "um" with it, so its words stay one run.
-    const order = new Map(active.words.map(({ id }, index) => [id, index]));
     const chosen = new Set(selectedWords.map(({ id }) => id));
     const runs = times.map((words) =>
       active.words.slice(
-        order.get(words[0]!.id),
-        order.get(words.at(-1)!.id)! + 1,
+        sourceOrder.get(words[0]!.id),
+        sourceOrder.get(words.at(-1)!.id)! + 1,
       ),
     );
     if (
@@ -693,26 +723,16 @@ export const ScriptPanel = memo(function ScriptPanel({
       wordIds: runs.map((run) => run.map(({ id }) => id)),
       text: bareWord(captionText(times[0]!.map(({ text }) => text).join(" "))),
     };
-  }, [active, activeCaptions, selectedWords]);
+  }, [active, activeCaptions, selectedWords, sourceOrder]);
   const kept = selectedWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
-  const firstCut = selectedWords.find((word) => word.cut);
+  const passages = useMemo(
+    () => (removed ? selectedPassages(selectedWords, sourceOrder) : []),
+    [removed, selectedWords, sourceOrder],
+  );
   const count = selectedWords.length || playing;
-  let length = 0;
-  let passage: { start: number; end: number } | undefined;
-  for (const [at, word] of selectedWords.entries()) {
-    if (at && word.index !== selectedWords[at - 1]!.index + 1)
-      passage = undefined;
-    if (kept && word.cut) continue;
-    const start = word.timelineStart ?? word.start;
-    const end = word.timelineEnd ?? word.end;
-    if (passage) length -= passage.end - passage.start;
-    passage = {
-      start: Math.min(passage?.start ?? start, start),
-      end: Math.max(passage?.end ?? end, end),
-    };
-    length += passage.end - passage.start;
-  }
+  const timed = kept ? selectedPassages(selectedWords) : passages;
+  const length = timed.reduce((sum, { start, end }) => sum + (end - start), 0);
   const onTimeClick = useCallback(
     (line: ScriptLine) => {
       if (!active || !line.clip) return;
@@ -1779,6 +1799,17 @@ export const ScriptPanel = memo(function ScriptPanel({
                 );
             }}
             onKeyDown={(event) => {
+              // Space would click the focused button again and seek back to the word.
+              if (
+                !event.defaultPrevented &&
+                comboOf(event) === "Space" &&
+                event.target instanceof HTMLElement &&
+                event.target.matches('[data-word-id][aria-pressed="true"]')
+              ) {
+                event.preventDefault();
+                if (!event.repeat) transport.dispatch({ type: "toggle" });
+                return;
+              }
               if (
                 selected.length &&
                 (event.ctrlKey || event.metaKey) &&
@@ -1898,18 +1929,18 @@ export const ScriptPanel = memo(function ScriptPanel({
                   Cut{removed > 0 ? ` ${kept}` : ""}
                 </button>
               )}
-              {firstCut && visible && !busy && (
+              {removed > 0 && visible && !busy && (
                 <ListenToCut
                   key={JSON.stringify([
                     active.id,
-                    firstCut.id,
-                    firstCut.start,
-                    firstCut.end,
+                    active.mediaPath,
+                    count,
+                    passages,
                   ])}
                   projectId={projectId}
                   path={active.mediaPath}
-                  start={firstCut.start}
-                  end={firstCut.end}
+                  passages={passages}
+                  single={count === 1}
                   onError={setError}
                 />
               )}
