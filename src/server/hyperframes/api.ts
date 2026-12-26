@@ -388,8 +388,9 @@ export function createHyperframesApi(
     allowed: boolean;
     ramp?: { sources: ReadonlySet<string> } & Pick<
       NonNullable<Awaited<ReturnType<typeof prepareRampPreview>>>,
-      "assets" | "pending"
+      "assets"
     >;
+    pendingAudio: Promise<boolean>[];
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
     /** The saved sources this page may show: as last known shown, and as last sent to it. */
@@ -2257,10 +2258,10 @@ export function createHyperframesApi(
           : null;
     if (!target) return c.notFound();
     const documentId = url.searchParams.get("document");
-    if (url.searchParams.has("cutroom-ramp")) {
+    if (url.searchParams.has("cutroom-audio-ready")) {
       const record = timingDocuments.get(documentId ?? "");
       const pending =
-        record?.projectId === projectId ? record.ramp?.pending : undefined;
+        record?.projectId === projectId ? record.pendingAudio : undefined;
       const signal = c.req.raw.signal;
       c.header("Cache-Control", "no-store");
       if (!pending?.length || signal.aborted) return c.json({ ready: false });
@@ -2836,18 +2837,20 @@ export function createHyperframesApi(
       ? new Map()
       : undefined;
     const copied = new Set<string>();
+    const pendingAudio = [...(ramp?.pending ?? [])];
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
-        ? await soundPreview(
-            unsounded,
-            url,
-            prefix,
-            project,
-            media,
+        ? await soundPreview(unsounded, url, prefix, project, media, {
             pins,
             soundChecks,
             copied,
-          )
+            pending:
+              navigation &&
+              sourceTimingRequest &&
+              !url.searchParams.has("cutroom-native-ramp")
+                ? pendingAudio
+                : undefined,
+          })
         : unsounded;
     // A scene file the runtime fetches mounts inside the page that asked for it, under that
     // page's bridge. Served as a page itself, it would run a second bridge inside the scene.
@@ -3068,7 +3071,7 @@ export function createHyperframesApi(
       activeCompositionPath,
       dependencies,
       mix.signature,
-      Boolean(ramp?.pending.length),
+      pendingAudio.length > 0,
       ramp?.pieces ?? [],
       url.searchParams.has("hf-capture"),
       // Only where the page's own load reads it too, or the two sides hash different structure.
@@ -3206,10 +3209,10 @@ export function createHyperframesApi(
           footage: compiled && !checked ? footage : undefined,
           projectId,
           allowed: compiled !== null,
+          pendingAudio,
           ramp: ramp
             ? {
                 assets: ramp.assets,
-                pending: ramp.pending,
                 sources: new Set(ramp.pieces.map(([src]) => src)),
               }
             : undefined,

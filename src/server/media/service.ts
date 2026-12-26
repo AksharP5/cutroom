@@ -183,11 +183,18 @@ const background = (kind: MediaKind) =>
 
 export type MediaService = ReturnType<typeof createMediaService>;
 export type SoundChecks = Map<string, true | (() => Promise<boolean>)>;
+export type SoundOptions = {
+  pins?: RampPins;
+  soundChecks?: SoundChecks;
+  /** The viewer can switch to the recording's WAV on its next pause. */
+  pending?: Promise<boolean>[];
+};
+const recording = (path: string) => /\.mkv$/i.test(path);
 // A linked MKV can keep playing the original while its sample-identical WAV is prepared.
 export const canKeepSound = (
   path: string,
   format: MediaInfo["soundCopy"] | null,
-) => format === null || (format === "wav" && /\.mkv$/i.test(path));
+) => format === null || (format === "wav" && recording(path));
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = "ramp-runs";
 const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
@@ -898,7 +905,10 @@ export function createMediaService(
       spare,
       sequence: requestSequence,
       machine,
-      ready: ramp ? Promise.withResolvers<boolean>() : undefined,
+      ready:
+        ramp || kind === "sound" || kind === "probe"
+          ? Promise.withResolvers<boolean>()
+          : undefined,
       foreground: ramp?.foreground,
       run: async () => {
         let scratch: string | undefined;
@@ -1199,38 +1209,11 @@ export function createMediaService(
       MediaInfoSchema.parse(await Bun.file(artifact).json()).soundCopy ?? null
     );
   };
-  const soundFormat = async (
-    project: Project,
-    path: string,
-    soundChecks?: SoundChecks,
-  ) => {
-    const probe = await request(project, path, "probe");
-    const format = await probeFormat(probe);
-    if (canKeepSound(path, format)) soundChecks?.set(path, true);
-    const { key, job, state } = probe;
-    if (
-      soundChecks &&
-      job &&
-      (state.status === "queued" || state.status === "running")
-    ) {
-      const { machine } = job;
-      soundChecks.set(
-        path,
-        async () =>
-          machine.state.status === "done" &&
-          canKeepSound(
-            path,
-            await probeFormat(
-              await request(project, path, { completedProbe: key }),
-            ),
-          ),
-      );
-    }
-    return format;
-  };
   return {
     request,
-    soundFormat,
+    async soundFormat(project: Project, path: string) {
+      return probeFormat(await request(project, path, "probe"));
+    },
     rampRun,
     yieldToViewer,
     viewerActive() {
@@ -1358,19 +1341,50 @@ export function createMediaService(
     async sound(
       project: Project,
       path: string,
-      pins?: RampPins,
-      soundChecks?: SoundChecks,
+      { pins, soundChecks, pending }: SoundOptions = {},
     ) {
-      const format = await soundFormat(project, path, soundChecks);
-      if (!format) return null;
-      const { artifact, state } = await request(
-        project,
-        path,
-        "sound",
-        0,
-        undefined,
-        pins,
-      );
+      const probe = await request(project, path, "probe");
+      const format = await probeFormat(probe);
+      if (canKeepSound(path, format)) soundChecks?.set(path, true);
+      const copy = () => request(project, path, "sound", 0, undefined, pins);
+      // The viewer may open before the first probe finishes. A replacement file
+      // belongs to a new preview, so only follow the probe we actually saw.
+      if (!format) {
+        const { key, job, state } = probe;
+        if (!job || (state.status !== "queued" && state.status !== "running"))
+          return null;
+        const checked = async () =>
+          probeFormat(await request(project, path, { completedProbe: key }));
+        soundChecks?.set(
+          path,
+          async () =>
+            job.machine.state.status === "done" &&
+            canKeepSound(path, await checked()),
+        );
+        if (pending && recording(path) && job.ready)
+          pending.push(
+            job.ready.promise
+              .then(async (done) => {
+                if (!done || (await checked()) !== "wav") return false;
+                const result = await copy();
+                return (
+                  !!result.artifact || (result.job?.ready?.promise ?? false)
+                );
+              })
+              .catch((error: unknown) => {
+                if (!(error instanceof HttpError && error.status === 409))
+                  console.warn(
+                    "Could not prepare the recording's sound:",
+                    error,
+                  );
+                return false;
+              }),
+          );
+        return null;
+      }
+      const { artifact, state, job } = await copy();
+      if (format === "wav" && recording(path) && job?.ready)
+        pending?.push(job.ready.promise);
       return { format, artifact: artifact ?? null, state };
     },
     /** A video's editing proxy as the preview asks for it, which marks it as waited on. */

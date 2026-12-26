@@ -4,7 +4,7 @@ import { requestSubPath } from "@hyperframes/studio-server";
 import { isPrivateProjectFile } from "@hyperframes/studio-server/safe-path";
 import { mediaKind } from "../../shared/media";
 import type { Project } from "../../shared/project";
-import type { MediaService, SoundChecks, RampPins } from "../media/service";
+import type { MediaService, SoundOptions } from "../media/service";
 
 /** The query that asks for a preview video's sound alone. */
 export const SOUND_PARAM = "cutroom-sound";
@@ -16,15 +16,14 @@ export function previewSound(
   media: Pick<MediaService, "sound">,
   project: Project,
   path: string,
-  pins?: RampPins,
-  soundChecks?: SoundChecks,
+  options?: SoundOptions,
 ) {
   if (
     mediaKind(path)?.kind !== "video" ||
     isPrivateProjectFile(project.path, join(project.path, path))
   )
     return Promise.resolve(null);
-  return media.sound(project, path, pins, soundChecks);
+  return media.sound(project, path, options);
 }
 
 /**
@@ -49,7 +48,8 @@ export async function soundResponse(
 /**
  * Points each `<audio>` that plays a project video whose sound the media service copies at that
  * copy once it is made, and starts the copies not made yet, so the next page the preview loads
- * plays them. `pins` keep the copies it names through cache eviction while the document is open:
+ * plays them. For MKV recordings the viewer can prepare that page when the WAV is ready.
+ * `pins` keep the copies it names through cache eviction while the document is open:
  * an element whose URL served the video file and then the copy, or the reverse, stalls or fails
  * to decode. A seek in the video file reads the picture's bytes
  * around the sound it needs, which can hold play for half a second or more. The copy has the same
@@ -62,9 +62,7 @@ export async function soundPreview(
   prefix: string,
   project: Project,
   media: Pick<MediaService, "sound">,
-  pins?: RampPins,
-  soundChecks?: SoundChecks,
-  copied = new Set<string>(),
+  { copied, ...options }: SoundOptions & { copied: Set<string> },
 ) {
   if (!html.includes("<audio")) return html;
   let base: string | null = null;
@@ -106,7 +104,7 @@ export async function soundPreview(
         async (path) =>
           [
             path,
-            await previewSound(media, project, path, pins, soundChecks).catch(
+            await previewSound(media, project, path, options).catch(
               (error: unknown) => {
                 console.warn("Could not copy the preview's sound:", error);
                 return null;
