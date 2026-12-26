@@ -166,6 +166,7 @@ export function Viewer({
   );
   // The footage pipeline draws the videos beneath the preview while it is active.
   const pipelineCanvas = useRef<HTMLCanvasElement>(null);
+  const directCanvas = useRef<HTMLCanvasElement>(null);
   // Over the preview: cutouts above a title or graphic, such as a presenter over words.
   const pipelineAbove = useRef<HTMLCanvasElement>(null);
   const pipeline = useRef<ReturnType<typeof attachPipeline>>(null);
@@ -182,12 +183,14 @@ export function Viewer({
   useEffect(() => {
     const canvas = pipelineCanvas.current;
     const above = pipelineAbove.current;
-    if (!pipelineEnabled || !canvas || !above) return;
+    const direct = directCanvas.current;
+    if (!pipelineEnabled || !canvas || !above || !direct) return;
     // Loaded only once the setting is on.
     let gone = false;
     void import("../pipeline/pipeline")
       .then(({ attachPipeline }) => {
-        if (!gone) pipeline.current = attachPipeline(projectId, canvas, above);
+        if (!gone)
+          pipeline.current = attachPipeline(projectId, canvas, above, direct);
       })
       .catch((error: unknown) => {
         if (gone) return;
@@ -2585,6 +2588,7 @@ export function Viewer({
           className="edit-pipeline"
           hidden={!pipelineActive && !keepCanvas}
         />
+        <canvas ref={directCanvas} className="edit-direct" hidden />
         {slots.map((gen) => {
           const retained =
             handoff.kind === "promoting" &&

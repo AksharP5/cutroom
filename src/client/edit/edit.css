@@ -136,15 +136,21 @@
 .edit-picture[data-empty] {
   box-shadow: none;
 }
-.edit-pipeline {
+.edit-pipeline,
+.edit-direct {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+}
+.edit-pipeline,
+.edit-pipeline[hidden] + .edit-direct {
   /* The preview above shows its own frame a moment after the canvas is told to go. */
   transition: display 50ms allow-discrete;
 }
 .edit-pipeline[hidden],
+.edit-pipeline[hidden] + .edit-direct,
+.edit-direct[hidden],
 .edit-pipeline-above[hidden] {
   display: none;
 }
