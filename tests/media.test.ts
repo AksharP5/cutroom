@@ -1429,9 +1429,25 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         ["late.mp4", [...picture, ...late, ...aac]],
         ["mp3.mp4", [...picture, ...sine, ...h264, "-c:a", "libmp3lame"]],
         ["camera.mov", [...picture, ...sine, ...h264, "-c:a", "pcm_s24le"]],
-        // Not copied: Matroska's millisecond clock, a second sound track, PCM that starts late
+        [
+          "camera.mkv",
+          [
+            ...picture,
+            ...sine,
+            ...h264,
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s24le",
+          ],
+        ],
+        // Not copied: compressed Matroska audio, a second sound track, PCM that starts late
         // (WAV has no start time) and big-endian PCM (WAV is little-endian).
         ["late.mkv", [...picture, ...late, ...aac]],
+        ["compressed.mkv", [...picture, ...sine, ...aac]],
+        ["offset.mkv", [...picture, ...late, ...h264, "-c:a", "pcm_s24le"]],
         [
           "two.mp4",
           [
@@ -1483,7 +1499,20 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(pcm.length).toBe(3 * 44100 * 3);
       expect((await samples(wav)).equals(pcm)).toBe(true);
 
-      for (const path of ["late.mkv", "two.mp4", "late.mov", "twos.mov"]) {
+      const recording = await samples(join(project.path, "camera.mkv"));
+      expect(recording.length).toBe(3 * 48000 * 2 * 3);
+      const sound = await copyOf("camera.mkv");
+      expect(await Bun.file(sound).slice(0, 4).text()).toBe("RIFF");
+      expect(await samples(sound)).toEqual(recording);
+
+      for (const path of [
+        "late.mkv",
+        "compressed.mkv",
+        "offset.mkv",
+        "two.mp4",
+        "late.mov",
+        "twos.mov",
+      ]) {
         while (!(await media.request(project, path, "probe")).artifact)
           await Bun.sleep(10);
         await expect(

@@ -7,8 +7,8 @@ export const MediaInfoSchema = z.object({
   /**
    * The file a stream copy of a video's one sound track keeps every sample of, on the video's
    * clock, which the preview plays alone: M4A for AAC or MP3 (it keeps their timestamps and
-   * priming trim), WAV for little-endian PCM that starts with the video. Only for MP4 and
-   * QuickTime files.
+   * priming trim) in MP4 or QuickTime, WAV for little-endian PCM starting at zero in MP4,
+   * QuickTime or Matroska.
    */
   soundCopy: z.enum(["m4a", "wav"]).optional(),
   video: z

@@ -11,6 +11,8 @@ Media above and Left panel stay as you set them in this browser, and the editor 
 
 **Draw footage on the GPU**, under **Settings > Playback**, is on by default. Footage the GPU cannot draw, such as HDR and transparent video, plays through HyperFrames. So does footage above 1080p, until Cutroom has made a [1080p editing proxy](architecture.md#editing-proxies) of it.
 
+For a video with a separate audio clip, Cutroom caches a copy of the sound when it can. This lets playback jump straight to a distant word without reading the intervening picture. MKV recordings qualify with one little-endian PCM track starting at zero and small enough for a WAV under 4 GiB. A preview opened while the copy is being made uses the original until the next preview load. Export always uses the original.
+
 ## Project format
 
 **New project** remembers your last size and frame rate. Choose 1080p or 4K landscape, 1080 × 1920 vertical, 1080 × 1080 square, or a custom size. Custom dimensions are even, from 240 to 7680 pixels per side, up to 7680 × 4320 pixels total. The rate menu offers 16 to 120 fps and saves fractional rates exactly. A new project opens on an empty timeline, V1 over A1, and its first clips set its length. Until then the picture area says how to start: drop files on it or click **Import media** to add them to Media, then drag them to the timeline, or open the agent.
