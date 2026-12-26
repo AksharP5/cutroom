@@ -10,7 +10,7 @@ If Whisper gives a word no duration or ends it before it starts, Script saves th
 
 Opening Script never starts a search. For a partial transcript, choose **Find missing words** beside Footage to check the recording for gaps of at least a quarter of a second with sound. These can be speech, room noise or other sounds. With a local model, it transcribes those stretches at low priority. On macOS and Linux the search pauses during playback. Cutroom skips words with invalid times. It adds a word if its middle falls inside a gap and trims its edges to fit. Words outside the edit appear when **Show cut words** is on.
 
-You can keep editing or choose **Cancel**. The new words arrive in one undo step. The existing words, timeline, source files and captions stay as they were. If newly found words play in the edit, the captions may need updating. Cutroom remembers a completed or cancelled search even after Undo or a restart.
+You can keep editing or choose **Cancel**. The new words arrive in one undo step. The existing words, timeline, source files and captions stay as they were. If newly found words play in the edit, the captions may need updating. Cutroom remembers completed and cancelled searches across Undo and restarts, even when it found no usable words.
 
 Without a local model, expand **Audio without words** to see the source times. Choose **Find missing words** again after setting up Whisper, or dismiss the notice to skip the search until the recording or transcript changes.
 
