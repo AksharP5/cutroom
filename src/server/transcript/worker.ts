@@ -4,7 +4,7 @@ import type { z } from "zod";
 import { TranscribeTaskSchema } from "../media/protocol";
 import type { MediaEventSchema, TranscribeTask } from "../media/protocol";
 import { missingWords } from "./gaps";
-import { recognize, type Recognizer } from "./recognize";
+import { recognize, timedWords, type Recognizer } from "./recognize";
 
 const send = (event: z.infer<typeof MediaEventSchema>) =>
   console.log(JSON.stringify(event));
@@ -33,7 +33,7 @@ export async function runTranscription(
                 send({ type: "progress", progress: progress(through) }),
               undefined,
               engine,
-            ),
+            ).then((result) => timedWords(result).words),
         )
       : await recognize(
           { ...engineTask, input: source },

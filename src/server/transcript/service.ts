@@ -54,7 +54,7 @@ import {
 } from "./cuts";
 import { playedTranscript } from "./played";
 import { audibleGaps } from "./gaps";
-import { recognize, type Recognizer } from "./recognize";
+import { recognize, timedWords, type Recognizer } from "./recognize";
 import {
   createOwnedDirectory,
   sweepOwnedDirectories,
@@ -822,7 +822,7 @@ export function createTranscriptService(
               : "No more words found";
             return;
           }
-          const words = dependencies.transcribe
+          const heard = dependencies.transcribe
             ? await recognize(
                 {
                   input: inputPath,
@@ -837,7 +837,12 @@ export function createTranscriptService(
                 },
                 dependencies.transcribe,
               )
-            : NormalizedWordsSchema.parse(await inWorker());
+            : await inWorker();
+          const { words, skipped, first } = timedWords(heard);
+          if (!words.length)
+            throw new Error(
+              "Whisper found no words with usable times. Import a transcript or try another model.",
+            );
           const transcript = await importTranscript(
             project,
             { ...input, words },
@@ -845,6 +850,8 @@ export function createTranscriptService(
           );
           job.transcriptId = transcript.id;
           job.message = `Transcribed ${words.length} words${transcript.captionHandEditsReplaced.length ? ". Its captions had been edited by hand and were laid out again" : ""}`;
+          if (skipped)
+            job.message += `. Skipped ${skipped} ${skipped === 1 ? "word" : "words"} with invalid times. Check the recording from ${first} s.`;
         } catch (error) {
           // A completed history write wins a late abort; only an interrupted operation cancels.
           if (controller.signal.aborted)

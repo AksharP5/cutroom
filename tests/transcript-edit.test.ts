@@ -778,7 +778,7 @@ test("transcription admission is exclusive and shutdown prevents a late start", 
   }
 });
 
-test("a transcription runs in a worker and imports the words it heard", async () => {
+test("a local transcription keeps timed words around a cluster of invalid spans and never replaces a script with an empty result", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow, {
     availability: async () => installedWhisper,
@@ -788,16 +788,32 @@ test("a transcription runs in a worker and imports the words it heard", async ()
     const project = await fixture.store.create({ name: "Heard" });
     await writeFile(join(project.path, "index.html"), source);
     await writeFile(join(project.path, "footage.mp4"), "footage");
-    await writeFile(join(project.path, "heard.json"), JSON.stringify(words));
-    const { id } = await service.start(project, {
-      mediaPath: "footage.mp4",
-      sourceFile: "index.html",
-      language: "en",
-    });
-    const deadline = Date.now() + 10_000;
-    while (service.getJob(id).status === "running" && Date.now() < deadline)
-      await Bun.sleep(10);
-    expect(service.getJob(id)).toMatchObject({ status: "complete" });
+    const transcribe = async (heard: typeof words) => {
+      await writeFile(join(project.path, "heard.json"), JSON.stringify(heard));
+      const job = await service.start(project, {
+        mediaPath: "footage.mp4",
+        sourceFile: "index.html",
+        language: "en",
+      });
+      const deadline = Date.now() + 10_000;
+      while (job.status === "running" && Date.now() < deadline)
+        await Bun.sleep(10);
+      return job;
+    };
+    const at = words[0]!.end;
+    const cluster = Array.from({ length: 20 }, (_, index) => ({
+      id: `bad-${index}`,
+      text: "untimed",
+      start: at,
+      end: index === 0 ? at - 0.01 : at,
+    }));
+    const saved = await transcribe([words[0]!, ...cluster, ...words.slice(1)]);
+    expect(saved.status).toBe("complete");
+    expect(saved.message).toContain("Skipped 20 words");
+    expect(saved.message).toContain(`${at} s`);
+    const failed = await transcribe(cluster);
+    expect(failed.status).toBe("failed");
+    expect(failed.error).toContain("Import a transcript");
     expect(
       (await fixture.store.document(project)).transcripts[0]!.words,
     ).toEqual(words);
