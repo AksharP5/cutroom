@@ -47,6 +47,21 @@ export const makesProxy = (video: {
   hdr: boolean;
 }) => needsVideoProxy(video.codec) && !video.alpha && !video.hdr;
 
+/** The containers the viewer's footage pipeline demuxes, by extension. */
+const SOURCE_TYPES = new Map([
+  [".mp4", "video/mp4"],
+  [".m4v", "video/mp4"],
+  [".mov", "video/quicktime"],
+]);
+/** The type of a video the pipeline may read, or null for hidden files and anything else. */
+export const footageSourceType = (path: string) => {
+  const parts = path.split(/[\\/]/);
+  if (parts.some((part) => part.startsWith(".") && part !== ".")) return null;
+  return (
+    SOURCE_TYPES.get(path.slice(path.lastIndexOf(".")).toLowerCase()) ?? null
+  );
+};
+
 /** Larger footage takes too long to decode for GPU playback and too much memory for its pictures. */
 export const FOOTAGE_PIXEL_LIMIT = 1920 * 1080;
 /**
