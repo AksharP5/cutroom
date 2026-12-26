@@ -310,7 +310,9 @@ Linked picture and sound that have drifted apart, after an Alt-drag, an Alt+`,` 
 
 Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click leaves linked clips out, and dragging from an empty lane draws a marquee. Click the empty time between two clips, or before a track's first clip, to select that gap. In Script, drag across words to select them, Shift-click to select through to a word, and Shift+Left and Shift+Right extend the selection a word at a time. Ctrl+F there finds words in the script instead of going fullscreen.
 
-In the timeline, Ctrl+wheel, Alt+wheel and a trackpad pinch zoom at the pointer, Shift+wheel scrolls through time, and the wheel scrolls tracks. Over the viewer's picture, Ctrl+wheel and a pinch zoom at the pointer, and Space-drag or a middle-button drag pans.
+Middle-drag the ruler to pan through time. Middle-drag over the tracks to pan in both directions. Ctrl+wheel, Alt+wheel and a trackpad pinch zoom around the playhead. Shift+wheel scrolls through time and the wheel scrolls tracks.
+
+Over the viewer's picture, Ctrl+wheel and a pinch zoom at the pointer, and Space-drag or a middle-button drag pans.
 
 On the picture, a Select click picks the topmost clip under the pointer, Alt-click the next one beneath, and Ctrl-click adds or removes a clip. Double-click a text clip to edit its words, or a part of a graphic or scene to [edit that part](editing.md#parts-of-a-graphic); a click then picks another part and Esc goes back to the clip. Drag a clip to move it, or any of several selected clips to move them together. Shift keeps one axis, and with snapping on it snaps to the frame, other clips, and the safe zones and grid while they show. Drag a corner handle to scale it (Shift for each axis alone, Alt to hold the opposite corner), or just outside a corner to rotate it (Shift for steps of 15°). Click a selected clip again to fill its handles: the arrow keys then nudge it 1 px, or 10 px with Shift.
 

@@ -67,6 +67,9 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
+.tl-scroll[data-panning] {
+  cursor: grabbing;
+}
 .tl-grid {
   --ruler-height: calc(var(--size-ruler) + var(--stroke-hair));
   display: grid;
