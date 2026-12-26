@@ -164,8 +164,8 @@ export interface TimelineClock {
   frame(): number;
   /** The way playback runs: 1 forward, -1 in reverse, 0 when stopped or scrubbing. */
   direction(): 1 | 0 | -1;
-  /** Calls back when the frame changes and at no other time, at most once per displayed frame. */
-  subscribe(listener: () => void): () => void;
+  /** Only frame changes call the listener. Playback can start on the same frame. */
+  subscribe(listener: () => void, onStart?: () => void): () => void;
 }
 export interface TimelinePin {
   id: string;
@@ -2117,7 +2117,7 @@ export function Timeline({
         viewport.current?.follow(frame, clock.direction());
     };
     write();
-    return clock.subscribe(write);
+    return clock.subscribe(write, () => viewport.current?.resumeFollow());
   }, [clock, markSpeedPlayhead]);
 
   useEffect(() => {

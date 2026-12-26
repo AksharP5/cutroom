@@ -283,7 +283,8 @@ export function createViewport(
   }
 
   let pointer: number | null = null;
-  let pan: { x: number; y: number | null } | null = null;
+  let pan: { x: number; y: number | null; startLeft: number } | null = null;
+  let pannedAway = false;
   let dragging = false;
   let external = false;
   const positions = (target: EventTarget | null) =>
@@ -294,10 +295,18 @@ export function createViewport(
     );
   function onPan(event: PointerEvent) {
     if (!pan || pointer !== event.pointerId) return;
-    scroller.scrollTo({
-      left: pan.x - event.clientX,
-      top: pan.y === null ? undefined : pan.y - event.clientY,
-    });
+    // Releasing the wheel while another button is down sends a move instead of pointerup.
+    if (!(event.buttons & 4)) {
+      scroller.releasePointerCapture(event.pointerId);
+      onPointerEnd(event);
+      return;
+    }
+    // Move from the current zoom and carry fractional pointer travel into the next move.
+    const dx = Math.round(pan.x - event.clientX);
+    const dy = pan.y === null ? 0 : Math.round(pan.y - event.clientY);
+    scroller.scrollBy(dx, dy);
+    pan.x -= dx;
+    if (pan.y !== null) pan.y -= dy;
   }
   function onPointerDown(event: PointerEvent) {
     if (event.button === 1 && event.target instanceof Element) {
@@ -307,10 +316,9 @@ export function createViewport(
       event.stopPropagation();
       scroller.setPointerCapture(event.pointerId);
       pan = {
-        x: scroller.scrollLeft + event.clientX,
-        y: surface.matches(".tl-lanes")
-          ? scroller.scrollTop + event.clientY
-          : null,
+        x: event.clientX,
+        y: surface.matches(".tl-lanes") ? event.clientY : null,
+        startLeft: scroller.scrollLeft,
       };
       scroller.toggleAttribute("data-panning", true);
       scroller.addEventListener("pointermove", onPan, { signal });
@@ -321,6 +329,7 @@ export function createViewport(
   function onPointerEnd(event: PointerEvent) {
     if (pointer !== event.pointerId) return;
     if (pan) {
+      if (scroller.scrollLeft !== pan.startLeft) pannedAway = true;
       scroller.removeEventListener("pointermove", onPan);
       scroller.removeAttribute("data-panning");
       pan = null;
@@ -485,6 +494,7 @@ export function createViewport(
       owed = null;
       due = null;
       beforeFit = null;
+      pannedAway = false;
       placed = placement && { playhead, frame: placement.frame };
       if (!placement || placement.fitted) {
         write(fit);
@@ -516,6 +526,9 @@ export function createViewport(
       lanes: { left: laneOrigin, top: laneTop },
       scroller: { right: scrollerRight, bottom: scrollerBottom },
     }),
+    resumeFollow() {
+      pannedAway = false;
+    },
     /**
      * Keeps the playhead on screen. Playback pages as `pageTarget` decides, in one frame. With
      * playback stopped (direction 0), a seek that lands off screen is centred.
@@ -532,12 +545,14 @@ export function createViewport(
       if (held) return;
       const x = frame * ppf - scroll;
       if (!direction) {
+        pannedAway = false;
         if (x < 0 || x > width) centre(frame);
         return;
       }
       const target = pageTarget(x, width, direction);
-      if (target === null) return;
-      scrollTo(frame * ppf - target);
+      // After a pan, let playback reach the new view before paging it.
+      if (target === null) pannedAway = false;
+      else if (!pannedAway) scrollTo(frame * ppf - target);
     },
     destroy() {
       if (pan) scroller.removeAttribute("data-panning");

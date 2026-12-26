@@ -250,12 +250,46 @@ test("middle-drag pans time on the ruler and time and tracks over clips", async 
   await expect(selected).toHaveAttribute("data-clip", id!);
   await expect(time).toHaveText("00:00:00:00");
 
-  // The playhead is now off the left edge. Zooming in brings it back.
+  // Zoom while holding the wheel. The next pixel of drag starts at the new zoom.
+  await page.mouse.down({ button: "middle" });
   await page.keyboard.down("Alt");
   await page.mouse.wheel(0, -100);
   await page.keyboard.up("Alt");
   await expect.poll(position).toEqual([0, 36]);
+  await page.mouse.move(x - 81, y + 24);
+  await page.mouse.up({ button: "middle" });
+  expect(await position()).toEqual([1, 36]);
   await expect(time).toHaveText("00:00:00:00");
+});
+
+test("playback leaves a manual pan in place until the next play", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Pan while playing" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const ruler = (await page.locator(".tl-ruler").boundingBox())!;
+  const left = () => page.locator(".tl-scroll").evaluate((el) => el.scrollLeft);
+  const time = page.getByRole("button", { name: /^Current time/ });
+  await page.keyboard.press("l");
+  await expect(time).not.toHaveText("00:00:00:00");
+  await page.mouse.move(ruler.x + 500, ruler.y + 12);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(ruler.x + 100, ruler.y + 12, { steps: 6 });
+  await page.mouse.up({ button: "middle" });
+  const released = await time.textContent();
+  await expect(time).not.toHaveText(released!);
+  expect(await left()).toBe(400);
+  await page.keyboard.press("k");
+  await page.keyboard.press("l");
+  await expect.poll(left).toBeLessThan(400);
+  await page.keyboard.press("k");
 });
 
 test("the timeline scrubs, selects clips, and zooms at the playhead", async ({
