@@ -420,7 +420,9 @@ export function attachPipeline(
         (clip) =>
           (clip.scene || clip.sceneSteps) &&
           layout(clip) !== before.get(clip.id) &&
-          (loaded ||
+          // Only an existing angle can move on the loaded page. A restored piece
+          // can inherit its file's placement when the canvas draws both angles.
+          ((loaded && before.has(clip.id)) ||
             !placedAt(clip, clip.start) ||
             view.timeline.clips.some(
               (other) =>
