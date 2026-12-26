@@ -6172,6 +6172,52 @@ test("a video track drops the solo it had as an audio track", () => {
 const syncBySound = (state: Timeline, ids: string[], offsets: number[]) =>
   run(state, ...syncCommands(state, syncFiles(state, ids), offsets));
 
+test("a slipped screen reports drift against a camera with no separate sound clip", () => {
+  const state = take([
+    clip("cam", 1, 0, 300, { src: "camera.mp4", link: "g", hasAudio: true }),
+    clip("scr", 0, 15, 270, { src: "screen.mp4", link: "g" }),
+  ]);
+  state.fps = { num: 60, den: 1 };
+  state.sources["screen.mp4"].take.offset = 0.25;
+  const slipped = run(state, {
+    type: "slip",
+    clipId: "scr",
+    by: 3,
+    linked: false,
+  });
+  const view = (timeline: Timeline) => ({
+    timeline,
+    composition: "index.html",
+    revision: "r",
+  });
+  expect(Object.fromEntries(syncOffsets(slipped))).toEqual({ scr: -3 });
+  expect(
+    editReply(view(state), view(slipped), false).changes.clips,
+  ).toMatchObject({
+    changed: [{ id: "scr", syncOffset: -3 }],
+  });
+});
+
+test("changing only the camera's take offset updates the linked mic's sync badge", () => {
+  const state = take([
+    clip("cam", 1, 0, 300, { src: "camera.mp4", link: "g" }),
+    clip("mic", 2, 0, 300, { src: "mic.wav", kind: "audio", link: "g" }),
+  ]);
+  const synced = run(state, {
+    type: "setSource",
+    src: "mic.wav",
+    take: { id: "take1", offset: 0 },
+  });
+  expect(syncOffsets(synced).size).toBe(0);
+  const shifted = run(synced, {
+    type: "setSource",
+    src: "camera.mp4",
+    take: { id: "take1", offset: 0.5 },
+  });
+  expect(Object.fromEntries(syncOffsets(shifted))).toEqual({ mic: 15 });
+  expect(syncOffsets(synced).size).toBe(0);
+});
+
 test("Sync by sound takes a clip with volume points, and refuses one with a speed ramp", () => {
   const lanes = (target: string) =>
     JSON.stringify({

@@ -23,7 +23,7 @@ const sameCurve = (a: Curve, b: Curve) =>
 
 /**
  * Clips are immutable snapshots, so an edit decodes only the clips it changed, and a drift is
- * worked out again only when the clip or its partner changed.
+ * worked out again only when either source map changes, including its take offset.
  */
 type Entry = {
   fps: Fps;
@@ -31,7 +31,7 @@ type Entry = {
   shift: number;
   line: Line;
   piece?: Piece;
-  drift?: { partner: Clip; offset: number };
+  drift?: { partner: Line; offset: number };
 };
 const lines = new WeakMap<Clip, Entry>();
 
@@ -98,24 +98,26 @@ export function syncOffsets({
         isAudioKind(other.kind) !== isAudioKind(clip.kind);
       const take = takeOf(clip);
       const camera = take && cameras.get(take.id);
-      const partner =
-        (camera &&
-          camera !== clip.src &&
-          typeof lineOf(clip).curve !== "object" &&
-          group.find(
-            (other) =>
-              opposite(other) &&
-              other.src === camera &&
-              takeOf(other)?.id === take.id &&
-              sameCurve(lineOf(other).curve, lineOf(clip).curve),
-          )) ||
-        group.find(
-          (other) =>
-            opposite(other) &&
-            other.src === clip.src &&
-            (sameStoredRate(other) ||
-              sameCurve(lineOf(other).curve, lineOf(clip).curve)),
-        );
+      let partner: Clip | undefined;
+      if (camera && camera !== clip.src) {
+        const { curve } = lineOf(clip);
+        if (typeof curve !== "object") {
+          // Prefer the opposite kind as for a linked picture and sound, but a
+          // camera with no separate sound clip still anchors the screen.
+          const matches = (other: Clip) =>
+            other.src === camera && sameCurve(lineOf(other).curve, curve);
+          partner =
+            group.find((other) => opposite(other) && matches(other)) ??
+            group.find(matches);
+        }
+      }
+      partner ??= group.find(
+        (other) =>
+          opposite(other) &&
+          other.src === clip.src &&
+          (sameStoredRate(other) ||
+            sameCurve(lineOf(other).curve, lineOf(clip).curve)),
+      );
       if (
         !partner ||
         // Linked cuts of one file with the same timeline and source in-points have no drift to decode.
@@ -126,15 +128,17 @@ export function syncOffsets({
       )
         continue;
       const entry = entryOf(clip);
-      if (entry.drift?.partner !== partner)
-        entry.drift = { partner, offset: drift(clip, partner) };
+      const other = lineOf(partner);
+      if (entry.drift?.partner !== other)
+        entry.drift = {
+          partner: other,
+          offset: drift(clip, partner, entry.line, other),
+        };
       if (entry.drift.offset) offsets.set(clip.id, entry.drift.offset);
     }
   return offsets;
 
-  function drift(clip: Clip, partner: Clip) {
-    const own = lineOf(clip);
-    const other = lineOf(partner);
+  function drift(clip: Clip, partner: Clip, own: Line, other: Line) {
     // Two maps on one curve are one line shifted in time when their zeros agree, and at a
     // constant speed always: the shift is the distance between their curve zeros plus the
     // zeros' difference at that speed. A ramp whose zero moved is compared where this clip
