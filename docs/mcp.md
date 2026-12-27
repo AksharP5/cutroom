@@ -489,7 +489,7 @@ A title is one text element marked `data-cutroom-title`. It must hold non-empty 
 | `width`, `height` | composition pixels                                                                                   | `width: 480px`                                                                    |
 | `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`                                                     | `object-fit: cover`                                                               |
 | `blend`           | a [blend mode](#blend-modes)                                                                         | `mix-blend-mode: screen`                                                          |
-| `mask`            | `{shape, box, feather}`, a [mask](#masks)                 | `mask:` and its gradients                                                         |
+| `mask`            | `{shape, box, feather}`, a [mask](#masks)                                                            | `mask:` and its gradients                                                         |
 
 `stroke` and `border` are set whole. A width of 0 hides a line the composition's styles draw, while `null` brings it back. Neither moves anything around it.
 
