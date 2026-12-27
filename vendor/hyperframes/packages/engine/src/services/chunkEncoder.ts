@@ -1,5 +1,5 @@
-// Modified by Cutroom to write WebM with tagged BT.709 capture colors, bound H.264 VBV start and name
-// the AAC search method.
+// Modified by Cutroom to write WebM with tagged BT.709 capture colors, bound H.264 VBV start,
+// name the AAC search method and share the CPU across concurrent export workers.
 // fallow-ignore-file code-duplication complexity
 /**
  * Chunk Encoder Service
@@ -387,9 +387,9 @@ export function buildEncoderArgs(
 
   // Without -xerror, ffmpeg ends the video at the first frame file it cannot read and still exits 0.
   const args: string[] = ["-xerror"];
-  appendInputDecodeThreadsArg(args);
+  appendInputDecodeThreadsArg(args, options.threads?.decoder);
   args.push(...inputArgs, "-r", fpsToFfmpegArg(fps));
-  appendFilterThreadsArg(args);
+  appendFilterThreadsArg(args, options.threads?.worker);
   const shouldUseGpu = useGpu && gpuEncoder !== null;
   appendRateCapArgs(args, options);
 
@@ -474,7 +474,7 @@ export function buildEncoderArgs(
     } else {
       const encoderName = codec === "h264" ? "libx264" : "libx265";
       args.push("-c:v", encoderName, "-preset", preset);
-      appendSoftwareEncoderThreadsArg(args, encoderName);
+      appendSoftwareEncoderThreadsArg(args, encoderName, options.threads?.worker);
       if (bitrate) args.push("-b:v", bitrate);
       else args.push("-crf", String(quality));
 
@@ -541,7 +541,7 @@ export function buildEncoderArgs(
     args.push("-deadline", vp9Deadline(preset, vp9DeadlineSetting));
     args.push("-row-mt", "1");
     appendVp9CpuUsedArg(args, vp9CpuUsed);
-    appendSoftwareEncoderThreadsArg(args, "libvpx-vp9");
+    appendSoftwareEncoderThreadsArg(args, "libvpx-vp9", options.threads?.worker);
     args.push("-vf", options.hdr ? sdrFilterKeepingAlpha(pixelFormat) : SDR_CAPTURE_TO_WEBM_FILTER);
 
     // `-auto-alt-ref 0` is mandatory for chunk concat-copy: libvpx-vp9's
@@ -566,7 +566,7 @@ export function buildEncoderArgs(
     }
   } else if (codec === "prores") {
     appendProresEncoderArgs(args, preset);
-    appendSoftwareEncoderThreadsArg(args, "prores_ks");
+    appendSoftwareEncoderThreadsArg(args, "prores_ks", options.threads?.worker);
     args.push("-vf", SDR_RGB_TO_TAGGED_BT709_FILTER);
     args.push("-pix_fmt", pixelFormat);
     appendRenderProvenanceArgs(args, outputPath);

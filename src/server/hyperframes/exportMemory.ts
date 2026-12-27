@@ -1,4 +1,4 @@
-import { cpus } from "node:os";
+import { availableParallelism } from "node:os";
 
 const GiB = 1024 ** 3;
 const HD_PIXELS = 1920 * 1080;
@@ -7,7 +7,7 @@ const MOST_THREADS = 16;
 /** FFmpeg encodes an export runs at once, source parts or captured runs; x264 threads within each. */
 export const PARALLEL_ENCODES = Math.max(
   1,
-  Math.min(4, Math.floor(cpus().length / 4)),
+  Math.min(4, Math.floor(availableParallelism() / 4)),
 );
 /**
  * What one source-part encoder holds while frame capture runs beside it: four measured 3.0 GB

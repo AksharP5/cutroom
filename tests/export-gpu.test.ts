@@ -26,17 +26,26 @@ const plan = (width: number, height: number): DirectPlan => ({
 const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 
 test("NVENC parts get their tier's settings, one GOP and the capture path's colour tags", () => {
+  const part = {
+    frames: 120,
+    inputs: [["-i", "in.mp4"]],
+    graph: "[0:v]null[v]",
+    outputPath: "out.mp4",
+    cpus: 16,
+    workers: 4,
+  };
   for (const [quality, preset, cq] of [
     ["draft", "p3", "30"],
     ["standard", "p4", "23"],
     ["high", "p4", "20"],
   ] as const) {
-    const args = partEncoderArgs(
-      sourceEncoder({ plan: plan(1920, 1080), fps, quality }, "h264_nvenc"),
-      120,
-      ["-i", "in.mp4"],
-      "out.mp4",
-    );
+    const args = partEncoderArgs({
+      ...part,
+      encoder: sourceEncoder(
+        { plan: plan(1920, 1080), fps, quality },
+        "h264_nvenc",
+      ),
+    });
     expect(after(args, "-c:v")).toBe("h264_nvenc");
     expect(after(args, "-preset")).toBe(preset);
     expect(after(args, "-cq")).toBe(cq);
@@ -50,17 +59,48 @@ test("NVENC parts get their tier's settings, one GOP and the capture path's colo
     expect(after(args, "-color_range")).toBe("tv");
     expect(after(args, "-pix_fmt")).toBe("yuv420p");
   }
-  const cpu = partEncoderArgs(
-    sourceEncoder(
+  const cpu = partEncoderArgs({
+    ...part,
+    encoder: sourceEncoder(
       { plan: plan(1920, 1080), fps, quality: "standard" },
       "libx264",
     ),
-    120,
-    ["-i", "in.mp4"],
-    "out.mp4",
-  );
+  });
   expect(after(cpu, "-c:v")).toBe("libx264");
   expect(after(cpu, "-crf")).toBe("18");
+});
+
+test("parallel exports divide CPUs across parts and decoders, including after GPU fallback", () => {
+  const part = {
+    frames: 300,
+    inputs: [
+      ["-i", "screen.mp4"],
+      ["-i", "camera.mp4"],
+    ],
+    graph: "[0:v][1:v]overlay[v]",
+    outputPath: "out.mp4",
+    cpus: 16,
+    workers: 4,
+  };
+  const source = { plan: plan(1920, 1080), fps, quality: "high" } as const;
+  const threads = (args: string[]) =>
+    args.filter((_, index) => args[index - 1] === "-threads");
+  const gpu = partEncoderArgs({
+    ...part,
+    encoder: sourceEncoder(source, "h264_nvenc"),
+  });
+  expect(threads(gpu)).toEqual(["2", "2"]);
+  expect(after(gpu, "-filter_complex_threads")).toBe("4");
+  const encoder = sourceEncoder(source, "libx264");
+  const cpu = partEncoderArgs({ ...part, encoder });
+  expect(threads(cpu)).toEqual(["2", "2", "4"]);
+  expect(after(cpu, "-filter_complex_threads")).toBe("4");
+  // One part can use the machine, but RAM can still restrict the decoders.
+  expect(
+    threads(
+      partEncoderArgs({ ...part, encoder, workers: 1, decodeThreads: 1 }),
+    ),
+  ).toEqual(["1", "1", "16"]);
 });
 
 const isX264 = async (path: string) =>

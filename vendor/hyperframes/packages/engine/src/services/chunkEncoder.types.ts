@@ -1,3 +1,4 @@
+// Modified by Cutroom to share CPU time across concurrent export workers.
 import type { HdrTransfer } from "../utils/hdr.js";
 import type { Fps } from "@hyperframes/core";
 import type { VideoEncoderSettings } from "./videoEncoderSettings.js";
@@ -14,6 +15,8 @@ export interface EncoderOptions {
   bitrate?: string;
   maxBitrate?: string;
   bufferSize?: string;
+  /** CPU threads per worker and per input decoder. Defaults to the process budget. */
+  threads?: { worker: number; decoder: number };
   pixelFormat?: string;
   /** libvpx-vp9 -cpu-used value. Defaults to the engine VP9 setting. */
   vp9CpuUsed?: number;
