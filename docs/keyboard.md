@@ -308,7 +308,7 @@ With snapping on, a dragged edge jumps to a nearby clip edge, the playhead, a ma
 
 Linked picture and sound that have drifted apart, after an Alt-drag, an Alt+`,` or a slip of one part alone, show a red badge by the name with how many frames each plays its source late (+) or early (-) against the other. In a take synced by sound, each file's picture and sound measure against the camera, so a screen recording moved or slipped alone shows its offset too. Ctrl+Alt+L unlinks the selected clips, and links them again. Unlinked clips have no badge.
 
-Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click leaves linked clips out, and dragging from an empty lane draws a marquee. Click the empty time between two clips, or before a track's first clip, to select that gap.
+Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click leaves linked clips out, and dragging from an empty lane draws a marquee. It follows the pointer while the timeline scrolls. Press Esc before releasing to return to the previous selection. Click the empty time between two clips, or before a track's first clip, to select that gap.
 
 In [Script](editing.md#script), click or drag to cut words. Start on a struck word to restore instead. Esc cancels the drag. Hold Shift to select without editing, or turn off **Quick edit**. Shift-click selects through to a word. Shift+Left and Shift+Right extend the selection a word at a time. Select a pause length and press Delete or Backspace to shorten just that gap to the duration set by **Leave**. While words are selected, X cuts, R restores, H hides, `/` listens, T tightens pauses and Esc clears the selection. Ctrl+F there finds words in the script instead of going fullscreen.
 
