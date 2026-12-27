@@ -2618,7 +2618,15 @@ export function Timeline({
               <div className="tl-scaled">
                 {rows.map((row) => (
                   <div
-                    className="tl-row"
+                    className="tl-row tl-clip-row"
+                    onPointerOver={(event) => {
+                      if (event.target instanceof HTMLElement)
+                        event.target.setAttribute("data-cursor-target", "");
+                    }}
+                    onPointerOut={(event) => {
+                      if (event.target instanceof HTMLElement)
+                        event.target.removeAttribute("data-cursor-target");
+                    }}
                     key={row.track.index}
                     data-row={row.track.index}
                     style={{ top: row.top, height: row.height }}
