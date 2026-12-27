@@ -55,7 +55,7 @@ export const useWorkspace = create(() => ({
   safeZones: localStorage.getItem("cutroom.safeZones") === "true",
   grid: localStorage.getItem("cutroom.grid") === "true",
   /** Sound while dragging the playhead and stepping frames. Shuttle always sounds. */
-  audioScrubbing: localStorage.getItem("cutroom.audioScrubbing") !== "false",
+  audioScrubbing: localStorage.getItem("cutroom.audioScrubbing") === "true",
   /** The pause a Script tighten leaves, in seconds. */
   tightenLeave: (() => {
     const stored = Number(localStorage.getItem("cutroom.tightenLeave") ?? NaN);

@@ -286,7 +286,7 @@ test("Settings copies both named folder paths and keeps the external agent comma
   await expect(dialog.getByText(`Cutroom ${status.version}`)).toBeVisible();
 });
 
-test("Playback settings default on and remember each choice", async ({
+test("Playback settings start with scrub sound off and remember each choice", async ({
   page,
 }) => {
   const settings = page.getByRole("button", { name: "Settings", exact: true });
@@ -302,23 +302,23 @@ test("Playback settings default on and remember each choice", async ({
   await settings.click();
   await expect(gpu).toBeChecked();
   await expect(hold).toBeChecked();
-  await expect(scrub).toBeChecked();
+  await expect(scrub).not.toBeChecked();
   await gpu.uncheck();
   await hold.uncheck();
-  await scrub.uncheck();
+  await scrub.check();
 
   await page.reload();
   await settings.click();
   await expect(gpu).not.toBeChecked();
   await expect(hold).not.toBeChecked();
-  await expect(scrub).not.toBeChecked();
+  await expect(scrub).toBeChecked();
   await gpu.check();
   await hold.check();
-  await scrub.check();
+  await scrub.uncheck();
 
   await page.reload();
   await settings.click();
   await expect(gpu).toBeChecked();
   await expect(hold).toBeChecked();
-  await expect(scrub).toBeChecked();
+  await expect(scrub).not.toBeChecked();
 });

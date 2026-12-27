@@ -54,6 +54,14 @@ async function openTone(
     join(project.path, "tone.wav"),
   ]);
   await more?.(project.path);
+  // Scrubbing is silent until it is turned on.
+  await page.addInitScript(() => {
+    if (
+      window === window.top &&
+      localStorage.getItem("cutroom.audioScrubbing") === null
+    )
+      localStorage.setItem("cutroom.audioScrubbing", "true");
+  });
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".edit-stage")).toHaveAttribute(
     "data-preview-ready",
