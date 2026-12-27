@@ -37,6 +37,7 @@ import {
   onEditWarning,
   tabOrigin,
 } from "../api";
+import type { ReadCache } from "../api";
 import { agentSpans, clipName, trackRows } from "../timeline/math";
 import type { FrameRange } from "../timeline/math";
 import { keyframeTarget, pickKeyframes } from "../timeline/keyframeGroup";
@@ -53,6 +54,7 @@ import {
   anchorsChanged,
   editAnchors,
   keepUnchanged,
+  sameValue,
   undoOver,
 } from "./anchors";
 import {
@@ -539,6 +541,7 @@ export function showEditNote(
 let rangeEdits: { from: string; to: string } | undefined;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */
 const answers = new Map<string, TimelineView>();
+let timelineReads: ReadCache<TimelineView> = {};
 /** Edits shown already and not yet answered, oldest first. */
 let pending: Edit[] = [];
 const pendingHistory = new Map<string, Set<Promise<unknown>>>();
@@ -940,6 +943,7 @@ export function openTimeline(
   confirmed = null;
   rangeEdits = undefined;
   answers.clear();
+  timelineReads = {};
   toldTracks.clear();
   historyPictures.clear();
   stepsShown = [];
@@ -1358,15 +1362,17 @@ async function read(
   } = {},
 ) {
   const historyRead = readHistory(projectId, signal);
-  const [answer, history] = await Promise.all([
+  const [view, history] = await Promise.all([
     api(
       `${project(projectId)}/timeline${
         composition === ROOT_COMPOSITION
           ? ""
           : `?composition=${encodeURIComponent(composition)}`
       }`,
-      TimelineViewSchema,
-      { signal },
+      // Cache the reconciled view. Revalidation then skips the walk over every
+      // clip and keeps unchanged objects shared with the timeline on screen.
+      TimelineViewSchema.transform((answer) => answered(projectId, answer)),
+      { signal, reuse: timelineReads },
     ).catch(async (error: unknown) => {
       if (error instanceof ApiError && error.status === 422) {
         const history = await historyRead.catch(() => null);
@@ -1389,7 +1395,6 @@ async function read(
     }),
     historyRead,
   ]);
-  const view = answered(projectId, answer);
   if (signal?.aborted || useTimeline.getState().projectId !== projectId)
     return view;
   answers.set(view.composition, view);
@@ -1414,7 +1419,7 @@ async function read(
     confirmed.view.revision === view.revision &&
     !view.reviewEntries?.length &&
     !confirmed.view.reviewEntries?.length &&
-    JSON.stringify(confirmed.view) === JSON.stringify(view);
+    sameValue(confirmed.view, view);
   confirmed = { projectId, view: unchangedView ? confirmed!.view : view };
   settle(projectId, confirmed.view, history);
   onRead?.(view.revision, history);
