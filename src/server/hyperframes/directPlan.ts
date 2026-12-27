@@ -40,6 +40,7 @@ import {
 } from "../../shared/timeline/regionStyle.ts";
 import {
   SCENE_ATTRIBUTE,
+  PORTRAIT_LAYOUT,
   STEPS,
   parseComposition,
   trackStackingStyle,
@@ -262,6 +263,7 @@ const VIDEO_ATTRIBUTES = new Set([
   "data-cutroom-from",
   // The scene that placed it, which only names the position, scale, crop and enabled written.
   SCENE_ATTRIBUTE,
+  PORTRAIT_LAYOUT,
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
   "data-hf-id",

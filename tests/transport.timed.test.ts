@@ -662,7 +662,7 @@ test("J and L use the keyboard clock for taps and momentary shuttles", () => {
   }
 });
 
-test("Space while the picture is taking an edit plays once it has, Space again takes the start back, and L never waits", async () => {
+test("Space while the picture is taking an edit plays once it has, Space again takes the start back, and L skips an optional wait", async () => {
   const globals = globalThis as Record<string, unknown>;
   const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
   globals.requestAnimationFrame = () => 1;
@@ -725,6 +725,21 @@ test("Space while the picture is taking an edit plays once it has, Space again t
     // L starts at once, so holding it plays only while it is held.
     player.dispatch({ type: "shuttle", dir: "forward", fast: false });
     expect(player.use.getState().state.kind).toBe("playing");
+    player.dispatch({ type: "stop" });
+    const edit = Promise.withResolvers<boolean>();
+    player.waitToStart(() => ({ required: edit.promise }));
+    const jog = createJog(() => player);
+    jog.keyDown("forward", 0);
+    jog.press("forward");
+    expect(player.use.getState().starting).toBe(true);
+    jog.release("forward", 500);
+    expect(player.use.getState().starting).toBe(false);
+    player.playAround(10, 120);
+    expect(plays).toBe(2);
+    edit.resolve(true);
+    await edit.promise;
+    expect(plays).toBe(3);
+    expect(player.use.getState().frame).toBe(10);
   } finally {
     [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
   }

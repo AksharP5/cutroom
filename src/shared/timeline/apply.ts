@@ -3567,7 +3567,14 @@ function run(
                     })),
                   };
                 }
-                return paintScene(clip, clip.start, clipEnd(clip), to, runs);
+                return paintScene(
+                  clip,
+                  clip.start,
+                  clipEnd(clip),
+                  to,
+                  runs,
+                  batch.frameSize,
+                );
               }),
             };
       return role === current?.role || !take
@@ -3614,7 +3621,7 @@ function run(
         changed.set(
           clip.id,
           holdIfNeeded(
-            paintScene(clip, from, to, scene, runs),
+            paintScene(clip, from, to, scene, runs, batch.frameSize),
             timeline,
             partners,
           ),

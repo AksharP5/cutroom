@@ -44,7 +44,7 @@ import type {
   PlaybackClock,
   ScenePlace,
   ShownClip,
-  ExpectedSound,
+  ExpectedLine,
   PreviewSounds,
   PreviewState,
   TrackGainPreview,
@@ -658,7 +658,13 @@ export function connectPreview(
     onUnload,
     onRampFailure,
     mixScope,
-  }: { onUnload(): void; onRampFailure(): void; mixScope: MixScope },
+    shownSounds,
+  }: {
+    onUnload(): void;
+    onRampFailure(): void;
+    mixScope: MixScope;
+    shownSounds?(starting: boolean): ExpectedLine | undefined;
+  },
 ) {
   let state: PreviewState = {
     ready: false,
@@ -728,6 +734,14 @@ export function connectPreview(
    * the preview stop deleted audio while the editor is still drawing.
    */
   let line: MessagePort | null = null;
+  // Refresh before the playhead can outrun a slow save. A matching mix needs no more updates.
+  let renewSoundsAt = Infinity;
+  const expectedSounds = (starting: boolean) => {
+    const next = shownSounds?.(starting);
+    renewSoundsAt = next ? next.until - 2 : Infinity;
+    return next;
+  };
+  const expectSounds = () => line?.postMessage(expectedSounds(false));
   const openLine = () => {
     const { port1, port2 } = new MessageChannel();
     line = port1;
@@ -868,6 +882,7 @@ export function connectPreview(
       state.time = runtime.data.currentTime;
       state.playing = runtime.data.isPlaying;
       buffering = runtime.data.buffering;
+      if (state.playing && state.time >= renewSoundsAt) expectSounds();
       return;
     }
     const stopped = StoppedLaterSchema.safeParse(event.data);
@@ -1008,7 +1023,8 @@ export function connectPreview(
       clock = null;
       playbackAnchor = null;
       state.playing = true;
-      followPlayback(send("play"));
+      // The edit and the start must arrive together. The fast edit port can overtake a seek.
+      followPlayback(send("play", { expected: expectedSounds(true) }));
     },
     pause: () => {
       moving.clear();
@@ -1453,8 +1469,7 @@ export function connectPreview(
      * Tells the page what the shown timeline plays near the playhead, before the edit is saved. It
      * stops what is gone from there at once, and gets what plays instead ready.
      */
-    expectSounds: (sounds: readonly ExpectedSound[], until: number) =>
-      line?.postMessage({ sounds, until }),
+    expectSounds,
     /**
      * Plays saved sounds without stopping what plays, and says whether the page took them. A Play
      * sent after this call starts with them. The page still holds those `beneath`, so they need no

@@ -589,7 +589,13 @@ export function finishHeldEdit(physicalKey?: HeldKey) {
     const { before, after, edit, combined } = hold;
     if (edit.commands.length === combined.length) return;
     edit.grouped = true;
-    edit.label = editLabel(combined, before, edit.label, "history");
+    edit.label = editLabel(
+      combined,
+      before,
+      edit.label,
+      "history",
+      useTimeline.getState().view?.size,
+    );
     edit.anchors = editAnchors(before, after, edit.commands);
 
     let created = false;
@@ -2003,7 +2009,7 @@ export async function editTimeline(
       composition: view.composition,
       label:
         typeof label === "string"
-          ? editLabel(commands, from, label, "history")
+          ? editLabel(commands, from, label, "history", view.size)
           : label.name,
       commands,
       fps: from.fps,
@@ -2248,7 +2254,7 @@ export function editLeftTimeline(
   build: (timeline: Timeline) => CommandInput[],
 ) {
   return enqueue(async () => {
-    const { timeline, revision } = await read(
+    const { timeline, revision, size } = await read(
       projectId,
       undefined,
       true,
@@ -2259,7 +2265,7 @@ export function editLeftTimeline(
       ...json("POST", {
         composition,
         expectedRevision: revision,
-        label: editLabel(commands, timeline, label, "history"),
+        label: editLabel(commands, timeline, label, "history", size),
         commands,
       }),
       headers: { [TAB_ORIGIN_HEADER]: tabOrigin },

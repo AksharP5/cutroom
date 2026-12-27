@@ -540,6 +540,12 @@ export const ClipSchema = z.object({
     .describe(
       "A video's background is removed: only the subject shows, over the tracks below, with its edge pulled in by shrink and feathered by soften, in source pixels. null keeps the background. Change it with setClip.background; the matte is made after the edit, and stock HyperFrames shows the original picture.",
     ),
+  portraitLayout: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Uses the upright layouts in a portrait project. Earlier scenes retain their original framing until the scene is set again.",
+    ),
   cameraCloseUp: z
     .literal(true)
     .optional()
@@ -553,7 +559,7 @@ export const ClipSchema = z.object({
     .enum(SCENES)
     .optional()
     .describe(
-      "The layout a synced camera or screen piece shows: camera or screen full frame, side (screen on the left two thirds, camera in the right third), inset (camera in a 480 by 360 box at the bottom right over the screen) or half (camera in the right half). Its position, scale, crop and enabled follow from it. Omitted when the clip is placed by hand. Change it with setScene",
+      "The layout a synced camera or screen piece shows: camera or screen full frame, side (screen on the left two thirds, camera in the right third), inset (camera in a 480 by 360 box at the bottom right over the screen) or half (camera in the right half). In a portrait frame, side stacks them, the whole screen above the camera in the bottom half, half is that camera alone, and the inset sits at the right above where apps draw their buttons. Its position, scale, crop and enabled follow from it. Omitted when the clip is placed by hand. Change it with setScene",
     ),
   /** Authored clip-edge fades in frames; playback proportionally scales them to fit. */
   fadeIn: frame
@@ -1897,7 +1903,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     })
     .refine(({ from, to }) => to > from, "to must be after from.")
     .describe(
-      "Set the picture layout of synced camera and screen video on unlocked tracks from frame from to frame to (exclusive), without cutting media. null freezes the current placement and visibility there. Without the other linked angle, the available angle shows full frame.",
+      "Set the picture layout of synced camera and screen video (side puts the screen above the camera in a portrait frame) on unlocked tracks from frame from to frame to (exclusive), without cutting media. null freezes the current placement and visibility there. Without the other linked angle, the available angle shows full frame.",
     ),
 ]);
 

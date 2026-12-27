@@ -31,17 +31,19 @@ export function RequestCard({
       return undefined;
     return CommandBatchSchema.safeParse(request.input).data;
   }, [request]);
-  const timeline = useTimeline((state) =>
+  const view = useTimeline((state) =>
     batch &&
     state.projectId === request.input.projectId &&
     state.view?.composition === batch.composition
-      ? state.view.timeline
+      ? state.view
       : undefined,
   );
+  const timeline = view?.timeline;
+  const frame = view?.size;
   const commands = useMemo(() => {
     let before = timeline;
     return batch?.commands.map((command) => {
-      const label = editLabel([command], before, "Edit", "pending");
+      const label = editLabel([command], before, "Edit", "pending", frame);
       // Later commands describe the result of earlier commands in this same batch.
       if (before) {
         try {
@@ -53,7 +55,7 @@ export function RequestCard({
       }
       return label;
     });
-  }, [batch, timeline]);
+  }, [batch, timeline, frame]);
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
   /** Typed beside the ticks of a question that takes several answers. */
   const [added, setAdded] = useState<Record<string, string>>({});

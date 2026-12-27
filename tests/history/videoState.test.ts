@@ -15,6 +15,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "bun:test";
+import { waitFor } from "./waitFor";
 import {
   openProjectHistory,
   type ProjectHistory,
@@ -102,8 +103,7 @@ describe("video state", () => {
     const window = await f.history.beginWindow(person, "Pending");
     writeFileSync(join(f.projectDir, "index.html"), "pending");
     f.history.noteChange("index.html");
-    await new Promise((r) => setTimeout(r, 80));
-    expect(read(f.projectDir).pendingChanges).toBe(true);
+    await waitFor(() => expect(read(f.projectDir).pendingChanges).toBe(true));
     expect(read(f.projectDir).currentRevision).toBe(first);
     await window.close();
     const second = read(f.projectDir).currentRevision!;

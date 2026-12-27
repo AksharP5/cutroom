@@ -371,6 +371,7 @@ export function attachPipeline(
               clip.scene,
               clip.sceneSteps,
               clip.cameraCloseUp,
+              clip.portraitLayout,
               clip.enabled,
               clip.crop,
               clip.x,
@@ -378,7 +379,12 @@ export function attachPipeline(
               clip.scaleX,
               clip.scaleY,
             ]
-          : [clip.scene, clip.sceneSteps, clip.cameraCloseUp],
+          : [
+              clip.scene,
+              clip.sceneSteps,
+              clip.cameraCloseUp,
+              clip.portraitLayout,
+            ],
       );
     const before = new Map(
       planned.view.timeline.clips.map((clip) => [clip.id, layout(clip)]),
