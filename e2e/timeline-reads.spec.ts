@@ -141,6 +141,11 @@ test("file events make one read and outside edits still show", async ({
     "",
   );
   let finishedWriting = false;
+  const responses: number[] = [];
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === `${api}/timeline`)
+      responses.push(response.status());
+  });
   const writes = (async () => {
     await writeFile(index, twoShots);
     for (let i = 0; i < 40; i++) {
@@ -155,6 +160,9 @@ test("file events make one read and outside edits still show", async ({
   } finally {
     await writes;
   }
+  // The outside edit needs a new timeline. The progress files do not.
+  await expect.poll(() => responses).toContain(304);
+  expect(responses.filter((status) => status === 200)).toHaveLength(1);
 });
 
 test("a root command whose response is lost still shows the saved edit and can be undone", async ({

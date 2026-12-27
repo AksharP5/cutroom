@@ -33,6 +33,7 @@ import {
   trackMix,
 } from "../../shared/timeline/tracks";
 import { projectViews } from "../projects/view";
+import { revalidatedJson } from "../revalidate";
 import { projectMutationGuard } from "../projects/authorization";
 import { AGENT_HEADER, passHoldingStatuses } from "../../shared/review";
 import type { ReviewService } from "../projects/review";
@@ -1751,7 +1752,8 @@ export function createTimelineRoutes(
       composition,
       c.req.query("clipEdits") === "1",
     );
-    return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
+    if (snapshot.error !== undefined) return c.json(snapshot, 422);
+    return revalidatedJson(c, snapshot);
   });
   // What a tab compares with the timeline it shows, without the timeline being read.
   api.get("/projects/:id/timeline/revision", async (c) => {

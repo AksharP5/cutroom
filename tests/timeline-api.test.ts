@@ -881,15 +881,21 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         join(path, "index.html"),
         `<main data-composition-id="main" data-duration="4"><audio id="bed" src="bed.wav" data-start="1" data-track-index="0"></audio></main>`,
       );
-      const read = () =>
-        fixture.request(`/projects/${fixture.project.id}/timeline`);
+      const read = (etag?: string) =>
+        fixture.app.request(
+          `/api/cutroom/projects/${fixture.project.id}/timeline`,
+          {
+            headers: etag ? { "if-none-match": etag } : {},
+          },
+        );
       // Measuring while ffprobe is unavailable must not be remembered once it is back.
       const configured = process.env.HYPERFRAMES_FFPROBE_PATH;
       process.env.HYPERFRAMES_FFPROBE_PATH = join(path, "missing-ffprobe");
+      let unmeasuredTag: string;
       try {
-        const unmeasured = TimelineViewSchema.parse(
-          await (await read()).json(),
-        );
+        const first = await read();
+        unmeasuredTag = first.headers.get("etag")!;
+        const unmeasured = TimelineViewSchema.parse(await first.json());
         expect(unmeasured.timeline.clips[0]).toMatchObject({
           id: "bed",
           duration: 90,
@@ -900,15 +906,21 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
           delete process.env.HYPERFRAMES_FFPROBE_PATH;
         else process.env.HYPERFRAMES_FFPROBE_PATH = configured;
       }
-      const { timeline } = TimelineViewSchema.parse(
-        await (await read()).json(),
-      );
+      // The file and timeline revision have not changed. Their measured duration has.
+      const measured = await read(unmeasuredTag);
+      expect(measured.status).toBe(200);
+      const { timeline } = TimelineViewSchema.parse(await measured.json());
       expect(timeline.clips[0]).toMatchObject({
         id: "bed",
         start: 30,
         duration: 60,
         sourceDuration: 2,
       });
+      const tag = measured.headers.get("etag");
+      expect(tag).not.toBe(unmeasuredTag);
+      const repeated = await read(`${unmeasuredTag}, ${tag}`);
+      expect(repeated.status).toBe(304);
+      expect(await repeated.text()).toBe("");
     } finally {
       await fixture.close();
     }
