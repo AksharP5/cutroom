@@ -24,7 +24,7 @@ const RENDER = /\.(mp4|mov|webm|gif|wav)$/i;
 const LAYER = /^V\d+(?:-\d+)?\.mov$/;
 
 /** What a published file looked like, so a file replaced or edited since is no longer Cutroom's. */
-const IdentitySchema = z.object({
+export const IdentitySchema = z.object({
   path: z.string(),
   dev: z.number(),
   ino: z.number(),
@@ -35,14 +35,14 @@ const IdentitySchema = z.object({
 const IndexSchema = z.object({ renders: z.array(IdentitySchema) });
 type Identity = z.infer<typeof IdentitySchema>;
 
-const identity = (path: string, info: Stats): Identity => ({
+export const renderIdentity = (path: string, info: Stats): Identity => ({
   path,
   dev: info.dev,
   ino: info.ino,
   size: info.size,
   mtimeMs: info.mtimeMs,
 });
-type RenderStats = Omit<Identity, "path">;
+export type RenderStats = Omit<Identity, "path">;
 export const sameRender = (a: RenderStats, b: RenderStats) =>
   a.dev === b.dev &&
   a.ino === b.ino &&
@@ -224,7 +224,7 @@ export function createRenderIndex() {
         const info = await fileAt(staged);
         if (!info) return;
         const index = await readIndex(project);
-        const main = identity(path, info);
+        const main = renderIdentity(path, info);
         const additions: Identity[] = [main];
         if (extname(path) === ".fcpxml") {
           const folder = dirname(staged);
@@ -238,7 +238,10 @@ export function createRenderIndex() {
             const stats = await fileAt(name);
             if (stats)
               additions.push({
-                ...identity(join(dirname(path), relative(folder, name)), stats),
+                ...renderIdentity(
+                  join(dirname(path), relative(folder, name)),
+                  stats,
+                ),
                 companion: true,
               });
           }
