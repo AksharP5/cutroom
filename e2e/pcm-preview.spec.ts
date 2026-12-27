@@ -116,7 +116,7 @@ test("removing successive first cuts releases players beyond the reuse window", 
     .toBeGreaterThan(0);
 });
 
-test("the same voice plays through a WAV cut and gives back the clips for separate gain", async ({
+test("one voice plays through a faded gain change and gives back the clips when the first gain changes", async ({
   page,
   request,
   baseURL,
@@ -126,6 +126,17 @@ test("the same voice plays through a WAV cut and gives back the clips for separa
     request,
     baseURL!,
   );
+  const original = await first.getAttribute("src");
+  const faded = html
+    .replace('id="first"', 'id="first" data-fade-out="0.1"')
+    .replace(
+      'id="second"',
+      'id="second" data-fade-in="0.1" data-volume="1.25"',
+    );
+  await writeFile(file, faded);
+  await expect(first).toHaveAttribute("data-fade-out", "0.1");
+  await expect(first).not.toHaveAttribute("src", original!);
+  await expect(first).toHaveAttribute("src", /cutroom-pcm=/);
   await page.keyboard.press("Space");
   await expect
     .poll(() => first.evaluate((audio: HTMLAudioElement) => audio.currentTime))
@@ -136,9 +147,9 @@ test("the same voice plays through a WAV cut and gives back the clips for separa
   await expect(first).toHaveJSProperty("paused", true);
   await writeFile(
     file,
-    html.replace('id="second"', 'id="second" data-volume="0.4"'),
+    faded.replace('id="first"', 'id="first" data-volume="0.4"'),
   );
-  await expect(second).toHaveAttribute("data-volume", "0.4");
+  await expect(first).toHaveAttribute("data-volume", "0.4");
   await expect(first).toHaveAttribute("src", "take.wav");
   await page.keyboard.press("Space");
   await expect(second).toHaveJSProperty("paused", false);
