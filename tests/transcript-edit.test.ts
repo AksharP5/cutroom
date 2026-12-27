@@ -32,6 +32,7 @@ import { speechInput } from "../src/server/transcript/audio";
 import { missingWords } from "../src/server/transcript/gaps";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { listMedia } from "../src/server/projects/media";
+import { readSource } from "../src/server/projects/store";
 import {
   EDIT_SUMMARY_HEADER,
   emptyTimelineSettings,
@@ -337,6 +338,46 @@ test("script edits reject unknown words and stale versions", async () => {
       source,
     );
   } finally {
+    await fixture.close();
+  }
+});
+
+test("a clip that slips while a script cut is prepared cannot make it cut the next word over", async () => {
+  const fixture = await projectFixture();
+  const project = await fixture.store.create({ name: "Slip during a cut" });
+  const index = join(project.path, "index.html");
+  const slipped = source.replace(
+    'data-media-start="2"',
+    'data-media-start="1"',
+  );
+  const service = createTranscriptService(fixture.store, async (...args) => {
+    // At the same timeline frames the slipped clip now plays "this", not "remove".
+    await writeFile(index, slipped);
+    return fixture.editInWindow(...args);
+  });
+  try {
+    await writeFile(index, source);
+    await writeFile(join(project.path, "footage.mp4"), "original");
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words,
+    });
+    const cut = async () =>
+      service.cutWords(project, transcript.id, {
+        wordIds: ["three"],
+        action: "cut",
+        expectedVersion: (await readSource(project, "index.html")).version,
+      });
+    await expect(cut()).rejects.toMatchObject({ status: 409 });
+    expect(await readFile(index, "utf8")).toBe(slipped);
+    const { value } = await cut();
+    expect(
+      value.words.filter((word) => word.cut).map((word) => word.text),
+    ).toEqual(["remove"]);
+  } finally {
+    await service.dispose();
     await fixture.close();
   }
 });
