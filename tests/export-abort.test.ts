@@ -536,9 +536,9 @@ test.skipIf(!Bun.which("ffmpeg"))(
   30_000,
 );
 
-test.skipIf(!Bun.which("ffmpeg"))(
-  "a rejecting titles promise stops both video and audio immediately",
-  async () => {
+test.skipIf(!Bun.which("ffmpeg")).each(["before", "during"] as const)(
+  "a title failure %s the mix stops the export and preserves the error",
+  async (when) => {
     const root = await mkdtemp(join(tmpdir(), "export-abort-titles-"));
     try {
       const src = await makeSource(root, "320x180", 1);
@@ -547,8 +547,11 @@ test.skipIf(!Bun.which("ffmpeg"))(
       await mkdir(workDir, { recursive: true });
       const ac = new AbortController();
       const activeListeners = trackAbortListeners(ac.signal);
+      const titles = Promise.withResolvers<never>();
+      const crash = new Error("overlay browser crashed");
+      let audioStarted = false;
       let audioAborted = false;
-      const start = performance.now();
+      if (when === "before") titles.reject(crash);
       let caught: unknown;
       try {
         await exportDirect({
@@ -559,9 +562,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
           quality: "standard",
           gpu: false,
           engineConfig: DEFAULT_CONFIG,
-          titles: Bun.sleep(20).then(() => {
-            throw new Error("overlay browser crashed");
-          }),
+          titles: titles.promise,
           signal: ac.signal,
           html: "<html><body></body></html>",
           projectDir: root,
@@ -569,6 +570,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
           collectAudio: () => [],
           progress: () => {},
           audioStage: audioStage(async (stage) => {
+            audioStarted = true;
             stage.abortSignal?.addEventListener(
               "abort",
               () => {
@@ -576,6 +578,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
               },
               { once: true },
             );
+            titles.reject(crash);
             await waitAbortable(5_000, stage.abortSignal);
             return {
               audioOutputPath: join(stage.workDir, "mixed.m4a"),
@@ -587,9 +590,8 @@ test.skipIf(!Bun.which("ffmpeg"))(
       } catch (error) {
         caught = error;
       }
-      const elapsed = performance.now() - start;
-      expect(audioAborted).toBe(true);
-      expect(elapsed).toBeLessThan(200);
+      expect(audioStarted).toBe(when === "during");
+      expect(audioAborted).toBe(when === "during");
       expect(caught).toBeInstanceOf(ExportStageError);
       const stageError = caught as ExportStageError;
       expect(stageError.stage).toBe("encode");
