@@ -553,6 +553,58 @@ test("hidden cut words stay out of Restore across a reload until shown again", a
   ]);
 });
 
+test("find a hidden passage by its last words or its source time without restoring the cut", async ({
+  page,
+  request,
+}) => {
+  const intro = "The next thing I do is check the silver microphone".split(" ");
+  const panel = await openScript(
+    page,
+    request,
+    (i) => intro[i - 1] ?? `word${i}`,
+    28,
+    0.25,
+  );
+  await waitForPreview(page);
+  const word = (i: number) => panel.locator(`[data-word-id="w${i}"]`);
+  const action = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await word(1).click();
+  await word(24).click({ modifiers: ["ControlOrMeta"] });
+  await action("Cut").click();
+  await expect(panel.locator(".word-cut")).toHaveCount(24);
+  await word(1).click();
+  await word(10).click({ modifiers: ["ControlOrMeta"] });
+  await action("Hide").click();
+  for (const i of [12, 14, 16, 18, 20, 22, 24]) {
+    await word(i).click();
+    await action("Hide").click();
+  }
+  await action("17 hidden").press("ArrowDown");
+  const menu = page.getByRole("menu", { name: "Hidden cut words" });
+  const field = menu.getByRole("searchbox");
+  const results = menu.getByRole("menuitem");
+  await expect(field).toBeFocused();
+  await expect(results.first()).toContainText("word24");
+  const before = await field.boundingBox();
+  await field.fill("00:03.00");
+  await expect(results).toHaveCount(1);
+  await expect(results).toContainText("word12");
+  await field.fill("show all");
+  await expect(menu).toHaveText("No matches");
+  await field.press("Enter");
+  await expect(menu).toBeVisible();
+  await field.fill("Silver mic");
+  await expect(results).toHaveCount(1);
+  await expect(results).toContainText("silver microphone");
+  expect(await field.boundingBox()).toEqual(before);
+  await field.press("Enter");
+  await expect(menu).toBeHidden();
+  await expect(word(10)).toHaveClass(/word-cut/);
+  await expect(word(12)).toHaveCount(0);
+  await expect(action("7 hidden")).toBeVisible();
+});
+
 test("hiding a cut keeps later rows lined up and selection skips the hidden word", async ({
   page,
   request,
