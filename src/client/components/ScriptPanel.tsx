@@ -54,6 +54,7 @@ import { SelectMenu } from "./SelectMenu";
 import { ListenToCut } from "./ListenToCut";
 import { useHiddenCuts } from "./hiddenCuts";
 import { MenuButton } from "./MenuButton";
+import { openContextMenu } from "./ContextMenu";
 import {
   CaptionControls,
   CaptionTransformFields,
@@ -72,7 +73,12 @@ import {
 } from "../edit/timeline";
 import { transport, velocity } from "../edit/transport";
 import { comboOf, isTyping, reachedByKeyboard, runAction } from "../keymap";
-import { isScriptKey, scriptKeys } from "./scriptKeys";
+import {
+  isScriptKey,
+  scriptButton,
+  scriptKeys,
+  scriptWordMenu,
+} from "./scriptKeys";
 import { keepCaptionLines } from "../edit/nearbyCaptions";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
@@ -1657,9 +1663,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     const word = words[index]!;
     const time = word.timelineStart;
     const where = time === null ? "Cut from the timeline" : timecode(time);
-    const affected = selectedIds.has(word.id) ? (word.cut ? removed : kept) : 1;
-    const action = word.cut ? "restore" : "cut";
-    target.title = `${where} · Right-click to ${action}${affected > 1 ? ` ${affected} words` : ""} · Ctrl-click to extend selection`;
+    target.title = `${where} · Right-click for actions · Shift-click to ${word.cut ? "restore" : "cut"}`;
   };
   return (
     <section
@@ -1715,12 +1719,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           // A key whose button isn't offered does nothing, rather than edit the timeline.
           event.preventDefault();
           event.stopPropagation();
-          if (!event.repeat)
-            event.currentTarget
-              .querySelector<HTMLButtonElement>(
-                `.script-selection-bar [data-tip-keys="${combo}"]`,
-              )
-              ?.click();
+          if (!event.repeat) scriptButton(event.currentTarget, combo)?.click();
           return;
         }
         if (
@@ -2124,15 +2123,27 @@ export const ScriptPanel = memo(function ScriptPanel({
               );
             }}
             onContextMenu={(event) => {
-              if (event.button === 2 && wordAt(event.target) !== null)
-                event.preventDefault();
+              const index = wordAt(event.target);
+              if (index === null || !(event.target instanceof HTMLElement))
+                return;
+              if (drag.current || busy) return event.preventDefault();
+              const word = words[index]!;
+              event.target.focus({ preventScroll: true });
+              if (!selectedIds.has(word.id)) {
+                anchor.current = focus.current = word;
+                // The menu uses the same buttons as the shortcuts. Select without seeking first.
+                flushSync(() => setSelected([word]));
+              }
+              openContextMenu(
+                event,
+                "Script words",
+                scriptWordMenu(event.currentTarget.closest(".script-panel")!),
+                event.target,
+              );
             }}
             onMouseDown={(event) => {
-              const button = event.button;
-              const rightClick = button === 2;
-              if (button !== 0 && !rightClick) return;
-              if (rightClick && event.buttons & 1) return;
               const start = wordAt(event.target);
+              if (event.button !== 0) return;
               if (start === null) {
                 ignoreClick.current = false;
                 return;
@@ -2143,8 +2154,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 event.target.closest("button")?.focus({ preventScroll: true });
               const list = event.currentTarget;
               const extend = event.ctrlKey || event.metaKey;
-              const direct =
-                rightClick || (event.shiftKey && !extend && !event.altKey);
+              const direct = event.shiftKey && !extend && !event.altKey;
               drag.current?.stop();
               ignoreClick.current = direct;
               if (direct && busy) return;
@@ -2152,50 +2162,37 @@ export const ScriptPanel = memo(function ScriptPanel({
               const from = { x: event.clientX, y: event.clientY };
               const action = first.cut ? "restore" : "cut";
               let over: number | null = null;
-              const inSelection = rightClick && selectedIds.has(first.id);
-              let target = inSelection
-                ? selectedWords.filter((word) => word.cut === first.cut)
-                : [first];
-              const onTarget = (node: EventTarget | null) => {
-                if (!(node instanceof Element) || !list.contains(node))
-                  return false;
-                if (!rightClick) return !!node.closest(".transcript-sentence");
-                const index = wordAt(node);
-                return (
-                  index === start ||
-                  (inSelection &&
-                    index !== null &&
-                    selectedIds.has(words[index]!.id))
-                );
-              };
+              let target = [first];
+              const onText = (node: EventTarget | null) =>
+                node instanceof Element &&
+                list.contains(node) &&
+                !!node.closest(".transcript-sentence");
               let inside = true;
               if (direct) {
                 useWorkspace.setState({ gesture: true });
                 setStroke({ action, words: target });
               }
               const move = (moved: MouseEvent) => {
-                if (!(moved.buttons & (rightClick ? 2 : 1))) return stop();
+                if (!(moved.buttons & 1)) return stop();
                 if (
                   over === null &&
                   Math.hypot(moved.clientX - from.x, moved.clientY - from.y) <
                     DRAG_THRESHOLD
                 )
                   return;
-                if (direct && !onTarget(moved.target)) {
+                if (direct && !onText(moved.target)) {
                   if (inside) setStroke(undefined);
                   inside = false;
                   return;
                 }
-                if (rightClick && inside) return;
                 const word = wordAt(moved.target) ?? over ?? start;
                 if (word === over && inside) return;
                 inside = true;
                 if (direct) {
-                  // Only a Shift-drag draws a new range. A right-click keeps its original targets.
-                  if (!rightClick)
-                    target = wordRange(words, start, word).filter(
-                      (w) => w.cut === first.cut,
-                    );
+                  // The first word sets the intent for the entire stroke, in either direction.
+                  target = wordRange(words, start, word).filter(
+                    (w) => w.cut === first.cut,
+                  );
                   setStroke({ action, words: target });
                 } else {
                   if (over === null && (!extend || !anchor.current))
@@ -2205,10 +2202,10 @@ export const ScriptPanel = memo(function ScriptPanel({
                 over = word;
               };
               const release = (up: MouseEvent) => {
-                if (up.button !== button) return;
+                if (up.button !== 0) return;
                 stop();
                 if (direct) {
-                  if (onTarget(up.target)) {
+                  if (onText(up.target)) {
                     if (hasSelection) setSelected([]);
                     void cut({ action }, target);
                   }
