@@ -503,6 +503,52 @@ test("clicking the only selected word again clears it without seeking or restori
   ).toHaveCount(0);
 });
 
+test("a click deep inside a cut seeks to its edge without scrolling away from the selection", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => `word${i}`,
+    460,
+    0.25,
+    "scene",
+  );
+  const word = (index: number) => panel.locator(`[data-word-id="w${index}"]`);
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  await word(50).click();
+  await word(409).click({ modifiers: ["ControlOrMeta"] });
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  const middle = word(230);
+  await expect(middle).toHaveClass(/word-cut/);
+  await waitForPreview(page);
+  await word(10).click();
+  await expect(clock).toHaveText("00:00:02:12");
+
+  const path = page.getByRole("navigation", { name: "Composition" });
+  await path.getByRole("button", { name: "Script drag select" }).click();
+  await expect(path).toHaveCount(0);
+  await waitForPreview(page);
+
+  await middle.evaluate((button) => button.scrollIntoView({ block: "center" }));
+  const before = await middle.boundingBox();
+  await middle.click();
+  await expect(clock).toHaveText("00:00:12:12");
+  await expect(middle).toHaveAttribute("aria-pressed", "true");
+  expect(await middle.boundingBox()).toEqual(before);
+  await page.keyboard.press("r");
+  await expect(middle).not.toHaveClass(/word-cut/);
+  await expect(clock).toHaveText("00:00:12:00");
+  await waitForPreview(page);
+  expect(await middle.boundingBox()).toEqual(before);
+
+  await clock.click();
+  await page.keyboard.type("00:00:02:12");
+  await page.keyboard.press("Enter");
+  await expect(word(10)).toBeInViewport({ ratio: 1 });
+});
+
 test("cut words at the end seek to the last frame without reloading the timeline", async ({
   page,
   request,

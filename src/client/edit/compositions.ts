@@ -87,16 +87,17 @@ function go(
     (!frame || frame(view.timeline.fps) < view.timeline.duration);
   if (seekNow) seek();
   const opened = seekNow ? undefined : transport.open();
-  void reading
+  const positioned = reading
     .then(() => {
       if (!seekNow && currentCompositionEpoch() === epoch) seek();
     })
-    .catch((error: unknown) =>
-      showToast(error instanceof Error ? error.message : String(error)),
-    )
+    .catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : String(error));
+    })
     .finally(opened);
   // The project reopens on the timeline last shown.
   if (!parents.length) saveOpen(projectId, composition);
+  if (!seekNow) return positioned;
 }
 
 const TimelinePathSchema = z.object({ composition: z.string() });
@@ -370,5 +371,5 @@ export function openComposition(
       : isTimelinePath(composition)
         ? []
         : [parents[0] ?? open];
-  go(projectId, composition, nextParents, frame, onPositioned);
+  return go(projectId, composition, nextParents, frame, onPositioned);
 }
