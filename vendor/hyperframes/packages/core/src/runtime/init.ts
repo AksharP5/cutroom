@@ -4696,6 +4696,7 @@ export function initSandboxRuntimeModular(): void {
             el,
             opensIn === null ? null : opensIn - age,
             closesIn === null ? null : closesIn - age,
+            audioRun?.owner === el && audioRun.end < el.duration,
           );
         },
         clockAdvancing:

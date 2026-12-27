@@ -868,7 +868,12 @@ export class WebAudioTransport {
    * Books when a routed element starts and stops being heard, in seconds from now; null for an edge that is past or
    * far off. Booked on the audio clock, both sides of a cut change over together, however late the page is.
    */
-  gateElement(el: HTMLMediaElement, opensIn: number | null, closesIn: number | null): void {
+  gateElement(
+    el: HTMLMediaElement,
+    opensIn: number | null,
+    closesIn: number | null,
+    finishAtClose = false,
+  ): void {
     const source = this._activeSources.find((s) => s.el === el);
     const gate = source?.gate;
     if (!this._ctx || !gate) return;
@@ -889,15 +894,19 @@ export class WebAudioTransport {
     gate.closesAt = closesAt;
     const { gain } = gate.node;
     gain.cancelScheduledValues(0);
-    const ramp = (level: number, at: number) => {
+    const ramp = (level: number, at: number, end = at + GATE_RAMP_SECONDS) => {
       gain.setValueAtTime(1 - level, at);
-      gain.linearRampToValueAtTime(level, at + GATE_RAMP_SECONDS);
+      gain.linearRampToValueAtTime(level, end);
     };
     if (opensAt !== null && opensAt > now) {
       gain.setValueAtTime(0, now);
       ramp(1, opensAt);
     } else gain.setValueAtTime(1, now);
-    if (closesAt !== null) ramp(0, Math.max(now, closesAt));
+    if (closesAt !== null) {
+      // A shortened WAV run continues with the old edit. End the fade before those samples.
+      const end = Math.max(now, closesAt) + (finishAtClose ? 0 : GATE_RAMP_SECONDS);
+      ramp(0, Math.max(now, end - GATE_RAMP_SECONDS), end);
+    }
   }
 
   /**

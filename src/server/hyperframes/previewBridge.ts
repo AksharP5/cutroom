@@ -3410,7 +3410,7 @@ function installPreviewBridge(
   };
   /** Silences what plays only in the timeline before the edit, and lets what plays instead be heard. */
   const silenceGone = () => {
-    if (!expected) return false;
+    if (!expected) return;
     const time = win.__player?.getTime() ?? 0;
     if (
       retired ||
@@ -3419,12 +3419,26 @@ function installPreviewBridge(
       time > expected.until
     ) {
       forgetExpected();
-      return false;
+      return;
     }
     const { sounds, audio } = expected;
+    // One WAV element plays the whole joined track. Past the first cut, the clip
+    // under the playhead tells us which part of the recording that element plays.
+    const run = audioRun;
+    const piece =
+      run &&
+      audio.find(
+        (element) =>
+          run.followers.has(element) &&
+          time >= Number(element.dataset.start) &&
+          time < endOfSound(element),
+      );
+    const placement = (element: HTMLAudioElement) =>
+      piece && element === run?.owner ? piece : element;
     const gone = new Set(
       audio.filter(
-        (element) => !sounds.some((sound) => playsSound(element, sound, time)),
+        (element) =>
+          !sounds.some((sound) => playsSound(placement(element), sound, time)),
       ),
     );
     win.__hf?.silenceSounds?.(gone);
@@ -3448,7 +3462,7 @@ function installPreviewBridge(
           (playing) =>
             time >= Number(playing.dataset.start) &&
             time < endOfSound(playing) &&
-            playsSound(playing, sound, time),
+            playsSound(placement(playing), sound, time),
         );
       if (!heard) quietEarly(element);
       else if (!heardEarly.has(element)) {
@@ -3456,7 +3470,7 @@ function installPreviewBridge(
         win.__hf?.hearSound?.(element, true);
       }
     }
-    return gone.size > 0;
+    return gone.size ? gone : undefined;
   };
   /** When an element's sound ends, which for a run's owner is the end of the run. */
   const endOfSound = (element: HTMLAudioElement) =>
@@ -3537,10 +3551,38 @@ function installPreviewBridge(
       unload(rolling);
       return;
     }
-    silenceGone();
+    const gone = silenceGone();
     if (!expected) {
       unload(rolling);
       return;
+    }
+    // One joined stream has one audio gate. Return the affected clips to the
+    // mixer now so it can close that gate on the cut, even during a slow save.
+    const run = audioRun;
+    if (run && gone) {
+      const change = expected.audio.find(
+        (element) =>
+          gone.has(element) &&
+          run.followers.has(element) &&
+          Number(element.dataset.start) > time,
+      );
+      if (change) {
+        const followers = new Set<HTMLMediaElement>();
+        for (const element of run.followers) {
+          if (element === change) break;
+          followers.add(element);
+        }
+        const next = { ...run, followers, end: Number(change.dataset.start) };
+        if (
+          win.__hf?.joinSounds?.(
+            { added: [], removed: [], covered: [], changed: [], run: next },
+            0,
+          )
+        ) {
+          audioRun = next;
+          residentAudio(false);
+        }
+      }
     }
     syncExpectedTimer();
     const ready = expected.sounds.flatMap(
