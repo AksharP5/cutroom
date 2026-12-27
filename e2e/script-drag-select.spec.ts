@@ -809,6 +809,48 @@ test("Shift-drag cancels on Escape or release outside Script", async ({
   expect(edits).toEqual([]);
 });
 
+test("a held selection follows the top and bottom of the transcript and stops on release", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => `word${i}`, 450, 0.25);
+  await waitForPreview(page);
+  const pane = page.locator(".notebook-content");
+  const start = panel.locator('[data-word-id="w215"]');
+  await start.evaluate((word) => word.scrollIntoView({ block: "center" }));
+  const box = (await start.boundingBox())!;
+  const header = (await panel.locator(".script-layout").boundingBox())!;
+  const scroll = () => pane.evaluate((node) => node.scrollTop);
+  const at = await scroll();
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + 50, { steps: 4 });
+  const selected = panel.locator("[data-word-id].word-selected");
+  await expect(selected.first()).toHaveText("word215");
+  const footer = (await panel.locator(".script-selection-bar").boundingBox())!;
+  await page.mouse.move(header.x + header.width - 3, footer.y - 3, {
+    steps: 6,
+  });
+  const last = await selected.last().textContent();
+  await expect.poll(scroll).toBeGreaterThan(at + 55);
+  await expect(selected.last()).not.toHaveText(last!);
+  await page.mouse.move(x, header.y + header.height + 3, { steps: 8 });
+  await expect.poll(scroll).toBeLessThan(at - 55);
+  await expect(selected.last()).toHaveText("word215");
+  await page.mouse.up();
+  const stopped = await scroll();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(await scroll()).toBe(stopped);
+  await expect(selected.last()).toHaveText("word215");
+  await expect(panel.locator(".word-cut")).toHaveCount(0);
+});
+
 test("dragging across words selects them live", async ({ page, request }) => {
   await openScript(page, request, (index) => NAMES[index]!, 12, 0.5);
   await waitForPreview(page);

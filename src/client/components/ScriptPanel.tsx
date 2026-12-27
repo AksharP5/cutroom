@@ -84,6 +84,7 @@ import {
 import { keepCaptionLines } from "../edit/nearbyCaptions";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
+import { followWordDrag } from "./scriptDrag";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
 import { clickSelection } from "../timeline/selection";
 import {
@@ -2207,21 +2208,14 @@ export const ScriptPanel = memo(function ScriptPanel({
                 useWorkspace.setState({ gesture: true });
                 setStroke({ action, words: target });
               }
-              const move = (moved: MouseEvent) => {
-                if (!(moved.buttons & 1)) return stop();
-                if (
-                  over === null &&
-                  Math.hypot(moved.clientX - from.x, moved.clientY - from.y) <
-                    DRAG_THRESHOLD
-                )
-                  return;
-                if (direct && !onText(moved.target)) {
+              const pointAt = (node: EventTarget | null) => {
+                if (direct && !onText(node)) {
                   if (inside) setStroke(undefined);
                   inside = false;
-                  return;
+                  return false;
                 }
-                const word = wordAt(moved.target) ?? over ?? start;
-                if (word === over && inside) return;
+                const word = wordAt(node) ?? over ?? start;
+                if (word === over && inside) return true;
                 inside = true;
                 if (direct) {
                   // The first word sets the intent for the entire stroke, in either direction.
@@ -2235,6 +2229,18 @@ export const ScriptPanel = memo(function ScriptPanel({
                   extendTo(word);
                 }
                 over = word;
+                return true;
+              };
+              const scroll = followWordDrag(list, from.y, pointAt);
+              const move = (moved: MouseEvent) => {
+                if (!(moved.buttons & 1)) return stop();
+                if (
+                  over === null &&
+                  Math.hypot(moved.clientX - from.x, moved.clientY - from.y) <
+                    DRAG_THRESHOLD
+                )
+                  return;
+                scroll.move(moved);
               };
               const release = (up: MouseEvent) => {
                 if (up.button !== 0) return;
@@ -2251,12 +2257,14 @@ export const ScriptPanel = memo(function ScriptPanel({
               };
               const escape = (key: KeyboardEvent) => {
                 if (key.key !== "Escape") return;
+                stop();
+                if (!direct) return;
                 key.preventDefault();
                 key.stopImmediatePropagation();
-                stop();
               };
               const stop = () => {
                 drag.current = null;
+                scroll.stop();
                 if (direct) {
                   useWorkspace.setState({ gesture: false });
                   setStroke(undefined);
@@ -2270,7 +2278,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               window.addEventListener("mousemove", move);
               window.addEventListener("mouseup", release);
               window.addEventListener("blur", stop);
-              if (direct) window.addEventListener("keydown", escape, true);
+              window.addEventListener("keydown", escape, true);
             }}
           >
             {rows}
