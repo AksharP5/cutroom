@@ -15,6 +15,7 @@ interface Heard {
   at: number;
   time: number;
   source: number;
+  left: boolean;
   /** Where in the footage the one video HyperFrames shows is, or null without exactly one. */
   picture: number | null;
 }
@@ -26,12 +27,11 @@ interface Heard {
 async function open(
   page: Page,
   request: APIRequestContext,
-  gpu = true,
-  /** Adds a second sound at 30 s that speeds up. */
-  speeds = false,
+  { gpu = true, speeds = false, voiceover = false, stereo = false } = {},
 ) {
   // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
-  await page.addInitScript((gpu) => {
+  const playback = { gpu, stereo };
+  await page.addInitScript(({ gpu, stereo }) => {
     if (window === window.top) {
       localStorage.setItem("cutroom.footagePipeline", String(gpu));
       const heard: object[] = [];
@@ -46,12 +46,14 @@ async function open(
             at: performance.now(),
             time: data.time,
             source: data.heardSource,
+            left: data.left,
             picture: data.picture,
           });
       });
       return;
     }
-    const taps: AnalyserNode[] = [];
+    const taps: { tap: AnalyserNode; left?: AnalyserNode }[] = [];
+    const samples = new Float32Array(16384);
     const connect = AudioNode.prototype.connect as (
       this: AudioNode,
       ...args: unknown[]
@@ -65,7 +67,15 @@ async function open(
         tap.fftSize = 4096;
         tap.smoothingTimeConstant = 0;
         connect.call(this, tap);
-        taps.push(tap);
+        // A short burst of the old sound can hide under the main tone's frequency peak.
+        if (stereo) {
+          const channels = this.context.createChannelSplitter(2);
+          const left = this.context.createAnalyser();
+          left.fftSize = samples.length;
+          connect.call(this, channels);
+          channels.connect(left, 0);
+          taps.push({ tap, left });
+        } else taps.push({ tap });
       }
       return connect.call(this, ...args);
     } as typeof AudioNode.prototype.connect;
@@ -86,18 +96,24 @@ async function open(
           !video.hasAttribute("data-hf-paints-early"),
       );
       const picture = shown.length === 1 ? shown[0]!.currentTime : null;
-      for (const tap of taps) {
+      for (const { tap, left } of taps) {
+        left?.getFloatTimeDomainData(samples);
         tap.getFloatFrequencyData(levels);
         const peak = levels.indexOf(Math.max(...levels));
         if (levels[peak]! < -60) continue;
         const hertz = (peak * tap.context.sampleRate) / tap.fftSize;
         parent.postMessage(
-          { heardSource: (hertz - 400) / 100, picture, time: player.getTime() },
+          {
+            heardSource: (hertz - 400) / 100,
+            picture,
+            time: player.getTime(),
+            left: !!left && samples.some((value) => Math.abs(value) > 1e-6),
+          },
           "*",
         );
       }
     }, 50);
-  }, gpu);
+  }, playback);
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -105,10 +121,13 @@ async function open(
       })
     ).json(),
   );
+  const tone = "0.4*sin(2*PI*(400*t+50*t*t))";
+  // In stereo, only source before 14 s can be heard in the left channel.
+  const signal = stereo ? `${tone}*lt(t\\,14)|${tone}*gte(t\\,14)` : tone;
   await promisify(execFile)("ffmpeg", [
     ...["-v", "error", "-f", "lavfi"],
     ...["-i", "testsrc2=s=320x180:r=30:d=40", "-f", "lavfi"],
-    ...["-i", "aevalsrc=0.4*sin(2*PI*(400*t+50*t*t)):s=48000:d=40"],
+    ...["-i", `aevalsrc=${signal}:s=48000:d=40`],
     ...["-map", "0:v", "-c:v", "libx264", "-preset", "ultrafast"],
     ...["-pix_fmt", "yuv420p", join(project.path, "picture.mp4")],
     ...["-map", "1:a", join(project.path, "tone.wav")],
@@ -125,7 +144,7 @@ async function open(
     `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="40">${cuts
       .map(
         ([id, start, duration]) =>
-          `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`,
+          `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" ${voiceover ? 'data-cutroom-kind="voiceover"' : ""} src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`,
       )
       .join(
         "",
@@ -309,16 +328,118 @@ for (const refused of [false, true])
       await select(id);
       await page.keyboard.press("Delete");
     }
-    expect(misplaced(await next(4_000), () => (refused ? 0 : 9))).toEqual([]);
-    const strays = await preview.evaluate(() =>
-      [
-        ...(window as unknown as { played: Set<HTMLMediaElement> }).played,
-      ].flatMap((sound) =>
-        sound.isConnected || sound.paused ? [] : [sound.outerHTML],
-      ),
-    );
-    expect(strays).toEqual([]);
+    // Even a page that cannot adopt the edit must play the new sound while its replacement loads.
+    const samples = await next(500);
+    expect(samples[0]!.time).toBeLessThan(21);
+    expect(misplaced(samples, () => 9)).toEqual([]);
+    const detached = () =>
+      preview.evaluate(() =>
+        [
+          ...(window as unknown as { played: Set<HTMLMediaElement> }).played,
+        ].flatMap((sound) =>
+          sound.isConnected || sound.paused ? [] : [sound.outerHTML],
+        ),
+      );
+    // A refused page can keep only the sound we hear. Pause must release that one too.
+    await expect
+      .poll(async () => (await detached()).length)
+      .toBeLessThanOrEqual(refused ? 1 : 0);
+    await page.keyboard.press("k");
+    await expect.poll(detached).toEqual([]);
   });
+
+for (const key of ["l", "/", "Space"]) {
+  test(`${key} starts with the edited sound before a ripple delete saves`, async ({
+    page,
+    request,
+  }) => {
+    const { select, seek, heard, next, playPast } = await open(page, request, {
+      stereo: key === "Space",
+    });
+    const save = Promise.withResolvers<void>();
+    await page.route("**/commands", async (route) => {
+      await save.promise;
+      await route.continue();
+    });
+    try {
+      await select("b");
+      await seek("00001200");
+      await page.keyboard.press("Delete");
+      await page.keyboard.press(key);
+      // No sample from the old mix, even the very first one. Play Around begins at 10 s.
+      await next(0);
+      if (key === "l") {
+        // The save can take longer than the preview's eight seconds of upcoming audio.
+        await playPast(21);
+        const samples = await heard();
+        expect(samples.some(({ time }) => time > 18 && time < 20)).toBe(true);
+      }
+      expect(misplaced(await heard(), () => 3)).toEqual([]);
+    } finally {
+      save.resolve();
+    }
+    if (key === "Space") {
+      // The saved mix replaces the temporary one while the old playhead is still before 14 s.
+      await expect(
+        page.frameLocator("iframe[data-live]").locator("#d-sound"),
+      ).toHaveAttribute("data-start", "11");
+      await next(100);
+      expect((await heard()).some((sample) => sample.left)).toBe(false);
+    }
+    await page.keyboard.press("k");
+  });
+}
+
+test("without GPU playback a new start waits for the cut, even after the normal one-second wait", async ({
+  page,
+  request,
+}) => {
+  const { select, seek, heard, next } = await open(page, request, {
+    gpu: false,
+  });
+  const save = Promise.withResolvers<void>();
+  await page.route("**/commands", async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  try {
+    await select("b");
+    await seek("00001200");
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(1500);
+    expect(await heard()).toEqual([]);
+  } finally {
+    save.resolve();
+  }
+  await next(0);
+  expect(misplaced(await heard(), () => 3)).toEqual([]);
+});
+
+test("cutting a later clip leaves the current voiceover audible during the save", async ({
+  page,
+  request,
+}) => {
+  const { select, playPast, next } = await open(page, request, {
+    voiceover: true,
+  });
+  const save = Promise.withResolvers<void>();
+  await page.route("**/commands", async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  try {
+    await select("e");
+    await page.keyboard.press("Space");
+    await playPast(3.3);
+    await page.keyboard.press("Delete");
+    const samples = await next(200);
+    expect(samples[0]!.time).toBeLessThan(8);
+    expect(misplaced(samples, () => 0)).toEqual([]);
+  } finally {
+    save.resolve();
+  }
+});
 
 test("a cut during Play is heard at once, however long the save takes", async ({
   page,
@@ -545,12 +666,10 @@ for (const { edit: name, commands, cuts, at, speeds } of [
     request,
   }) => {
     test.setTimeout(90_000);
-    const { edit, heard, laterPages, playPast } = await open(
-      page,
-      request,
-      false,
+    const { edit, heard, laterPages, playPast } = await open(page, request, {
+      gpu: false,
       speeds,
-    );
+    });
     await page.keyboard.press("Space");
     await playPast(3.1);
     for (const list of commands) await edit(...list);
@@ -588,7 +707,7 @@ for (const { edit: name, command } of [
     const { edit, heard, laterPages, next, playPast } = await open(
       page,
       request,
-      false,
+      { gpu: false },
     );
     await page.keyboard.press("Space");
     await playPast(3.1);
@@ -606,7 +725,10 @@ test("a stopped page takes edits around a sound that changes speed, and a cut in
   request,
 }) => {
   test.setTimeout(90_000);
-  const { edit, laterPages } = await open(page, request, false, true);
+  const { edit, laterPages } = await open(page, request, {
+    gpu: false,
+    speeds: true,
+  });
   const fast = page.frameLocator("iframe[data-live]").locator("#fast");
   await expect(fast).toHaveAttribute("src", /\/ramp-audio\//);
   const prepared = (await fast.getAttribute("src"))!;

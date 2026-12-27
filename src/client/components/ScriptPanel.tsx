@@ -123,14 +123,6 @@ const clipKey = (clip: Pick<Footage, "sourceFile" | "mediaPath">) =>
 
 export type TranscriptWord = TranscriptView["words"][number];
 
-const wordAt = (target: EventTarget | null) => {
-  const index =
-    target instanceof Element
-      ? target.closest<HTMLElement>("[data-word-index]")?.dataset.wordIndex
-      : undefined;
-  return index === undefined ? null : Number(index);
-};
-
 function wordRange(words: ScriptWord[], from: number, to: number) {
   const range = words.slice(Math.min(from, to), Math.max(from, to) + 1);
   return [...new Map(range.map((word) => [word.id, word])).values()];
@@ -181,7 +173,7 @@ type PauseMarker = {
   compact?: boolean;
   cut?: boolean;
 };
-type PauseMarkers = ReadonlyMap<number, PauseMarker>;
+type PauseMarkers = ReadonlyMap<string, PauseMarker>;
 const noWords: ScriptWord[] = [];
 
 function scriptPauses(words: ScriptWord[], rate: number) {
@@ -224,7 +216,7 @@ const WordRun = memo(
       >
         {/* The space between words is text, outside the buttons, so copying keeps it. */}
         {words.map((word) => {
-          const marker = markers.get(word.index);
+          const marker = word.replay ? undefined : markers.get(word.id);
           return (
             <Fragment key={`${word.index}:${word.id}`}>
               <button
@@ -270,7 +262,7 @@ const WordRun = memo(
       const next = after.words[index]!;
       return (
         word.index === next.index &&
-        before.markers.get(word.index) === after.markers.get(next.index) &&
+        sameValue(before.markers.get(word.id), after.markers.get(next.id)) &&
         word.id === next.id &&
         word.text === next.text &&
         word.cut === next.cut &&
@@ -282,21 +274,24 @@ const WordRun = memo(
 const TranscriptLine = memo(function TranscriptLine({
   line,
   time,
+  hidden,
   markers,
   onTimeClick,
 }: {
   line: ScriptLine;
   time: string;
+  hidden: ReadonlySet<string>;
   markers: PauseMarkers;
   onTimeClick: (line: ScriptLine) => void;
 }) {
+  const shown = (word: ScriptWord) => !hidden.has(word.id);
   return (
     <div
       className="transcript-sentence"
       data-time={time}
       style={{
         "--characters": line.words.reduce(
-          (sum, word) => sum + word.text.length + 1,
+          (sum, word) => (shown(word) ? sum + word.text.length + 1 : sum),
           0,
         ),
       }}
@@ -314,9 +309,12 @@ const TranscriptLine = memo(function TranscriptLine({
       )}
       <p>
         {line.words.length ? (
-          wordRuns(line.words).map((words, at) => (
-            <WordRun key={at} words={words} markers={markers} />
-          ))
+          wordRuns(line.words).map((run, at) => {
+            const words = hidden.size ? run.filter(shown) : run;
+            return words.length ? (
+              <WordRun key={at} words={words} markers={markers} />
+            ) : null;
+          })
         ) : (
           <span className="script-no-words">No words</span>
         )}
@@ -787,15 +785,25 @@ export const ScriptPanel = memo(function ScriptPanel({
   useLayoutEffect(() => {
     readingLayout.current = showCutWords ? page : null;
   }, [page, showCutWords]);
-  const { lines, words, playing, pauses } = useMemo(() => {
-    if (!page) return { lines: [], words: [], playing: 0, pauses: [] };
-    if (!hidden.ids.size) return { ...page.script, pauses: page.pauses };
+  const { lines, words, playing, pauses, positions } = useMemo(() => {
+    if (!page)
+      return { lines: [], words: [], playing: 0, pauses: [], positions: null };
+    if (!hidden.ids.size)
+      return { ...page.script, pauses: page.pauses, positions: null };
     const visible = visibleScript(page.script, hidden.ids);
     return {
       ...visible,
       pauses: checking ? [] : scriptPauses(visible.words, rate),
     };
   }, [page, hidden.ids, rate, checking]);
+  const visibleIndex = (index: number) =>
+    positions ? positions[index] : index;
+  const wordAt = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return null;
+    const index =
+      target.closest<HTMLElement>("[data-word-index]")?.dataset.wordIndex;
+    return index === undefined ? null : (visibleIndex(Number(index)) ?? null);
+  };
   const originalPauses = page?.originalPauses;
   const originalGaps = useMemo(() => {
     if (!originalPauses || originalPauses === pauses) return null;
@@ -815,11 +823,11 @@ export const ScriptPanel = memo(function ScriptPanel({
   if (!Array.isArray(selection) && !selectedPause) setSelected([]);
   const hasSelection = selected.length > 0 || selectedPause !== undefined;
   const markers = useMemo(() => {
-    const result = new Map<number, PauseMarker>();
+    const result = new Map<string, PauseMarker>();
     for (const pause of pauses) {
       const pressed = pause === selectedPause;
       if (pressed || tightenFrames(pause.gap, leave, rate) > 0) {
-        result.set(pause.left.index, {
+        result.set(pause.left.id, {
           label: `${Number(pause.gap.toFixed(2))} s`,
           pressed,
           compact: !!originalGaps && !originalGaps.has(pause.left.id),
@@ -830,10 +838,10 @@ export const ScriptPanel = memo(function ScriptPanel({
     // mark in the space between words so the following text never wraps around it.
     if (originalGaps) {
       for (const word of words) {
-        if (word.replay || result.has(word.index)) continue;
+        if (word.replay || result.has(word.id)) continue;
         const gap = originalGaps.get(word.id);
         if (gap !== undefined)
-          result.set(word.index, {
+          result.set(word.id, {
             label: `${Number(gap.toFixed(2))} s`,
             pressed: false,
             cut: true,
@@ -958,13 +966,14 @@ export const ScriptPanel = memo(function ScriptPanel({
           key={line.words[0]?.index ?? line.clip?.id}
           line={line}
           time={time}
+          hidden={hidden.ids}
           markers={markers}
           onTimeClick={onTimeClick}
         />
       );
     });
     return { rows, timeWidth };
-  }, [lines, onTimeClick, markers, layout, active]);
+  }, [lines, onTimeClick, markers, layout, active, hidden.ids]);
   const wordList = useRef<HTMLDivElement>(null);
   const buttons = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const reading = useRef<{ word: ScriptWord; top: number } | null>(null);
@@ -2095,7 +2104,10 @@ export const ScriptPanel = memo(function ScriptPanel({
                 event.target instanceof HTMLElement &&
                 event.target.hasAttribute("data-pause-after")
               ) {
-                const index = Number(event.target.dataset.pauseAfter);
+                const index = visibleIndex(
+                  Number(event.target.dataset.pauseAfter),
+                );
+                if (index === undefined) return;
                 const pause = pauses.find((item) => item.left.index === index);
                 if (!pause) return;
                 setSelected(pause === selectedPause ? [] : pause);
@@ -2271,7 +2283,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       {active && (
         <div className="script-selection-bar">
           {selectedPause ? (
-            <span>Pause {markers.get(selectedPause.left.index)?.label}</span>
+            <span>Pause {markers.get(selectedPause.left.id)?.label}</span>
           ) : (
             <span>
               {count} {count === 1 ? "word" : "words"}

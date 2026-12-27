@@ -261,6 +261,8 @@ export function createViewport(
   function onScroll() {
     const nextScroll = scroller.scrollLeft;
     const nextTop = scroller.scrollTop;
+    // Our own scrollTo updates the offset immediately. A wheel or scrollbar pan arrives here first.
+    if (!gesturing && nextScroll !== scroll) pannedAway = true;
     scroll = nextScroll;
     top = nextTop;
     exact = settledScroll(exact, scroll);

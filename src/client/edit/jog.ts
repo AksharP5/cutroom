@@ -127,8 +127,7 @@ export function createJog(player: () => Transport) {
   function restore(key: Direction | undefined, at: number) {
     const hold = momentary.release(key, at);
     // A newer transport command takes precedence over the old key.
-    if (!hold || !driving || driving.use.getState().state !== hold.applied)
-      return;
+    if (!hold || !driving || driving.requestedState !== hold.applied) return;
     if (hold.qualified) driving.restoreSpeed(hold.previous);
     else driving.setMomentary(false);
   }
@@ -155,7 +154,7 @@ export function createJog(player: () => Transport) {
         const previous = momentary.previous(key, current);
         cancelMomentary();
         apply(action);
-        const applied = target.use.getState().state;
+        const applied = target.requestedState;
         if (applied !== current)
           momentary.begin({ key, since, previous, applied }, () => {
             if (target.use.getState().state === applied)

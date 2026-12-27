@@ -1469,6 +1469,7 @@ export class WebAudioTransport {
 
   private reconnectHandedOver(): void {
     for (const el of this._handedOver) {
+      if (this._silenced.has(el)) continue;
       try {
         const node = this._mediaElementSources.get(el);
         if (this._pageGain && node) {
@@ -1548,7 +1549,8 @@ export class WebAudioTransport {
       // Captured, it has no native output; outside a play it sounds past the mix.
       const ctx = this._ctx;
       const pageGain = this._pageGain;
-      if (!ctx || !pageGain || !keepsSounding) return;
+      // A mixer restart must not bypass a cut by routing the old element directly to the output.
+      if (!ctx || !pageGain || !keepsSounding || this._silenced.has(source.el)) return;
       const connect = () => {
         output.connect(pageGain);
         this._captureOut.set(source.el, "direct");
@@ -1562,7 +1564,7 @@ export class WebAudioTransport {
       if (!rests) return connect();
       wallSetTimeout(() => {
         const plays = this._activeSources.some(({ el }) => el === source.el);
-        if (this._ctx === ctx && !plays) connect();
+        if (this._ctx === ctx && !plays && !this._silenced.has(source.el)) connect();
       }, SHUT_REST_MS);
     }
   }
