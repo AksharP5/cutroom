@@ -109,6 +109,8 @@ function place(start: number, end: number, size: number, focus: number) {
 /** Includes live verification, navigation, preparation, and the first fully visible paint. */
 const READY_TIMEOUT = 15_000;
 const PIPELINE_DRAW_TIMEOUT = 1_000;
+/** How far ahead of the playhead a page hears about an edit before its save, which takes well under this. */
+const EXPECTED_SECONDS = 8;
 /**
  * Warm one candidate over the last confirmed picture. Only a visible paint can
  * confirm its replacement; a failed or superseded candidate is retired.
@@ -1295,6 +1297,8 @@ export function Viewer({
     revision: string;
     done: Promise<void>;
   } | null>(null);
+  /** The timeline as last saved, whose clips the page most likely has. */
+  const lastSaved = useRef<Timeline | null>(null);
   /** The timeline a page played before it took newer sounds. */
   const beneathTimeline = useRef<{
     preview: ReturnType<typeof connectPreview>;
@@ -1426,9 +1430,54 @@ export function Viewer({
       for (const stop of stops) stop();
     };
   }, [projectId]);
+  /** Lets the playing page drop the sounds an edit took away before the edit is saved. */
+  const expectShownSounds = () => {
+    const shown = shownPreview();
+    const { view } = useTimeline.getState();
+    if (
+      !shown ||
+      !view ||
+      !usePipeline.getState().active ||
+      !mayTakeSounds(shown.gen)
+    )
+      return;
+    const { clips, fps } = view.timeline;
+    const rate = fps.num / fps.den;
+    const { frame } = useTransport.getState();
+    const until = frame + EXPECTED_SECONDS * rate;
+    const sounds = clips.filter(({ kind }) => kind === "audio");
+    const saved = lastSaved.current?.clips ?? clips;
+    const alike = (clip: (typeof clips)[number]) =>
+      saved.filter(
+        ({ kind, src, track, volume, playbackRate }) =>
+          kind === "audio" &&
+          src === clip.src &&
+          track === clip.track &&
+          volume === clip.volume &&
+          playbackRate === clip.playbackRate,
+      );
+    shown.preview.expectSounds(
+      sounds
+        .filter(
+          ({ start, duration }) =>
+            start + duration > frame - rate && start < until,
+        )
+        .map((clip) => ({
+          id: clip.id,
+          like: (alike(clip).find(({ id }) => id === clip.id) ?? alike(clip)[0])
+            ?.id,
+          start: clip.start / rate,
+          duration: clip.duration / rate,
+          mediaStart: clip.mediaStart ?? 0,
+          rate: clip.playbackRate,
+        })),
+      until / rate,
+    );
+  };
   // A paused update can outlast the time Play waits for it. Its sounds alone are ready sooner.
   useLayoutEffect(() => {
     transport.beforeWaitedStart(() => {
+      expectShownSounds();
       const shown = shownPreview();
       const sounds = shown && shown.preview.savedSounds;
       if (shown && mayHear(shown.gen, shown.preview, sounds))
@@ -1472,8 +1521,15 @@ export function Viewer({
       joining.current = null;
       void preview.joinSounds(beneath).catch(() => {});
     };
-    return useTimeline.subscribe(() => {
+    return useTimeline.subscribe((now, before) => {
+      if (
+        now.view &&
+        now.view.timeline !== before.view?.timeline &&
+        useTransport.getState().state.kind === "playing"
+      )
+        expectShownSounds();
       const view = savedView();
+      if (view) lastSaved.current = view.timeline;
       if (!view) return goBack();
       const { clips, tracks } = view.timeline;
       const edited =

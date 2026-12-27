@@ -44,6 +44,7 @@ import type {
   PlaybackClock,
   ScenePlace,
   ShownClip,
+  ExpectedSound,
   PreviewSounds,
   PreviewState,
   TrackGainPreview,
@@ -722,6 +723,20 @@ export function connectPreview(
     if (playbackRequest) abandoned.add(playbackRequest);
     playbackRequest = id;
   };
+  /**
+   * Window messages leave once the task that sent them ends, so one sent as an edit shows would wait
+   * for the timeline to draw. A port's leave at once.
+   */
+  let line: MessagePort | null = null;
+  const openLine = () => {
+    const { port1, port2 } = new MessageChannel();
+    line = port1;
+    frame.contentWindow?.postMessage(
+      { source: "cutroom-viewer", id: crypto.randomUUID(), action: "line" },
+      "*",
+      [port2],
+    );
+  };
   let copies: PreviewCopies = null;
   let footagePending = false;
   const publishPreparation = () => {
@@ -868,6 +883,7 @@ export function connectPreview(
     const parsed = PreviewReplySchema.safeParse(event.data);
     if (!parsed.success) return;
     const reply = parsed.data;
+    if (!line && !closing.signal.aborted) openLine();
     const id = reply.id;
     const request = id ? pending.get(id) : undefined;
     // Finish a superseded scrub so its queue can advance, but never publish
@@ -1433,6 +1449,12 @@ export function connectPreview(
     /** Drops a join whose sounds are still loading, as when an Undo comes right after its edit. */
     dropLoadingSounds: () => void send("sounds"),
     /**
+     * Tells the page what the shown timeline plays near the playhead, before the edit is saved. It
+     * stops what is gone from there at once, and gets what plays instead ready.
+     */
+    expectSounds: (sounds: readonly ExpectedSound[], until: number) =>
+      line?.postMessage({ sounds, until }),
+    /**
      * Plays saved sounds without stopping what plays, and says whether the page took them. A Play
      * sent after this call starts with them. The page still holds those `beneath`, so they need no
      * list.
@@ -1445,12 +1467,13 @@ export function connectPreview(
         heard = sounds.version;
         return true;
       }
-      const reply = await request("sounds", { ...sounds, shown });
-      if (reply.mixApplied !== true) return false;
+      // Read before asking: another call for the same sounds may be answered first.
       const under = beneath ?? {
         version: heard ?? saved?.source ?? "",
         signature: shown,
       };
+      const reply = await request("sounds", { ...sounds, shown });
+      if (reply.mixApplied !== true) return false;
       beneath = sounds.signature === under.signature ? undefined : under;
       heard = sounds.version;
       state = { ...state, mixSignature: sounds.signature };
