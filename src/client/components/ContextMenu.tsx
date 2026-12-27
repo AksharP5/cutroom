@@ -2,7 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, Ref } from "react";
 import { CaretRight, Check, MagnifyingGlass } from "@phosphor-icons/react";
 import { create } from "zustand";
-import { menuFocusTarget, restoreMenuFocus, runAction } from "../keymap";
+import {
+  comboOf,
+  menuFocusTarget,
+  restoreMenuFocus,
+  runAction,
+} from "../keymap";
 import { showToast } from "../workspace";
 import { closeOnOutsidePress, endMenuExits, itemText, menuStep } from "./menu";
 import type { MenuItem } from "./menu";
@@ -28,6 +33,8 @@ interface OpenMenu {
   options: MenuOptions;
 }
 interface MenuOptions {
+  /** The opener keeps its own shortcuts active and takes focus again after a pointer menu. */
+  localKeys?: boolean;
   /** Names the search field for a list too long to read through. */
   search?: string;
   /** Runs once Esc has closed the menu and focus is back. */
@@ -111,11 +118,18 @@ function show(
       items,
       keyboard,
       ...place,
-      restore: menuFocusTarget(focused, !keyboard),
+      restore: menuFocusTarget(focused, !keyboard && !options.localKeys),
       options,
     },
     leaving: false,
   }));
+}
+
+/** Refresh a changing command without moving the menu or taking focus from another row. */
+export function refreshMenu(label: string, items: () => readonly MenuItem[]) {
+  const { menu, leaving } = useContextMenu.getState();
+  if (menu?.label === label && !leaving)
+    useContextMenu.setState({ menu: { ...menu, items: items() } });
 }
 
 /** Whether the menu named `label` is open, for its button's `aria-expanded`. */
@@ -291,7 +305,7 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
       preventScroll: true,
       focusVisible: menu.keyboard,
     });
-  }, [menu]);
+  }, [menu.id]);
   useLayoutEffect(() => {
     const element = subRoot.current;
     const row = sub && subRow(sub.index);
@@ -399,6 +413,7 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
             )) ||
           undefined
         }
+        data-shortcuts={menu.options.localKeys || undefined}
         onContextMenu={(event) => event.preventDefault()}
         onPointerMove={(event) => {
           pointer.current = { x: event.clientX, y: event.clientY };
@@ -526,6 +541,19 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
         close(true);
         menu.options.onEscape?.();
         return;
+      }
+      if (menu.options.localKeys && !event.nativeEvent.isComposing) {
+        const combo = comboOf(event)?.replace("Ctrl", "Control");
+        const command =
+          combo &&
+          rows(root.current).find(
+            (button) => button.getAttribute("aria-keyshortcuts") === combo,
+          );
+        if (command) {
+          event.preventDefault();
+          if (!event.repeat) command.click();
+          return;
+        }
       }
       const focused = document.activeElement;
       if (field.current && focused === field.current) {

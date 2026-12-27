@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Play, Stop } from "@phosphor-icons/react";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
 import { sourcePlayer } from "../edit/source";
@@ -7,7 +7,8 @@ import { blurPointerButton } from "../keymap";
 import { waitForRetry } from "../mediaAsset";
 import { loadChunk } from "../scrubAudio/chunks";
 import { CHUNK_SAMPLES } from "../scrubAudio/render";
-import { scriptKeys } from "./scriptKeys";
+import { refreshMenu } from "./ContextMenu";
+import { SCRIPT_WORD_MENU, scriptKeys, scriptWordMenu } from "./scriptKeys";
 
 type Passage = { start: number; end: number };
 
@@ -101,6 +102,12 @@ export function ListenToCut({
 }) {
   const [playing, setPlaying] = useState(false);
   const current = useRef<AbortController | null>(null);
+  const control = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    refreshMenu(SCRIPT_WORD_MENU, () =>
+      scriptWordMenu(control.current!.closest(".script-panel")!),
+    );
+  }, [playing]);
   const stop = () => {
     current.current?.abort();
     current.current = null;
@@ -194,6 +201,7 @@ export function ListenToCut({
   }
   return (
     <button
+      ref={control}
       className="text-button script-listen"
       disabled={disabled}
       onClick={(event) => {

@@ -612,7 +612,7 @@ Click a word to select it and see its frame. Click a struck word to select it an
 
 Click the same word again to clear a single selection without moving the playhead. After clicking a word, press Space to play, pause or resume the active viewer. When timeline playback starts, a single click on a spoken word gives way to the playback highlight. The highlight follows the speech without selecting words for Cut. Ranges and struck words stay selected. If you use Tab to reach another word, Space selects it.
 
-**Right-click** a word to open its actions without moving the playhead. Right-click inside a selection to keep the whole passage selected. The menu offers Cut for spoken words and Hide, Restore and Listen for cut words. Counts show which words will change in a mixed selection. Esc closes the menu without editing.
+**Right-click** a word to open its actions without moving the playhead. Right-click inside a selection to keep the whole passage selected. The menu offers Cut for spoken words and Hide, Restore and Listen for cut words. Counts show which words will change in a mixed selection. Click an action or press its shortcut while the menu is open. Esc closes it and returns focus to the word. After Hide, focus stays in Script on the next visible word, or the previous one at the end.
 
 **Shift-click** a word to cut it or a struck word to restore it. Shift-drag to edit a passage in one undo step. Start on a struck word to restore only struck words, or on a word that plays to cut only words that play. The highlight previews the edit. Release in the text or just past the end of a line to apply it. Press Esc or drag outside the transcript to cancel.
 
