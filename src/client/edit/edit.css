@@ -727,8 +727,7 @@ input.edit-now {
   transition: color var(--duration-hover) var(--ease-out);
 }
 /* The hourglass takes no width, so the clock and everything after it stay put. It sits in the
-   space the clock keeps after its digits: at least 18px in the bar until a narrow bar draws it
-   over the dim leading zeros instead, and the fullscreen clock's own end padding. */
+   space the clock keeps after its digits, or the fullscreen clock's own end padding. */
 .clock-loading {
   --mark: var(--icon-sm);
   --mark-gap: 3px;
