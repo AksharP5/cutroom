@@ -47,6 +47,7 @@ import { ViewerHud } from "./ViewerHud";
 import {
   afterEditBurst,
   editsLanding,
+  hasPendingTimelineSaves,
   loadTimeline,
   readOutsideEdit,
   readPreviewRevision,
@@ -1526,6 +1527,7 @@ export function Viewer({
   // Playback may be about to reach a saved cut, so its sounds do not wait for the file's event.
   useLayoutEffect(() => {
     let last = savedView();
+    let nativeEdit: number | null = null;
     /** An Undo's sounds went ahead of its answer, which may still refuse it. */
     let ahead = false;
     const keepOwn = () => {
@@ -1560,13 +1562,39 @@ export function Viewer({
       void preview.joinSounds(beneath).catch(() => {});
     };
     return useTimeline.subscribe((now, before) => {
-      if (
-        now.view &&
-        now.view.timeline !== before.view?.timeline &&
-        useTransport.getState().state.kind === "playing"
-      )
-        shownPreview()?.preview.expectSounds();
       const view = savedView();
+      if (now.view && now.view.timeline !== before.view?.timeline) {
+        const playing = useTransport.getState().state.kind === "playing";
+        if (usePipeline.getState().active) {
+          if (playing) shownPreview()?.preview.expectSounds();
+        } else if (
+          !view &&
+          before.view &&
+          now.composition === before.composition &&
+          !nativeSoundMatches(before.view.timeline, now.view.timeline, 0)
+        ) {
+          nativeEdit = shownRevision.current;
+          // The native page cannot remix a cut. Undo registers its save just after showing it.
+          if (playing)
+            queueMicrotask(() => {
+              if (hasPendingTimelineSaves()) transport.waitForEdit();
+            });
+        }
+      }
+      if (view && nativeEdit !== null) {
+        // The save can beat its file event. Recheck the page before a queued Play runs.
+        if (
+          nativeEdit === shownRevision.current &&
+          view.revision !== last?.revision &&
+          !usePipeline.getState().active
+        )
+          refresh.current?.push({
+            revision: nativeEdit,
+            path: view.composition,
+            version: null,
+          });
+        nativeEdit = null;
+      }
       if (view) lastSaved.current = view.timeline;
       if (!view) return goBack();
       const { clips, tracks } = view.timeline;

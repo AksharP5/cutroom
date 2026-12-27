@@ -135,7 +135,10 @@ function advance(
     return (state.kind === "showing" ||
       (state.kind === "checking" && state.check.revision === event.revision)) &&
       state.confirmed?.gen === event.gen &&
-      event.revision > state.confirmed.revision
+      // A recheck can finish before the watcher assigns the edit a new revision.
+      (event.revision > state.confirmed.revision ||
+        (state.kind === "checking" &&
+          event.revision === state.confirmed.revision))
       ? {
           kind: "showing",
           confirmed: { ...state.confirmed, revision: event.revision },
