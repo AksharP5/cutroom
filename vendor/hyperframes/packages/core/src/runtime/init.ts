@@ -9,6 +9,7 @@
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
+// The shared stream already includes the fades of its individual clips.
 // A Play from where nothing has played yet waits for the media there to have data before the
 // clock starts, however long the player sat idle before it. Saved sounds join a playing mix without
 // restarting it. The runtime shuts down when its page goes, not when leaving is only asked about.
@@ -19,6 +20,7 @@
 import { readMediaStart } from "./playbackRate";
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
+import { setFadesRendered } from "../audioFade.js";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
 import { restSceneAt, sceneRestingAt, takeSceneRedrawDue } from "./sceneRest";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
@@ -3752,6 +3754,12 @@ export function initSandboxRuntimeModular(): void {
   // sound or picture has already advanced from here.
   let ranSincePlaced = false;
   let audioRun: AudioRun | null = null;
+  const updateAudioRun = (next: AudioRun | null) => {
+    if (audioRun) setFadesRendered(audioRun.owner, false);
+    audioRun = next;
+    if (audioRun) setFadesRendered(audioRun.owner, true);
+    mediaClipIndex = null;
+  };
   const playbackStart = (el: HTMLMediaElement) =>
     audioRun?.owner === el ? 0 : readElementPlaybackStart(el);
   const playingOrHeldForData = () => clock.isPlaying() || bufferingFor.length > 0;
@@ -4536,8 +4544,7 @@ export function initSandboxRuntimeModular(): void {
     });
   window.__hf.setAudioRun = (run) => {
     if (state.isPlaying) throw new Error("Audio runs can only change while paused.");
-    audioRun = run;
-    mediaClipIndex = null;
+    updateAudioRun(run);
     lastSyncedMediaTimeSeconds = null;
     mediaClipsInWindow = [];
     state.mediaForceSyncNextTick = true;
@@ -8049,10 +8056,7 @@ export function initSandboxRuntimeModular(): void {
       if (!element.paused) joinInStep(element);
     }
     const left = [...(audioRun?.followers ?? [])].filter((el) => el.isConnected && !followed(el));
-    if (audioRun || run) {
-      audioRun = run;
-      mediaClipIndex = null;
-    }
+    if (audioRun || run) updateAudioRun(run);
     releaseDetachedMedia();
     bindMediaMetadataListeners();
     if (!playing || restarts) {

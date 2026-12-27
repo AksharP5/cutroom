@@ -1,3 +1,4 @@
+// Modified by Cutroom to avoid applying clip fades twice on an already faded preview stream.
 /** Clip-edge fades: `data-fade-in` / `data-fade-out` in seconds, linear, multiplied on the resolved level. */
 
 export const HF_AUDIO_FADE_IN_ATTR = "data-fade-in";
@@ -25,7 +26,15 @@ export function readFadeSeconds(raw: string | null | undefined): number {
   return finiteFadeSeconds(Number.parseFloat(raw));
 }
 
+const renderedFades = new WeakSet<object>();
+
+export function setFadesRendered(element: HTMLMediaElement, active: boolean): void {
+  if (active) renderedFades.add(element);
+  else renderedFades.delete(element);
+}
+
 export function readElementFades(el: { getAttribute(name: string): string | null }): AudioFades {
+  if (renderedFades.has(el)) return NO_FADES;
   return {
     fadeIn: readFadeSeconds(el.getAttribute(HF_AUDIO_FADE_IN_ATTR)),
     fadeOut: readFadeSeconds(el.getAttribute(HF_AUDIO_FADE_OUT_ATTR)),

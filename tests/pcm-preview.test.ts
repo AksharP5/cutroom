@@ -37,7 +37,7 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
     const source = await readFile(path);
     const offset = source.indexOf("data") + 8;
     const html = `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-duration="2">
-      <audio id="left" data-track-index="6" data-start="0" data-duration="1" data-media-start="0.25" data-fade-in="0.2" src="${name}"></audio>
+      <audio id="left" data-track-index="6" data-start="0" data-duration="1" data-media-start="0.25" src="${name}"></audio>
       <audio id="right" class="clip" data-track-index="6" data-start="1" data-duration="1" data-media-start="2" src="${name}"></audio>
     </main></body></html>`;
     const entry = join(project.path, "index.html");
@@ -80,7 +80,7 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
 
     await writeFile(
       entry,
-      html.replace('id="right"', 'id="right" data-volume="0.4"'),
+      html.replace('id="left"', 'id="left" data-volume="0.4"'),
     );
     expect((await offer()).status).toBe(204);
     expect(Buffer.from(await (await read()).arrayBuffer())).toEqual(expected);
@@ -89,6 +89,7 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
       entry,
       html
         .replaceAll(name, encodeURIComponent(name))
+        .replace('id="left"', 'id="left" data-fade-in="1" data-fade-out="1"')
         .replace('data-media-start="2"', 'data-media-start="2.25"'),
     );
     const changed = z
@@ -96,6 +97,14 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
       .parse(await (await offer()).json());
     expect(changed.key).not.toBe(key);
     expect((await read()).status).toBe(404);
+    // Two one-second fades on a one-second clip meet at its midpoint.
+    const quarter = offset + 12000 * 8;
+    const ramp = await app.request(`${asset}&cutroom-pcm=${changed.key}`, {
+      headers: { range: `bytes=${quarter}-${quarter + 3}` },
+    });
+    expect(Buffer.from(await ramp.arrayBuffer()).readFloatLE()).toBe(
+      source.readInt16LE(offset + 24000 * 4) / 65536,
+    );
     await writeFile(path, source);
     expect(
       (
@@ -282,7 +291,7 @@ test("a hard cut in a camera recording plays the kept samples of its prepared WA
   }
 }, 10000);
 
-test("a 24-bit WAV with saved routing plays the original samples across a split on first open", async () => {
+test("a 24-bit WAV preserves the split and applies clip fades and gain without clipping", async () => {
   const fixture = await projectFixture();
   const { store, review, app, request } = fixture;
   const media = createMediaService({});
@@ -302,7 +311,7 @@ test("a 24-bit WAV with saved routing plays the original samples across a split 
       "-f",
       "lavfi",
       "-i",
-      "anoisesrc=d=3:r=48000",
+      "aevalsrc=0.75*cos(2*PI*400*t)|-0.625*cos(2*PI*400*t):d=3:s=48000",
       "-ac",
       "2",
       "-c:a",
@@ -361,6 +370,43 @@ test("a 24-bit WAV with saved routing plays the original samples across a split 
     expect(Buffer.from(await audio.arrayBuffer())).toEqual(
       source.subarray(split - 13, split + 23),
     );
+    await edit([
+      { type: "setClip", clipId: "voice", fadeOut: 3 },
+      { type: "setClip", clipId: pieces[1]!.id, fadeIn: 3, volume: 2 },
+    ]);
+    const { timing } = z
+      .object({ timing: PreviewTimingSchema })
+      .parse(await (await app.request(`${page}&cutroom-timing=1`)).json());
+    const changed = await app.request(
+      `${asset}&cutroom-pcm-plan=${timing.revision}`,
+    );
+    expect(changed.status).toBe(200);
+    const faded = z.object({ key: z.string() }).parse(await changed.json());
+    expect(faded.key).not.toBe(key);
+    // Three frames at 30 fps span 4,800 samples. Seek inside the first channel
+    // and stop partway through the last one, as a browser's byte range can.
+    const joinAt = source.indexOf("data") + 8 + 48000 * 8;
+    const first = joinAt - 4800 * 8 - 1;
+    const last = joinAt + 4800 * 8 + 8;
+    const part = await app.request(`${asset}&cutroom-pcm=${faded.key}`, {
+      headers: { range: `bytes=${first}-${last}` },
+    });
+    expect(part.status).toBe(206);
+    const bytes = Buffer.from(await part.arrayBuffer());
+    expect(bytes.length).toBe(last - first + 1);
+    // All five points land on the 400 Hz tone's positive peak. The right
+    // channel has opposite polarity. The second clip has twice the gain.
+    for (const [frame, left, right] of [
+      [-4800, 0.75, -0.625],
+      [-2400, 0.375, -0.3125],
+      [0, 0, 0],
+      [1200, 0.375, -0.3125],
+      [4800, 1.5, -1.25],
+    ] as const) {
+      const position = joinAt + frame * 8 - first;
+      expect(bytes.readFloatLE(position)).toBeCloseTo(left, 6);
+      expect(bytes.readFloatLE(position + 4)).toBeCloseTo(right, 6);
+    }
   } finally {
     await editor.dispose();
     await media.dispose();

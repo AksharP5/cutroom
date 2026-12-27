@@ -2882,6 +2882,9 @@ function installPreviewBridge(
           !at(clip.start, piece.start) ||
           !at(clip.end, piece.end) ||
           !at(Number(el.dataset.mediaStart ?? 0), piece.from) ||
+          Number(el.dataset.volume ?? 1) !== (piece.gain ?? 1) ||
+          Number(el.dataset.fadeIn ?? 0) !== (piece.fades?.fadeIn ?? 0) ||
+          Number(el.dataset.fadeOut ?? 0) !== (piece.fades?.fadeOut ?? 0) ||
           el.dataset.audioGroup !== group.id ||
           el.muted ||
           el.loop
@@ -3114,8 +3117,12 @@ function installPreviewBridge(
         const values = next.get(element as HTMLAudioElement);
         if (
           !values ||
-          values["data-volume"] !== level?.["data-volume"] ||
-          values["data-hidden"] !== level["data-hidden"] ||
+          element.getAttribute("data-volume") !== values["data-volume"] ||
+          values["data-hidden"] !== level?.["data-hidden"] ||
+          element.getAttribute("data-fade-in") !== values["data-fade-in"] ||
+          element.getAttribute("data-fade-out") !== values["data-fade-out"] ||
+          (values["data-fade-out"] &&
+            element.dataset.duration !== values["data-duration"]) ||
           element.dataset.start !== values["data-start"] ||
           (element.dataset.mediaStart ?? null) !== values["data-media-start"]
         )

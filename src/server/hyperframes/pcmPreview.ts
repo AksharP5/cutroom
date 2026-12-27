@@ -7,7 +7,9 @@ import {
   AUDIO_SAMPLE_RATE,
   decimalFraction,
 } from "../../shared/timeline/piece";
-import { readFadeSeconds } from "@hyperframes/core/audio-fade";
+import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
+import { fadeGain, readFadeSeconds } from "@hyperframes/core/audio-fade";
+import type { AudioFades } from "@hyperframes/core/audio-fade";
 import { mediaFingerprint } from "../media/cacheKeys";
 import { isMkvRecording } from "../media/input";
 import { fingerprint } from "./previewTiming";
@@ -48,7 +50,9 @@ const plain = new Set([
   "data-end",
   "data-track-index",
   "data-media-start",
+  "data-volume",
   "data-fade-in",
+  "data-fade-out",
   "data-link",
   "data-audio-group",
   "data-hf-id",
@@ -57,11 +61,18 @@ const plain = new Set([
   "data-hf-group-render-id",
 ]);
 
-type Piece = { id: string; start: number; end: number; from: number };
+type Piece = {
+  id: string;
+  start: number;
+  end: number;
+  from: number;
+  gain?: number;
+  fades?: AudioFades;
+};
 export type PcmPlan = { key: string; pieces: Piece[] };
 type Track = { src: string; group: string; pieces: Piece[] };
 
-/** Only complete plain tracks. Clip HTML supplies identity, never the timing of a later edit. */
+/** The first clip plays the whole track, so its own mixer gain must be unity. */
 export function pcmTrack(timing: PreviewTiming, dependencies: string) {
   const tracks = new Map<string, Track | null>();
   for (const { id, html, values } of timing.clips) {
@@ -77,6 +88,9 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
     const start = frame(values["data-start"]);
     const end = start + frame(values["data-duration"]);
     const from = frame(values["data-media-start"] ?? "0");
+    const gain = Number.parseFloat(attrs.get("data-volume") ?? "1");
+    const fadeIn = readFadeSeconds(attrs.get("data-fade-in"));
+    const fadeOut = readFadeSeconds(attrs.get("data-fade-out"));
     if (
       !src ||
       !/^[^?#]+(?:\.wav|\.mkv\?cutroom-sound=1)$/i.test(src) ||
@@ -88,9 +102,8 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
       ) ||
       values["data-playback-start"] ||
       values["data-playback-rate"] ||
-      (start !== 0 && attrs.has("data-fade-in")) ||
-      readFadeSeconds(attrs.get("data-fade-in")) >
-        (end - start) / AUDIO_SAMPLE_RATE ||
+      !(gain >= 0 && gain <= MAX_AUDIO_GAIN) ||
+      (!track && gain !== 1) ||
       start !== (track?.pieces.at(-1)?.end ?? 0) ||
       !(end > start) ||
       (values["data-end"] && frame(values["data-end"]) !== end) ||
@@ -99,9 +112,16 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
       tracks.set(index, null);
       continue;
     }
-    const pieces = track?.pieces ?? [];
-    pieces.push({ id, start, end, from });
-    if (!track) tracks.set(index, { src, group, pieces });
+    const current: Track = track ?? { src, group, pieces: [] };
+    current.pieces.push({
+      id,
+      start,
+      end,
+      from,
+      gain: gain === 1 ? undefined : gain,
+      fades: fadeIn || fadeOut ? { fadeIn, fadeOut } : undefined,
+    });
+    if (!track) tracks.set(index, current);
   }
   for (const [index, track] of tracks) {
     if (!track || track.pieces.length < 2) continue;
@@ -230,7 +250,13 @@ async function openTrack(
   const offset = at + 8;
   if (wav.readUInt32LE(at + 4) + offset !== size || (size - offset) % stride)
     return;
-  const total = offset + track.pieces.at(-1)!.end * stride;
+  // Float preserves the full integer source and boosted samples above unity
+  // until the track and master faders have been applied.
+  const mix = track.pieces.some(
+    (piece) => piece.gain !== undefined || piece.fades,
+  );
+  const outputStride = mix ? channels * 4 : stride;
+  const total = offset + track.pieces.at(-1)!.end * outputStride;
   if (
     // Odd-length mono data would need a RIFF pad byte.
     total % 2 !== 0 ||
@@ -240,6 +266,15 @@ async function openTrack(
     )
   )
     return;
+  if (mix) {
+    if (format === 0xfffe) {
+      wav.writeUInt16LE(32, 38);
+      wav.writeUInt32LE(3, 44); // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+    } else wav.writeUInt16LE(3, 20);
+    wav.writeUInt32LE(AUDIO_SAMPLE_RATE * outputStride, 28);
+    wav.writeUInt16LE(outputStride, 32);
+    wav.writeUInt16LE(32, 34);
+  }
   wav.writeUInt32LE(total - 8, 4);
   wav.writeUInt32LE(total - offset, offset - 4);
   const key = createHash("sha256")
@@ -257,15 +292,67 @@ async function openTrack(
     total,
     size,
     header: wav.subarray(0, offset),
-    stride,
+    stride: outputStride,
+    sourceStride: stride,
+    sampleBytes: bits / 8,
   };
 }
 
 type Run = NonNullable<Awaited<ReturnType<typeof openTrack>>>;
 export type PcmPreview = { offered?: Offer; active?: Run };
 
+/** Range requests can start or end inside a sample. Scale complete frames, then return just the requested bytes. */
+async function readPiece(
+  run: Run,
+  read: Read,
+  piece: Piece,
+  lo: number,
+  hi: number,
+) {
+  const { stride, sourceStride, sampleBytes, copy, size } = run;
+  const offset = run.header.length + piece.start * stride;
+  const source = run.header.length + piece.from * sourceStride;
+  if (stride === sourceStride)
+    return bytes(
+      copy ?? read,
+      source + lo - offset,
+      source + hi - offset - 1,
+      size,
+    );
+
+  const first = Math.floor((lo - offset) / stride);
+  const end = Math.ceil((hi - offset) / stride);
+  const chunk = await bytes(
+    copy ?? read,
+    source + first * sourceStride,
+    source + end * sourceStride - 1,
+    size,
+  );
+  const output = Buffer.allocUnsafe((end - first) * stride);
+  const { fades } = piece;
+  const duration = piece.end - piece.start;
+  const afterIn = (fades?.fadeIn ?? 0) * AUDIO_SAMPLE_RATE;
+  const beforeOut = duration - (fades?.fadeOut ?? 0) * AUDIO_SAMPLE_RATE;
+  const level = (piece.gain ?? 1) / 2 ** (8 * sampleBytes - 1);
+  let input = 0;
+  for (let i = first; i < end; i++) {
+    const gain =
+      fades && (i < afterIn || i > beforeOut)
+        ? level *
+          fadeGain(i / AUDIO_SAMPLE_RATE, duration / AUDIO_SAMPLE_RATE, fades)
+        : level;
+    const at = (i - first) * stride;
+    for (let channel = at; channel < at + stride; channel += 4) {
+      output.writeFloatLE(chunk.readIntLE(input, sampleBytes) * gain, channel);
+      input += sampleBytes;
+    }
+  }
+  const skip = lo - offset - first * stride;
+  return output.subarray(skip, skip + hi - lo);
+}
+
 async function stream(run: Run, range: string | null, read: Read) {
-  const { track, header, stride, total, size, current, copy } = run;
+  const { track, header, stride, total, current } = run;
   if (!(await current())) return new Response(null, { status: 409 });
   const match = range?.match(/^bytes=(\d*)-(\d*)$/);
   const first = match?.[1]
@@ -298,10 +385,7 @@ async function stream(run: Run, range: string | null, read: Read) {
         const lo = Math.max(position, header.length + piece.start * stride);
         const hi = Math.min(end, header.length + piece.end * stride);
         if (lo >= hi) continue;
-        const delta = (piece.from - piece.start) * stride;
-        chunks.push(
-          await bytes(copy ?? read, lo + delta, hi - 1 + delta, size),
-        );
+        chunks.push(await readPiece(run, read, piece, lo, hi));
       }
       // Check after reading too: never send a chunk assembled across a file replacement.
       if (!(await current()))
