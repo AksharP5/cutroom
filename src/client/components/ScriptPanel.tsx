@@ -2466,6 +2466,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                   projectId={projectId}
                   path={active.mediaPath}
                   passages={passages}
+                  hidden={hidden.runs}
                   single={count === 1}
                   onError={setError}
                 />

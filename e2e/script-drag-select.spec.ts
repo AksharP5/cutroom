@@ -358,6 +358,19 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
   ).toBeCloseTo(9, 4);
   await expect(clock).toHaveText(at!);
   await expect(panel.locator(".word-cut")).toHaveCount(9);
+
+  // A single word adds context. With delta hidden, charlie gets only its left side.
+  const listenToCharlie = async (seconds: number) => {
+    await played.evaluate((times) => times.splice(0));
+    await button("charlie").click();
+    await button("Listen").click();
+    await expect.poll(() => played.jsonValue()).toEqual([seconds]);
+    await button("Stop").click();
+  };
+  await listenToCharlie(1.75);
+  await button("bravo").click();
+  await button("Hide").click();
+  await listenToCharlie(1);
 });
 
 test("keys cut, restore, listen to, hide and clear the selected words without touching the timeline's selection", async ({
