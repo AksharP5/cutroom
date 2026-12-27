@@ -957,18 +957,30 @@ test("Script Undo shows the restored words without waiting for the media list", 
   const word = (name: string) =>
     panel.getByRole("button", { name, exact: true });
   await word("two").click();
+  // The cut reply draws the strike, but Undo reaches the server before the next read.
+  // Its unchanged transcript must replace what's now on screen.
+  const resume = Promise.withResolvers<void>();
+  const scripts = `**${url}/transcripts`;
+  await page.route(scripts, async (route) => {
+    await resume.promise;
+    await route.continue();
+  });
   await page.keyboard.press("Delete");
   await expect(word("two")).toHaveClass(/word-cut/);
   // The media list is slow on a long project, and the words do not wait for it.
-  let stalled = false;
-  await page.route(`**${url}/media`, async (route) => {
-    if (stalled) return route.continue();
-    stalled = true;
-  });
+  const mediaPath = `**${url}/media`;
+  const stalled = page.waitForRequest(mediaPath);
+  await page.route(mediaPath, () => {}, { times: 1 });
+  const undone = page.waitForResponse(`**${url}/history/undo`);
   await page.keyboard.press("Control+z");
+  await undone;
+  const restored = page.waitForResponse(scripts);
+  resume.resolve();
+  expect((await restored).status()).toBe(304);
   await expect(word("two")).not.toHaveClass(/word-cut/);
   // Refreshing by hand starts the media list over rather than waiting on the one that never answered.
-  const media = page.waitForResponse(`**${url}/media`);
+  await stalled;
+  const media = page.waitForResponse(mediaPath);
   await panel.getByRole("button", { name: "Refresh media clips" }).click();
   expect((await media).ok()).toBe(true);
 });
@@ -1035,6 +1047,7 @@ test("a Script answer held after the server read it never leaves a word cut that
   let held = false;
   await page.route(`**${url}/transcripts`, async (route) => {
     const response = await route.fetch();
+    if (response.status() === 304) return route.fulfill({ response });
     const twoCut = z
       .object({
         transcripts: z.array(
