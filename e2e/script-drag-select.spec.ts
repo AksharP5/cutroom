@@ -826,7 +826,7 @@ test("a held selection follows the top and bottom of the transcript and stops on
   await page.mouse.move(x, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(x, box.y + 50, { steps: 4 });
-  const selected = panel.locator("[data-word-id].word-selected");
+  const selected = panel.locator("[data-word-id][aria-pressed=true]");
   await expect(selected.first()).toHaveText("word215");
   const footer = (await panel.locator(".script-selection-bar").boundingBox())!;
   await page.mouse.move(header.x + header.width - 3, footer.y - 3, {
