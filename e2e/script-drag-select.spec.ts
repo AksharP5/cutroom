@@ -1617,6 +1617,31 @@ test("the script reads in timed sentences and marks the word under the playhead"
   await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
 });
 
+test("keyboard focus leaves a one-letter word readable", async ({
+  page,
+  request,
+}) => {
+  const words = ["She", "said", "I", "should", "call."];
+  const panel = await openScript(
+    page,
+    request,
+    (i) => words[i]!,
+    words.length,
+    1,
+  );
+  const letter = panel.getByRole("button", { name: "I", exact: true });
+  await panel.getByRole("button", { name: "said", exact: true }).click();
+  await page.keyboard.press("Tab");
+  await expect(letter).toBeFocused();
+
+  // If the ring covers the letter, removing just its ink changes no pixels.
+  const focused = await letter.screenshot();
+  const blank = await letter.screenshot({
+    style: "button:focus { -webkit-text-fill-color: transparent }",
+  });
+  expect(focused.equals(blank)).toBe(false);
+});
+
 test("tabbing through the pinned Script controls keeps the selection in place", async ({
   page,
   request,
