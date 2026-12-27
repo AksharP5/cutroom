@@ -4,6 +4,7 @@ import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
 import { sourcePlayer } from "../edit/source";
 import { transport } from "../edit/transport";
 import { blurPointerButton } from "../keymap";
+import { waitForRetry } from "../mediaAsset";
 import { loadChunk } from "../scrubAudio/chunks";
 import { CHUNK_SAMPLES } from "../scrubAudio/render";
 import { scriptKeys } from "./scriptKeys";
@@ -23,7 +24,7 @@ function withContext(word: Passage, hidden: readonly (readonly Passage[])[]) {
   return { start: Math.min(start, word.start), end: Math.max(end, word.end) };
 }
 
-/** Read only the selected samples. Fill fixed-size buffers even for a selection spanning many takes. */
+/** Read only selected samples and keep at most one source chunk in memory. */
 async function* audioBuffers(
   context: AudioContext,
   projectId: string,
@@ -41,8 +42,23 @@ async function* audioBuffers(
     const last = Math.round(end * AUDIO_SAMPLE_RATE);
     for (let at = first; at < last;) {
       const index = Math.floor(at / CHUNK_SAMPLES);
+      // Start before the next read when we have a second of speech to cover a retry.
+      if (
+        copied === samples.length ||
+        (cached?.index !== index && copied >= AUDIO_SAMPLE_RATE)
+      ) {
+        yield { buffer, duration: copied / AUDIO_SAMPLE_RATE };
+        buffer = context.createBuffer(1, CHUNK_SAMPLES, AUDIO_SAMPLE_RATE);
+        samples = buffer.getChannelData(0);
+        copied = 0;
+      }
       if (cached?.index !== index) {
-        const part = await loadChunk(projectId, { source, index }, signal);
+        const chunk = { source, index };
+        let part = await loadChunk(projectId, chunk, signal);
+        for (let retry = 0; part.kind === "pending" && retry < 3; retry++) {
+          await waitForRetry(1000, signal);
+          part = await loadChunk(projectId, chunk, signal);
+        }
         signal.throwIfAborted();
         if (part.kind === "pending")
           throw new Error("Audio is still being prepared. Try again shortly.");
@@ -60,12 +76,6 @@ async function* audioBuffers(
       for (let i = 0; i < count; i++)
         samples[copied++] = cached.samples[offset + i]! / 32768;
       at += count;
-      if (copied === samples.length) {
-        yield { buffer, duration: buffer.duration };
-        buffer = context.createBuffer(1, CHUNK_SAMPLES, AUDIO_SAMPLE_RATE);
-        samples = buffer.getChannelData(0);
-        copied = 0;
-      }
     }
   }
   if (copied) yield { buffer, duration: copied / AUDIO_SAMPLE_RATE };

@@ -608,7 +608,7 @@ Add a video or audio clip to the timeline, then choose its file in Script's Foot
 
 Opening Script leaves the transcript alone. If it covers only the edit, choose **Find missing words** beside Footage to check for sound between and beyond its words. [Local transcription](transcription.md) looks for missing speech in the background. **Cancel** stops the search without changing the script. If local transcription isn't available, expand **Audio without words** to see the times in the original recording, or dismiss it until the recording or transcript changes.
 
-Click a word to select it and see its frame. Click a struck word to select it and see the cut. Drag to select a passage in either direction. Ctrl-click (Cmd-click on Mac) extends the selection through a word. Shift+Left and Shift+Right extend it one word at a time.
+Click a word to select it and see its frame. Click a struck word to select it and see the cut. Drag to select a passage in either direction. Hold the pointer near the top or bottom of the text to keep selecting as the script scrolls. Ctrl-click (Cmd-click on Mac) extends the selection through a word. Shift+Left and Shift+Right extend it one word at a time.
 
 Click the same word again to clear a single selection without moving the playhead. After clicking a word, press Space to play, pause or resume the active viewer. When timeline playback starts, a single click on a spoken word gives way to the playback highlight. The highlight follows the speech without selecting words for Cut. Ranges and struck words stay selected. If you use Tab to reach another word, Space selects it.
 

@@ -317,7 +317,7 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
   await expect(panel.getByText("9 words, 9.0 s")).toBeVisible();
   const clock = page.getByRole("button", { name: /^Current time/ });
   const at = await clock.textContent();
-  // Observe the actual Web Audio sources without replacing playback or the PCM reads.
+  // Observe the buffers actually scheduled by Listen.
   const played = await page.evaluateHandle(() => {
     const runs: number[] = [];
     const start = AudioBufferSourceNode.prototype.start;
@@ -336,10 +336,22 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
       }),
     );
   const before = await controls();
+  // The second part needs another read. The first must already be playing.
+  let startedBeforeRetry: boolean | undefined;
+  await page.route("**/media/pcm?*", async (route) => {
+    if (
+      startedBeforeRetry !== undefined ||
+      route.request().headers().range !== "bytes=524288-1048575"
+    )
+      return route.continue();
+    startedBeforeRetry = await played.evaluate((times) => times.length > 0);
+    await route.fulfill({ status: 202, headers: { "retry-after": "1" } });
+  });
   await button("Listen").click();
   await expect(button("Stop")).toBeVisible();
   expect.soft(await controls()).toEqual(before);
   await expect(button("Listen")).toBeVisible();
+  expect(startedBeforeRetry).toBe(true);
   expect(await controls()).toEqual(before);
   expect(
     await played.evaluate((times) => times.reduce((a, b) => a + b, 0)),
@@ -842,6 +854,44 @@ test("a drag starts a fresh selection and Shift-drag accepts the end of a line",
   await expect(panel.locator(".word-cut")).toHaveText(["echo", "foxtrot"]);
 });
 
+test("a fast drag ends on the released word even if the last move fell short", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  // Playwright's mouse.up always reuses the last move's coordinates.
+  const cdp = await page.context().newCDPSession(page);
+  const mouse = async (
+    type: "mousePressed" | "mouseMoved" | "mouseReleased",
+    word: string,
+    shift = false,
+  ) =>
+    cdp.send("Input.dispatchMouseEvent", {
+      type,
+      ...(await centre(page, word)),
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      modifiers: shift ? 8 : 0,
+      clickCount: type === "mouseMoved" ? 0 : 1,
+    });
+  await mouse("mousePressed", "charlie");
+  await mouse("mouseReleased", "echo");
+  expect(await selectedWords(page)).toEqual(["charlie", "delta", "echo"]);
+
+  const cut = panel.locator(".word-cut");
+  await mouse("mousePressed", "golf", true);
+  await mouse("mouseMoved", "echo", true);
+  await mouse("mouseReleased", "charlie", true);
+  await expect(cut).toHaveText(["charlie", "delta", "echo", "foxtrot", "golf"]);
+  await waitForPreview(page);
+  await mouse("mousePressed", "charlie", true);
+  await mouse("mouseMoved", "foxtrot", true);
+  await mouse("mouseReleased", "golf", true);
+  await expect(cut).toHaveCount(0);
+  await cdp.detach();
+});
+
 test("Escape cancels a Shift-click before the open note", async ({
   page,
   request,
@@ -887,6 +937,48 @@ test("Shift-drag cancels on Escape or release outside Script", async ({
     panel.getByRole("button", { name: "Cut", exact: true }),
   ).toBeVisible();
   expect(edits).toEqual([]);
+});
+
+test("a held selection follows the top and bottom of the transcript and stops on release", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => `word${i}`, 450, 0.25);
+  await waitForPreview(page);
+  const pane = page.locator(".notebook-content");
+  const start = panel.locator('[data-word-id="w215"]');
+  await start.evaluate((word) => word.scrollIntoView({ block: "center" }));
+  const box = (await start.boundingBox())!;
+  const header = (await panel.locator(".script-layout").boundingBox())!;
+  const scroll = () => pane.evaluate((node) => node.scrollTop);
+  const at = await scroll();
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + 50, { steps: 4 });
+  const selected = panel.locator("[data-word-id][aria-pressed=true]");
+  await expect(selected.first()).toHaveText("word215");
+  const footer = (await panel.locator(".script-selection-bar").boundingBox())!;
+  await page.mouse.move(header.x + header.width - 3, footer.y - 3, {
+    steps: 6,
+  });
+  const last = await selected.last().textContent();
+  await expect.poll(scroll).toBeGreaterThan(at + 55);
+  await expect(selected.last()).not.toHaveText(last!);
+  await page.mouse.move(x, header.y + header.height + 3, { steps: 8 });
+  await expect.poll(scroll).toBeLessThan(at - 55);
+  await expect(selected.last()).toHaveText("word215");
+  await page.mouse.up();
+  const stopped = await scroll();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(await scroll()).toBe(stopped);
+  await expect(selected.last()).toHaveText("word215");
+  await expect(panel.locator(".word-cut")).toHaveCount(0);
 });
 
 test("dragging across words selects them live", async ({ page, request }) => {
@@ -1330,7 +1422,7 @@ test(
       await page.mouse.down();
       // Real input drives the press; the moves are timed in the page, each from its event to
       // the end of the layout it causes.
-      const times = await page.evaluate(async (first) => {
+      const { times, x, y } = await page.evaluate(async (first) => {
         const tick = () =>
           new Promise<void>((resolve) => {
             const channel = new MessageChannel();
@@ -1345,11 +1437,13 @@ test(
           ".transcript-words [data-word-id]",
         );
         const times: number[] = [];
+        let x = 0;
+        let y = 0;
         for (let index = first + 1; index <= first + 24; index++) {
           const word = words[index]!;
           const box = word.getBoundingClientRect();
-          const x = box.x + box.width / 2;
-          const y = box.y + box.height / 2;
+          x = box.x + box.width / 2;
+          y = box.y + box.height / 2;
           await frame();
           const began = performance.now();
           const hit = document.elementFromPoint(x, y);
@@ -1370,8 +1464,11 @@ test(
           void document.body.offsetHeight;
           times.push(performance.now() - began);
         }
-        return times;
+        return { times, x, y };
       }, first);
+      expect.soft(await selectedWords(page)).toHaveLength(25);
+      // Dispatched moves don't move the real pointer. Release at the measured endpoint.
+      await page.mouse.move(x, y);
       await page.mouse.up();
       expect.soft(await selectedWords(page)).toHaveLength(25);
       const sorted = times.toSorted((a, b) => a - b);
