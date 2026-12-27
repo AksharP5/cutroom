@@ -537,7 +537,9 @@ export const ScriptPanel = memo(function ScriptPanel({
   >([]);
   const locked = panelBusy || !!pendingLayout;
   const busy = locked || saves.length > 0;
-  const [error, setError] = useState("");
+  const [error, setError] = useState<
+    string | { message: string; below: boolean }
+  >("");
   const [pollError, setPollError] = useState("");
   const [readError, setReadError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1543,7 +1545,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     if (!active?.id) return;
     setError("");
     setPollError("");
-  }, [active?.id, transcriptVersion]);
+  }, [active?.id]);
   useEffect(() => setCaptionEdit(null), [selection]);
   function focusSelection() {
     if (focus.current)
@@ -1900,8 +1902,24 @@ export const ScriptPanel = memo(function ScriptPanel({
     } catch (error) {
       if (savingWords.current !== edit) return;
       if (drag.current?.followsSave) drag.current.stop();
-      if (error instanceof ApiError && error.status === 409) void refresh();
-      setError(error instanceof Error ? error.message : String(error));
+      // A dropped reply can still mean the edit reached disk.
+      void refresh();
+      const word = direct?.[0] ?? focus.current ?? target[0];
+      const button = word && buttons.current?.[word.index];
+      const pane = button
+        ?.closest(".notebook-content")
+        ?.getBoundingClientRect();
+      const message = error instanceof Error ? error.message : String(error);
+      setError({
+        message:
+          error instanceof TypeError && message === "Failed to fetch"
+            ? "Couldn't confirm the edit. Check the words before trying again."
+            : message,
+        below:
+          !!button &&
+          !!pane &&
+          button.getBoundingClientRect().top < pane.top + pane.height / 2,
+      });
     } finally {
       if (savingWords.current === edit) savingWords.current = null;
       setSaves((current) => current.filter((item) => item !== change));
@@ -1988,6 +2006,36 @@ export const ScriptPanel = memo(function ScriptPanel({
   );
 
   const hintedWord = useRef<HTMLElement | null>(null);
+  const problem =
+    (typeof error === "string" ? error : error.message) ||
+    readError ||
+    pollError;
+  const below = typeof error !== "string" && error.below;
+  const feedback = problem && (
+    <div className="inline-error script-error" role="alert">
+      <div>
+        {problem}
+        {selectedWords.length > 0 && (
+          <button className="text-button" onClick={askAboutSelection}>
+            Ask agent about this edit
+          </button>
+        )}
+      </div>
+      {error && (
+        <button
+          className="icon-button"
+          aria-label="Dismiss Script error"
+          data-tip="Dismiss"
+          onClick={() => {
+            setError("");
+            focusSelection();
+          }}
+        >
+          <X size={14} />
+        </button>
+      )}
+    </div>
+  );
   const showTime = (target: EventTarget) => {
     const index = wordAt(target);
     if (index === null || !(target instanceof HTMLElement)) return;
@@ -2182,16 +2230,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           </button>
         </div>
       )}
-      {(error || readError || pollError) && (
-        <div className="inline-error" role="alert">
-          <p>{error || readError || pollError}</p>
-          {selectedWords.length > 0 && (
-            <button className="text-button" onClick={askAboutSelection}>
-              Ask agent about this edit
-            </button>
-          )}
-        </div>
-      )}
+      {!active && feedback}
       {offline && <p className="script-empty">{offline.reason}</p>}
       {missing && activeId && (
         <div className="script-notice script-gaps">
@@ -2399,6 +2438,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 </div>
               </div>
             )}
+            {!below && feedback}
           </div>
           <div
             ref={wordList}
@@ -2627,6 +2667,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       )}
       {active && (
         <div className="script-selection-bar">
+          {below && feedback}
           <div className="script-summary">
             {selectedPause ? (
               <span className="script-count">
