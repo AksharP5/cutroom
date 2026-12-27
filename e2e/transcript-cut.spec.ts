@@ -706,6 +706,64 @@ test("a word stays in place and struck when the waveform finishes before the cut
   await expect(word).toHaveClass(/word-cut/);
 });
 
+test("Script follows Undo and Redo from the file change without downloading the same words again", async ({
+  page,
+  request,
+}) => {
+  // Hold back the workspace's slower notification. The composition change is enough.
+  await page.routeWebSocket(/\/projects\/[^/]+\/events/, (socket) => {
+    socket.connectToServer().onMessage((message) => {
+      if (String(message).includes('"changed":"index.html"')) return;
+      socket.send(message);
+    });
+  });
+  const { panel, url } = await openPauses(page, request);
+  const word = panel.getByRole("button", { name: "we", exact: true });
+  await expect(word).toBeVisible();
+  const scripts = `**${url}/transcripts`;
+  const saved = page.waitForResponse(scripts);
+  await word.click({ modifiers: ["Shift"] });
+  await (await saved).finished();
+  await expect(word).toHaveClass(/word-cut/);
+
+  for (const redo of [false, true, false]) {
+    const read = page.waitForResponse(scripts);
+    await page.keyboard.press(redo ? "Control+Shift+z" : "Control+z");
+    expect((await read).status()).toBe(304);
+    if (redo) await expect(word).toHaveClass(/word-cut/);
+    else await expect(word).not.toHaveClass(/word-cut/);
+  }
+});
+
+test("an Undo in another tab wins over a late Script cut reply", async ({
+  page,
+  request,
+}) => {
+  const { panel, url } = await openPauses(page, request);
+  const word = panel.getByRole("button", { name: "we", exact: true });
+  await expect(word).toBeVisible();
+  const committed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`**${url}/transcripts/*/cuts`, async (route) => {
+    const response = await route.fetch();
+    committed.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+
+  // Each change reaches the panel and asks for captions while the cut is still pending.
+  const captions = `**${url}/captions`;
+  const cut = page.waitForResponse(captions);
+  await word.click({ modifiers: ["Shift"] });
+  await Promise.all([committed.promise, cut]);
+  const restored = page.waitForResponse(captions);
+  expect((await request.post(`${url}/history/undo`)).ok()).toBe(true);
+  await restored;
+  await expect(word).toHaveCSS("text-decoration-line", "line-through");
+  release.resolve();
+  await expect(word).toHaveCSS("text-decoration-line", "none");
+});
+
 test("select and shorten one pause after restoring words with Shift-drag", async ({
   page,
   request,
