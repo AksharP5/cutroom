@@ -128,11 +128,13 @@ function show(
   }));
 }
 
-/** Refresh a changing command without moving the menu or taking focus from another row. */
+/** Keep the menu in place when a command changes, and close it if its target disappeared. */
 export function refreshMenu(label: string, items: () => readonly MenuItem[]) {
   const { menu, leaving } = useContextMenu.getState();
-  if (menu?.label === label && !leaving)
-    useContextMenu.setState({ menu: { ...menu, items: items() } });
+  if (menu?.label !== label || leaving) return;
+  const next = items();
+  if (!next.length) return close(true);
+  useContextMenu.setState({ menu: { ...menu, items: next } });
 }
 
 /** Whether the menu named `label` is open, for its button's `aria-expanded`. */
@@ -321,7 +323,12 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
       preventScroll: true,
       focusVisible: menu.keyboard,
     });
-  }, [menu.id]);
+  }, [menu.id, menu.items.length]);
+  useLayoutEffect(() => {
+    // A keyboard menu opened during a save has no enabled row to focus yet.
+    if (menu.keyboard && document.activeElement === root.current)
+      rows(root.current)[0]?.focus({ preventScroll: true, focusVisible: true });
+  }, [menu.keyboard, menu.items]);
   useLayoutEffect(() => {
     const element = subRoot.current;
     const row = sub && subRow(sub.index);
