@@ -375,6 +375,47 @@ for (const key of ["Alt+c", "Control", "Meta"]) {
   });
 }
 
+test("clicking a selected clip again clears it and its linked partners on release", async ({
+  page,
+  request,
+}) => {
+  const { timeline, at, drag, initial, read } = await open(
+    page,
+    request,
+    "Click again",
+    true,
+  );
+  const shot = timeline.locator('[data-clip="shot-4"]');
+  const single = timeline.locator('[data-clip="shot-2"]');
+  const selected = timeline.locator("[data-clip].selected");
+  await shot.click();
+  await expect(selected).toHaveCount(2);
+  const audio = await at(300, "A1");
+  await page.mouse.move(audio.x, audio.y);
+  await page.mouse.down();
+  await expect(selected).toHaveCount(2);
+  await page.mouse.up();
+  await expect(selected).toHaveCount(0);
+
+  await single.click();
+  await shot.click({ modifiers: ["ControlOrMeta"] });
+  await expect(selected).toHaveCount(3);
+  await shot.click();
+  await expect(selected).toHaveCount(2);
+  await drag(await at(300), await at(330), false);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(selected).toHaveCount(2);
+  await shot.click();
+  await expect(selected).toHaveCount(0);
+
+  await single.click();
+  await expect(single).toHaveClass(/selected/);
+  await single.click();
+  await expect(selected).toHaveCount(0);
+  expect(await read()).toEqual(initial);
+});
+
 test("dragging a clip moves it along its track and onto another, one undo step each", async ({
   page,
   request,
