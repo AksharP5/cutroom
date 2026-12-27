@@ -1243,6 +1243,12 @@ test("cutting a word a tag repeats cuts both places, and the panel says where th
   const panel = page.getByRole("region", { name: "Script editor" });
   const word = (name: string) =>
     panel.getByRole("button", { name, exact: true });
+  // Extending across a word also selects its copy in the tag. Shrinking clears both.
+  await word("One").click();
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(word("two (repeated)")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(word("two (repeated)")).toHaveAttribute("aria-pressed", "false");
   await word("two").click();
   await panel.getByRole("button", { name: "Cut", exact: true }).click();
 
