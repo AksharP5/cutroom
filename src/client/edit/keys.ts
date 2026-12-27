@@ -866,7 +866,7 @@ const cycleVersion =
   };
 
 /**
- * Alt+\ joins a through edit: the selected cut, the cut between two selected clips, or else the
+ * Alt+\ joins a through edit: the selected cut, cuts between selected clips, or else the
  * cut at the playhead on unlocked auto-select tracks. The engine takes linked partners along and
  * says why when the pieces do not continue each other. Of several cuts, those that join do, and
  * the note names the rest; when none does, the first reason refuses the key.
@@ -888,8 +888,10 @@ const join = (
         );
   // The engine joins linked partners with their clip, so each linked group is named once.
   const links = new Set<string>();
-  const commands = candidates.flatMap(
-    (to): Extract<CommandInput, { type: "join" }>[] => {
+  // Join right to left so each cut still has both of its pieces when we reach it.
+  const commands = candidates
+    .sort((a, b) => b.start - a.start)
+    .flatMap((to): Extract<CommandInput, { type: "join" }>[] => {
       const from = timeline.clips.find(
         (clip) =>
           clip.track === to.track &&
@@ -901,8 +903,7 @@ const join = (
       if (!from || (to.link !== null && links.has(to.link))) return [];
       if (to.link !== null) links.add(to.link);
       return [{ type: "join", from: from.id, to: to.id }];
-    },
-  );
+    });
   if (!commands.length)
     throw new TimelineError(
       "not_found",
