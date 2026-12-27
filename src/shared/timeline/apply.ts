@@ -1136,8 +1136,14 @@ function run(
           ranges.set(clip.track, track);
         }
         for (const [track, spans] of ranges)
-          for (const [from, to] of mergeRanges(spans).toReversed())
-            next = clearRange(next, track, from, to, fps, mint, fixed);
+          next = clearRanges(
+            next,
+            new Set([track]),
+            mergeRanges(spans),
+            fps,
+            mint,
+            fixed,
+          );
       }
       return { ...timeline, clips: next };
     }
@@ -7797,13 +7803,14 @@ function clearRanges(
   ranges: readonly (readonly [number, number])[],
   fps: Fps,
   mint: Minting,
+  fixed?: ReadonlySet<string>,
 ): Clip[] {
   if (!ranges.length || !tracks.size) return clips;
   if (ranges.length === 1) {
     let lifted = clips;
     const [from, to] = ranges[0]!;
     for (const track of tracks)
-      lifted = clearRange(lifted, track, from, to, fps, mint);
+      lifted = clearRange(lifted, track, from, to, fps, mint, fixed);
     return lifted;
   }
   const order = new Map<string, number>();
@@ -7818,13 +7825,14 @@ function clearRanges(
     }
     group.add(id);
   };
+  const canCut = (clip: Clip) => tracks.has(clip.track) && !fixed?.has(clip.id);
   const active: Clip[] = [];
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i]!;
     order.set(clip.id, i);
     live.set(clip.id, clip);
     join(clip);
-    if (tracks.has(clip.track)) active.push(clip);
+    if (canCut(clip)) active.push(clip);
   }
   const ending = new EndHeap(active);
   for (let k = ranges.length - 1; k >= 0; k--) {
@@ -7860,7 +7868,7 @@ function clearRanges(
       const pool = [...ids]
         .map((id) => live.get(id)!)
         .sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-      const cut = clearRange(pool, track, from, to, fps, mint);
+      const cut = clearRange(pool, track, from, to, fps, mint, fixed);
       for (const clip of pool) {
         if (clip.link) linked.get(clip.link)!.delete(clip.id);
         live.delete(clip.id);
@@ -7869,7 +7877,7 @@ function clearRanges(
         if (!order.has(clip.id)) order.set(clip.id, order.size);
         live.set(clip.id, clip);
         join(clip);
-        if (tracks.has(clip.track) && clip.start < from) ending.push(clip);
+        if (canCut(clip) && clip.start < from) ending.push(clip);
       }
     }
   }

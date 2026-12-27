@@ -229,7 +229,7 @@ Press I, O, Shift+X to cut out a pause. The marks clear, the playhead parks on I
 
 Ctrl+Shift+X copies the selected clips and ripple deletes them, leaving the time open over the talk as Delete does, so Ctrl+V or Ctrl+Shift+V puts them back elsewhere.
 
-Alt+\ joins two pieces of one clip at a through edit: the selected cut, the cut between two selected pieces, or every cut at the playhead on unlocked auto-select tracks. It puts back what E cut, with linked partners, keyframes and volume points. It refuses, with the reason, when the pieces do not continue the same source, when either was changed after the cut, when either has a speed ramp, or when a fade or transition sits at the cut.
+Alt+\ joins a selected through edit or all matching cuts between selected pieces. Without a selection, it joins matching cuts at the playhead on unlocked auto-select tracks. It puts back what E cut, with linked partners, keyframes and volume points. It refuses, with the reason, when the pieces do not continue the same source, when either was changed after the cut, when either has a speed ramp, or when a fade or transition sits at the cut.
 
 Ctrl+Shift+, and Ctrl+Shift+. swap one selected clip with the clip next to it on the left or right, with linked partners. Remove transitions touching the clips first. Alt+Up and Alt+Down move the selected clips to the next track of their kind. A move that would cover another clip is refused.
 
