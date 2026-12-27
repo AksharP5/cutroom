@@ -245,7 +245,7 @@ The Composite section's Mask row shows only part of a clip, such as a round came
 2. Set Mask box. X and Y are its left and top edges, W and H its size, all as percentages of the clip's own box. Changing W or H keeps the mask centred where it was.
 3. Set Soft edge to how far the edge fades, in pixels, inward from the box. 0 is a hard edge.
 
-The mask belongs to the clip, so Scale, Position and Rotation move the masked picture as one. Fit the mask to the subject first, then scale the clip into its corner. Pick None to show the whole clip again.
+Drag a mask field’s label to see the change in the viewer. Press Esc to cancel a drag. Fit the mask to the subject first, then scale the clip into its corner. The mask moves and rotates with the clip. Pick None to show the whole clip again.
 
 An ellipse that is not a circle fades by Soft edge at its left and right, and in proportion at its top and bottom. DaVinci Resolve export lists the masks to rebuild in Fusion.
 

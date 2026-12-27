@@ -1093,6 +1093,7 @@ export function Inspector({
               />
               {!titled && (
                 <MaskRows
+                  open={compositeOpen}
                   projectId={projectId}
                   clip={clip}
                   frame={view!.size}

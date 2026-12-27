@@ -565,13 +565,13 @@ Lower the clip's `opacity` to weaken the effect.
 
 #### Masks
 
-`mask` shows only a rectangle or ellipse of the clip. Send all three parts each time; `null` shows the whole clip. Titles do not take one.
+`mask` shows only a rectangle or ellipse of the clip. Set all three fields together. Use `null` to show the whole clip again. Titles do not take masks.
 
-- `shape`: `rectangle` or `ellipse`, which fills the box.
-- `box`: `{x, y, width, height}` in fractions of the clip's own box from its top left, before its scale and position. It must lie inside the clip.
-- `feather`: how far the edge fades, in pixels, inward from the box. 0 is a hard edge.
+- Set `shape` to `rectangle` or `ellipse` to fill the box.
+- Set `box` to `{x, y, width, height}` in fractions of the clip's size, measured from the top left before scaling and positioning. Keep the box inside the clip.
+- Set `feather` to the distance in pixels the edge fades inward. Use 0 for a hard edge.
 
-For a circle, make the box square in pixels. On 1920x1080 footage, this is a round camera in the bottom right corner:
+For a circle, make the box square in pixels. This example places a round camera at the bottom right of a 1920 × 1080 video.
 
 ```json
 {

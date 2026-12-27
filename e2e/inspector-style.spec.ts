@@ -728,10 +728,24 @@ test("Mask shows a circle of a clip, takes a box and a soft edge, and None shows
   const before = await steps();
   await option("Ellipse").click();
   await expect(option("Ellipse")).toBeChecked();
-  await expect(field("Mask width")).toHaveValue("45%");
+  // The badge is 240 by 120 on a 1920 by 1080 page. The ellipse should be a 96 px circle.
+  await expect(field("Mask width")).toHaveValue("40%");
+  await expect(field("Soft edge")).toHaveValue("6 px");
   await expect(field("Mask height")).toHaveValue("80%");
   await expect.poll(css).toContain("radial-gradient");
   await expect.poll(steps).toBe(before + 1);
+  const original = await css();
+  const handle = await scrubHandle(page, "Mask width");
+  await handle.scrollIntoViewIfNeeded();
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + 3, box.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 18, box.y + 4, { steps: 4 });
+  await expect.poll(css).not.toBe(original);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(css).toBe(original);
+  expect(await steps()).toBe(before + 1);
   await type("Mask width", "25%");
   await expect(field("Mask left")).toHaveValue("37.5%");
   await type("Soft edge", "20");
