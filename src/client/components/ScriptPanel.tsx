@@ -992,10 +992,16 @@ export const ScriptPanel = memo(function ScriptPanel({
     const list = wordList.current;
     const pane = list?.closest<HTMLElement>(".notebook-content");
     if (!visible || !list || !pane) return;
-    const header = list.previousElementSibling!;
-    const footer = list.nextElementSibling!;
+    const header = list.previousElementSibling;
+    const footer = list.nextElementSibling;
+    if (!(header instanceof HTMLElement && footer instanceof HTMLElement))
+      return;
     const observer = new ResizeObserver(() => {
-      pane.style.scrollPaddingBlock = `${header.getBoundingClientRect().height}px ${footer.getBoundingClientRect().height}px`;
+      const top = header.getBoundingClientRect().height;
+      const bottom = footer.getBoundingClientRect().height;
+      pane.style.scrollPaddingBlock = `${top}px ${bottom}px`;
+      header.style.setProperty("--pinned-height", `${top}px`);
+      footer.style.setProperty("--pinned-height", `${bottom}px`);
     });
     observer.observe(header);
     observer.observe(footer);
@@ -1005,6 +1011,8 @@ export const ScriptPanel = memo(function ScriptPanel({
     };
   }, [visible, active?.id]);
   const buttons = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
+  const [query, setQuery] = useState<string | null>(null);
+  const finding = query !== null;
   const reading = useRef<{ word: ScriptWord; top: number } | null>(null);
   const rememberPosition = (
     disappears?: (word: ScriptWord) => boolean,
@@ -1112,7 +1120,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [locate, selectedWords, positions, hidden.ids, words.length]);
+  }, [locate, selectedWords, positions, hidden.ids, words.length, finding]);
   const pressed = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
     // A word can play more than once. Mark every copy, but leave the shared part of a drag alone.
@@ -1135,7 +1143,6 @@ export const ScriptPanel = memo(function ScriptPanel({
     () => () => drag.current?.stop(),
     [active?.id, active?.createdAt, layout, visible, busy],
   );
-  const [query, setQuery] = useState<string | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
   const lastFound = useRef<ScriptWord | null>(null);
@@ -1144,7 +1151,6 @@ export const ScriptPanel = memo(function ScriptPanel({
     () => (query === "" ? findRepeats(words.filter((word) => !word.cut)) : []),
     [words, query],
   );
-  const finding = query !== null;
   const lookup = useMemo(
     () => (finding ? scriptSearch(words) : null),
     [words, finding],
@@ -1167,7 +1173,13 @@ export const ScriptPanel = memo(function ScriptPanel({
     lastFound.current = null;
     revealFirst.current = true;
   }
+  function openFind() {
+    if (finding) return findInput.current?.select();
+    rememberPosition();
+    setQuery("");
+  }
   function closeFind() {
+    rememberPosition();
     flushSync(() => {
       setQuery(null);
       setShowRepeats(false);
@@ -1782,8 +1794,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         ) {
           event.preventDefault();
           event.stopPropagation();
-          setQuery((current) => current ?? "");
-          findInput.current?.select();
+          openFind();
           return;
         }
         const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
@@ -2078,7 +2089,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                   aria-label="Find in script"
                   aria-keyshortcuts="Control+F"
                   data-tip="Find in script"
-                  onClick={() => setQuery("")}
+                  onClick={openFind}
                 >
                   <MagnifyingGlass />
                 </button>
