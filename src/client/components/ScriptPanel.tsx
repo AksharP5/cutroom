@@ -62,6 +62,7 @@ import {
   editCaptions,
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
+import { sameValue } from "../edit/anchors";
 import { openComposition } from "../edit/compositions";
 import { queueNoteChange, scriptEdits } from "../edit/noteStore";
 import { previewCaption } from "../edit/preview";
@@ -79,7 +80,9 @@ import { durationLabel } from "../home";
 import { DRAG_THRESHOLD } from "../timeline/gesture";
 import { clickSelection } from "../timeline/selection";
 import {
+  keepWordRows,
   scriptLines,
+  visibleScript,
   wordRuns,
   type ScriptLine,
   type ScriptWord,
@@ -164,9 +167,33 @@ function lineTime(line: ScriptLine, index: number, lines: ScriptLine[]) {
 }
 
 type ScriptPause = { left: string; right: string; index: number; gap: number };
-type PauseMarker = { label: string; pressed: boolean };
+type PauseMarker = {
+  label: string;
+  pressed: boolean;
+  compact?: boolean;
+  cut?: boolean;
+};
 type PauseMarkers = ReadonlyMap<number, PauseMarker>;
 const noWords: ScriptWord[] = [];
+
+function scriptPauses(words: ScriptWord[], rate: number) {
+  const placed = words.filter((word) => !word.cut);
+  return placed.flatMap((word, index) => {
+    const next = placed[index + 1];
+    if (
+      !next ||
+      next.afterInsert ||
+      word.replay ||
+      next.replay ||
+      next.start < word.start
+    )
+      return [];
+    const gap = next.timelineStart! - word.timelineEnd!;
+    return tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0
+      ? [{ left: word.id, right: next.id, index: word.index, gap }]
+      : [];
+  });
+}
 
 const WordRun = memo(
   function WordRun({
@@ -190,7 +217,7 @@ const WordRun = memo(
         {words.map((word) => {
           const marker = markers.get(word.index);
           return (
-            <Fragment key={`${word.clipId}:${word.id}`}>
+            <Fragment key={`${word.index}:${word.id}`}>
               <button
                 className={word.cut ? "word-cut" : ""}
                 aria-description={
@@ -202,17 +229,26 @@ const WordRun = memo(
                 data-word-index={word.index}
               >
                 {word.text}
-              </button>{" "}
+              </button>
+              {!marker?.compact && " "}
               {marker && (
                 <button
                   className="script-pause"
+                  data-compact={marker.compact || undefined}
+                  disabled={marker.cut}
+                  aria-hidden={marker.cut}
                   data-pause-after={word.index}
                   data-duration={marker.label}
                   aria-label={`Pause ${marker.label}`}
                   aria-pressed={marker.pressed}
-                  data-tip="Select this pause to shorten it"
+                  data-tip={
+                    marker.compact
+                      ? `Pause ${marker.label}. Select to shorten it`
+                      : "Select this pause to shorten it"
+                  }
                 />
               )}
+              {marker?.compact && " "}
             </Fragment>
           );
         })}
@@ -229,8 +265,7 @@ const WordRun = memo(
         word.id === next.id &&
         word.text === next.text &&
         word.cut === next.cut &&
-        word.replay === next.replay &&
-        word.clipId === next.clipId
+        word.replay === next.replay
       );
     }),
 );
@@ -566,7 +601,13 @@ export const ScriptPanel = memo(function ScriptPanel({
       read("/media", MediaListSchema, (clips) => setMedia(clips.media)),
       read("/transcripts", TranscriptListSchema, (scripts, started) => {
         if (started.transcripts === replies.current.transcripts) {
-          setViews(scripts.transcripts);
+          // The save reply already showed the edit. Leave the words and their DOM alone
+          // when the follow-up read brings back the same transcript.
+          setViews((current) =>
+            sameValue(current, scripts.transcripts)
+              ? current
+              : scripts.transcripts,
+          );
           setUnreadable(scripts.unreadable);
         }
         const completed = scripts.transcripts.find(
@@ -688,33 +729,53 @@ export const ScriptPanel = memo(function ScriptPanel({
   const quickEdit = useWorkspace((state) => state.scriptQuickEdit);
   const showCutWords = useWorkspace((state) => state.showCutWords);
   const hidden = useHiddenCuts(projectId, active);
-  const { lines, words, playing } = useMemo(
-    () =>
-      active
-        ? scriptLines(active, layout, showCutWords, hidden.ids)
-        : { lines: [], words: [], playing: 0 },
-    [active, layout, showCutWords, hidden.ids],
-  );
   const rate = useFps();
   const leave = useWorkspace((state) => state.tightenLeave);
-  const pauses = useMemo(() => {
-    const placed = words.filter((word) => !word.cut);
-    return placed.flatMap((word, index) => {
-      const next = placed[index + 1];
-      if (
-        !next ||
-        next.afterInsert ||
-        word.replay ||
-        next.replay ||
-        next.start < word.start
-      )
-        return [];
-      const gap = next.timelineStart! - word.timelineEnd!;
-      return tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0
-        ? [{ left: word.id, right: next.id, index: word.index, gap }]
-        : [];
-    });
-  }, [words, rate]);
+  const readingLayout = useRef<{
+    view: TranscriptView;
+    layout: typeof layout;
+    script: ReturnType<typeof scriptLines>;
+    originalPauses: ScriptPause[];
+  } | null>(null);
+  const page = useMemo(() => {
+    if (!active) return null;
+    const next = scriptLines(active, layout, showCutWords);
+    const before = readingLayout.current;
+    const script =
+      showCutWords &&
+      before?.view.id === active.id &&
+      before.view.createdAt === active.createdAt &&
+      before.layout === layout
+        ? keepWordRows(
+            before.script,
+            next,
+            layout,
+            before.view.clips.length !== active.clips.length,
+          )
+        : next;
+    const pauses = scriptPauses(script.words, rate);
+    const originalPauses =
+      before && script !== next ? before.originalPauses : pauses;
+    return { view: active, layout, script, pauses, originalPauses };
+  }, [active, layout, showCutWords, rate]);
+  useLayoutEffect(() => {
+    readingLayout.current = showCutWords ? page : null;
+  }, [page, showCutWords]);
+  const { lines, words, playing, pauses } = useMemo(() => {
+    if (!page) return { lines: [], words: [], playing: 0, pauses: [] };
+    if (!hidden.ids.size) return { ...page.script, pauses: page.pauses };
+    const visible = visibleScript(page.script, hidden.ids);
+    return { ...visible, pauses: scriptPauses(visible.words, rate) };
+  }, [page, hidden.ids, rate]);
+  const originalPauses = page?.originalPauses;
+  const originalGaps = useMemo(() => {
+    if (!originalPauses || originalPauses === pauses) return null;
+    return new Map(
+      originalPauses
+        .filter(({ gap }) => tightenFrames(gap, leave, rate) > 0)
+        .map(({ left, gap }) => [left, gap]),
+    );
+  }, [originalPauses, pauses, rate, leave]);
   const selectedPause = Array.isArray(selection)
     ? undefined
     : pauses.find(
@@ -731,11 +792,26 @@ export const ScriptPanel = memo(function ScriptPanel({
         result.set(pause.index, {
           label: `${Number(pause.gap.toFixed(2))} s`,
           pressed,
+          compact: !!originalGaps && !originalGaps.has(pause.left),
         });
       }
     }
+    // Existing pause labels keep their place like cut words. New joins get a pause
+    // mark in the space between words so the following text never wraps around it.
+    if (originalGaps) {
+      for (const word of words) {
+        if (word.replay || result.has(word.index)) continue;
+        const gap = originalGaps.get(word.id);
+        if (gap !== undefined)
+          result.set(word.index, {
+            label: `${Number(gap.toFixed(2))} s`,
+            pressed: false,
+            cut: true,
+          });
+      }
+    }
     return result;
-  }, [pauses, selectedPause, leave, rate]);
+  }, [pauses, selectedPause, leave, rate, originalGaps, words]);
   const captioned = useMemo(
     () => (active ? captionedWords(active) : []),
     [active],
@@ -839,13 +915,16 @@ export const ScriptPanel = memo(function ScriptPanel({
     [active, onSeek],
   );
   const { rows, timeWidth } = useMemo(() => {
-    let timeWidth = 0;
+    // Reserve the frame digits before a second cut lands in the same second.
+    const duration = active?.words.at(-1)?.end ?? 0;
+    let timeWidth =
+      durationLabel(duration).length + (layout === "Cuts" ? 3 : 0);
     const rows = lines.map((line, index) => {
       const time = lineTime(line, index, lines);
       timeWidth = Math.max(timeWidth, time.length);
       return (
         <TranscriptLine
-          key={line.clip?.id ?? line.words[0]?.index}
+          key={line.words[0]?.index ?? line.clip?.id}
           line={line}
           time={time}
           markers={markers}
@@ -854,19 +933,23 @@ export const ScriptPanel = memo(function ScriptPanel({
       );
     });
     return { rows, timeWidth };
-  }, [lines, onTimeClick, markers]);
+  }, [lines, onTimeClick, markers, layout, active]);
   const wordList = useRef<HTMLDivElement>(null);
   const buttons = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const reading = useRef<{ word: ScriptWord; top: number } | null>(null);
-  const rememberPosition = (hideCuts = false) => {
+  const rememberPosition = (
+    disappears?: (word: ScriptWord) => boolean,
+    point = focus.current,
+  ) => {
     const list = wordList.current;
     const pane = list?.closest(".notebook-content");
-    if (!list || !pane?.scrollTop || !buttons.current) return;
+    const nodes = buttons.current;
+    if (!list || !pane?.scrollTop || !nodes || nodes.length !== words.length)
+      return;
     const header = list.previousElementSibling!.getBoundingClientRect();
-    const point = focus.current;
-    if (point && !(hideCuts && point.cut)) {
-      const { top, bottom } =
-        buttons.current[point.index]!.getBoundingClientRect();
+    const button = point && nodes[point.index];
+    if (point && button && !disappears?.(point)) {
+      const { top, bottom } = button.getBoundingClientRect();
       if (
         top >= header.bottom &&
         bottom <= list.nextElementSibling!.getBoundingClientRect().top
@@ -879,15 +962,15 @@ export const ScriptPanel = memo(function ScriptPanel({
     let high = words.length;
     while (low < high) {
       const mid = (low + high) >> 1;
-      if (buttons.current[mid]!.getBoundingClientRect().top < header.bottom)
+      if (nodes[mid]!.getBoundingClientRect().top < header.bottom)
         low = mid + 1;
       else high = mid;
     }
-    while (words[low]?.cut && hideCuts) low++;
+    while (words[low] && disappears?.(words[low]!)) low++;
     if (words[low])
       reading.current = {
         word: words[low],
-        top: buttons.current[low]!.getBoundingClientRect().top,
+        top: nodes[low]!.getBoundingClientRect().top,
       };
   };
   useLayoutEffect(() => {
@@ -1462,6 +1545,14 @@ export const ScriptPanel = memo(function ScriptPanel({
       const { view, also, saved, notices } = await edit;
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
+      if (target.length) {
+        const removed =
+          !showCutWords && input.action === "cut" ? new Set(wordIds) : null;
+        rememberPosition(
+          removed ? (word) => removed.has(word.id) : undefined,
+          direct?.[0] ?? focus.current,
+        );
+      }
       replies.current.transcripts++;
       setViews((current) =>
         current.map((item) => (item.id === view.id ? view : item)),
@@ -1880,7 +1971,9 @@ export const ScriptPanel = memo(function ScriptPanel({
                 aria-label="Show cut words"
                 checked={showCutWords}
                 onChange={(event) => {
-                  rememberPosition(!event.target.checked);
+                  rememberPosition(
+                    event.target.checked ? undefined : (word) => word.cut,
+                  );
                   useWorkspace.setState({ showCutWords: event.target.checked });
                 }}
               />
@@ -2168,16 +2261,27 @@ export const ScriptPanel = memo(function ScriptPanel({
             <MenuButton
               label="Hidden cut words"
               className="text-button"
+              tip="Show hidden words, most recently hidden first"
               items={() => [
-                { label: "Show all hidden words", run: () => hidden.show() },
                 ...hidden.runs.map((run) => ({
                   label: `Show at ${timecode(run[0]!.start)} · ${run
                     .slice(0, 4)
                     .map((word) => word.text)
                     .join(" ")
                     .slice(0, 48)}${run.length > 4 ? "…" : ""}`,
-                  run: () => hidden.show(run),
+                  run: () => {
+                    rememberPosition();
+                    hidden.show(run);
+                  },
                 })),
+                "separator",
+                {
+                  label: "Show all hidden words",
+                  run: () => {
+                    rememberPosition();
+                    hidden.show();
+                  },
+                },
               ]}
             >
               {hidden.ids.size} hidden <CaretDown size={12} />
@@ -2234,7 +2338,9 @@ export const ScriptPanel = memo(function ScriptPanel({
                   data-tip="Hide selected cut words in Script"
                   {...scriptKeys("hide")}
                   onClick={() => {
-                    rememberPosition(true);
+                    rememberPosition(
+                      (word) => word.cut && selectedIds.has(word.id),
+                    );
                     hidden.hide(selectedWords);
                     setSelected([]);
                   }}

@@ -617,11 +617,31 @@ test("select and shorten one pause after a Quick edit restore", async ({
   await expect(pause).toBeVisible();
   await expect(button("Pause 0.1 s")).toHaveCount(0);
   const cut = panel.locator(".word-cut");
+  const positions = () =>
+    panel.locator("[data-word-id]").evaluateAll((words) => {
+      // The panel slides in on open. Measure within it, independent of its entrance.
+      const origin = words[0]!
+        .closest(".transcript-words")!
+        .getBoundingClientRect();
+      return words.map((word) => {
+        const { x, y } = word.getBoundingClientRect();
+        return [Math.round(x - origin.x), Math.round(y - origin.y)];
+      });
+    });
+  const before = await positions();
   await button("So").dragTo(button("here"));
   await expect(cut).toHaveText(["So", "here"]);
   await expect(pause).toHaveCount(0);
+  expect(await positions()).toEqual(before);
+  // After reopening, the first two words are already cut. Restoring them adds
+  // a clickable pause that was absent when the page was laid out.
+  await page.reload();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(cut).toHaveCount(2);
+  const reopened = await positions();
   await button("here").dragTo(button("So"));
   await expect(cut).toHaveCount(0);
+  expect(await positions()).toEqual(reopened);
   await pause.click();
   await expect(pause).toHaveAttribute("aria-pressed", "true");
   await expect(button("Tighten 1 pause")).toBeVisible();

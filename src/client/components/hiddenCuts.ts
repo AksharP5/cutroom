@@ -30,19 +30,28 @@ export function useHiddenCuts(
   const { saved } = preference;
   const hidden = useMemo(() => {
     const ids = new Set<string>();
-    const runs: Word[][] = [];
-    let run: Word[] | undefined;
+    // The saved Set preserves hide order, even after a reload. An adjacent hide moves
+    // the whole passage up, without reversing the words within it.
+    const order = new Map([...saved].map((key, index) => [key, index]));
+    const runs: { words: Word[]; latest: number }[] = [];
+    let run: (typeof runs)[number] | undefined;
     if (active && saved.size)
       for (const word of active.words) {
-        if (!word.cut || !saved.has(keyOf(word))) {
+        const at = word.cut ? order.get(keyOf(word)) : undefined;
+        if (at === undefined) {
           run = undefined;
           continue;
         }
-        if (!run) runs.push((run = []));
-        run.push(word);
+        if (!run) {
+          run = { words: [], latest: at };
+          runs.push(run);
+        }
+        run.words.push(word);
+        run.latest = Math.max(run.latest, at);
         ids.add(word.id);
       }
-    return { ids, runs };
+    runs.sort((a, b) => b.latest - a.latest);
+    return { ids, runs: runs.map(({ words }) => words) };
   }, [active, saved]);
   function save(next: Set<string>) {
     setPreference({ key, saved: next });
@@ -57,7 +66,12 @@ export function useHiddenCuts(
     ...hidden,
     hide(words: readonly Word[]) {
       const next = new Set(saved);
-      for (const word of words) if (word.cut) next.add(keyOf(word));
+      for (const word of words) {
+        if (!word.cut) continue;
+        const id = keyOf(word);
+        next.delete(id);
+        next.add(id);
+      }
       save(next);
     },
     show(run?: readonly Word[]) {

@@ -324,9 +324,19 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
     };
     return runs;
   });
+  const controls = () =>
+    panel.locator(".script-selection-bar button").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return [x, y, width, height];
+      }),
+    );
+  const before = await controls();
   await button("Listen").click();
   await expect(button("Stop")).toBeVisible();
+  expect.soft(await controls()).toEqual(before);
   await expect(button("Listen")).toBeVisible();
+  expect(await controls()).toEqual(before);
   expect(
     await played.evaluate((times) => times.reduce((a, b) => a + b, 0)),
   ).toBeCloseTo(9, 4);
@@ -529,9 +539,19 @@ test("hidden cut words stay out of Restore across a reload until shown again", a
   await button("Restore").click();
   await expect(button("bravo")).not.toHaveClass(/word-cut/);
   await button("3 hidden").click();
-  await page.getByRole("menuitem", { name: /echo foxtrot/ }).click();
+  const first = page.getByRole("menuitem").first();
+  await expect(first).toContainText("echo foxtrot");
+  await first.click();
   await expect(panel.locator(".word-cut")).toHaveText(["echo", "foxtrot"]);
   await button("1 hidden").click();
+  await first.click();
+  // Hide the earlier passage last. Both source order and reverse source order would get one wrong.
+  await range("echo", "foxtrot");
+  await button("Hide").click();
+  await button("charlie").click();
+  await button("Hide").click();
+  await button("3 hidden").click();
+  await expect(first).toContainText("charlie");
   await page.getByRole("menuitem", { name: "Show all hidden words" }).click();
   await expect(panel.locator(".word-cut")).toHaveText([
     "charlie",
@@ -1424,4 +1444,44 @@ test("the script's tools share one row with Media above", async ({
   await expect(async () =>
     expect(await middle("Find in script")).toBe(await middle("Cuts")),
   ).toPass({ timeout: 5_000 });
+});
+
+test("cutting and restoring words keeps the text under the pointer in both layouts", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => `speech${i}${i % 9 === 8 ? "." : ""}`,
+    225,
+    0.2,
+    "edit",
+  );
+  await waitForPreview(page);
+  for (const name of ["Cuts", "Paragraphs"]) {
+    await panel.getByRole("button", { name, exact: true }).click();
+    const word = panel.locator('[data-word-id="w107"]');
+    await word.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const positions = () =>
+      panel
+        .locator(
+          '[data-word-id="w106"],[data-word-id="w107"],[data-word-id="w108"],[data-word-id="w117"]',
+        )
+        .evaluateAll((words) =>
+          words.map((el) => {
+            const { x, y } = el.getBoundingClientRect();
+            return [Math.round(x), Math.round(y)];
+          }),
+        );
+    const before = await positions();
+    await word.click();
+    await expect(word).toHaveClass(/word-cut/);
+    await waitForPreview(page);
+    expect.soft(await positions()).toEqual(before);
+    await word.click();
+    await expect(word).not.toHaveClass(/word-cut/);
+    await waitForPreview(page);
+    expect.soft(await positions()).toEqual(before);
+  }
 });

@@ -166,7 +166,7 @@ export function ListenToCut({
   }
   return (
     <button
-      className="text-button"
+      className="text-button script-listen"
       onClick={(event) => {
         blurPointerButton(event);
         void listen();
@@ -181,7 +181,7 @@ export function ListenToCut({
       {...scriptKeys("listen")}
     >
       {playing ? <Stop size={13} /> : <Play size={13} />}
-      {playing ? "Stop" : "Listen"}
+      <span>{playing ? "Stop" : "Listen"}</span>
     </button>
   );
 }
