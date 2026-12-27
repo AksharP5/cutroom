@@ -807,6 +807,28 @@ test("dragging across words selects them live", async ({ page, request }) => {
   await page.mouse.up();
 });
 
+test("a restore notice leaves a short script under the pointer", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const word = button("delta");
+  await word.click();
+  await button("Cut").click();
+  await expect(word).toHaveClass(/word-cut/);
+  await word.click();
+  const before = await word.boundingBox();
+  await button("Restore").click();
+  await expect(word).not.toHaveClass(/word-cut/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Words restored." }),
+  ).toBeVisible();
+  expect(await word.boundingBox()).toEqual(before);
+});
+
 test("a drag across words starts no browser text selection", async ({
   page,
   request,

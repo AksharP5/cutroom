@@ -69,6 +69,7 @@ import { previewCaption } from "../edit/preview";
 import {
   compositionName,
   ROOT_COMPOSITION,
+  showEditNote,
   useTimeline,
 } from "../edit/timeline";
 import { transport, velocity } from "../edit/transport";
@@ -1561,12 +1562,12 @@ export const ScriptPanel = memo(function ScriptPanel({
       if (input.action === "cut") setLastCut({ at: also, wordIds });
       if (input.action === "tighten" && !saved && !notices?.length)
         setNotice(`No pause is longer than ${input.leave} s.`);
-      else if (notices?.length)
-        setNotice(
-          input.action === "restore"
-            ? `Words restored. ${notices.join(" ")}`
-            : notices.join(" "),
-        );
+      else if (notices?.length) {
+        const message = notices.join(" ");
+        if (input.action === "restore")
+          showEditNote(active.sourceFile, `Words restored. ${message}`);
+        else setNotice(message);
+      }
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
