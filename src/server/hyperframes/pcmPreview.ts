@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { parseFragment } from "parse5";
 import type { PreviewTiming } from "../../shared/preview";
+import { localMediaPath } from "../../shared/media";
 import {
   AUDIO_SAMPLE_RATE,
   decimalFraction,
@@ -76,7 +77,8 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
     const from = frame(values["data-media-start"] ?? "0");
     if (
       !src ||
-      !/^(?:[\w-]+\/)*[\w-]+\.wav$/i.test(src) ||
+      !/\.wav$/i.test(src) ||
+      /[?#]/.test(src) ||
       !group ||
       (track && (track.src !== src || track.group !== group)) ||
       node.childNodes.length ||
@@ -102,11 +104,20 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
   }
   for (const [index, track] of tracks) {
     if (!track || track.pieces.length < 2) continue;
+    // The fingerprint and the resolved asset both name the file as it is on disk.
+    const file = localMediaPath("index.html", track.src);
+    if (!file) continue;
     const dependency = dependencies
       .split("\n")
-      .find((line) => line.startsWith(track.src + "\0"));
+      .find((line) => line.startsWith(file + "\0"));
     if (dependency)
-      return { ...track, index, dependency, revision: timing.revision };
+      return {
+        file,
+        index,
+        pieces: track.pieces,
+        dependency,
+        revision: timing.revision,
+      };
   }
 }
 
@@ -140,7 +151,7 @@ async function openTrack(track: Offer, path: string, read: Read) {
     size < HEADER_LIMIT ||
     track.dependency !==
       fingerprint(
-        track.src,
+        track.file,
         `${size}\0`,
         `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
       )
@@ -270,7 +281,7 @@ export async function pcmResponse(
   const revision = url.searchParams.get("cutroom-pcm-plan");
   if (revision !== null) {
     const offer = document.offered;
-    if (!offer || offer.src !== asset || offer.revision !== revision)
+    if (!offer || offer.file !== asset || offer.revision !== revision)
       return new Response(null, { status: 204 });
     const run = await openTrack(offer, path, read).catch(() => undefined);
     if (!run || document.offered !== offer)
@@ -285,7 +296,7 @@ export async function pcmResponse(
   const run = document.active;
   if (
     !run ||
-    run.track.src !== asset ||
+    run.track.file !== asset ||
     run.path !== path ||
     run.key !== url.searchParams.get("cutroom-pcm")
   )

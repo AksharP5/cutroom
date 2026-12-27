@@ -23,7 +23,8 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
       height: 240,
       duration: 2,
     });
-    const path = join(project.path, "take.wav");
+    const name = "Café mic 01.take.wav";
+    const path = join(project.path, name);
     execFileSync("ffmpeg", [
       "-loglevel",
       "error",
@@ -36,8 +37,8 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
     const source = await readFile(path);
     const offset = source.indexOf("data") + 8;
     const html = `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-duration="2">
-      <audio id="left" data-track-index="6" data-start="0" data-duration="1" data-media-start="0.25" data-fade-in="0.2" src="take.wav"></audio>
-      <audio id="right" class="clip" data-track-index="6" data-start="1" data-duration="1" data-media-start="2" src="take.wav"></audio>
+      <audio id="left" data-track-index="6" data-start="0" data-duration="1" data-media-start="0.25" data-fade-in="0.2" src="${name}"></audio>
+      <audio id="right" class="clip" data-track-index="6" data-start="1" data-duration="1" data-media-start="2" src="${name}"></audio>
     </main></body></html>`;
     const entry = join(project.path, "index.html");
     await writeFile(entry, html);
@@ -49,7 +50,7 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
       headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
     });
     expect(navigation.status).toBe(200);
-    const asset = page.split("?")[0] + "/take.wav?document=take";
+    const asset = `${page.split("?")[0]}/${encodeURIComponent(name)}?document=take`;
     const offer = async () => {
       const response = await app.request(`${page}&cutroom-timing=1`);
       const { timing } = z
@@ -86,7 +87,9 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
 
     await writeFile(
       entry,
-      html.replace('data-media-start="2"', 'data-media-start="2.25"'),
+      html
+        .replaceAll(name, encodeURIComponent(name))
+        .replace('data-media-start="2"', 'data-media-start="2.25"'),
     );
     const changed = z
       .object({ key: z.string() })

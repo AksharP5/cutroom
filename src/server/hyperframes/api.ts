@@ -2744,10 +2744,8 @@ export function createHyperframesApi(
         if (file === null) return c.notFound();
         if (composition) activeCompositionPath = file;
         const canonical = await projectPath(project, file);
-        const asset = relative(project.path, canonical)
-          .split(sep)
-          .map(encodeURIComponent)
-          .join("/");
+        const parts = relative(project.path, canonical).split(sep);
+        const asset = parts.map(encodeURIComponent).join("/");
         target = `/projects/${encodeURIComponent(projectId)}/preview/${composition ? "comp/" : ""}${asset}`;
         if (
           url.searchParams.has("cutroom-pcm") ||
@@ -2757,7 +2755,7 @@ export function createHyperframesApi(
             return c.notFound();
           const result = await pcmResponse(
             loaded.pcm,
-            asset,
+            parts.join("/"),
             canonical,
             url,
             c.req.raw,
