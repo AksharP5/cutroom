@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, Ref } from "react";
-import { CaretRight, Check } from "@phosphor-icons/react";
+import { CaretRight, Check, MagnifyingGlass } from "@phosphor-icons/react";
 import { create } from "zustand";
 import { menuFocusTarget, restoreMenuFocus, runAction } from "../keymap";
 import { showToast } from "../workspace";
@@ -28,7 +28,7 @@ interface OpenMenu {
   options: MenuOptions;
 }
 interface MenuOptions {
-  /** Names a search field above the rows, for a list too long to read through. */
+  /** Names the search field for a list too long to read through. */
   search?: string;
   /** Runs once Esc has closed the menu and focus is back. */
   onEscape?(): void;
@@ -175,6 +175,23 @@ function aims(from: Point, at: Point, box: DOMRect) {
   );
 }
 
+/** Keep a match near the start of a long passage, in front of the row's ellipsis. */
+function passageText(text: string, needle: string) {
+  if (!needle) return text;
+  const at = text.toLocaleLowerCase().indexOf(needle);
+  if (at < 0) return text;
+  const space = at > 12 ? text.indexOf(" ", at - 12) : -1;
+  const start = at <= 12 ? 0 : space >= 0 && space < at ? space + 1 : at;
+  return (
+    <>
+      {start > 0 && "… "}
+      {text.slice(start, at)}
+      <mark>{text.slice(at, at + needle.length)}</mark>
+      {text.slice(at + needle.length)}
+    </>
+  );
+}
+
 function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const subRoot = useRef<HTMLDivElement>(null);
@@ -183,11 +200,14 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
   const shown = needle
-    ? menu.items.filter(
-        (item) =>
-          item !== "separator" &&
-          itemText(item).label.toLocaleLowerCase().includes(needle),
-      )
+    ? menu.items.filter((item) => {
+        if (item === "separator") return false;
+        if ("searchable" in item && item.searchable === false) return false;
+        return (
+          ("timecode" in item && item.timecode?.includes(needle)) ||
+          itemText(item).label.toLocaleLowerCase().includes(needle)
+        );
+      })
     : menu.items;
   /** The open submenu, by its row's index in `menu.items`. */
   const [sub, setSub] = useState<{ index: number; keyboard: boolean } | null>(
@@ -256,8 +276,9 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
     const below = menu.y + height + MARGIN <= innerHeight;
     const top = below ? menu.y : Math.max(MARGIN, menu.above - height);
     element.style.left = `${left}px`;
-    // Above its anchor, a searched list keeps its last row there as it gets shorter.
+    // A search above its opener keeps its field at that edge as the list gets shorter.
     if (!below && menu.options.search && height + MARGIN <= menu.above) {
+      element.setAttribute("data-above", "");
       element.style.top = "auto";
       element.style.bottom = `${innerHeight - menu.above}px`;
     } else element.style.top = `${top}px`;
@@ -371,6 +392,13 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
         data-checks={checks || undefined}
         data-glyphs={glyphs || undefined}
         data-search={(props.top && menu.options.search) || undefined}
+        data-timed={
+          (props.top &&
+            menu.items.some(
+              (item) => item !== "separator" && "timecode" in item,
+            )) ||
+          undefined
+        }
         onContextMenu={(event) => event.preventDefault()}
         onPointerMove={(event) => {
           pointer.current = { x: event.clientX, y: event.clientY };
@@ -390,18 +418,20 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
         }}
       >
         {props.top && menu.options.search && (
-          <input
-            ref={field}
-            type="search"
-            className="context-menu-search"
-            aria-label={menu.options.search}
-            placeholder={menu.options.search}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              root.current?.scrollTo({ top: 0 });
-            }}
-          />
+          <label className="context-menu-search">
+            <MagnifyingGlass aria-hidden size={14} />
+            <input
+              ref={field}
+              type="search"
+              aria-label={menu.options.search}
+              placeholder={menu.options.search}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                root.current?.scrollTo({ top: 0 });
+              }}
+            />
+          </label>
         )}
         {!items.length && <p className="context-menu-empty">No matches</p>}
         {items.map((item, index) => {
@@ -465,7 +495,12 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
               )}
               {glyphs &&
                 ((!group && item.glyph) || <span aria-hidden="true" />)}
-              <span className="context-menu-label">{label}</span>
+              {!group && item.timecode && (
+                <span className="context-menu-time">{item.timecode}</span>
+              )}
+              <span className="context-menu-label">
+                {!group && item.timecode ? passageText(label, needle) : label}
+              </span>
               {group ? (
                 <span className="context-menu-group">
                   {item.value}

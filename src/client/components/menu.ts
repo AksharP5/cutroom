@@ -19,6 +19,10 @@ export type MenuCommand = (
   radio?: boolean;
   /** A small picture of what the row does, before its label. */
   glyph?: ReactNode;
+  /** A source time beside a passage. Both the time and the full text can be searched. */
+  timecode?: string;
+  /** Keep bulk actions out of the results that Enter can run. */
+  searchable?: boolean;
 };
 /** A row that opens its own rows beside it. Menus nest one level deep. */
 export interface MenuGroup {
