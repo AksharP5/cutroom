@@ -251,9 +251,9 @@ export const frameAt = (x: number, scroll: number, ppf: number) =>
 const DRAG_EDGE = 32;
 
 /**
- * How fast a ruler drag at `x` scrolls the lanes, in pixels a second: faster the further it is
- * held out, up to three views a second. Only a drag that moved toward an edge from where it was
- * pressed, `from`, scrolls that way.
+ * How fast a ruler drag at `x` scrolls the lanes, in pixels a second: one view a second at the
+ * edge itself and faster past it, up to four. Only a drag that moved toward an edge from where it
+ * was pressed, `from`, scrolls that way.
  */
 export function dragScrollSpeed(x: number, from: number, width: number) {
   const out =
@@ -262,7 +262,7 @@ export function dragScrollSpeed(x: number, from: number, width: number) {
       : x > from
         ? Math.max(0, x - (width - DRAG_EDGE))
         : 0;
-  return Math.max(-3 * width, Math.min(3 * width, out * 12));
+  return width * Math.max(-4, Math.min(4, out / DRAG_EDGE));
 }
 
 /** The scroll offset that keeps `frame` (fractional) under pixel `x` at a zoom. */

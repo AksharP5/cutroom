@@ -1415,6 +1415,7 @@ export function Timeline({
     x: number;
     /** The next step of a drag held at an edge. */
     step: number;
+    steppedAt: number | null;
     /** A press that began on an agent span opens it unless the pointer travels. */
     press: { span: AgentSpan; x: number; y: number } | null;
   } | null>(null);
@@ -2195,13 +2196,14 @@ export function Timeline({
     const at = drag && viewport.current?.dragTo(drag.x, drag.pressedX, seconds);
     if (!at) return;
     if (at.scrolling && !drag.step) {
-      const asked = performance.now();
       drag.step = requestAnimationFrame((now) => {
         drag.step = 0;
-        // A stalled frame scrolls no further than a short one, so the playhead never leaps.
-        scrollScrub(Math.min(0.05, Math.max(0, now - asked) / 1000));
+        // A stall scrolls no further than a tenth of a second, so the playhead never leaps.
+        const seconds = Math.min(0.1, (now - (drag.steppedAt ?? now)) / 1000);
+        drag.steppedAt = now;
+        scrollScrub(seconds);
       });
-    }
+    } else if (!at.scrolling) drag.steppedAt = null;
     const frame = Math.min(frames, at.frame);
     if (drag.frame === frame) return;
     drag.frame = frame;
@@ -2412,6 +2414,7 @@ export function Timeline({
                 pressedX: event.clientX,
                 x: event.clientX,
                 step: 0,
+                steppedAt: null,
                 press: span
                   ? { span, x: event.clientX, y: event.clientY }
                   : null,

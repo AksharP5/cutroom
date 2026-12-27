@@ -289,9 +289,12 @@ test("dragging the playhead past either edge scrolls the timeline with it until 
   await page.mouse.click((lanes.x + right) / 2, y);
   await page.mouse.move(lanes.x + 200, y + 60);
   await page.keyboard.down("Control");
-  for (let notch = 0; notch < 8; notch++) await page.mouse.wheel(0, -100);
+  for (let notch = 0; notch < 12; notch++) {
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(30);
+  }
   await page.keyboard.up("Control");
-  await expect.poll(left).toBeGreaterThan(1000);
+  await expect.poll(left).toBeGreaterThan(5000);
 
   // Back, over the track headers. Letting go leaves the view where it got to.
   await page.mouse.move((lanes.x + right) / 2, y);
