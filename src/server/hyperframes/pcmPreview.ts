@@ -80,7 +80,9 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
       !group ||
       (track && (track.src !== src || track.group !== group)) ||
       node.childNodes.length ||
-      node.attrs.some(({ name }) => !plain.has(name)) ||
+      node.attrs.some(({ name, value }) =>
+        name === "class" ? value.trim() !== "clip" : !plain.has(name),
+      ) ||
       values["data-playback-start"] ||
       values["data-playback-rate"] ||
       (start !== 0 && attrs.has("data-fade-in")) ||

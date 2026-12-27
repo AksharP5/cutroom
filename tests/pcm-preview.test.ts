@@ -37,7 +37,7 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
     const offset = source.indexOf("data") + 8;
     const html = `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-duration="2">
       <audio id="left" data-track-index="6" data-start="0" data-duration="1" data-media-start="0.25" data-fade-in="0.2" src="take.wav"></audio>
-      <audio id="right" data-track-index="6" data-start="1" data-duration="1" data-media-start="2" src="take.wav"></audio>
+      <audio id="right" class="clip" data-track-index="6" data-start="1" data-duration="1" data-media-start="2" src="take.wav"></audio>
     </main></body></html>`;
     const entry = join(project.path, "index.html");
     await writeFile(entry, html);
@@ -57,9 +57,9 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
         .parse(await response.json());
       return app.request(`${asset}&cutroom-pcm-plan=${timing.revision}`);
     };
-    const { key } = z
-      .object({ key: z.string() })
-      .parse(await (await offer()).json());
+    const plan = await offer();
+    expect(plan.status).toBe(200);
+    const { key } = z.object({ key: z.string() }).parse(await plan.json());
     const url = `${asset}&cutroom-pcm=${key}`;
     const boundary = offset + 48000 * 4;
     const read = () =>
