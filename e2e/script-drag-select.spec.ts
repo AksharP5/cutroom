@@ -1291,7 +1291,7 @@ test("Find steps through whole words, then selects every one to cut in one edit"
     0.5,
   );
   await waitForPreview(page);
-  await panel.getByRole("button", { name: "the", exact: true }).click();
+  // Search straight from the Script tab, before clicking any word.
   await page.keyboard.press("Control+f");
   const field = panel.getByRole("searchbox", { name: "Find in script" });
   await expect(field).toBeFocused();
@@ -1613,8 +1613,16 @@ test("tabbing through the pinned Script controls keeps the selection in place", 
   await expect(button("Done")).toBeFocused();
   expect(await word.boundingBox()).toEqual(position);
   await page.keyboard.press("Escape");
-  await expect(button("Find in script")).toBeFocused();
+  const find = button("Find in script");
+  await expect(find).toBeFocused();
   expect(await word.boundingBox()).toEqual(position);
+  await find.hover();
+  const tip = page.locator(".tooltip");
+  await expect(tip).toBeVisible();
+  const hint = (await tip.boundingBox())!;
+  expect(hint.y + hint.height).toBeLessThanOrEqual(
+    (await find.boundingBox())!.y,
+  );
 });
 
 test("extending a selection keeps the next word clear of Find and the action bar", async ({

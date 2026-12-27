@@ -52,6 +52,7 @@ import { ShortcutSheet } from "./components/ShortcutSheet";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { saveReviewNote, toReviewStatuses } from "./review";
 import { EditorToolsContext } from "./edit/editorTools";
+import { findInScript } from "./components/scriptKeys";
 import { ScriptPanel } from "./components/ScriptPanel";
 import type { TranscriptWord } from "./components/ScriptPanel";
 import { Toast } from "./components/Toast";
@@ -991,6 +992,7 @@ export function App() {
             id="work-panel"
             className="work-panel"
             aria-label="Project workspace"
+            onKeyDown={leftPanel === "script" ? findInScript : undefined}
             // Files dragged from outside open Media, which takes them with its own checks.
             onDragEnter={(event) => {
               if (leftLayout === "focus" && hasFiles(event.dataTransfer))

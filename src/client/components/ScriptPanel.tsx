@@ -80,6 +80,7 @@ import {
 import { transport, velocity } from "../edit/transport";
 import { comboOf, isTyping, reachedByKeyboard, runAction } from "../keymap";
 import {
+  findShortcut,
   isScriptKey,
   scriptButton,
   scriptKeys,
@@ -1174,7 +1175,6 @@ export const ScriptPanel = memo(function ScriptPanel({
     revealFirst.current = true;
   }
   function openFind() {
-    if (finding) return findInput.current?.select();
     rememberPosition();
     setQuery("");
   }
@@ -1788,18 +1788,6 @@ export const ScriptPanel = memo(function ScriptPanel({
       data-finding={(!!active && finding) || undefined}
       aria-label="Script editor"
       onKeyDown={(event) => {
-        if (
-          active &&
-          (event.ctrlKey || event.metaKey) &&
-          !event.shiftKey &&
-          !event.altKey &&
-          event.key.toLowerCase() === "f"
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          openFind();
-          return;
-        }
         const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
         if (
           step &&
@@ -2046,7 +2034,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             onLayout={saveLayout}
             run={run}
           />
-          <div className="script-layout">
+          <div className="script-layout" data-tip-above="">
             {query === null ? (
               <>
                 <div
@@ -2090,8 +2078,9 @@ export const ScriptPanel = memo(function ScriptPanel({
                   ref={findButton}
                   className="icon-button"
                   aria-label="Find in script"
-                  aria-keyshortcuts="Control+F"
+                  aria-keyshortcuts={findShortcut}
                   data-tip="Find in script"
+                  data-tip-keys={findShortcut.replace("Control", "Ctrl")}
                   onClick={openFind}
                 >
                   <MagnifyingGlass />
@@ -2115,6 +2104,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                     ref={findInput}
                     type="search"
                     aria-label="Find in script"
+                    aria-keyshortcuts={findShortcut}
                     placeholder="Find in script"
                     spellCheck={false}
                     autoComplete="off"
@@ -2164,7 +2154,8 @@ export const ScriptPanel = memo(function ScriptPanel({
                   <button
                     className="icon-button script-find-previous"
                     aria-label="Previous match"
-                    data-tip="Previous match (Shift+Enter)"
+                    data-tip="Previous match"
+                    data-tip-keys="Shift+Enter"
                     disabled={!matches.length}
                     onClick={() => stepFound(-1)}
                   >
@@ -2173,7 +2164,8 @@ export const ScriptPanel = memo(function ScriptPanel({
                   <button
                     className="icon-button"
                     aria-label="Next match"
-                    data-tip="Next match (Enter)"
+                    data-tip="Next match"
+                    data-tip-keys="Enter"
                     disabled={!matches.length}
                     onClick={() => stepFound(1)}
                   >
