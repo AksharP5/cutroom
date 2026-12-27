@@ -15,7 +15,7 @@ export function mediaAssetUrl(
   return `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/${kind}?${query}`;
 }
 
-function waitForRetry(ms: number, signal: AbortSignal) {
+export function waitForRetry(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
     const onAbort = () => {

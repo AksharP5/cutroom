@@ -317,7 +317,7 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
   await expect(panel.getByText("9 words, 9.0 s")).toBeVisible();
   const clock = page.getByRole("button", { name: /^Current time/ });
   const at = await clock.textContent();
-  // Observe the actual Web Audio sources without replacing playback or the PCM reads.
+  // Observe the buffers actually scheduled by Listen.
   const played = await page.evaluateHandle(() => {
     const runs: number[] = [];
     const start = AudioBufferSourceNode.prototype.start;
@@ -336,10 +336,22 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
       }),
     );
   const before = await controls();
+  // The second part needs another read. The first must already be playing.
+  let startedBeforeRetry: boolean | undefined;
+  await page.route("**/media/pcm?*", async (route) => {
+    if (
+      startedBeforeRetry !== undefined ||
+      route.request().headers().range !== "bytes=524288-1048575"
+    )
+      return route.continue();
+    startedBeforeRetry = await played.evaluate((times) => times.length > 0);
+    await route.fulfill({ status: 202, headers: { "retry-after": "1" } });
+  });
   await button("Listen").click();
   await expect(button("Stop")).toBeVisible();
   expect.soft(await controls()).toEqual(before);
   await expect(button("Listen")).toBeVisible();
+  expect(startedBeforeRetry).toBe(true);
   expect(await controls()).toEqual(before);
   expect(
     await played.evaluate((times) => times.reduce((a, b) => a + b, 0)),
