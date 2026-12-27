@@ -15,6 +15,7 @@ import {
   ArrowClockwise,
   ArrowCounterClockwise,
   ChatText,
+  Eye,
   EyeSlash,
   Scissors,
   CaretDown,
@@ -801,6 +802,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       : undefined;
   const layout = useWorkspace((state) => state.scriptLayout);
   const showCutWords = useWorkspace((state) => state.showCutWords);
+  const showCutsInput = useRef<HTMLInputElement>(null);
   const hidden = useHiddenCuts(projectId, active);
   const rate = useFps();
   const leave = useWorkspace((state) => state.tightenLeave);
@@ -1002,6 +1004,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     [removed, actionWords, sourceOrder],
   );
   const count = selectedWords.length || playing;
+  const cutsInView = hasSelection ? 0 : words.length - playing;
   const timed = kept ? selectedPassages(actionWords) : passages;
   const length = timed.reduce((sum, { start, end }) => sum + (end - start), 0);
   const onTimeClick = useCallback(
@@ -1259,6 +1262,10 @@ export const ScriptPanel = memo(function ScriptPanel({
     setShowRepeats(false);
     lastFound.current = null;
     revealFirst.current = true;
+  }
+  function setShowCutWords(show: boolean) {
+    rememberPosition(show ? undefined : (word) => word.cut);
+    useWorkspace.setState({ showCutWords: show });
   }
   function openFind() {
     rememberPosition();
@@ -2190,17 +2197,11 @@ export const ScriptPanel = memo(function ScriptPanel({
                 </div>
                 <label className="script-full">
                   <input
+                    ref={showCutsInput}
                     type="checkbox"
                     aria-label="Show cut words"
                     checked={showCutWords}
-                    onChange={(event) => {
-                      rememberPosition(
-                        event.target.checked ? undefined : (word) => word.cut,
-                      );
-                      useWorkspace.setState({
-                        showCutWords: event.target.checked,
-                      });
-                    }}
+                    onChange={(event) => setShowCutWords(event.target.checked)}
                   />
                   <span className="script-full-detail">Show cut words</span>
                   <span className="script-full-short">Show cuts</span>
@@ -2542,13 +2543,18 @@ export const ScriptPanel = memo(function ScriptPanel({
                 Pause {markers.get(selectedPause.left.id)?.label}
               </span>
             ) : (
-              <span className="script-count">
+              <span
+                className="script-count"
+                data-tip={
+                  cutsInView > 0 && hidden.ids.size
+                    ? `${cutsInView} cut ${cutsInView === 1 ? "word" : "words"} shown · ${hidden.ids.size} hidden`
+                    : undefined
+                }
+              >
                 {count} {count === 1 ? "word" : "words"}
                 {selected.length > 0 && `, ${length.toFixed(1)} s`}
                 {kept > 0 && removed > 0 && " kept"}
-                {!selected.length &&
-                  words.length > playing &&
-                  `, ${words.length - playing} cut`}
+                {cutsInView > 0 && <span>, {cutsInView} cut</span>}
               </span>
             )}
             {showCutWords && !hasSelection && hidden.ids.size > 0 && (
@@ -2587,9 +2593,22 @@ export const ScriptPanel = memo(function ScriptPanel({
               </MenuButton>
             )}
             {!showCutWords && !hasSelection && stillCut && (
-              <span role="status">
-                Undo or turn on Show cut words to restore.
-              </span>
+              <>
+                <span className="sr-only" role="status">
+                  Undo or turn on Show cut words to restore.
+                </span>
+                <button
+                  className="text-button"
+                  data-tip="Show cut words to restore them"
+                  onClick={() => {
+                    showCutsInput.current?.focus({ preventScroll: true });
+                    setShowCutWords(true);
+                  }}
+                >
+                  <Eye aria-hidden size={14} />
+                  Show cuts
+                </button>
+              </>
             )}
             {selectedWords.length > 0 && (
               <>

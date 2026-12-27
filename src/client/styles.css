@@ -3399,6 +3399,12 @@ button.chat-steps[data-finished]:hover {
   font-size: var(--type-xs);
   white-space: nowrap;
 }
+/* Drop the secondary count as a whole when the pause controls need the space. */
+.script-summary .script-count:has(span) {
+  display: flex;
+  flex-wrap: wrap;
+  max-height: 1lh;
+}
 .script-summary .icon-button {
   --size-icon-button: 24px;
 }
@@ -3462,14 +3468,20 @@ button.chat-steps[data-finished]:hover {
   .script-ask span {
     display: none;
   }
-  .script-summary:has(.script-hidden) + .script-ends label span:first-of-type {
-    display: none;
-  }
-  .script-summary:has(.script-hidden) + .script-ends .script-edge-short {
-    display: block;
+  .script-summary:has(.text-button, .script-count span) + .script-ends {
+    & label span:first-of-type {
+      display: none;
+    }
+    & .script-edge-short {
+      display: block;
+    }
   }
 }
 @container left (width < 360px) {
+  .script-ends,
+  .script-ends label {
+    gap: var(--space-1);
+  }
   .script-summary .script-hidden svg:first-child,
   .script-word-actions:has(+ .script-tighten) .text-button:only-child svg {
     display: none;
