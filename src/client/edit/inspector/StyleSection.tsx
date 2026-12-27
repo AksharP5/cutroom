@@ -433,9 +433,10 @@ export function StyleSection({
         : undefined;
   const pageFill = page.fill?.startsWith("#") ? page.fill : undefined;
   const plain = typeof fill === "object" ? undefined : (fill ?? pageFill);
-  // Composite holds the blend mode.
+  // Composite holds the blend mode and mask.
   const fields = Object.keys(style).filter(
-    (field) => field !== "blend" && !scripted.includes(field),
+    (field) =>
+      field !== "blend" && field !== "mask" && !scripted.includes(field),
   );
   return (
     <details

@@ -706,3 +706,56 @@ test("Blend mixes a shape with the picture beneath it, and Reset puts it back", 
     .poll(async () => (await readFile(index, "utf8")).includes("mix-blend"))
     .toBe(false);
 });
+
+test("Mask shows a circle of a clip, takes a box and a soft edge, and None shows it all again", async ({
+  page,
+  request,
+}) => {
+  const { project, index, steps } = await styleProject(request, "Masks");
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  const { inspector, type } = controls(page);
+  await page.locator('.tl-lanes [data-clip="badge"]').click();
+  await expect(inspector).toContainText("Badge");
+  const mask = inspector.getByRole("radiogroup", { name: "Mask" });
+  const option = (name: string) => mask.getByRole("radio", { name });
+  const field = (name: string) =>
+    inspector.getByRole("textbox", { name, exact: true });
+  const css = () =>
+    shown(page, "badge").evaluate((node) => getComputedStyle(node).maskImage);
+  await expect(option("None")).toBeChecked();
+  await expect(field("Soft edge")).toHaveCount(0);
+  const before = await steps();
+  await option("Ellipse").click();
+  await expect(option("Ellipse")).toBeChecked();
+  // The badge is 240 by 120 on a 1920 by 1080 page. The ellipse should be a 96 px circle.
+  await expect(field("Mask width")).toHaveValue("40%");
+  await expect(field("Soft edge")).toHaveValue("6 px");
+  await expect(field("Mask height")).toHaveValue("80%");
+  await expect.poll(css).toContain("radial-gradient");
+  await expect.poll(steps).toBe(before + 1);
+  const original = await css();
+  const handle = await scrubHandle(page, "Mask width");
+  await handle.scrollIntoViewIfNeeded();
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + 3, box.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 18, box.y + 4, { steps: 4 });
+  await expect.poll(css).not.toBe(original);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(css).toBe(original);
+  expect(await steps()).toBe(before + 1);
+  await type("Mask width", "25%");
+  await expect(field("Mask left")).toHaveValue("37.5%");
+  await type("Soft edge", "20");
+  await expect.poll(css).toContain("20px");
+  await option("Rectangle").click();
+  await expect(field("Mask width")).toHaveValue("25%");
+  await expect.poll(css).toContain("linear-gradient");
+  await option("None").click();
+  await expect.poll(css).toBe("none");
+  await expect
+    .poll(async () => (await readFile(index, "utf8")).includes("mask"))
+    .toBe(false);
+});

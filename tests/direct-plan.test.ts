@@ -898,6 +898,75 @@ test("a blended clip draws from the source over the footage beneath it, except w
   ).toContainEqual([55, 65, "leak blends with the picture beneath it"]);
 });
 
+test("a mask keeps the sources underneath visible through rotation and a dissolve", () => {
+  const clip = (id: string, track: number, start: number, seconds: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="${seconds}" data-media-start="1" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const mask = {
+    shape: "ellipse",
+    box: { x: 0.275, y: 0.1, width: 0.45, height: 0.8 },
+    feather: 54,
+  } as const;
+  const runs = (commands: CommandInput[]) => {
+    const html = page({
+      body: clip("a", 0, 0, 2) + clip("b", 0, 2, 2) + clip("cam", 1, 1, 2),
+    }).replace('data-duration="2" class', 'data-duration="4" class');
+    const plan = planDirectExport(
+      edit(html, [
+        { type: "setClip", clipId: "cam", scale: 0.4, style: { mask } },
+        ...commands,
+      ]),
+      fps,
+      null,
+    );
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.map((run) =>
+      run.kind === "source"
+        ? [
+            run.start,
+            run.end,
+            ...(run.under ?? []).map(({ src }) => src),
+            run.src,
+            run.clipMask ?? null,
+          ]
+        : [run.start, run.end, run.reason],
+    );
+  };
+  const masked = [
+    [0, 30, "a.mp4", null],
+    [30, 60, "a.mp4", "cam.mp4", mask],
+    [60, 90, "b.mp4", "cam.mp4", mask],
+    [90, 120, "b.mp4", null],
+  ];
+  expect(runs([])).toEqual(masked);
+  expect(
+    runs([
+      { type: "setClip", clipId: "cam", opacity: 0.4 },
+      { type: "setClip", clipId: "cam", style: { blend: "screen" } },
+    ]),
+  ).toEqual(masked);
+  // Over nothing but the page colour, it still draws from its source.
+  expect(runs([{ type: "setClip", clipId: "a", enabled: false }])[1]).toEqual([
+    30,
+    60,
+    "cam.mp4",
+    mask,
+  ]);
+  expect(runs([{ type: "setClip", clipId: "cam", rotation: 10 }])).toEqual(
+    masked,
+  );
+  // The dissolve has to finish before the masked clip covers part of it.
+  expect(
+    runs([
+      {
+        type: "setTransition",
+        from: "a",
+        to: "b",
+        transition: { duration: 10 },
+      },
+    ]),
+  ).toContainEqual([55, 65, "a.mp4", "b.mp4", "cam.mp4", mask]);
+});
+
 test("a dissolve into or out of a still plans the still for the server to size", () => {
   const video = (id: string, start: number) =>
     `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="2" data-media-start="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;

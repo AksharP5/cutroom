@@ -85,6 +85,7 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
           brightness: 1,
           grade: null,
           blend: null,
+          mask: null,
           matte: { frame: matte, shrink: 0, soften: 0, show: false },
         };
         try {
@@ -255,6 +256,7 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
               grade: null,
               matte: null,
               blend: null,
+              mask: null,
             } as const;
             try {
               await compositor.draw(
@@ -415,6 +417,7 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
           grade: null,
           matte: null,
           blend: null,
+          mask: null,
           opacity: 1,
         } as const;
         // The left picture ends at 961.2; the right ones start at 959.8 (top) and 961.2 (bottom).
@@ -526,6 +529,7 @@ test.skipIf(!browserExecutable() || !Bun.which("node"))(
             zoom: null,
             opacity: 1,
             blend: null,
+            mask: null,
             brightness: 1,
             grade: null,
             matte: null,

@@ -38,6 +38,8 @@ import {
 } from "../grade/luts.ts";
 import type { CubeLut3D } from "@hyperframes/core/color-luts";
 import type { BlendMode } from "../../shared/timeline/elementStyle.ts";
+import { maskPixels } from "../../shared/timeline/mask.ts";
+import type { Mask as ClipMask } from "../../shared/timeline/mask.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { PARALLEL_ENCODES } from "./exportMemory.ts";
 import { regionMask } from "./regionMask.ts";
@@ -763,6 +765,28 @@ function blendFilter(mode: BlendMode, opacity = 1) {
 }
 
 /**
+ * Alpha of a mask on a picture `size` pixels large that shows `shown` of the
+ * clip's box: each pixel's centre, through the gradient the browser draws there.
+ */
+function maskAlpha(
+  mask: ClipMask,
+  frame: { width: number; height: number },
+  shown: { left: number; top: number; right: number; bottom: number },
+  size: { width: number; height: number },
+) {
+  const drawn = maskPixels(mask, frame);
+  const x = `(${shown.left}+(X+0.5)*${(shown.right - shown.left) / size.width})`;
+  const y = `(${shown.top}+(Y+0.5)*${(shown.bottom - shown.top) / size.height})`;
+  const ramp = (at: string, from: number, to: number, fade: number) =>
+    fade
+      ? `clip(min(${at}-${from},${to}-${at})/${fade},0,1)`
+      : `gte(${at},${from})*lt(${at},${to})`;
+  return drawn.shape === "ellipse"
+    ? `clip((1-hypot((${x}-${(drawn.left + drawn.right) / 2})/${(drawn.right - drawn.left) / 2},(${y}-${(drawn.top + drawn.bottom) / 2})/${(drawn.bottom - drawn.top) / 2}))/${drawn.fade},0,1)`
+    : `${ramp(x, drawn.left, drawn.right, drawn.across)}*${ramp(y, drawn.top, drawn.bottom, drawn.down)}`;
+}
+
+/**
  * Multiplies a picture's alpha by one opacity per frame. `eq` is the filter that takes a level per
  * frame; a gamma a hair from 1 keeps it on its exact table, as its fast path rounds to 1%.
  */
@@ -921,6 +945,7 @@ function placed({
   stream = "v",
   onto,
   blend,
+  mask,
   opaque = false,
   translucent = false,
 }: {
@@ -940,6 +965,7 @@ function placed({
   stream?: number | "v";
   onto?: string;
   blend?: BlendMode;
+  mask?: ClipMask;
   /** The picture has no alpha of its own, as a video hasn't. */
   opaque?: boolean;
   /** The picture's alpha varies, as a logo's does. */
@@ -1034,6 +1060,7 @@ function placed({
   const fills =
     !!target &&
     opaque &&
+    !mask &&
     !radius &&
     !shadow &&
     !soft &&
@@ -1052,6 +1079,23 @@ function placed({
   ) => (clear ? [`${filter}=inplace=1`] : []);
   // Nothing shows through or around it, so it needs no alpha and nothing beneath it.
   const alone = fills && !blended && !onto && placement.opacity === 1 && target;
+  // Multiply the existing alpha. Premultiplied pictures need the same weight on the colours.
+  const stencil = (
+    label: string,
+    area: { width: number; height: number },
+    alpha: string,
+    premultiplied: boolean,
+  ) => {
+    const channels = ["r", "g", "b", "a"]
+      .map(
+        (channel) =>
+          `${channel}='${premultiplied || channel === "a" ? alpha : 255}'`,
+      )
+      .join(":");
+    const grey = `color=s=${area.width}x${area.height}:r=${rate},format=gbrap,trim=end_frame=1,geq=${channels}`;
+    return `null[r${index}${label}];${grey}[e${index}${label}];[r${index}${label}][e${index}${label}]blend=${premultiplied ? "all" : "c3"}_mode=multiply`;
+  };
+  const premultiplied = !!soft || (shadow ? !target : translucent);
   const picturePart = [
     ...before,
     ...(grading.length
@@ -1070,8 +1114,12 @@ function placed({
       : []),
     ...(radius
       ? [
-          // Every channel is weighed by its alpha already when the picture has its own.
-          `null[r${index}];color=s=${drawn.width}x${drawn.height}:r=${rate},format=gbrap,trim=end_frame=1,geq=${["r", "g", "b", "a"].map((channel) => `${channel}='${translucent || channel === "a" ? roundedCorners(radius, visible, drawn, frame) : 255}'`).join(":")}[e${index}];[r${index}][e${index}]blend=${translucent ? "all" : "c3"}_mode=multiply`,
+          stencil(
+            "r",
+            drawn,
+            roundedCorners(radius, visible, drawn, frame),
+            translucent,
+          ),
         ]
       : []),
     ...(shadow
@@ -1088,6 +1136,16 @@ function placed({
           ...soft.filters,
         ]
       : []),
+    ...(mask
+      ? [
+          stencil(
+            "m",
+            size,
+            `255*${maskAlpha(mask, frame, shown, size)}+0.5`,
+            premultiplied,
+          ),
+        ]
+      : []),
     ...(target
       ? []
       : [
@@ -1097,7 +1155,7 @@ function placed({
           warp(corners),
           `crop=${frame.width}:${frame.height}:${MARGIN}:${MARGIN}`,
         ]),
-    ...weigh("unpremultiply", !!soft || (shadow ? !target : translucent)),
+    ...weigh("unpremultiply", premultiplied),
     ...(alone ? [cropToFrame(alone, frame)] : []),
     // The clip is now where it paints in the lower composite. Keep its alpha
     // while grading so the page backdrop shows through with its own colour.
@@ -1271,14 +1329,17 @@ function softened(
   const x = within(laid.left - left, small.width, frame.width);
   const y = within(laid.top - top, small.height, frame.height);
   const kept = { width: x.length * shrink, height: y.length * shrink };
+  const dx = x.from * shrink - left;
+  const dy = y.from * shrink - top;
   return {
     size: kept,
-    shown: rect,
-    target: {
-      ...kept,
-      left: laid.left - left + x.from * shrink,
-      top: laid.top - top + y.from * shrink,
+    shown: {
+      left: rect.left + dx / across,
+      top: rect.top + dy / down,
+      right: rect.left + (dx + kept.width) / across,
+      bottom: rect.top + (dy + kept.height) / down,
     },
+    target: { ...kept, left: laid.left + dx, top: laid.top + dy },
     filters: [
       ...filters,
       `crop=${x.length}:${y.length}:${x.from}:${y.from}`,
@@ -1380,6 +1441,7 @@ function yuvPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.still ||
     piece.cutout ||
     piece.blend ||
+    piece.clipMask ||
     piece.cubes.length ||
     piece.ownMask ||
     piece.dip ||
@@ -1639,6 +1701,7 @@ async function encodePartAttempt(
         hold: early ? hold : [],
         onto,
         blend: piece.blend,
+        mask: piece.clipMask,
         translucent: still.translucent,
       });
     }
@@ -1809,6 +1872,7 @@ async function encodePartAttempt(
         stream: source.stream,
         onto,
         blend: piece.blend,
+        mask: piece.clipMask,
         opaque: !piece.cutout,
       });
     if (onto) throw new Error(`${piece.src} was planned over another picture.`);

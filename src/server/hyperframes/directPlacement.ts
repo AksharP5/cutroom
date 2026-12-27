@@ -236,7 +236,9 @@ export const seeThrough = ({
   placement,
   moves,
   still,
-}: Pick<SourceLayer, "placement" | "moves" | "still">) =>
+  clipMask,
+}: Pick<SourceLayer, "placement" | "moves" | "still" | "clipMask">) =>
+  !!clipMask ||
   !!still?.translucent ||
   !!placement?.shadow ||
   !!placement?.blur ||

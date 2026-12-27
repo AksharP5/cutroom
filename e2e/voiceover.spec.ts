@@ -15,7 +15,7 @@ import { voiceoverWav } from "../src/shared/voiceover";
 import { referenceMicrophone } from "./microphone-reference";
 import { parseTimecode } from "../src/shared/timeline/timecode";
 import { historyStep } from "./menus";
-import { seekFrame } from "./position-helpers";
+import { seekFrame, transportClashes } from "./position-helpers";
 
 const input = join(
   process.env.CUTROOM_E2E_DIR ?? tmpdir(),
@@ -614,29 +614,9 @@ test("fake microphone records over the cut, preserves audio, undoes once, and ex
 /** The clock, the label, the view switch and the buttons around Play each have their own room. */
 async function labelFits(page: Page, label: string, width: number) {
   await page.setViewportSize({ width, height: 680 });
-  const places = () =>
-    page
-      .locator(".edit-page > .shell-bar")
-      .locator(
-        ".edit-now, .edit-duration, .vo-record-mark, .shell-view, .shell-transport button",
-      )
-      .filter({ visible: true })
-      .evaluateAll((parts) =>
-        parts.map((part) => {
-          const { left, right } = part.getBoundingClientRect();
-          return { name: part.className, left, right };
-        }),
-      );
-  await expect(page.locator(".vo-record-mark")).toHaveText(label);
-  await expect
-    .poll(async () =>
-      (await places()).flatMap(({ name, left }, i, all) =>
-        i > 0 && left < all[i - 1]!.right - 0.5
-          ? [`${name} starts ${all[i - 1]!.right - left} px early`]
-          : [],
-      ),
-    )
-    .toEqual([]);
+  const bar = page.locator(".edit-page > .shell-bar");
+  await expect(bar.locator(".vo-record-mark")).toHaveText(label);
+  await expect.poll(() => transportClashes(bar)).toEqual([]);
 }
 
 test("the Recording label fits beside the buttons in a small window", async ({

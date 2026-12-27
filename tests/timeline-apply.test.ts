@@ -5204,6 +5204,31 @@ test("Paste Attributes replaces the animation tracks and skips speed ramps on ei
   }
 });
 
+test("Paste Attributes copies masks to footage and only the blend mode to titles", () => {
+  const mask = {
+    shape: "ellipse",
+    box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+    feather: 10,
+  } as const;
+  const source = clip("camera", 0, 0, 90, { style: { blend: "screen", mask } });
+  const state = run(timeline([clip("picture", 0, 0, 90)]), {
+    type: "insert",
+    track: 1,
+    at: 0,
+    clip: { kind: "title", text: "Headline" },
+  });
+  const selected = new Set(state.clips.map((item) => item.id));
+  const { commands } = pasteAttributes(state, [source], source.id, selected);
+  const pasted = run(state, ...commands);
+  expect(pasted.clips.find((item) => item.title)?.style).toEqual({
+    blend: "screen",
+  });
+  expect(pasted.clips.find((item) => item.id === "picture")?.style).toEqual({
+    blend: "screen",
+    mask,
+  });
+});
+
 test("Paste Attributes changes, and names, only what differs", () => {
   const source = clip("source", 0, 0, 90, { scaleX: 1.25, scaleY: 1.25 });
   const state = timeline([clip("destination", 0, 90, 90)]);

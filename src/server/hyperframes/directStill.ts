@@ -270,6 +270,7 @@ async function place(
       !still.translucent &&
       !layer.dissolve &&
       !layer.blend &&
+      !layer.clipMask &&
       (layer.moves ?? [placement]).every((move) =>
         coversFrame({ ...placement, ...move }, shown, frame),
       );

@@ -418,6 +418,7 @@ export function coversFrame({
     // A cutout or a blend shows what lies beneath it.
     !clip.background &&
     !clip.style.blend &&
+    !clip.style.mask &&
     fit !== "contain" &&
     !clip.x &&
     !clip.y &&
