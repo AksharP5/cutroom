@@ -19,6 +19,7 @@ export const LAYOUT_ATTRIBUTES = [
   KEYFRAMES_ATTRIBUTE,
   "data-cutroom-scene",
   "data-cutroom-scene-steps",
+  "data-cutroom-portrait",
   "data-hidden",
 ] as const;
 const POSITION = [

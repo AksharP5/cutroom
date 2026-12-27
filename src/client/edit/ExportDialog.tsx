@@ -62,7 +62,7 @@ import {
 import type { ExportJob } from "./export";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { stemProblem } from "../../shared/timeline/loudness";
-import { SCENE_NAMES } from "../../shared/timeline/scene";
+import { sceneName } from "../../shared/timeline/scene";
 import { TimecodeText } from "../components/TimecodeText";
 import { useTimeline } from "./timeline";
 import { transport } from "./transport";
@@ -1219,7 +1219,7 @@ function ExportDialog({
                             )
                             .map((value) => ({
                               value,
-                              label: SCENE_NAMES[value],
+                              label: sceneName(value, projectSize ?? undefined),
                             })),
                           ...(available.length > 1
                             ? [

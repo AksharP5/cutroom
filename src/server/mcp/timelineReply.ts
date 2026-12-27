@@ -10,7 +10,7 @@ import {
   versionSeconds,
   versionShortReason,
 } from "../../shared/timeline/versions";
-import { SCENE_NAMES, sceneFlashes } from "../../shared/timeline/scene";
+import { sceneFlashes, sceneName } from "../../shared/timeline/scene";
 import { syncOffsets } from "../../shared/timeline/sync";
 import { sourceOutFrame, speedPoints } from "../../shared/timeline/speed";
 import type {
@@ -777,7 +777,7 @@ export function editReply(
     const frames = to - from;
     warnings.push({
       clipId: clip.id,
-      warning: `${SCENE_NAMES[scene]} shows for ${frames} frame${frames === 1 ? "" : "s"} beside the cut at frame ${cut}. Set the scene change on frame ${cut} to avoid a flash.`,
+      warning: `${sceneName(scene, after.size)} shows for ${frames} frame${frames === 1 ? "" : "s"} beside the cut at frame ${cut}. Set the scene change on frame ${cut} to avoid a flash.`,
     });
   }
   const result = {

@@ -2107,6 +2107,10 @@ function projectMarkup(
           : null,
       ...(scene && { scene }),
       ...(steps && { sceneSteps: steps }),
+      ...((scene || steps) &&
+        element.attrs[PORTRAIT_LAYOUT] !== undefined && {
+          portraitLayout: true,
+        }),
       enabled:
         element.attrs["data-hidden"] === undefined ||
         element.attrs["data-cutroom-track-hidden"] !== undefined,
@@ -2504,6 +2508,7 @@ export const SCENE_ATTRIBUTE = "data-cutroom-scene";
 /** On a piece cut from a clip the page animates: the id of that clip. */
 export const CUT_FROM_ATTRIBUTE = "data-cutroom-cut-from";
 export const STEPS = "data-cutroom-scene-steps";
+export const PORTRAIT_LAYOUT = "data-cutroom-portrait";
 
 function readSteps(text?: string): Clip["sceneSteps"] {
   if (!text) return;
@@ -2599,7 +2604,7 @@ function adoptLayouts(
   return clips.map((clip) => {
     if (!clip.sceneSteps) {
       if (!clip.scene || (clip.scaleX ?? 1) <= 1) return clip;
-      const close = closeUp(clip.src);
+      const close = closeUp(clip.src, clip.portraitLayout);
       return close && samePlacement(clip, close)
         ? { ...clip, cameraCloseUp: true }
         : clip;
@@ -2616,11 +2621,11 @@ function adoptLayouts(
     };
     const keyframes = Object.keys(own).length ? own : null;
     if (matches(clip)) return { ...clip, keyframes };
-    if (closeUp(clip.src)) {
+    if (closeUp(clip.src, clip.portraitLayout)) {
       const close = { ...clip, cameraCloseUp: true as const, keyframes };
       if (matches(close)) return close;
     }
-    const { sceneSteps: _, ...plain } = clip;
+    const { sceneSteps: _, portraitLayout: _layout, ...plain } = clip;
     return plain;
   });
 }
@@ -2869,6 +2874,8 @@ function clipChanges(
       : null;
   if (speedSpan(before) !== speedSpan(after))
     changes.push(["data-cutroom-speed-span", speedSpan(after)]);
+  if ((element.attrs[PORTRAIT_LAYOUT] !== undefined) !== !!after.portraitLayout)
+    changes.push([PORTRAIT_LAYOUT, after.portraitLayout ? "" : null]);
   if (before.scene !== after.scene)
     changes.push([SCENE_ATTRIBUTE, after.scene ?? null]);
   // A label that no longer matches its keyframes was dropped on read; the write removes it.
@@ -4229,6 +4236,7 @@ function insertMarkup(
     ["data-track-index", String(clip.track)],
     ...(clip.link ? [["data-link", clip.link] as const] : []),
     ...(clip.scene ? [[SCENE_ATTRIBUTE, clip.scene] as const] : []),
+    ...(clip.portraitLayout ? [[PORTRAIT_LAYOUT, ""] as const] : []),
     ...(clip.sceneSteps ? [[STEPS, stepsText(clip)] as const] : []),
     ...(!clip.enabled || mixHides(mix, clip)
       ? [["data-hidden", ""] as const]

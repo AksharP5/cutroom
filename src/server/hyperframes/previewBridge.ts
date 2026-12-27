@@ -5956,6 +5956,7 @@ function installPreviewBridge(
             "data-cutroom-keyframes",
             "data-cutroom-scene",
             "data-cutroom-scene-steps",
+            "data-cutroom-portrait",
             "data-hidden",
             "data-hf-id",
             "data-x",

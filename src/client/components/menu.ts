@@ -4,10 +4,11 @@ import type { Action } from "../keymap";
 
 /**
  * One row of a context menu. A row with a keymap `action` takes its label and key hint from the
- * keymap and runs the handler that key runs, so the menu can never say or do something else.
+ * keymap and runs the handler that key runs, so the menu can never do something else. Its `label`
+ * is for an action named by what it does in this project.
  */
 export type MenuCommand = (
-  | { action: Action }
+  | { action: Action; label?: string }
   /** `keys` hints at a key the row's own surface handles, such as F2 on a focused tile. */
   | { label: string; run(): void; keys?: string }
 ) & {
@@ -32,7 +33,10 @@ export type MenuItem = MenuEntry | "separator";
 /** What a row shows: its label, and the first key bound to its action. */
 export const itemText = (item: MenuEntry) =>
   "action" in item
-    ? { label: keymap[item.action].label, keys: keymap[item.action].keys[0] }
+    ? {
+        label: item.label ?? keymap[item.action].label,
+        keys: keymap[item.action].keys[0],
+      }
     : { label: item.label, keys: "keys" in item ? item.keys : undefined };
 
 /** Letters typed within half a second of each other search together. */

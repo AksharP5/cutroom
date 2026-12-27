@@ -15,7 +15,8 @@ import { clipVisible, trackMix } from "../../shared/timeline/tracks";
 import { activeVersion } from "../../shared/timeline/versions";
 import { hasRamp } from "../../shared/timeline/speed";
 import {
-  SCENE_LAYOUT,
+  portraitScene,
+  sceneLayout,
   angleOf,
   sceneAt,
   shownScenes,
@@ -25,6 +26,7 @@ import type {
   Clip,
   CommandInput,
   Timeline,
+  TimelineView,
 } from "../../shared/timeline/schema";
 import type { Action } from "../keymap";
 import { coversFrame } from "../pipeline/layers";
@@ -64,6 +66,7 @@ export interface EditTarget {
   gap?: Gap;
   /** A stretch picked on the scene strip, which the scene keys set in place of its clips. */
   scene?: FrameRange;
+  frameSize?: TimelineView["size"];
   /** Tracks a notice already named for having their sound cut. */
   told?: ReadonlySet<number>;
   /** With the Trim tool, what comma and period do to the selected clips, switched with S. */
@@ -275,23 +278,36 @@ export function selectedScenes(
   timeline: Timeline,
   clips: readonly Clip[],
   stretch?: FrameRange,
+  frameSize?: TimelineView["size"],
 ) {
   const { runs, onlySynced } = stretch
     ? { runs: [[stretch.from, stretch.to] as const], onlySynced: true }
     : selectedRuns(timeline, clips);
   const scenes = new Set<Scene | null>();
+  let originalLayout = false;
+  let optionsSize = frameSize;
   if (runs.length)
     for (const clip of editableAngles(timeline))
       for (const [from, to] of runs) {
         const start = Math.max(from, clip.start);
         const end = Math.min(to, clipEnd(clip));
         if (start >= end) continue;
+        if ((clip.scene || clip.sceneSteps) && !clip.portraitLayout) {
+          originalLayout = true;
+          if (start > clip.start || end < clipEnd(clip))
+            optionsSize = undefined;
+        }
         scenes.add(sceneAt(clip, start) ?? null);
         for (const { frame, value } of clip.sceneSteps ?? [])
           if (clip.start + frame > start && clip.start + frame < end)
             scenes.add(typeof value === "string" ? value : null);
       }
-  return { scenes, onlySynced };
+  const [first] = scenes;
+  const previous =
+    originalLayout &&
+    scenes.size === 1 &&
+    portraitScene(first ?? null, optionsSize);
+  return { scenes, onlySynced, previous, optionsSize };
 }
 
 /**
@@ -305,12 +321,19 @@ export function sceneCommands(
   scene: Scene | null,
 ): CommandInput[] {
   const angles = editableAngles(timeline);
+  const newLayout = portraitScene(scene, target.frameSize);
   const settled = (from: number, to: number) =>
     angles.every(
       (clip) =>
         clip.start >= to ||
         clipEnd(clip) <= from ||
         ((sceneAt(clip, Math.max(clip.start, from)) ?? null) === scene &&
+          !(
+            newLayout &&
+            !clip.portraitLayout &&
+            from <= clip.start &&
+            to >= clipEnd(clip)
+          ) &&
           !clip.sceneSteps?.some(
             (step) =>
               step.frame > 0 &&
@@ -604,7 +627,8 @@ function sidesOnShow(timeline: Timeline) {
     const layout = scenes(clip).find(
       ({ from, to }) => from <= frame && frame < to,
     );
-    const box = layout && SCENE_LAYOUT[layout.scene][layout.role];
+    const box =
+      layout && sceneLayout(layout.scene, !!clip.portraitLayout)[layout.role];
     if (box === null) return null;
     return {
       covers:
