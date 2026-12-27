@@ -1229,6 +1229,15 @@ test("viewport zoom skips duplicate scroll notifications while preserving anchor
     );
     emit("scroll");
 
+    // The playhead has not moved. A seek still needs to reveal it after a pan in this frame.
+    scroller.scrollLeft = 0;
+    view.follow(anchorFrame, 0);
+    expect(anchorFrame * view.state().ppf - scroller.scrollLeft).toBeCloseTo(
+      500,
+      0,
+    );
+    emit("scroll");
+
     // Verify follow() still notifies when its scroll event arrives.
     const publishedAt = scroller.scrollLeft;
     changes = 0;

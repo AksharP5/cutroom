@@ -152,6 +152,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     starting: false,
     /** The preview failed before it showed anything, so nothing plays until one loads. */
     blocked: false,
+    /** An explicit seek can bring the current frame back into view after a pan. */
+    seeks: 0,
     /** Counts frame steps, so a step's sound can follow it. */
     steps: 0,
     /** A preview can finish a few frames past Pause. This is still playback, not a seek. */
@@ -218,12 +220,12 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       : { first: 0, end: duration };
   }
 
-  function park(frame: number, held: Hold = false) {
+  function park(frame: number, held: Hold = false, seeks = get().seeks) {
     cancelStart();
     around = null;
     cancelAnimationFrame(tick);
     player?.pause();
-    set({ state: stopped, frame, held, momentary: false });
+    set({ state: stopped, frame, held, momentary: false, seeks });
     if (!held) show(frame);
   }
 
@@ -509,7 +511,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         show(get().frame);
         return;
       }
-      park(clamp(frame));
+      park(clamp(frame), false, get().seeks + 1);
     },
     /**
      * Moves the playhead with an edit, such as Q's ripple trim or a placement, and stops.

@@ -172,7 +172,7 @@ Space on the last frame plays from the start, or from In with Loop on. Pressed w
 
 Shift+`/` does the same around the clip Q and W would act on, with its linked partners, whatever is selected. With no clip under the playhead it says so. In the source viewer it plays the whole source.
 
-Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom. Alt+Z fills the timeline with the selected clips or gap, or zooms in on the selected cut.
+Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. Home and End bring the playhead back into view even if it was already on the first or last frame. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom. Alt+Z fills the timeline with the selected clips or gap, or zooms in on the selected cut.
 
 Ctrl+Alt+Shift+V starts recording a voiceover at the playhead, even with no track armed. Speak once it says Recording: until playback moves it says Starting, and stopping then saves nothing. While it records, that key, Space and K stop and save the take. While it records, playback keeps time with the microphone, so on a busy computer the picture skips ahead instead of waiting for a clip to load. If playback stands still for four seconds, the take stops and is saved. The take keeps everything you said. A take that runs past the end of the timeline keeps the rest in its file, and a notice says how much. Esc stops and asks before discarding it, even from a field.
 

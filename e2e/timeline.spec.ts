@@ -907,3 +907,37 @@ for (const [width, height] of [
           .toBe(true);
       });
   });
+
+test("Home and End reveal the playhead even when it is already on that frame", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Reveal playhead", duration: 60 },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const scroller = page.locator(".tl-scroll");
+  const { x: left } = (await page.locator(".tl-ruler").boundingBox())!;
+  const { x, width } = (await scroller.boundingBox())!;
+  const visible = async () => {
+    const box = (await page.locator(".tl-playhead").boundingBox())!;
+    const centre = box.x + box.width / 2;
+    return centre >= left - 1 && centre < x + width;
+  };
+  await page.keyboard.press("Control+4");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Control+=");
+  for (const key of ["Home", "End"]) {
+    await page.keyboard.press(key);
+    await expect.poll(visible).toBe(true);
+    await scroller.evaluate((el, first) => {
+      el.scrollLeft = first ? el.scrollWidth : 0;
+    }, key === "Home");
+    await expect.poll(visible).toBe(false);
+    await page.keyboard.press(key);
+    await expect.poll(visible).toBe(true);
+  }
+});

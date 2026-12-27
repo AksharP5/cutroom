@@ -103,7 +103,7 @@ const pinStates = {
 
 /**
  * The transport's playhead, read without rendering. The store also changes for mute, loop and
- * every timeline edit; only a frame change may move the view, or an agent's edit would pull it
+ * every timeline edit. Only a frame change or seek may move the view, or an agent's edit would pull it
  * back to the playhead.
  */
 const clock: TimelineClock = {
@@ -116,7 +116,8 @@ const clock: TimelineClock = {
     useTransport.subscribe((state, previous) => {
       if (onStart && state.state !== previous.state && velocity(state.state))
         onStart();
-      if (state.frame !== previous.frame) listener();
+      if (state.frame !== previous.frame || state.seeks !== previous.seeks)
+        listener();
     }),
 };
 
