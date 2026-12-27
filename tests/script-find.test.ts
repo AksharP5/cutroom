@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findInScript, timesSaid } from "../src/client/components/scriptFind";
+import { scriptSearch, timesSaid } from "../src/client/components/scriptFind";
 import type { ScriptWord } from "../src/client/components/scriptLines";
 import { findRepeats } from "../src/shared/repeats";
 
@@ -15,7 +15,7 @@ const script = (text: string): ScriptWord[] =>
     timelineEnd: index + 1,
   }));
 const found = (text: string, query: string) =>
-  findInScript(script(text), query).map((match) =>
+  scriptSearch(script(text))(query).map((match) =>
     match.map((word) => word.text).join(" "),
   );
 

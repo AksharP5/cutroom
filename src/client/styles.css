@@ -3167,17 +3167,31 @@ button.chat-steps[data-finished]:hover {
 .script-layout .panel-view {
   padding-inline: 6px;
 }
+.script-panel[data-finding] {
+  padding-top: 0;
+}
+.script-panel[data-finding] .script-layout {
+  order: -1;
+  padding-bottom: 6px;
+}
 .script-find {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1);
+  align-items: center;
+  width: 100%;
+}
+.script-find .media-search {
+  margin: 0;
+}
+.script-find-actions {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 2px;
-  width: 100%;
 }
-.script-find input {
-  flex: 1;
-  min-width: 0;
-  height: var(--size-row);
-  font-size: var(--type-sm);
+.script-find-actions .script-find-previous {
+  margin-left: auto;
 }
 .script-find [role="status"] {
   padding: 0 6px;
