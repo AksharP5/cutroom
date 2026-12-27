@@ -737,8 +737,7 @@ export function App() {
         compositionPath &&
         compositionPath !== useTimeline.getState().composition
       ) {
-        openComposition(expectedProject, compositionPath, time);
-        return;
+        return openComposition(expectedProject, compositionPath, time);
       }
       const frame = () => toFrames(time, useTransport.getState().fps);
       // Restored speech can extend a timeline we haven't read yet. A trailing cut already

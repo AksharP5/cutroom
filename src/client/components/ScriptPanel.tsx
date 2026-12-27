@@ -489,7 +489,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     time: number,
     compositionPath?: string,
     word?: TranscriptWord,
-  ) => void;
+  ) => Promise<void>;
   onAsk: (prompt: string) => void;
 }) {
   const [media, setMedia] = useState<MediaClip[] | null>(null);
@@ -1305,6 +1305,17 @@ export const ScriptPanel = memo(function ScriptPanel({
       if (first) showWord(first);
     }
   }, [matches]);
+  // A click in the text already shows where the reader wants to be. Opening
+  // its timeline can move the clock more than once before it reaches the word.
+  const positioning = useRef(0);
+  const fromScript = useCallback(async (move: () => Promise<void> | void) => {
+    positioning.current++;
+    try {
+      await move();
+    } finally {
+      positioning.current--;
+    }
+  }, []);
   /** Where the playhead was when Script last showed it. */
   const followed = useRef<{ script: string; frame: number } | null>(null);
   // The word under the playhead is marked on the page directly: the playhead moves every frame
@@ -1331,7 +1342,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     let markedId: number | undefined;
     let near: Element | undefined;
     const mark = (moved: boolean) => {
-      const { frame, fps } = transport.use.getState();
+      const { frame, fps, held } = transport.use.getState();
       const time = Math.round(frameTime(frame, fps) * 1_000_000) / 1_000_000;
       let low = 0;
       let high = placed.length;
@@ -1347,7 +1358,13 @@ export const ScriptPanel = memo(function ScriptPanel({
         followed.current = { script: active.id, frame };
         const nearest = buttons.current?.[(found ?? placed[0])?.index ?? -1];
         if (nearest !== near) {
-          if (!drag.current && (moved || onScreen(near)) && !onScreen(nearest))
+          if (
+            !held &&
+            !positioning.current &&
+            !drag.current &&
+            (moved || onScreen(near)) &&
+            !onScreen(nearest)
+          )
             nearest?.scrollIntoView({ block: "center" });
           near = nearest;
         }
@@ -1382,9 +1399,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       const played =
         velocity(previous.state) !== 0 &&
         Math.abs(state.frame - previous.frame) * den <= num;
-      mark(
-        !played && !state.held && state.corrections === previous.corrections,
-      );
+      mark(!played && state.corrections === previous.corrections);
     });
     const stopTimeline = useTimeline.subscribe((state, previous) => {
       if (state.composition !== previous.composition) mark(true);
@@ -1407,11 +1422,14 @@ export const ScriptPanel = memo(function ScriptPanel({
     [words],
   );
   const seekTo = useCallback(
-    (word: TranscriptWord | undefined) => {
+    (word: TranscriptWord | undefined, source: "text" | "caption" = "text") => {
       const time = word?.timelineStart ?? word?.cutAt;
-      if (active && time !== undefined) onSeek(time, active.sourceFile, word);
+      if (!active || time === undefined) return;
+      const move = () => onSeek(time, active.sourceFile, word);
+      if (source === "text") void fromScript(move);
+      else void move();
     },
-    [active, onSeek],
+    [active, onSeek, fromScript],
   );
   const onWordClick = useCallback(
     (word: ScriptWord, extend: boolean, toggle: boolean) => {
@@ -1739,15 +1757,17 @@ export const ScriptPanel = memo(function ScriptPanel({
       if (direct && useTimeline.getState().composition !== active.sourceFile) {
         // The playhead must belong to this timeline before it can follow the saved splice.
         const first = direct[0]!;
-        openComposition(
-          projectId,
-          active.sourceFile,
-          first.timelineStart ?? first.cutAt ?? 0,
-          () => {
-            // If Play is queued, let the viewer register the save before playback starts.
-            if (transport.use.getState().starting) flushSync(follow);
-            else follow();
-          },
+        void fromScript(() =>
+          openComposition(
+            projectId,
+            active.sourceFile,
+            first.timelineStart ?? first.cutAt ?? 0,
+            () => {
+              // If Play is queued, let the viewer register the save before playback starts.
+              if (transport.use.getState().starting) flushSync(follow);
+              else follow();
+            },
+          ),
         );
       } else follow();
       const { view, also, saved, notices } = await edit;
@@ -2115,7 +2135,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             projectId={projectId}
             transcriptId={active.id}
             words={captioned}
-            onSeek={seekTo}
+            onSeek={(word) => seekTo(word, "caption")}
             visible={visible}
             captions={activeCaptions}
             busy={busy}
