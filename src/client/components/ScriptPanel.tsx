@@ -835,8 +835,13 @@ export const ScriptPanel = memo(function ScriptPanel({
   // Once someone starts editing, late waveform results belong between the words.
   const keepPauses = !checking || !!wordEdit || selected.length > 0;
   useLayoutEffect(() => {
-    readingLayout.current =
-      showCutWords && page ? { ...page, keepPauses } : null;
+    if (showCutWords && page) readingLayout.current = { ...page, keepPauses };
+    else if (
+      !page ||
+      readingLayout.current?.view !== page.view ||
+      readingLayout.current.layout !== page.layout
+    )
+      readingLayout.current = null;
   }, [page, showCutWords, keepPauses]);
   const { lines, words, playing, pauses, positions } = useMemo(() => {
     if (!page)
@@ -1081,7 +1086,11 @@ export const ScriptPanel = memo(function ScriptPanel({
   const buttons = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const [query, setQuery] = useState<string | null>(null);
   const finding = query !== null;
-  const reading = useRef<{ word: ScriptWord; top: number } | null>(null);
+  type ReadingPosition = { word: ScriptWord; top: number };
+  const reading = useRef<
+    (ReadingPosition & { inside?: ReadingPosition }) | null
+  >(null);
+  const folded = useRef<(ReadingPosition & { scroll: number }) | null>(null);
   const rememberPosition = (
     disappears?: (word: ScriptWord) => boolean,
     point = focus.current,
@@ -1089,16 +1098,19 @@ export const ScriptPanel = memo(function ScriptPanel({
     const list = wordList.current;
     const pane = list?.closest(".notebook-content");
     const nodes = buttons.current;
-    if (!list || !pane?.scrollTop || !nodes || nodes.length !== words.length)
+    if (!list || !pane || !nodes || nodes.length !== words.length) return;
+    if (folded.current && folded.current.scroll !== pane.scrollTop)
+      folded.current = null;
+    if (!pane.scrollTop) {
+      reading.current = folded.current;
       return;
+    }
     const header = list.previousElementSibling!.getBoundingClientRect();
+    const footer = list.nextElementSibling!.getBoundingClientRect();
     const button = point && nodes[point.index];
     if (point && button && !disappears?.(point)) {
       const { top, bottom } = button.getBoundingClientRect();
-      if (
-        top >= header.bottom &&
-        bottom <= list.nextElementSibling!.getBoundingClientRect().top
-      ) {
+      if (top >= header.bottom && bottom <= footer.top) {
         reading.current = { word: point, top };
         return;
       }
@@ -1111,12 +1123,25 @@ export const ScriptPanel = memo(function ScriptPanel({
         low = mid + 1;
       else high = mid;
     }
+    if (!words[low]) return;
+    const first = low;
     while (words[low] && disappears?.(words[low]!)) low++;
-    if (words[low])
-      reading.current = {
-        word: words[low],
-        top: nodes[low]!.getBoundingClientRect().top,
-      };
+    const next = nodes[low]?.getBoundingClientRect();
+    if (next && (first === low || next.bottom <= footer.top)) {
+      reading.current = { word: words[low]!, top: next.top };
+      return;
+    }
+    // The passage fills the screen. Centre the join and keep the reader's
+    // place inside it in case they show it again without scrolling away.
+    const inside = {
+      word: words[first]!,
+      top: nodes[first]!.getBoundingClientRect().top,
+    };
+    reading.current = {
+      word: words[low] ?? inside.word,
+      top: next ? (header.bottom + footer.top - next.height) / 2 : inside.top,
+      inside,
+    };
   };
   useLayoutEffect(() => {
     const list = wordList.current;
@@ -1143,13 +1168,19 @@ export const ScriptPanel = memo(function ScriptPanel({
   useLayoutEffect(() => {
     let frame: number | undefined;
     if (reading.current) {
-      const { word, top } = reading.current;
-      const found = locate(word);
+      const { inside, word } = reading.current;
+      const previous = folded.current;
+      const revealed = previous && locate(previous.word);
+      const found = revealed ?? locate(word);
+      const top = previous && revealed ? previous.top : reading.current.top;
+      folded.current = null;
       const pane = wordList.current?.closest(".notebook-content");
       const button = found && buttons.current?.[found.index];
-      if (pane && button) {
+      if (pane) {
         const align = () => {
-          pane.scrollTop += button.getBoundingClientRect().top - top;
+          if (button)
+            pane.scrollTop += button.getBoundingClientRect().top - top;
+          if (inside) folded.current = { ...inside, scroll: pane.scrollTop };
         };
         align();
         frame = requestAnimationFrame(align);
