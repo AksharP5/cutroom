@@ -1,3 +1,7 @@
+// Cutroom: queued work needs its caller's scene variables and preview copies, even when
+// the previous request starts the next job from its own async context.
+import { AsyncResource } from "node:async_hooks";
+
 type ThumbnailGenerationValue = Buffer | null;
 type GenerationWork<T> = (signal: AbortSignal) => Promise<T>;
 
@@ -41,7 +45,7 @@ export class ThumbnailGenerationCoordinator<T = ThumbnailGenerationValue> {
         controller: new AbortController(),
         leases: 0,
         state: "queued",
-        work,
+        work: AsyncResource.bind(work),
         promise,
         resolve,
         reject,

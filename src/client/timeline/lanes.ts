@@ -1008,6 +1008,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         box.style.transform = `translate(${piece.start * ppf}px, ${row.top}px) scaleX(${Math.max(1, piece.duration * ppf - CLIP_GAP)})`;
       }
     bodies.current?.scene({
+      preview: shown !== timeline,
       rows: shownRows,
       tracks: shown === timeline ? tracks : clipsByTrack(shown.clips),
       fps: shown.fps,

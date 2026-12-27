@@ -42,7 +42,12 @@ import type { FrameRange } from "../timeline/math";
 import { agentSpans } from "../timeline/math";
 import type { AgentSpan } from "../timeline/math";
 import { PreviewRevisionSchema } from "../../shared/preview";
-import { announceMissedChange, api, subscribeProjectEvents } from "../api";
+import {
+  announceMissedChange,
+  api,
+  subscribeProjectEvents,
+  subscribePreviewChanges,
+} from "../api";
 import { committable } from "./notes";
 import { scriptEdits, useProjectNotes } from "./noteStore";
 import type { ScriptRevision } from "./noteStore";
@@ -126,15 +131,6 @@ import { Viewer, ZOOM_STEPS } from "./Viewer";
 import { useFollowVariables } from "./variables";
 import type { Zoom } from "./Viewer";
 
-/** A file change from the preview server's watcher, which owns preview invalidation. */
-const previewChangeSchema = z.object({
-  projectId: z.string(),
-  path: z.string(),
-  /** The file's content version after the change; null when it was removed. */
-  version: z.string().nullable(),
-  affectsPreview: z.boolean(),
-  affectedCompositions: z.array(z.string()).nullable(),
-});
 const projectFileEventSchema = z.object({
   changed: z.string(),
   timelineSaveEcho: z.literal(true).optional(),
@@ -437,23 +433,14 @@ export function EditPage({
         }
       },
     );
-    const stopPreview = subscribeProjectEvents(
+    const stopPreview = subscribePreviewChanges(
       projectId,
-      "file-change",
-      (event) => {
-        const change = previewChangeSchema.safeParse(
-          JSON.parse(String(event.data)),
-        );
+      ({ path, version, affectedCompositions }) => {
         if (
-          change.success &&
-          change.data.projectId === projectId &&
-          change.data.affectsPreview &&
-          (change.data.affectedCompositions?.includes(
-            useTimeline.getState().composition,
-          ) ??
-            true)
+          !affectedCompositions ||
+          affectedCompositions.includes(useTimeline.getState().composition)
         )
-          refreshPreview(change.data.path, change.data.version);
+          refreshPreview(path, version);
       },
     );
     let shown: string | undefined;

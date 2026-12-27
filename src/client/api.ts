@@ -52,6 +52,27 @@ export function subscribeProjectEvents(
   };
 }
 
+/** A file change from the preview server's watcher, which owns preview invalidation. */
+const previewChangeSchema = z.object({
+  projectId: z.string(),
+  path: z.string(),
+  /** The file's content version after the change; null when it was removed. */
+  version: z.string().nullable(),
+  affectsPreview: z.boolean(),
+  affectedCompositions: z.array(z.string()).nullable(),
+});
+
+export function subscribePreviewChanges(
+  projectId: string,
+  changed: (change: z.infer<typeof previewChangeSchema>) => void,
+) {
+  return subscribeProjectEvents(projectId, "file-change", (event) => {
+    const change = previewChangeSchema.safeParse(JSON.parse(event.data)).data;
+    if (change?.projectId === projectId && change.affectsPreview)
+      changed(change);
+  });
+}
+
 /** Tells this tab of a file that changed while its events were lost, as the server would have. */
 export function announceMissedChange(
   projectId: string,
