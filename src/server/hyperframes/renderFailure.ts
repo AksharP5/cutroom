@@ -17,6 +17,9 @@ export class ExportStageError extends Error {
   }
 }
 
+/** Why the worker won't start the export, worded for the editor. */
+export class ExportRefusal extends Error {}
+
 const stages = {
   compile: [
     "Preparing the composition",
@@ -48,6 +51,11 @@ const stages = {
 export const MISSING_BROWSER =
   "Cutroom needs Google Chrome or Chromium for this. Install one, then try again. Chromium from the Snap Store does not work.";
 
+export const diskFull = (cause: string) =>
+  /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|MB of temporary frame storage/i.test(
+    cause,
+  );
+
 /** Keep browser diagnostics and stacks in the server log, and give the editor a next step. */
 export function renderFailure(reported: ExportStage["code"], cause: string) {
   // HyperFrames' chunk renderer fails inside capture, whichever startup step was last reported.
@@ -61,12 +69,13 @@ export function renderFailure(reported: ExportStage["code"], cause: string) {
     return `${label} failed. The pictures extracted for clip ${missing} were not where frame capture looked for them. This is a Cutroom bug; try again, and report it if it repeats.`;
   if (/\[BrowserManager\] No verified browser/.test(cause))
     return MISSING_BROWSER;
+  if (/Page crashed/i.test(cause))
+    return "The browser page drawing the export crashed. Try again, and report it if it repeats.";
+  const busy = /kept the page busy for (\d+)ms/.exec(cause)?.[1];
+  if (busy)
+    return `The browser page drawing the export did not respond for ${Math.round(Number(busy) / 1000)} seconds, so the export stopped. A script that never finishes or many videos playing at once can cause this.`;
   const prefix = `${label} failed.`;
-  if (
-    /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|MB of temporary frame storage/i.test(
-      cause,
-    )
-  )
+  if (diskFull(cause))
     return `${prefix} Free space on the export and Cutroom data drives, then try again.`;
   if (/\b(?:EPIPE|EIO)\b|unknown error, write|broken pipe/i.test(cause))
     return `${prefix} A write stopped before it finished. Check available disk space. ${retry}`;

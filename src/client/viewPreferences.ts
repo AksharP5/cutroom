@@ -42,6 +42,7 @@ export function createViewPreferences<T extends object>(
     void api(target.path, schema, { signal: target.closing.signal })
       .then((settings) => {
         if (open !== target || target.reads !== sequence) return;
+        reportEditorError("preferences", null);
         target.queue.latest = settings;
         if (
           JSON.stringify(settings) !== JSON.stringify(usePreferences.getState())
@@ -51,7 +52,7 @@ export function createViewPreferences<T extends object>(
       })
       .catch((error: unknown) => {
         if (!target.closing.signal.aborted && target.reads === sequence)
-          reportEditorError("timeline", error);
+          reportEditorError("preferences", error);
       });
   }
 
@@ -68,11 +69,11 @@ export function createViewPreferences<T extends object>(
           body: JSON.stringify(settings),
         });
       } catch (error) {
-        reportEditorError("timeline", error);
-        if (
+        const retries =
           error instanceof TypeError ||
-          (error instanceof ApiError && error.status >= 500)
-        ) {
+          (error instanceof ApiError && error.status >= 500);
+        reportEditorError(retries ? "preferences" : "timeline", error);
+        if (retries) {
           queue.pending ??= settings;
           // Reconnect may arrive before the failed request finishes. Otherwise wait for it.
           if (queue.resumed) continue;

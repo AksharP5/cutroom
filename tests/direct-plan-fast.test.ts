@@ -72,7 +72,7 @@ test("equal layers paint in document order even when the front clip starts first
   });
 });
 
-test("a range starting inside a dissolve keeps its original timing and captures only the dip", () => {
+test("a range starting inside a dissolve and a dip keeps both on their original timing", () => {
   const html = pageHtml(
     videoTag("base", 0, 4, 0) +
       videoTag(
@@ -105,14 +105,17 @@ test("a range starting inside a dissolve keeps its original timing and captures 
     },
     {
       start: 75,
-      end: 90,
-      kind: "capture",
-      reason: 'The dip on "shot" needs the whole frame',
+      end: 83,
+      src: "shot.mp4",
+      dip: { start: 75, frames: 15, edge: "out" },
+      adjustments: [{ adjust: { temperature: 0.2 } }],
     },
+    { start: 83, end: 90, src: "base.mp4" },
     { start: 90, end: 105, src: "base.mp4" },
   ]);
   expect(segments[1]).not.toHaveProperty("dissolve");
-  expect(segments[3]).not.toHaveProperty("adjustments");
+  expect(segments[3]).toHaveProperty("adjustments");
+  expect(segments[4]).not.toHaveProperty("adjustments");
 });
 
 test("stylesheet refusals follow document order and distinguish pseudo-elements from harmless rules", () => {

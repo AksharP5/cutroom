@@ -19,6 +19,7 @@ import { adjustmentSources } from "./adjustmentCapture.ts";
 import { projectPath } from "../projects/path.ts";
 import { DirectPlanSchema, foregroundSpans } from "./directSchema.ts";
 import type { TitleLayer, VideoEncoder } from "./directExport.ts";
+import { PARALLEL_ENCODES, planSourceParts } from "./exportMemory.ts";
 import { NVENC, NvencError, nvencReason, type NvencSettings } from "./nvenc.ts";
 import {
   ExportFormatSchema,
@@ -34,9 +35,10 @@ import type {
 import type { ExportDeliveryGain } from "../../shared/export.ts";
 import { FpsSchema } from "../../shared/timeline/schema.ts";
 import { sampleGridAudio } from "./audioClock.ts";
-import { ExportStageError } from "./renderFailure.ts";
+import { diskFull, ExportRefusal, ExportStageError } from "./renderFailure.ts";
 import { lockFrameCache } from "./renderCache.ts";
-import { pngFrameBytes } from "./pngFrameBytes.ts";
+import { losslessFrames } from "./pngFrameBytes.ts";
+import { workerAbort } from "../workerAbort.ts";
 
 const Input = z.object({
   projectDir: z.string(),
@@ -65,6 +67,15 @@ const Input = z.object({
     .object({
       plan: DirectPlanSchema,
       html: z.string(),
+      /** What the source parts are budgeted against, and what captures beside them. */
+      memory: z.object({
+        available: z.number(),
+        total: z.number(),
+        closableWindow: z.boolean().optional(),
+        threads: z.int().positive(),
+        decodeThreads: z.int().positive(),
+        beside: z.number(),
+      }),
       /** The entry document with idle video sources detached. */
       captureSource: z.string().optional(),
       layers: z
@@ -86,8 +97,10 @@ const Input = z.object({
         })
         .optional(),
       captureBrowsers: z.int().positive().optional(),
-      /** Source encoders beside the capture browsers. */
+      /** Source encoders at once. */
       captureEncoders: z.int().positive().optional(),
+      /** Memory is too short for both at once: the source parts encode before the browsers start. */
+      encodeFirst: z.boolean().default(false),
       /** Why frame capture would not fit in memory; a fallback fails with it instead of starting. */
       captureRefusal: z.string().optional(),
     })
@@ -98,9 +111,7 @@ class TitleCaptureError extends Error {
     super(`Could not capture "${overlay}" on a transparent layer`, { cause });
   }
 }
-const abort = new AbortController();
-process.once("SIGTERM", () => abort.abort());
-process.once("SIGINT", () => abort.abort());
+const abort = workerAbort();
 const send = (event: unknown) =>
   process.stdout.write(`CUTROOM_RENDER:${JSON.stringify(event)}\n`);
 const progress = (job: RenderProgress) => {
@@ -117,7 +128,7 @@ const OverlayBatchInput = z.object({
     projectDir: z.string(),
     entryFile: z.string(),
     fps: FpsSchema,
-    quality: ExportQualitySchema,
+    browsers: z.int().positive(),
     scratchDir: z.string(),
     overlays: z.array(
       z.object({
@@ -136,6 +147,9 @@ const OverlayBatchInput = z.object({
 });
 
 type OverlayBatch = z.infer<typeof OverlayBatchInput>["overlayBatch"];
+
+/** Starting a browser takes as long as capturing about this many overlay frames. */
+const FRAMES_PER_OVERLAY_BROWSER = 40;
 
 const VIRTUAL_TIME_SCRIPT_PATTERN =
   /\b(?:Date|Math\.random|performance\.now|requestAnimationFrame|setTimeout|setInterval)\b/;
@@ -314,7 +328,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
     getEncoderPreset,
     initializeSession,
   } = await import("@hyperframes/engine");
-  const { holdProRes } = await import("./holdProRes.ts");
+  const { capturedFrames, holdProRes } = await import("./holdProRes.ts");
 
   const logger = createConsoleLogger("warn");
   const batchCompiledDir = join(batch.scratchDir, "compiled");
@@ -345,11 +359,11 @@ async function runOverlayBatch(batch: OverlayBatch) {
   type Lease = Awaited<ReturnType<typeof acquireBrowser>>;
   type Session = Awaited<ReturnType<typeof createCaptureSession>>;
   const keepAliveLeases = new Map<string, Lease>();
-  let activeSession: Session | null = null;
+  const activeSessions = new Set<Session>();
 
   const onAbort = () => {
     for (const lease of keepAliveLeases.values()) lease.forceRelease();
-    activeSession?.browserLease?.forceRelease();
+    for (const session of activeSessions) session.browserLease?.forceRelease();
   };
   abort.signal.addEventListener("abort", onAbort, { once: true });
 
@@ -449,22 +463,8 @@ async function runOverlayBatch(batch: OverlayBatch) {
           throw new Error("Composition has no duration.");
         }
 
-        const heldFrames = item.holds
-          ? Array.from(
-              new Set([
-                item.start,
-                ...item.holds.filter(
-                  (frame) => frame > item.start && frame < item.end,
-                ),
-              ]),
-            ).sort((a, b) => a - b)
-          : undefined;
-        const useHolds = Boolean(
-          heldFrames && heldFrames.length < totalSpanFrames,
-        );
-        const framesToCapture = useHolds
-          ? heldFrames!
-          : Array.from({ length: totalSpanFrames }, (_, i) => item.start + i);
+        const framesToCapture = capturedFrames(item);
+        const useHolds = framesToCapture.length < totalSpanFrames;
 
         // Swap the compiled overlay HTML & sub-compositions in the shared compiledDir.
         await rm(batchCompiledDir, { recursive: true, force: true });
@@ -502,6 +502,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
               height: compiled.height,
               captureMode: "screenshot",
               requiresWebGpu,
+              injectsVideoFrames: false,
             },
             captureCfg,
           );
@@ -529,32 +530,33 @@ async function runOverlayBatch(batch: OverlayBatch) {
           pageMotionBlur: "distributed-render" as const,
           lockWarmupTicks: true,
           requiresWebGpu,
+          injectsVideoFrames: false,
         };
 
-        const session = await createCaptureSession(
-          fileServer.url,
-          framesDir,
-          captureOptions,
-          null,
-          captureCfg,
-        );
-        activeSession = session;
-        try {
+        const openSession = async (config: typeof captureCfg) => {
+          const session = await createCaptureSession(
+            fileServer.url,
+            framesDir,
+            captureOptions,
+            null,
+            config,
+          );
+          activeSessions.add(session);
           await initializeSession(session);
           abort.signal.throwIfAborted();
-          if (compiled.staticDuration <= 0) {
-            const dynamicDuration = await getCompositionDuration(session);
-            if (!dynamicDuration || dynamicDuration <= 0) {
-              throw new Error("Composition has no duration.");
-            }
-          }
-          let lastReportedAt = 0;
-          for (let i = 0; i < framesToCapture.length; i++) {
+          return session;
+        };
+        let next = 0;
+        let done = 0;
+        let lastReportedAt = 0;
+        const captureNext = async (session: Session) => {
+          while (next < framesToCapture.length) {
             abort.signal.throwIfAborted();
-            const frame = framesToCapture[i]!;
+            const index = next++;
+            const frame = framesToCapture[index]!;
             const time = (frame * batch.fps.den) / batch.fps.num;
-            await captureFrame(session, i, time);
-            const done = i + 1;
+            await captureFrame(session, index, time);
+            done++;
             const now = Date.now();
             if (
               done === 1 ||
@@ -574,9 +576,55 @@ async function runOverlayBatch(batch: OverlayBatch) {
               });
             }
           }
+        };
+        // Only Cutroom's own captions and titles have holds, and any of their frames can be drawn
+        // without the ones before it. A scene's script may count on seeing every frame in order.
+        const browsers = item.holds
+          ? Math.min(
+              batch.browsers,
+              PARALLEL_ENCODES,
+              Math.ceil(framesToCapture.length / FRAMES_PER_OVERLAY_BROWSER),
+            )
+          : 1;
+        try {
+          const first = async () => {
+            const session = await openSession(captureCfg);
+            if (compiled.staticDuration <= 0) {
+              const dynamicDuration = await getCompositionDuration(session);
+              if (!dynamicDuration || dynamicDuration <= 0) {
+                throw new Error("Composition has no duration.");
+              }
+            }
+            await captureNext(session);
+          };
+          // A further browser that cannot start leaves its frames to the others.
+          const further = async () => {
+            const session = await openSession({
+              ...captureCfg,
+              enableBrowserPool: false,
+            }).catch((error: unknown) => {
+              console.warn("Could not start another overlay browser:", error);
+            });
+            if (session) await captureNext(session);
+          };
+          const lanes = [
+            first(),
+            ...Array.from({ length: browsers - 1 }, further),
+          ].map((lane) =>
+            lane.catch((error: unknown) => {
+              next = framesToCapture.length;
+              throw error;
+            }),
+          );
+          await Promise.allSettled(lanes);
+          await Promise.all(lanes);
         } finally {
-          activeSession = null;
-          await closeCaptureSession(session).catch(() => {});
+          await Promise.all(
+            Array.from(activeSessions, (session) =>
+              closeCaptureSession(session).catch(() => {}),
+            ),
+          );
+          activeSessions.clear();
         }
         abort.signal.throwIfAborted();
 
@@ -654,6 +702,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
                 frames: framesToCapture,
                 end: item.end,
                 fps: batch.fps,
+                repeat: false,
                 signal: abort.signal,
               });
             }
@@ -703,10 +752,6 @@ async function runOverlayBatch(batch: OverlayBatch) {
   } finally {
     abort.signal.removeEventListener("abort", onAbort);
     await waitPendingEncode().catch(() => {});
-    if (activeSession) {
-      await closeCaptureSession(activeSession).catch(() => {});
-      activeSession = null;
-    }
     if (abort.signal.aborted) {
       for (const lease of keepAliveLeases.values()) lease.forceRelease();
     } else {
@@ -779,7 +824,6 @@ try {
   // output file, which is written after the frames.
   const { bavail, bsize } = await statfs(cacheDir ?? input.scratchDir);
   const free = input.freeBytes ?? bavail * bsize;
-  let room = free / 2;
   const seconds = (frame: number) =>
     (frame * input.options.fps.den) / input.options.fps.num;
   // A colour adjustment counts only where it is exported.
@@ -788,7 +832,19 @@ try {
     const to = Math.min(end, range ? seconds(range.end) : end);
     return to > from ? [{ start: from, end: to }] : [];
   });
-  const frameBytes = new Map<string, Promise<number>>();
+  const size = (amount: number) =>
+    amount < 1024 ** 3
+      ? `${Math.round(amount / 1024 ** 2)} MB`
+      : `${(amount / 1024 ** 3).toFixed(1)} GB`;
+  const fits = losslessFrames(
+    free / 2,
+    (bytes, left) =>
+      send({
+        type: "note",
+        note: `Graded footage was exported from compressed frames, so its colours can be a few levels off. Exporting it exactly needs at least ${size(free - 2 * left + 2 * bytes)} free; ${size(free)} is free now.`,
+      }),
+    abort.signal,
+  );
   const videoFrameFormat: NonNullable<RenderHost["videoFrameFormat"]> = async (
     video,
     path,
@@ -801,26 +857,10 @@ try {
       !graded.some(({ start, end }) => start < video.end && video.start < end)
     )
       return undefined;
-    const key = `${path}\n${pictures.samples.join(",")}`;
-    const sampled =
-      frameBytes.get(key) ?? pngFrameBytes(path, metadata, pictures.samples);
-    frameBytes.set(key, sampled);
-    const bytes = pictures.count * (await sampled);
-    if (room === -Infinity) return undefined;
-    if (bytes <= room) {
-      room -= bytes;
-      return "png";
-    }
-    const size = (amount: number) =>
-      amount < 1024 ** 3
-        ? `${Math.round(amount / 1024 ** 2)} MB`
-        : `${(amount / 1024 ** 3).toFixed(1)} GB`;
-    send({
-      type: "note",
-      note: `Graded footage was exported from compressed frames, so its colours can be a few levels off. Exporting it exactly needs at least ${size(free - 2 * room + 2 * bytes)} free; ${size(free)} is free now.`,
-    });
-    room = -Infinity;
-    return undefined;
+    const { width, height } = metadata;
+    return (await fits({ path, width, height, ...pictures }))
+      ? "png"
+      : undefined;
   };
   let spanProgress = progress;
   // The span runs again when NVENC fails, so the last mix's gain is the delivered one.
@@ -839,6 +879,7 @@ try {
       },
       scopedMedia: input.scopedMedia,
       quality: input.options.quality,
+      webm: input.options.format === "webm",
       deliveryLoudness: input.loudness && {
         targetLufs: input.loudness,
         applied: (gain) => (deliveredGain = gain),
@@ -860,7 +901,7 @@ try {
     resolveConfig,
   } = await import("@hyperframes/producer");
   // It imports the engine, so it loads only once the isolation hooks are registered.
-  const { encodeSourceParts, exportDirect, prepareDirectExport } =
+  const { encodeSourceParts, exportDirect, prepareDirectExport, sourceLoad } =
     await import("./directExport.ts");
   const direct =
     input.direct &&
@@ -876,7 +917,7 @@ try {
   const fallback = (reason: string) => {
     if (!input.direct) return;
     if (input.direct.captureRefusal)
-      throw new Error(input.direct.captureRefusal);
+      throw new ExportRefusal(input.direct.captureRefusal);
     console.warn(`Exporting with frame capture: ${reason}.`);
     send({
       type: "capture-fallback",
@@ -886,6 +927,24 @@ try {
   if (direct && "reason" in direct) fallback(direct.reason);
   let pieces = direct && "pieces" in direct ? direct.pieces : undefined;
   const layers = input.direct?.layers;
+  const { plan: directPlan, memory } = input.direct ?? {};
+  const planParts =
+    pieces && directPlan && memory
+      ? (beside: number) =>
+          planSourceParts({
+            ...memory,
+            ...sourceLoad(pieces!, directPlan),
+            outputPixels: directPlan.width * directPlan.height,
+            beside,
+          })
+      : undefined;
+  let sourceParts = planParts?.(memory!.beside);
+  // The sources can need more than the server planned for: then nothing captures beside them.
+  const alone = !!memory?.beside && !!sourceParts && "refusal" in sourceParts;
+  if (alone) sourceParts = planParts?.(0);
+  if (sourceParts && "refusal" in sourceParts)
+    throw new ExportRefusal(sourceParts.refusal);
+  const overlap = !!layers?.overlap && !alone;
   const spans =
     pieces && layers && input.direct
       ? foregroundSpans(input.direct.plan.segments).map((span) => {
@@ -967,7 +1026,6 @@ try {
       projectDir: input.projectDir,
       entryFile: input.options.entryFile ?? "index.html",
       fps: input.options.fps,
-      quality: input.options.quality,
       cache: !!input.frameCacheDir,
       browsers: layers!.browsers,
       scratchDir: input.scratchDir,
@@ -1032,7 +1090,7 @@ try {
     return found;
   };
   let titles: Promise<TitleLayer[]> | undefined;
-  if (spans.length && !layers?.overlap) {
+  if (spans.length && !overlap) {
     const found = await captureTitles().catch((error: unknown) => {
       if (!(error instanceof TitleCaptureError)) throw error;
       titleFallback(error);
@@ -1050,6 +1108,11 @@ try {
     process.env.PRODUCER_MAX_WORKERS = String(browsers);
     process.env.PRODUCER_MIN_PARALLEL_FRAMES = String(Number.MAX_SAFE_INTEGER);
   }
+  // The browser grades a page with a colour adjustment in WebGL, several times faster on a GPU.
+  // HyperFrames checks that the GPU works, and spans read its mode from the environment.
+  const triesGpu =
+    adjustment && process.env.PRODUCER_BROWSER_GPU_MODE === undefined;
+  if (triesGpu) process.env.PRODUCER_BROWSER_GPU_MODE = "auto";
   const engineConfig = resolveConfig({
     ...(adjustment && { forceScreenshot: true, useDrawElement: false }),
     ...(browsers && {
@@ -1066,8 +1129,36 @@ try {
     version: 1,
     projectDir: input.projectDir,
     outputPath: gif ? join(input.scratchDir, "gif.mov") : input.outputPath,
-    options: { ...options, ...(gif && { format: "mov" }), engineConfig },
+    options: {
+      // The viewer and its grades are SDR, so HDR footage exports as they show it.
+      hdrMode: "force-sdr",
+      ...options,
+      ...(gif && { format: "mov" }),
+      engineConfig,
+    },
   });
+  /**
+   * Renders pages, once more in software when a GPU that passed its check fails to draw them. A
+   * full disk, and the sound, encode and assembly that `ExportStageError` marks, would fail again.
+   */
+  const drawPages = async (render: () => Promise<void>) => {
+    await render().catch(async (error: unknown) => {
+      if (
+        !triesGpu ||
+        abort.signal.aborted ||
+        error instanceof ExportStageError ||
+        diskFull(String(error))
+      )
+        throw error;
+      const { probedHardwareGpu } = await import("@hyperframes/engine");
+      if (!(await probedHardwareGpu())) throw error;
+      console.warn("The GPU could not draw this export:", error);
+      process.env.PRODUCER_BROWSER_GPU_MODE = "software";
+      if (request.options.engineConfig)
+        request.options.engineConfig.browserGpuMode = "software";
+      await render();
+    });
+  };
   const entryFile = request.options.entryFile ?? "index.html";
   if (request.options.variables) {
     // Its compiler import must see the render isolation hooks registered above.
@@ -1084,7 +1175,7 @@ try {
   let gpuFailure: string | undefined;
   // Beside the encode, titles start only once nothing else stands between them and the encode,
   // whose failure stops them.
-  if (spans.length && layers?.overlap) {
+  if (spans.length && overlap) {
     titles = captureTitles();
     titles.catch((error: unknown) => {
       if (!(error instanceof TitleCaptureError)) return;
@@ -1105,6 +1196,7 @@ try {
       maxBitrate: request.options.maxBitrate,
       bufferSize: request.options.bufferSize,
       gpu: input.gpu,
+      ...sourceParts,
       partCache: cacheDir
         ? { dir: cacheDir, projectDir: input.projectDir }
         : undefined,
@@ -1157,18 +1249,35 @@ try {
               0,
             )
           : 0;
+      const encodeFirst =
+        sourceFrames > 0 && (alone || !!input.direct?.encodeFirst);
+      const encoders = Math.min(
+        input.direct?.captureEncoders ?? Infinity,
+        encoding?.encoders ?? Infinity,
+      );
+      const sourceShare = sourceFrames / totalFrames;
       let sourceEncoded = 0;
+      let capturing = !encodeFirst;
       let span: RenderProgress = {
         progress: 0,
         currentStage: "Preparing selected frames",
       };
       const report = () => {
+        if (!capturing)
+          return progress({
+            progress: (90 * sourceEncoded) / totalFrames,
+            currentStage: "Encoding video",
+            stageProgress: {
+              code: "encode",
+              done: sourceEncoded,
+              total: sourceFrames,
+            },
+          });
         const stage = span.stageProgress;
         if (!sourceFrames || stage?.code === "assemble") return progress(span);
-        const percent = Math.min(
-          span.progress,
-          5 + (85 * sourceEncoded) / sourceFrames,
-        );
+        const percent = encodeFirst
+          ? 90 * sourceShare + (1 - sourceShare) * span.progress
+          : Math.min(span.progress, 5 + (85 * sourceEncoded) / sourceFrames);
         if (stage?.code !== "encode" || stage.done === undefined)
           return progress({ ...span, progress: percent });
         progress({
@@ -1194,12 +1303,13 @@ try {
           ...encoding,
           gpu: nvenc !== undefined,
           nvencOnly: true,
-          encoders: input.direct?.captureEncoders,
+          encoders,
           signal: AbortSignal.any([encoding.signal, attempt.signal]),
           onFrames: (frames) => {
             const previous = 5 + (85 * sourceEncoded) / sourceFrames;
             sourceEncoded += frames;
             if (
+              !capturing ||
               span.stageProgress?.code === "encode" ||
               previous < span.progress
             )
@@ -1213,9 +1323,26 @@ try {
             throw failed;
           },
         );
-      if (parts && capture) spliceSourceParts(capture, parts, nvenc);
+      if (parts && capture)
+        spliceSourceParts(
+          capture,
+          parts,
+          nvenc,
+          encodeFirst ? encoders : undefined,
+        );
+      // Testing the GPU encoder takes over half a second. Asked now, the answer is ready when the
+      // captured frames are, and a failed test is asked again there.
+      if (nvenc && encoding) {
+        const { width, height } = encoding.plan;
+        const { gpuEncoderFor } = await import("@hyperframes/engine");
+        gpuEncoderFor({ width, height }).catch(() => {});
+      }
       report();
       try {
+        if (encodeFirst) {
+          await parts;
+          capturing = true;
+        }
         await renderSpan(
           request.projectDir,
           {
@@ -1268,32 +1395,38 @@ try {
       encoding && capture && encoding.gpu && encoding.crf === undefined
         ? NVENC[encoding.quality]
         : undefined;
-    await captureSpan(nvenc).catch(async (error: unknown) => {
-      if (
-        !nvenc ||
-        abort.signal.aborted ||
-        !(
-          error instanceof ExportStageError && error.cause instanceof NvencError
+    await drawPages(() =>
+      captureSpan(nvenc).catch(async (error: unknown) => {
+        if (
+          !nvenc ||
+          abort.signal.aborted ||
+          !(
+            error instanceof ExportStageError &&
+            error.cause instanceof NvencError
+          ) ||
+          diskFull(error.message)
         )
-      )
-        throw error;
-      gpuFailure = nvencReason(error.cause);
-      console.warn(
-        "NVENC could not encode this export, so libx264 encodes it:",
-        error.message,
-      );
-      await captureSpan();
-    });
-  } else {
-    const job = createRenderJob(renderConfigFromRequest(request, { logger }));
-    await executeRenderJob(
-      job,
-      request.projectDir,
-      request.outputPath,
-      progress,
-      abort.signal,
+          throw error;
+        gpuFailure = nvencReason(error.cause);
+        console.warn(
+          "NVENC could not encode this export, so libx264 encodes it:",
+          error.message,
+        );
+        await captureSpan();
+      }),
     );
-    audioLoweredDb = job.audioLoweredDb;
+  } else {
+    await drawPages(async () => {
+      const job = createRenderJob(renderConfigFromRequest(request, { logger }));
+      await executeRenderJob(
+        job,
+        request.projectDir,
+        request.outputPath,
+        progress,
+        abort.signal,
+      );
+      audioLoweredDb = job.audioLoweredDb;
+    });
   }
   if (gif) {
     send({
@@ -1332,6 +1465,7 @@ try {
     cancelled: abort.signal.aborted,
     message: error instanceof Error ? error.message : String(error),
     stage: error instanceof ExportStageError ? error.stage : undefined,
+    refused: error instanceof ExportRefusal,
   });
   process.exitCode = 1;
 }

@@ -274,9 +274,19 @@ test("completed review notes compare their saved frame with the current cut at t
   await expect(original.locator("img")).toBeVisible();
   expect(captures).toHaveLength(2);
 
+  const reread = page.waitForResponse((response) => {
+    const { pathname, searchParams } = new URL(response.url());
+    return (
+      pathname === `${api}/timeline` &&
+      searchParams.get("composition") === composition &&
+      !response.ok()
+    );
+  });
   await rename(file, `${file}.bak`);
+  await (await reread).finished();
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(dialog.getByRole("alert")).toHaveText(/missing|not found/i);
   await expect(original.locator("img")).toBeVisible();
+  await expect(row.locator(".note-seek")).toHaveText("00:00:00:01");
   expect(captures).toHaveLength(2);
 });

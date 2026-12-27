@@ -236,7 +236,7 @@ test("a title Cutroom cannot read shows why in place of its controls", async ({
   const inspector = await openTitle(page, project.id);
   const section = inspector.locator(".inspector-title");
   const controls = section.locator("input, button:not([role=option])");
-  await expect(controls).toHaveCount(16);
+  await expect(controls).toHaveCount(17);
 
   const file = join(project.path, "index.html");
   const source = await readFile(file, "utf8");
@@ -265,7 +265,8 @@ test("a new project's Font menu offers four fonts, and each draws its own face",
     exact: true,
   });
   await expect(options.getByRole("option")).toHaveText([
-    "Default",
+    // Beside it, the font it stands for.
+    "DefaultInstrument Sans",
     "Instrument Sans",
     "Oswald",
     "Fraunces",

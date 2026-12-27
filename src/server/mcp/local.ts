@@ -21,12 +21,15 @@ export const serverUrl = () =>
     : localServerUrl(process.env.CUTROOM_PORT);
 
 /** The installed version by its own folder, since `current` can move on while this process runs. */
-export async function installedApp() {
-  const root = await realpath(install?.root ?? ownRoot);
+export const installedApp = async () =>
+  appAt(await realpath(install?.root ?? ownRoot));
+
+/** What runs the version in `root`. */
+export async function appAt(root: string) {
   const { version } = PackageSchema.parse(
     JSON.parse(await readFile(join(root, "package.json"), "utf8")),
   );
-  const runtimeBin = install && resolve(root, "../runtime/bin");
+  const runtimeBin = managedInstall(root) && resolve(root, "../runtime/bin");
   return {
     root,
     version,

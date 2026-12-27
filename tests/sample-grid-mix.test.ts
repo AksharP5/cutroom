@@ -6,8 +6,14 @@ import { join } from "node:path";
 const readSample = (sourceIndex: number) => 6000 + (sourceIndex % 8191);
 const ntsc = [30_000, 1001] as const;
 const seconds = (frame: number) => (frame * 1001) / 30_000;
-const audio = (id: string, start: string, timing: string, inPoint: string) =>
-  `<audio id="${id}" src="source.wav" data-start="${start}" ${timing} data-media-start="${inPoint}"></audio>`;
+const audio = (
+  id: string,
+  start: string,
+  timing: string,
+  inPoint: string,
+  src = "source.wav",
+) =>
+  `<audio id="${id}" src="${src}" data-start="${start}" ${timing} data-media-start="${inPoint}"></audio>`;
 
 async function command(args: string[]) {
   const child = Bun.spawn(args, { stdout: "ignore", stderr: "pipe" });
@@ -25,6 +31,7 @@ async function mixed(
   totalFrames: number,
   html: string,
   marks?: readonly [number, number],
+  gain = 1,
 ) {
   await writeFile(
     join(dir, `${name}.html`),
@@ -38,17 +45,16 @@ async function mixed(
     name,
     ...[...fps, totalFrames, ...(marks ?? [])].map(String),
   ]);
-  const pcmPath = marks
-    ? join(dir, name, "cutroom-range-audio.wav")
-    : join(dir, name, "plan", "work", "audio-source.wav");
-  const pcm = await readFile(pcmPath);
+  const pcm = await readFile(
+    join(dir, name, "plan", "work", "audio-source.wav"),
+  );
   const data = pcm.indexOf("data", 12);
   const count = pcm.readUInt32LE(data + 4) / 8;
   return Int16Array.from(
     { length: count },
     (_, i) =>
       // The 16-bit input is converted losslessly to the mixer's stereo float WAV.
-      pcm.readFloatLE(data + 8 + i * 8) * 32768,
+      pcm.readFloatLE(data + 8 + i * 8) * 32768 * gain,
   );
 }
 
@@ -216,6 +222,77 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
       expect(held.length).toBe(144_000);
       expectSource(held, 0, 96_000, 0);
       expect(held.subarray(96_000).every((sample) => sample === 0)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+// MKV rounds the time of each packet of sound to the millisecond. A read is only as exact as the first
+// packet of the block it starts in, so this file has packets like those from OBS in one-second blocks.
+test
+  .skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))
+  .each(["source.wav", "source.mkv"])(
+  "%s razored into hundreds of pieces mixes to the uncut recording's samples, late in the timeline too",
+  async (src) => {
+    const dir = await mkdtemp(join(tmpdir(), "many-cuts-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "");
+      const pieces = 240;
+      const edges = [0];
+      for (let i = 0; i < pieces; i++) edges.push(edges[i]! + 1 + (i % 4));
+      // Both edges of the take are whole samples: 600 frames, 40 s into the timeline.
+      const frames = edges.at(-1)!;
+      const lead = 1200;
+      const length = Math.round(frames * 1601.6);
+      const raw = Buffer.alloc((length + 48_000) * 4);
+      for (let i = 0; i < raw.length / 4; i++) {
+        raw.writeInt16LE(readSample(i), i * 4);
+        raw.writeInt16LE(readSample(i), i * 4 + 2);
+      }
+      await writeFile(join(dir, "source.raw"), raw);
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-i",
+        join(dir, "source.raw"),
+        "-af",
+        "asetnsamples=2048",
+        "-c:a",
+        "pcm_s16le",
+        ...(src === "source.mkv" ? ["-cluster_time_limit", "1000"] : []),
+        join(dir, src),
+      ]);
+      const cut = await mixed(
+        dir,
+        "cut",
+        ntsc,
+        lead + frames,
+        edges
+          .slice(0, -1)
+          .map((from, i) =>
+            audio(
+              `piece-${i}`,
+              seconds(lead + from).toFixed(6),
+              `data-duration="${seconds(edges[i + 1]! - from).toFixed(6)}"`,
+              seconds(from).toFixed(6),
+              src,
+            ),
+          )
+          .join(""),
+      );
+      const start = Math.round(lead * 1601.6);
+      expect(cut.length).toBe(start + length);
+      expect(cut.subarray(0, start).every((sample) => sample === 0)).toBe(true);
+      expectSource(cut, start, start + length, -start);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -391,3 +468,110 @@ for (const [codec, scale] of [
     },
     60_000,
   );
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "a slowed clip's sound stays with its picture and keeps a 24-bit recording's quietest detail",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "slowed-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "<template></template>");
+      // A tenth of a second of noise every half second, too quiet for 16 bits.
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.00001*lt(mod(t\\,0.5)\\,0.1)*(2*random(0)-1):s=48000:d=4",
+        "-c:a",
+        "pcm_s24le",
+        join(dir, "source.wav"),
+      ]);
+      const clips = [
+        { speed: 0.25, start: 0, seconds: 8 },
+        { speed: 0.5, start: 8, seconds: 4 },
+      ];
+      const pcm = await mixed(
+        dir,
+        "slowed",
+        [30, 1],
+        360,
+        clips
+          .map(({ speed, start, seconds }) =>
+            audio(
+              `at-${start}`,
+              String(start),
+              `data-playback-rate="${speed}" data-duration="${seconds}"`,
+              "0.25",
+            ),
+          )
+          .join(""),
+        undefined,
+        50_000,
+      );
+      for (const { speed, start } of clips)
+        for (const burst of [0.5, 1, 1.5]) {
+          const expected = start + (burst + 0.05 - 0.25) / speed;
+          const from = Math.round((expected - 0.2 / speed) * 48_000);
+          let energy = 0;
+          let moment = 0;
+          pcm
+            .subarray(from, Math.round((expected + 0.2 / speed) * 48_000))
+            .forEach((sample, i) => {
+              energy += sample ** 2;
+              moment += sample ** 2 * (from + i);
+            });
+          expect(energy).toBeGreaterThan(0);
+          expect(
+            Math.abs(moment / energy / 48_000 - expected),
+            `${burst} s at ${speed}x`,
+          ).toBeLessThan(0.005);
+        }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "a short gap in an MKV recording leaves the speech after it in sync",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gap-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "");
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.25|0.25:s=48000:d=1",
+        "-af",
+        "asetnsamples=n=480,aselect='not(between(n,50,51))'",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s24le",
+        join(dir, "gap.mkv"),
+      ]);
+      const pcm = await mixed(
+        dir,
+        "dropout",
+        [60, 1],
+        60,
+        audio("voice", "0", 'data-duration="1"', "0", "gap.mkv"),
+      );
+      expect(pcm[23999]).toBe(8192);
+      expect(pcm.subarray(24000, 24960).every((value) => value === 0)).toBe(
+        true,
+      );
+      expect(pcm[24960]).toBe(8192);
+      expect(pcm[47999]).toBe(8192);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);

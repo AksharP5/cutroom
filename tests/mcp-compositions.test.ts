@@ -132,7 +132,17 @@ test("an agent places a scene with a typed insert, reads it back, and undoes it"
           type: "insert",
           track: 2,
           at: 0,
-          clip: { kind: "composition", src: "intro.html", duration: 30 },
+          clip: {
+            kind: "composition",
+            id: "styled",
+            src: "intro.html",
+            duration: 30,
+          },
+        },
+        {
+          type: "setClip",
+          clipId: "styled",
+          style: { blend: "screen", borderRadius: 20 },
         },
       ],
     });
@@ -145,6 +155,18 @@ test("an agent places a scene with a typed insert, reads it back, and undoes it"
     expect(await refusal("compositions/intro.html", "outer.html")).toContain(
       "would play itself",
     );
+    await result("source_write", {
+      path: "compositions/by-root.html",
+      expectedVersion: null,
+      content: scene(
+        "by-root",
+        '<div id="inner" class="clip" data-composition-id="intro" data-composition-src="compositions/intro.html" data-start="0" data-duration="4" data-track-index="1"></div>',
+      ),
+    });
+    expect(await refusal("compositions/intro.html", "by-root.html")).toContain(
+      "would play itself",
+    );
+    await result("history_undo", {});
     expect(await refusal("index.html", "compositions/missing.html")).toContain(
       "is not a composition file",
     );

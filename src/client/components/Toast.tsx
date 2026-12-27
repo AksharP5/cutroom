@@ -38,11 +38,11 @@ export function Toast() {
  * Dismiss hides it until it recurs.
  */
 function EditorError() {
-  const { timeline, viewer, previewFrame } = useWorkspace(
+  const { timeline, viewer, previewFrame, preferences } = useWorkspace(
     (state) => state.editorErrors,
   );
   // The timeline itself explains a missing composition root, with Open source.
-  const errors = [timeline, previewFrame ?? viewer]
+  const errors = [timeline, previewFrame ?? viewer, preferences]
     .filter((error) => error !== null)
     .filter((error) => error !== NO_COMPOSITION_ROOT);
   const key = errors.join("\n");

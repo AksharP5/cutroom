@@ -137,8 +137,8 @@ const sizePresets = {
 
 /**
  * The frame an export renders: the composition's own, or 1080p or 4K in its orientation. The
- * browser draws the page at the larger size rather than stretching frames, so it may only grow
- * by a whole factor, as HyperFrames' supersampling requires. `resolution` is HyperFrames' preset.
+ * browser draws the page at that size rather than stretching frames. `resolution` is HyperFrames'
+ * preset.
  */
 export function exportSize(
   choice: ExportSize,
@@ -160,12 +160,7 @@ export function exportSize(
     return {
       problem: `${name} needs a 16:9, 9:16 or square composition, and this one is ${width} × ${height}.`,
     };
-  const scale = targetWidth / width;
-  if (scale > 1 && !Number.isInteger(scale))
-    return {
-      problem: `${name} is ${scale} times this ${width} × ${height} composition. Only whole multiples are drawn sharp.`,
-    };
-  if (scale === 1) return { width, height };
+  if (targetWidth === width) return { width, height };
   return {
     width: targetWidth,
     height: targetHeight,
@@ -464,6 +459,8 @@ const ExportChecksSchema = z.discriminatedUnion("status", [
 ]);
 export type ExportChecks = z.infer<typeof ExportChecksSchema>;
 
+const ExportEncoderSchema = z.enum(["libx264", "h264_nvenc"]);
+
 export const AngleResultSchema = z.object({
   angle,
   status: z.enum(["waiting", "rendering", "complete", "failed", "cancelled"]),
@@ -476,6 +473,8 @@ export const AngleResultSchema = z.object({
   loudness: ExportDeliveredLoudnessSchema.optional(),
   audioLoweredDb: z.number().optional(),
   captureNotes: z.array(ExportCaptureNoteSchema).optional(),
+  encoder: ExportEncoderSchema.optional(),
+  gpuFailure: z.string().optional(),
 });
 export type AngleResult = z.infer<typeof AngleResultSchema>;
 
@@ -513,7 +512,7 @@ export const ExportJobSchema = z.object({
   /** In the export's own frames, at `fps`. */
   range: ExportRangeSchema.nullable(),
   /** Set once an export drawn from its sources finishes. */
-  encoder: z.enum(["libx264", "h264_nvenc"]).optional(),
+  encoder: ExportEncoderSchema.optional(),
   /** Why NVENC failed, when libx264 encoded the export instead. */
   gpuFailure: z.string().optional(),
 });

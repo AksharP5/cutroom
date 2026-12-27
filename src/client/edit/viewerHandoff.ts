@@ -18,6 +18,12 @@ interface Candidate {
 
 const RETRY_BACKOFF = [1_000, 2_000];
 export const PLAYBACK_START_LEAD_SECONDS = 0.065;
+/** The most a replacement may be ahead of the old sound when it takes over. */
+export const HANDOFF_AHEAD_SECONDS = 0.025;
+/** Leaves both documents time to schedule the same instant. */
+export const HANDOFF_FADE_LEAD_MS = 60;
+/** How long a page that did not take over stays silent after it pauses. */
+export const HANDOFF_REST_MS = 250;
 
 export type Handoff = (
   | { kind: "showing"; confirmed: Picture | null }

@@ -28,10 +28,15 @@ export function useVoiceover(projectId: string) {
       if (session.canLeave()) return;
       event.preventDefault();
       event.returnValue = "";
+      void window.cutroomDesktop?.closeHeld(
+        session.store.getState().state.kind === "saving"
+          ? "Wait for the voiceover take to finish saving before closing Cutroom."
+          : "Save or discard the voiceover take before closing Cutroom.",
+      );
     };
     const press = (event: KeyboardEvent) => {
       const { state } = session.store.getState();
-      if (state.kind !== "recording") return;
+      if (state.kind !== "starting" && state.kind !== "recording") return;
       const combo = comboOf(event);
       if (
         ["Esc", "Space", ...keymap.cutroomRecordVoiceover.keys, "K"].includes(
@@ -83,6 +88,7 @@ function InputLevel({ session }: { session: VoiceoverSession }) {
 function RecordButton({ session }: { session: VoiceoverSession }) {
   const state = useStore(session.store, ({ state }) => state);
   const recording = state.kind === "recording";
+  const running = recording || state.kind === "starting";
   const discard = useStore(session.store, ({ discard }) => discard);
   const button = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
@@ -101,14 +107,14 @@ function RecordButton({ session }: { session: VoiceoverSession }) {
     <button
       ref={button}
       className={`vo-record${recording ? " recording" : ""}`}
-      aria-label={recording ? "Stop voiceover" : "Record voiceover"}
-      aria-pressed={recording}
+      aria-label={running ? "Stop voiceover" : "Record voiceover"}
+      aria-pressed={running}
       disabled={state.kind === "arming" || state.kind === "saving"}
       data-tip={keymap.cutroomRecordVoiceover.label}
       data-tip-keys={keymap.cutroomRecordVoiceover.keys.join(", ")}
       onClick={session.toggleRecord}
     >
-      {recording ? (
+      {running ? (
         <Stop size={12} weight="fill" />
       ) : (
         <Record size={12} weight="fill" />
@@ -162,21 +168,85 @@ function DiscardTake({
   );
 }
 
+function TakeActions({ session }: { session: VoiceoverSession }) {
+  const [discarding, setDiscarding] = useState(false);
+  return (
+    <>
+      <div className="vo-actions">
+        <button className="primary-button" onClick={session.retry}>
+          Retry save
+        </button>
+        <button className="secondary-button" onClick={session.download}>
+          Download take
+        </button>
+        <button
+          className="secondary-button vo-discard"
+          onClick={() => {
+            setDiscarding(true);
+            void session.discardUnsaved().finally(() => setDiscarding(false));
+          }}
+        >
+          Discard take
+        </button>
+      </div>
+      {discarding && <DiscardTake session={session} source="unsaved" />}
+    </>
+  );
+}
+
+/** Its track may not exist yet, or not on the open timeline, so a take is recovered from here too. */
+export function UnsavedTake({ session }: { session: VoiceoverSession }) {
+  const { state, error } = useStore(session.store);
+  const panel = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ right: 0, top: 0 });
+  if (state.kind !== "save-failed") return null;
+  return (
+    <>
+      <button
+        className="text-button vo-discard"
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          setPosition({
+            right: window.innerWidth - box.right,
+            top: box.bottom + 4,
+          });
+          panel.current?.showPopover();
+          panel.current
+            ?.querySelector("button")
+            ?.focus({ preventScroll: true });
+        }}
+      >
+        Unsaved take
+      </button>
+      <div
+        ref={panel}
+        popover="auto"
+        role="dialog"
+        aria-label="Unsaved voiceover take"
+        className="vo-input-panel"
+        style={position}
+      >
+        <strong>Unsaved voiceover take</strong>
+        {error && <p role="alert">{error}</p>}
+        <TakeActions session={session} />
+      </div>
+    </>
+  );
+}
+
 export function VoiceoverRecordMark({
   session,
 }: {
   session: VoiceoverSession;
 }) {
-  const recording = useStore(
-    session.store,
-    ({ state }) => state.kind === "recording",
-  );
-  return recording ? (
-    <span className="vo-record-mark" role="status">
-      <Record size={12} weight="fill" />
-      Recording
+  const kind = useStore(session.store, ({ state }) => state.kind);
+  if (kind !== "starting" && kind !== "recording") return null;
+  return (
+    <span className={`vo-record-mark ${kind}`} role="status">
+      {kind === "recording" && <Record size={12} weight="fill" />}
+      {kind === "recording" ? "Recording" : "Starting"}
     </span>
-  ) : null;
+  );
 }
 
 export function VoiceoverHeader({
@@ -193,8 +263,10 @@ export function VoiceoverHeader({
   const { state, devices, device, error, inputLatency, compensation } =
     useStore(session.store);
   const active = state.kind !== "idle" && state.track.index === track.index;
+  const starting = active && state.kind === "starting";
   const recording = active && state.kind === "recording";
   const busy =
+    state.kind === "starting" ||
     state.kind === "recording" ||
     state.kind === "saving" ||
     state.kind === "arming" ||
@@ -256,7 +328,7 @@ export function VoiceoverHeader({
       >
         <strong>
           Voiceover {id}
-          {recording ? " · Recording" : ""}
+          {recording ? " · Recording" : starting ? " · Starting" : ""}
         </strong>
         <label>
           Input
@@ -291,37 +363,29 @@ export function VoiceoverHeader({
         )}
         {error && <p role="alert">{error}</p>}
         {active && state.kind === "save-failed" ? (
-          <div className="vo-actions">
-            <button className="primary-button" onClick={session.retry}>
-              Retry save
-            </button>
-            <button className="secondary-button" onClick={session.download}>
-              Download take
-            </button>
-            <button
-              className="secondary-button vo-discard"
-              onClick={session.discardUnsaved}
-            >
-              Discard take
-            </button>
-          </div>
+          <TakeActions session={session} />
         ) : (
           <button
             className="primary-button"
             title={hint("cutroomRecordVoiceover")}
-            disabled={busy && !recording}
+            disabled={busy && !starting && !recording}
             onClick={() => {
               if (active) session.toggleRecord();
               else session.toggleArm(track);
             }}
           >
-            {recording ? "Stop and save" : active ? "Record" : "Arm track"}
-            {active && !recording && (
+            {recording
+              ? "Stop and save"
+              : starting
+                ? "Stop"
+                : active
+                  ? "Record"
+                  : "Arm track"}
+            {active && !starting && !recording && (
               <kbd>{keymap.cutroomRecordVoiceover.keys[0]}</kbd>
             )}
           </button>
         )}
-        {active && <DiscardTake session={session} source="unsaved" />}
       </div>
     </>
   );

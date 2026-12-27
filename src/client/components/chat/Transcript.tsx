@@ -27,13 +27,14 @@ import { TimecodeText } from "../TimecodeText";
 import { chatDuration } from "./clock";
 import { CodeBlock } from "./CodeBlock";
 import { Attachments } from "./Attachments";
+import { FailureDetail } from "./FailureDetail";
 
 const ToolRow = memo(function ToolRow({ message }: { message: AgentMessage }) {
   const { verb, object } = describeTool(
     message,
     message.status === "streaming" ? "active" : "done",
   );
-  const edit = editsProject(message.tool);
+  const edit = editsProject(message);
   const target = message.target?.trim();
   // A saved edit's summary includes its target and the result in one sentence.
   const targetAt =
@@ -272,6 +273,7 @@ const Message = memo(function Message({
           </Markdown>
         </MessageComplete.Provider>
       </div>
+      <FailureDetail detail={message.detail} />
       {message.role === "user" && Boolean(message.attachments?.length) && (
         <Attachments project={project} files={message.attachments ?? []} />
       )}
@@ -316,7 +318,7 @@ const Turn = memo(
     const first = turn[0];
     const last = turn.at(-1);
     const from = first?.role === "user" ? Date.parse(first.createdAt) : 0;
-    const to = last ? Date.parse(last.createdAt) : 0;
+    const to = last ? Date.parse(last.completedAt ?? last.createdAt) : 0;
     const seconds = Math.floor((to - from) / 1000);
     const stepBlockCount = blocks.filter(
       (block) => block[0]?.role === "tool",

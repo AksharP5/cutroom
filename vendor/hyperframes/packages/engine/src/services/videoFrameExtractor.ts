@@ -1,6 +1,7 @@
 // Modified by Cutroom so the render host can plan the source pictures a video draws, set its SDR
 // colours and JPEG chroma, choose the file its frames are cached under, prune the cache itself,
-// choose PNG per video (keeping RGB on opaque SDR), and seek video reads from FFmpeg's own start.
+// choose PNG per video (keeping RGB on opaque SDR), seek video reads from FFmpeg's own start, and
+// tone map HDR in its own graphs as extraction does.
 // fallow-ignore-file unused-class-member code-duplication complexity
 /**
  * Video Frame Extractor Service
@@ -49,11 +50,13 @@ import {
   type ToneMapFrameColour,
   hdrToSdrToneMapFilter,
   parseFirstFrameColour,
+  readsConstantLuminanceAsMislabelled,
   readsKeyframeTransfers,
   terminalText,
 } from "@hyperframes/core";
 import { resolveReferencedStart, type RefResolverEl } from "./referenceResolver.js";
 import { isKnownInactiveTimelineWindow } from "./mediaTimelineWindow.js";
+import { FfprobeInterruptedError } from "../utils/ffprobeInterruption.js";
 import {
   extractFinalVideoFrameTimestamp,
   extractMediaMetadata,
@@ -386,10 +389,13 @@ function halveToCoverScaleFilter(box: { width: number; height: number }): string
   return `scale=w=${side("iw")}:h=${side("ih")}:flags=area+accurate_rnd`;
 }
 
+// Newer FFmpeg places colour samples by the file's label, so for "left" footage `neighbor` can read
+// the next sample along. These positions make every version repeat each sample over its own pixels.
+const REPEAT_CHROMA = "scale=in_h_chr_pos=128:in_v_chr_pos=128:flags=neighbor+accurate_rnd";
 const SDR_JPEG_AS_BT601_FULL_RANGE_FILTER =
-  "scale=flags=neighbor+accurate_rnd,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=neighbor,format=yuv420p";
+  `${REPEAT_CHROMA},format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=neighbor,format=yuv420p`;
 const SDR_JPEG_AS_BT601_FULL_RANGE_FULL_CHROMA_FILTER =
-  "scale=flags=neighbor+accurate_rnd+full_chroma_int,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=bicubic+accurate_rnd,format=yuv444p";
+  `${REPEAT_CHROMA}+full_chroma_int,format=gbrp,scale=out_color_matrix=bt601:out_range=pc:flags=bicubic+accurate_rnd,format=yuv444p`;
 /** Opaque SDR frames as lossless RGB, rounded and with chroma interpolated as for a direct export. */
 const SDR_RGB_FILTER = "scale=flags=accurate_rnd+full_chroma_int,format=rgb24";
 /** PNG chosen for an opaque picture rather than forced by its alpha. */
@@ -517,7 +523,11 @@ export function videoExtractionSourceLabel(src: string, baseDir: string): string
   if (/^(data|blob):/i.test(src)) return "inline video";
   if (URL_SCHEME.test(src)) {
     try {
-      return basename(decodeURIComponent(new URL(src).pathname)) || "remote video";
+      // A link can sit encoded inside the path, once or twice, signature and all.
+      const [cut] = decodeURIComponent(new URL(src).pathname).split(/[?#;&%]/);
+      const path = cut!.replace(/\\/g, "/");
+      const endsWithoutFile = path.endsWith("/") || /:\/\/[^/]*$/.test(path);
+      return endsWithoutFile ? "remote video" : basename(path);
     } catch {
       return "remote video";
     }
@@ -727,6 +737,14 @@ export function classifyVideoExtractionError(error: unknown): VideoSourceExtract
       diagnostic,
     );
   }
+  if (error instanceof FfprobeInterruptedError) {
+    return new VideoSourceExtractionError(
+      "external_interruption",
+      true,
+      "Video inspection was interrupted by the machine",
+      diagnostic,
+    );
+  }
   if (error instanceof NotMediaPayloadError) {
     return new VideoSourceExtractionError(
       "invalid_media",
@@ -885,6 +903,7 @@ export interface ExtractionResult {
   totalFramesExtracted: number;
   durationMs: number;
   phaseBreakdown: ExtractionPhaseBreakdown;
+  sourcesWithGuessedColours?: string[];
 }
 
 /** Minimal structural shape for resolving parent/`<source>` media `src`. */
@@ -1109,6 +1128,19 @@ export function sdrCanvasColourFilters(metadata: VideoMetadata, toneMappedToSdr 
     return [...colour, SDR_CANVAS_PASSTHROUGH_FILTER];
   }
   return toneMappedToSdr ? [SDR_CANVAS_PASSTHROUGH_FILTER] : [];
+}
+
+/** The filters that draw an HDR video's frames as extraction does for an SDR render, or null without zscale. */
+export async function hdrCanvasColourFilters(
+  videoPath: string,
+  metadata: VideoMetadata,
+): Promise<string[] | null> {
+  if (!(await isFfmpegFilterAvailable("zscale"))) return null;
+  const first = await readFirstFrameColour(videoPath, metadata.videoCodec);
+  return [
+    hdrToSdrToneMapFilter(metadata.colorSpace ?? {}, first, undefined, 1),
+    ...sdrCanvasColourFilters(metadata, true),
+  ];
 }
 
 /**
@@ -2663,6 +2695,12 @@ export async function extractAllVideoFrames(
   // Dedupe missing-src warnings: a composition with N <video> elements all
   // pointing at the same broken src should only print one warning, not N.
   const warnedSrcs = new Set<string>();
+  const guessedColours = new Map<string, string>();
+  const noteConstantLuminance = async (src: string, videoPath: string, meta: VideoMetadata) => {
+    const first = await readFirstFrameColour(videoPath, meta.videoCodec);
+    if (readsConstantLuminanceAsMislabelled(meta.colorSpace ?? {}, first))
+      guessedColours.set(videoPath, videoExtractionSourceLabel(src, baseDir));
+  };
   for (const video of videos) {
     if (signal?.aborted) break;
     if (options.timelineEnd !== undefined && isVideoPastTimelineEnd(video, options.timelineEnd)) {
@@ -2997,7 +3035,7 @@ export async function extractAllVideoFrames(
       ...(renderHost().sdrColourFilters?.(work.metadata) ?? []).filter((filter) =>
         filter.startsWith("colorspace="),
       ),
-      work.format === "jpg" && renderHost().fullChromaJpeg ? "cutroom-jpeg444" : undefined,
+      work.format === "jpg" && renderHost().fullChromaJpeg ? "cutroom-jpeg444-2" : undefined,
       opaquePng(work.metadata, work.format) ? "cutroom-rgb" : undefined,
     ].filter((part): part is string => part !== undefined);
     const transform = transformParts.length > 0 ? transformParts.join("+") : undefined;
@@ -3402,6 +3440,8 @@ export async function extractAllVideoFrames(
           options.toneMapHdrToSdr === true && isHdrColorSpaceUtil(metadata.colorSpace)
             ? await hdrToSdrTransformKey()
             : undefined;
+        if (hdrToSdrTransform === HDR_TO_SDR_ZSCALE_TRANSFORM_KEY)
+          await noteConstantLuminance(video.src, videoPath, metadata);
         const finalFrameOnly = window.finalFrameOnly === true;
         const dedupeKey = `${videoPath}\0${extractionMediaStart}\0${videoDuration}\0${fpsKey}\0${format}\0${sdrToHdrTransfer ?? ""}\0${hdrToSdrTransform ?? ""}\0${finalFrameOnly ? "final" : "range"}`;
 
@@ -3543,6 +3583,7 @@ export async function extractAllVideoFrames(
     totalFramesExtracted,
     durationMs: Date.now() - startTime,
     phaseBreakdown: breakdown,
+    sourcesWithGuessedColours: [...guessedColours.values()],
   };
 }
 

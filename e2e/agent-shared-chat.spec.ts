@@ -3,6 +3,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import type { AgentSession } from "../src/shared/agent";
 import { ProjectSchema } from "../src/shared/project";
 import { agentTurn } from "./agent-turn";
+import { snapshotEvent } from "./event-stream";
 
 const at = new Date().toISOString();
 
@@ -25,15 +26,20 @@ async function sharedChat(page: Page, request: APIRequestContext) {
   await page.route("**/api/cutroom/agents/sessions?**", (route) =>
     route.fulfill({ json: { sessions: [...chats.values()] } }),
   );
-  await page.route("**/api/cutroom/agents/sessions/*/events", (route) => {
-    const id = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
-    const session = chats.get(id);
-    if (!session) throw new Error(`No synthetic chat for ${id}`);
-    return route.fulfill({
-      contentType: "text/event-stream",
-      body: `retry: ${session.t3Thread && session.status === "running" ? 100 : 600_000}\ndata: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-    });
-  });
+  await page.routeWebSocket(
+    "**/api/cutroom/agents/sessions/*/events",
+    (socket) => {
+      const id = new URL(socket.url()).pathname.split("/").at(-2) ?? "";
+      let sent: AgentSession | undefined;
+      const follow = setInterval(() => {
+        const session = chats.get(id);
+        if (session === sent) return;
+        sent = session;
+        socket.send(snapshotEvent(session));
+      }, 100);
+      socket.onClose(() => clearInterval(follow));
+    },
+  );
   const panel = page.getByRole("complementary", { name: "Agent chat" });
   const title = panel.getByRole("button", { name: /^Chats,/ });
   const menu = panel.getByRole("menu", { name: "Chats" });

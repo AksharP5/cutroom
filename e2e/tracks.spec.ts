@@ -42,7 +42,7 @@ async function makeMedia(directory: string) {
     "-f",
     "lavfi",
     "-i",
-    "sine=frequency=440:duration=2",
+    `sine=frequency=${tones.picture}:duration=2`,
     "-vf",
     // Tagged BT.709, so every Chromium draws it as pure red: untagged SD is BT.601.
     "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
@@ -56,8 +56,8 @@ async function makeMedia(directory: string) {
     join(directory, "Picture.mp4"),
   ]);
   for (const [name, frequency] of [
-    ["Voice", 660],
-    ["Music", 880],
+    ["Voice", tones.voice],
+    ["Music", tones.music],
   ] as const)
     await exec("ffmpeg", [
       "-v",
@@ -68,6 +68,83 @@ async function makeMedia(directory: string) {
       `sine=frequency=${frequency}:duration=2`,
       join(directory, `${name}.wav`),
     ]);
+}
+
+const tones = { picture: 440, voice: 660, music: 880 };
+
+/** Returns a function that plays the project from its start and names the sounds that are heard. */
+async function listen(page: Page) {
+  await page.addInitScript((tones) => {
+    if (window === window.top) return;
+    const taps: AnalyserNode[] = [];
+    const connect = AudioNode.prototype.connect as (
+      this: AudioNode,
+      ...args: unknown[]
+    ) => unknown;
+    AudioNode.prototype.connect = function (
+      this: AudioNode,
+      ...args: unknown[]
+    ) {
+      if (args[0] === this.context.destination) {
+        const tap = this.context.createAnalyser();
+        tap.fftSize = 4096;
+        tap.smoothingTimeConstant = 0;
+        connect.call(this, tap);
+        taps.push(tap);
+      }
+      return connect.call(this, ...args);
+    } as typeof AudioNode.prototype.connect;
+    const readings: { time: number; heard: string[] }[] = [];
+    Object.assign(window, { readings });
+    const levels = new Float32Array(2048);
+    setInterval(() => {
+      const player = (
+        window as unknown as {
+          __player?: { getTime(): number; isPlaying(): boolean };
+        }
+      ).__player;
+      // A sound's sudden start spreads over every frequency.
+      if (!player?.isPlaying() || player.getTime() < 0.3) return;
+      const heard = taps.flatMap((tap) => {
+        tap.getFloatFrequencyData(levels);
+        const bin = tap.context.sampleRate / tap.fftSize;
+        return Object.entries(tones)
+          .filter(([, hertz]) => levels[Math.round(hertz / bin)]! > -60)
+          .map(([name]) => name);
+      });
+      readings.push({ time: player.getTime(), heard });
+    }, 50);
+  }, tones);
+  const takeReadings = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("body")
+      .evaluate(() =>
+        (
+          window as unknown as {
+            readings: { time: number; heard: string[] }[];
+          }
+        ).readings.splice(0),
+      );
+  return async () => {
+    // Space presses a track button that still has the focus.
+    await page.getByRole("region", { name: "Viewer", exact: true }).click();
+    await page.keyboard.press("k");
+    await page.keyboard.press("Home");
+    await takeReadings();
+    await page.keyboard.press("Space");
+    const heard = new Set<string>();
+    await expect
+      .poll(async () => {
+        const readings = await takeReadings();
+        for (const reading of readings)
+          for (const name of reading.heard) heard.add(name);
+        return readings.at(-1)?.time ?? 0;
+      })
+      .toBeGreaterThan(1.5);
+    await page.keyboard.press("k");
+    return [...heard].sort();
+  };
 }
 
 async function exportAudio(page: Page, path: string, notice?: string) {
@@ -239,6 +316,7 @@ test("build and mix picture, voice and music with track drops, then export exact
         await request.get(`/api/cutroom/projects/${project.id}/timeline`)
       ).json(),
     ).timeline;
+  const heard = await listen(page);
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator("iframe[data-live]")).toBeVisible();
   const lanes = page.locator(".tl-lanes");
@@ -299,7 +377,7 @@ test("build and mix picture, voice and music with track drops, then export exact
 
   const all = await exportAudio(page, info.outputPath("all.mp4"));
   for (const level of all.levels) expect(level).toBeCloseTo(0.125, 2);
-  // M and S are live while the transport is playing, and export uses that same mix.
+  // M and S clicked during playback change what is heard, and export uses that same mix.
   await page.keyboard.press("Space");
   const mute = page.getByRole("button", { name: "Mute A3", exact: true });
   await head("A3").hover();
@@ -309,15 +387,7 @@ test("build and mix picture, voice and music with track drops, then export exact
   await expect(
     page.frameLocator("iframe[data-live]").locator('audio[src="Music.wav"]'),
   ).toHaveAttribute("data-hidden", "");
-  await expect
-    .poll(() =>
-      page
-        .frameLocator("iframe[data-live]")
-        .locator('audio[src="Music.wav"]')
-        .evaluate((audio: HTMLAudioElement) => audio.volume),
-    )
-    .toBe(0);
-  await page.keyboard.press("k");
+  expect(await heard()).toEqual(["picture", "voice"]);
   const muted = await exportAudio(
     page,
     info.outputPath("music-muted.mp4"),
@@ -339,23 +409,7 @@ test("build and mix picture, voice and music with track drops, then export exact
   await expect(
     page.frameLocator("iframe[data-live]").locator(`audio[id="${sound.id}"]`),
   ).toHaveAttribute("data-hidden", "");
-  await expect
-    .poll(() =>
-      page
-        .frameLocator("iframe[data-live]")
-        .locator(`audio[id="${sound.id}"]`)
-        .evaluate((audio: HTMLAudioElement) => audio.volume),
-    )
-    .toBe(0);
-  await expect
-    .poll(() =>
-      page
-        .frameLocator("iframe[data-live]")
-        .locator('audio[src="Voice.wav"]')
-        .evaluate((audio: HTMLAudioElement) => audio.volume),
-    )
-    .toBe(1);
-  await page.keyboard.press("k");
+  expect(await heard()).toEqual(["voice"]);
   await head("V2").hover();
   await page.getByRole("button", { name: "Enable V2", exact: true }).click();
   const solo = await exportAudio(

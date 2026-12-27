@@ -16,6 +16,7 @@ import {
   shiftKeyframesBy,
 } from "../edit/keyframeKeys";
 import { useTimeline } from "../edit/timeline";
+import { KeyframeCurve } from "./KeyframeCurve";
 import { DRAG_PX, EASES } from "./KeyframeMarks";
 import { keyframeShift, keysOf, pickKeyframes } from "./keyframeGroup";
 import { spanBox } from "./math";
@@ -97,6 +98,8 @@ export const KeyframeRows = memo(function KeyframeRows({
     y: number;
     box: DOMRect;
     key: { property: KeyframeProperty; frame: number } | null;
+    /** The keyframe whose line to the next was pressed. */
+    line: KeyframeKey | null;
     /** The keyframes a drag moves, or a marquee adds to. */
     keys: ReadonlySet<KeyframeKey>;
     adding: boolean;
@@ -109,8 +112,14 @@ export const KeyframeRows = memo(function KeyframeRows({
     "left" | "top" | "width" | "height",
     number
   > | null>(null);
+  const [curve, setCurve] = useState<{
+    key: KeyframeKey;
+    x: number;
+    y: number;
+  } | null>(null);
   const properties = animatedProperties(clip);
   const selected = keys ?? NO_KEYS;
+  const curved = curve && pickKeyframes(clip, new Set([curve.key]))[0];
 
   const end = (commit: boolean) => {
     const held = press.current;
@@ -126,6 +135,10 @@ export const KeyframeRows = memo(function KeyframeRows({
       return;
     }
     if (!commit) return;
+    if (held.line && !held.adding) {
+      if (!selected.has(held.line)) selectKeyframes(clip.id, [held.line]);
+      return setCurve({ key: held.line, x: held.x, y: held.y });
+    }
     if (!held.key) return selectKeyframes(clip.id, held.keys);
     const key = keyframeKey(held.key.property, held.key.frame);
     if (!held.adding) {
@@ -143,6 +156,7 @@ export const KeyframeRows = memo(function KeyframeRows({
     if (event.button !== 0 || press.current) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const key = keyAt(event.target);
+    const line = keyAt(event.target, "rowLine");
     const adding = event.shiftKey || event.ctrlKey || event.metaKey;
     const name = key && keyframeKey(key.property, key.frame);
     const escape = (keyEvent: KeyboardEvent) => {
@@ -157,6 +171,7 @@ export const KeyframeRows = memo(function KeyframeRows({
       y: event.clientY,
       box: event.currentTarget.getBoundingClientRect(),
       key,
+      line: line && keyframeKey(line.property, line.frame),
       keys: name
         ? selected.has(name)
           ? selected
@@ -292,6 +307,11 @@ export const KeyframeRows = memo(function KeyframeRows({
                   })),
                 ),
             })),
+            {
+              label: "Edit curve",
+              run: () =>
+                setCurve({ key: name, x: event.clientX, y: event.clientY }),
+            },
             "separator" as const,
             {
               label: picked.size === 1 ? "Delete keyframe" : "Delete keyframes",
@@ -327,6 +347,8 @@ export const KeyframeRows = memo(function KeyframeRows({
                   <i
                     key={from.frame}
                     className="tl-keyframe-span"
+                    data-row-line={keyframeKey(property, from.frame)}
+                    title="Edit easing"
                     data-ease={from.ease}
                     style={{ left: place(left), width: place(right - left) }}
                   />
@@ -353,15 +375,29 @@ export const KeyframeRows = memo(function KeyframeRows({
         );
       })}
       {marquee && <i className="tl-marquee" style={marquee} />}
+      {curve && curved && (
+        <KeyframeCurve
+          key={`${curve.key}:${curve.x}:${curve.y}`}
+          projectId={projectId}
+          clip={clip}
+          keys={selected.has(curve.key) ? selected : new Set([curve.key])}
+          ease={curved.ease}
+          anchor={curve}
+          playhead={playhead}
+          onClose={() =>
+            setCurve((current) => (current === curve ? null : current))
+          }
+        />
+      )}
     </div>
   );
 
-  function keyAt(target: EventTarget) {
-    const name =
-      target instanceof Element &&
-      target.closest<HTMLElement>("[data-row-keyframe]")?.dataset.rowKeyframe;
-    if (!name) return null;
-    const [property, frame] = name.split(":");
+  function keyAt(
+    target: EventTarget,
+    name: "rowKeyframe" | "rowLine" = "rowKeyframe",
+  ) {
+    const [property, frame] =
+      (target instanceof HTMLElement && target.dataset[name]?.split(":")) || [];
     const known = properties.find((item) => item === property);
     return known ? { property: known, frame: Number(frame) } : null;
   }

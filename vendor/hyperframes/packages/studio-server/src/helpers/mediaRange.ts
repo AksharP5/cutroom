@@ -1,4 +1,5 @@
-export const MAX_OPEN_MEDIA_RANGE_BYTES = 1024 * 1024;
+// Modified by Cutroom to send more of a file at once, so 4K footage loads faster than it plays.
+export const MAX_OPEN_MEDIA_RANGE_BYTES = 4 * 1024 * 1024;
 
 type ParsedByteRange = { start: number; end: number } | { unsatisfiable: true };
 

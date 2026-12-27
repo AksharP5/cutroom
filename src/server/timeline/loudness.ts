@@ -38,6 +38,9 @@ export function startMixWorker(input: MixInput) {
       stdin: new Blob([JSON.stringify(input)]),
       stdout: "pipe",
       stderr: "inherit",
+      // The worker stops once this channel closes, which it does however the server ends.
+      ipc() {},
+      serialization: "json",
       detached: !!input.wav && process.platform !== "win32",
       env: {
         ...process.env,

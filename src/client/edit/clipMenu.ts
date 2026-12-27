@@ -1,3 +1,5 @@
+import { keyframeTarget } from "../timeline/keyframeGroup";
+import type { clipboardKind } from "./timeline";
 import { useSpeedShown } from "../timeline/ClipSpeed";
 import { hasRamp } from "../../shared/timeline/speed";
 import { resettable, selectedScenes } from "./keys";
@@ -16,6 +18,7 @@ import { isTitle } from "../../shared/timeline/title";
 import { takesGrade } from "../../shared/timeline/grade";
 import { canRemoveBackground } from "../../shared/timeline/background";
 import { canBecomeLook } from "../../shared/timeline/look";
+import type { BeatsEdit, BeatsOf } from "../../shared/timeline/beats";
 
 const sceneRows: [Action, Scene | null][] = [
   ["cutroomSceneCamera", "camera"],
@@ -51,6 +54,8 @@ export function clipMenuItems({
   onCarve,
   onNormalize,
   onSync,
+  beats,
+  onBeats,
   onFreeze,
   onAddVersion,
   onBackground,
@@ -63,8 +68,7 @@ export function clipMenuItems({
   selection: ReadonlySet<string>;
   /** The frame under the playhead. */
   frame: number;
-  /** Clips have been copied in this project. */
-  clipboard: boolean;
+  clipboard: ReturnType<typeof clipboardKind>;
   /** The sort of clip whose look was copied in this project: a title, or any other visual clip. */
   copiedStyle: "title" | "style" | null;
   inspector: boolean;
@@ -87,6 +91,10 @@ export function clipMenuItems({
   onNormalize(clips: Clip[], mode?: "even"): void;
   /** Lines up the clips' files by their sound and links them. */
   onSync(clips: Clip[]): void;
+  /** The beats a clip plays, or null when no music in the project has any. */
+  beats: BeatsOf | null;
+  /** Finds, adds or removes beats in the music a clip plays. */
+  onBeats(clip: Clip, edit: BeatsEdit["edit"]): void;
   onFreeze(clip: Clip, frame: number): void;
   onAddVersion(clip: Clip): void;
   /** Removes or keeps the background of every video clip among the selection. */
@@ -98,6 +106,9 @@ export function clipMenuItems({
 }): MenuItem[] {
   const clips = timeline.clips.filter((clip) => selection.has(clip.id));
   const none = clips.length === 0;
+  const canPaste =
+    clipboard === "clips" ||
+    (clipboard === "keyframes" && !!keyframeTarget(clips, frame));
   // A title carries its title settings; any other picture its inline style.
   const styled = clips.filter(
     (clip) => !isAudioKind(clip.kind) && (clip.title || !isTitle(clip)),
@@ -123,6 +134,8 @@ export function clipMenuItems({
   const { scenes } = selectedScenes(timeline, clips);
   const versionClip = versioned && versionOwner(timeline.clips, versioned);
   const bed = sound.find((clip) => clip.id === clicked?.id) ?? sound[0];
+  const bedBeats = (bed && beats?.(bed)) ?? [];
+  const onBeat = bedBeats.some((beat) => beat.frame === frame);
   const beds = sound.filter((clip) => clip.track === bed?.track);
   const voices = sound.filter((clip) => clip.track !== bed?.track);
   const speed: MenuCommand[] = [
@@ -246,6 +259,33 @@ export function clipMenuItems({
           ]
         : [],
     },
+    {
+      label: "Beats",
+      items: bed
+        ? [
+            {
+              label: "Find beats",
+              run: () => onBeats(bed, { action: "find" }),
+            },
+            {
+              label: onBeat
+                ? "Remove beat at playhead"
+                : "Add beat at playhead",
+              disabled: frame < bed.start || frame >= clipEnd(bed),
+              run: () =>
+                onBeats(bed, {
+                  action: onBeat ? "remove" : "add",
+                  frames: [frame],
+                }),
+            },
+            {
+              label: "Remove all beats",
+              disabled: !bedBeats.length,
+              run: () => onBeats(bed, { action: "clear" }),
+            },
+          ]
+        : [],
+    },
     { label: "Look", items: look },
   ].filter((group) => group.items.length > 0);
   // On empty space, only what needs no clip.
@@ -258,8 +298,8 @@ export function clipMenuItems({
             "separator" as const,
           ]
         : []),
-      { action: "editPaste", disabled: !clipboard },
-      { action: "editPasteInsert", disabled: !clipboard },
+      { action: "editPaste", disabled: !canPaste },
+      { action: "editPasteInsert", disabled: clipboard !== "clips" },
       "separator",
       { action: "editSelectClipsSelectTrackAfter" },
       { action: "cutroomAddTitle" },
@@ -269,9 +309,9 @@ export function clipMenuItems({
   return [
     { action: "editCut" },
     { action: "editCopy" },
-    { action: "editPaste", disabled: !clipboard },
-    { action: "editPasteAttributes", disabled: !clipboard },
-    { action: "editPasteInsert", disabled: !clipboard },
+    { action: "editPaste", disabled: !canPaste },
+    { action: "editPasteAttributes", disabled: clipboard !== "clips" },
+    { action: "editPasteInsert", disabled: clipboard !== "clips" },
     "separator",
     {
       action: "editM2SplitClip",
@@ -292,6 +332,11 @@ export function clipMenuItems({
     ...(new Set(clips.map((clip) => clip.track)).size > 1 &&
     new Set(clips.flatMap((clip) => clip.src ?? [])).size > 1
       ? [{ label: "Sync by sound", run: () => onSync(clips) }]
+      : []),
+    ...(clips.length === 1 &&
+    !isAudioKind(clips[0]!.kind) &&
+    !clips[0]!.adjustment
+      ? [{ action: "cutroomRecordMove" as const }]
       : []),
     ...(clips.some((clip) => clip.keyframes)
       ? [

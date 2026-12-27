@@ -9,9 +9,30 @@ import type {
   AgentTurn,
 } from "../../shared/agent";
 import { toolTarget } from "../../shared/agent";
-import { CUTROOM_SERVER, editSummary, parseTool } from "../../shared/toolRow";
+import {
+  CUTROOM_SERVER,
+  editSummary,
+  loudnessAction,
+  parseTool,
+} from "../../shared/toolRow";
 import { reviewReplyGuidance } from "../../shared/review";
 import type { ToolNames } from "./tool-subject";
+
+/** A failure in a sentence, with the agent's own output kept apart from it. */
+export class AgentError extends Error {
+  constructor(
+    message: string,
+    readonly detail: string,
+  ) {
+    super(message);
+  }
+}
+
+/** What a chat shows about a failure. */
+export const describeFailure = (error: unknown) => ({
+  message: error instanceof Error ? error.message : String(error),
+  ...(error instanceof AgentError && { detail: error.detail }),
+});
 
 export type ModelSelection = Pick<AgentSession, "model" | "effort">;
 
@@ -104,10 +125,10 @@ export function toolCalls(cwd: string) {
       input: unknown,
       subject?: string,
     ): AgentMessage {
-      const target =
-        parseTool(name).server === CUTROOM_SERVER
-          ? subject
-          : toolTarget(input, cwd);
+      const parsed = parseTool(name);
+      const own = parsed.server === CUTROOM_SERVER;
+      const target = own ? subject : toolTarget(input, cwd);
+      const action = own && loudnessAction(parsed.name, input);
       const message: AgentMessage = {
         ...completeMessage(
           JSON.stringify(input, null, 2).slice(-32_000),
@@ -116,6 +137,7 @@ export function toolCalls(cwd: string) {
           name,
           target,
         ),
+        ...(action && { loudnessAction: action }),
         status: "streaming",
       };
       calls.set(id, message);

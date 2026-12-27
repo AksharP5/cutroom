@@ -46,34 +46,45 @@
     ns-resize;
 }
 
-.tl-lanes[data-cursor="trim-start"] {
+.tl-lanes[data-cursor="trim-start"],
+.tl-lanes[data-cursor="trim-start"] [data-cursor-target] {
   cursor: var(--cursor-trim-start);
 }
-.tl-lanes[data-cursor="trim-end"] {
+.tl-lanes[data-cursor="trim-end"],
+.tl-lanes[data-cursor="trim-end"] [data-cursor-target] {
   cursor: var(--cursor-trim-end);
 }
-.tl-lanes[data-cursor="ripple-start"] {
+.tl-lanes[data-cursor="ripple-start"],
+.tl-lanes[data-cursor="ripple-start"] [data-cursor-target] {
   cursor: var(--cursor-ripple-start);
 }
-.tl-lanes[data-cursor="ripple-end"] {
+.tl-lanes[data-cursor="ripple-end"],
+.tl-lanes[data-cursor="ripple-end"] [data-cursor-target] {
   cursor: var(--cursor-ripple-end);
 }
-.tl-lanes[data-cursor="roll"] {
+.tl-lanes[data-cursor="roll"],
+.tl-lanes[data-cursor="roll"] [data-cursor-target] {
   cursor: var(--cursor-roll);
 }
-.tl-lanes[data-cursor="slip"] {
+.tl-lanes[data-cursor="slip"],
+.tl-lanes[data-cursor="slip"] [data-cursor-target] {
   cursor: var(--cursor-slip);
 }
-.tl-lanes[data-cursor="slide"] {
+.tl-lanes[data-cursor="slide"],
+.tl-lanes[data-cursor="slide"] [data-cursor-target] {
   cursor: var(--cursor-slide);
 }
-.tl-lanes[data-cursor="blade"] {
+.tl-lanes[data-cursor="blade"],
+.tl-lanes[data-cursor="blade"] [data-cursor-target] {
   cursor: var(--cursor-blade);
 }
 .tl-lanes[data-cursor="gain"],
-.tl-lanes[data-cursor="speedLine"] {
+.tl-lanes[data-cursor="gain"] [data-cursor-target],
+.tl-lanes[data-cursor="speedLine"],
+.tl-lanes[data-cursor="speedLine"] [data-cursor-target] {
   cursor: var(--cursor-gain);
 }
-.tl-lanes[data-cursor="move"] {
+.tl-lanes[data-cursor="move"],
+.tl-lanes[data-cursor="move"] [data-cursor-target] {
   cursor: grabbing;
 }

@@ -1,8 +1,18 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server/app";
+import { agentSessionSchema } from "../src/shared/agent";
+import { reservePort } from "./reserve-port";
 
 test("shutdown closes admission immediately and repeated callers share cleanup", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shutdown-"));
@@ -32,19 +42,45 @@ test("shutdown closes admission immediately and repeated callers share cleanup",
   }
 });
 
+test("starting removes the model download of a Cutroom that was killed, and no other", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-download-"));
+  const models = join(root, "background-removal/models");
+  const ended = Bun.spawn(["true"]);
+  await ended.exited;
+  const partial = (pid: number) => `u2net_human_seg.onnx.${pid}.part`;
+  await mkdir(models, { recursive: true });
+  for (const name of [
+    partial(ended.pid),
+    partial(process.pid),
+    `other.onnx.${ended.pid}.part`,
+  ])
+    await writeFile(join(models, name), "half a model");
+  const before = process.env.HYPERFRAMES_CACHE_DIR;
+  process.env.HYPERFRAMES_CACHE_DIR = root;
+  try {
+    const runtime = await createApp({
+      dataDir: join(root, "data"),
+      projectsDir: join(root, "projects"),
+    });
+    await runtime.dispose();
+    expect((await readdir(models)).sort()).toEqual([
+      `other.onnx.${ended.pid}.part`,
+      partial(process.pid),
+    ]);
+  } finally {
+    if (before === undefined) delete process.env.HYPERFRAMES_CACHE_DIR;
+    else process.env.HYPERFRAMES_CACHE_DIR = before;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("the copied external MCP command connects to the selected local port", async () => {
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { StdioClientTransport } =
     await import("@modelcontextprotocol/sdk/client/stdio.js");
   const { z } = await import("zod");
   const root = await mkdtemp(join(tmpdir(), "cutroom-custom-port-"));
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const port = probe.port;
-  await probe.stop(true);
+  const port = await reservePort();
   const runtime = await createApp({
     dataDir: root,
     projectsDir: join(root, "projects"),
@@ -84,14 +120,8 @@ test.each(["directory", "socket"])(
   "the public server still starts when the private import %s path is occupied",
   async (blocked) => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-import-socket-"));
-    const probe = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response(),
-    });
-    const { origin } = probe.url;
-    const port = String(probe.port);
-    await probe.stop(true);
+    const port = String(await reservePort());
+    const origin = `http://127.0.0.1:${port}`;
     const directory = join(root, ".media-import");
     const occupied =
       blocked === "socket" ? join(directory, `${port}.sock`) : directory;
@@ -129,4 +159,109 @@ test.each(["directory", "socket"])(
     expect(await errors).toContain("Local media import is unavailable");
   },
   10_000,
+);
+
+const codexAwaitingApproval = String.raw`
+import { createInterface } from "node:readline";
+import { writeFileSync } from "node:fs";
+writeFileSync(process.argv[2], String(process.pid));
+process.stderr.write("ERROR codex_core: stream disconnected\n".repeat(200));
+const reply = (value) => process.stdout.write(JSON.stringify(value) + "\n");
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize") reply({ id, result: {} });
+  if (method === "config/read") reply({ id, result: { config: {} } });
+  if (method === "thread/start") reply({ id, result: { thread: { id: "native" } } });
+  if (method === "turn/start") {
+    reply({ id, result: { turn: { id: "turn" } } });
+    reply({ id: 1, method: "item/commandExecution/requestApproval", params: { threadId: "native", command: "ls" } });
+  }
+}
+`;
+
+test.each(["Codex crashes", "Cutroom is stopped"])(
+  "the chat is kept when %s with an approval open",
+  async (ending) => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-codex-exit-"));
+    const script = join(root, "codex.mjs");
+    const processId = join(root, "codex.pid");
+    await writeFile(script, codexAwaitingApproval);
+    await writeFile(
+      join(root, "codex"),
+      `#!/bin/sh\nexec "${process.execPath}" "${script}" "${processId}"\n`,
+    );
+    await chmod(join(root, "codex"), 0o755);
+    const port = String(await reservePort());
+    const origin = `http://127.0.0.1:${port}`;
+    const child = Bun.spawn(
+      [process.execPath, join(import.meta.dir, "../src/server/index.ts")],
+      {
+        env: {
+          ...process.env,
+          PATH: `${root}:${process.env.PATH}`,
+          CUTROOM_PORT: port,
+          CUTROOM_DATA_DIR: root,
+          CUTROOM_PROJECTS_DIR: join(root, "projects"),
+        },
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    );
+    const api = async (path: string, body?: object) => {
+      const response = await fetch(`${origin}/api/cutroom${path}`, {
+        method: body ? "POST" : "GET",
+        headers: { origin, "content-type": "application/json" },
+        body: body && JSON.stringify(body),
+      });
+      return response.json();
+    };
+    const chat = async (id: string, status: string) => {
+      const deadline = Date.now() + 4000;
+      let session = agentSessionSchema.parse(
+        await api(`/agents/sessions/${id}`),
+      );
+      while (session.status !== status && Date.now() < deadline) {
+        await Bun.sleep(30);
+        session = agentSessionSchema.parse(await api(`/agents/sessions/${id}`));
+      }
+      return session;
+    };
+    try {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const ready = await fetch(`${origin}/health`).catch(() => undefined);
+        if (ready?.ok) break;
+        await Bun.sleep(30);
+      }
+      const project = await api("/projects", { name: "Codex exit" });
+      const { id } = await api("/agents/sessions", {
+        projectId: project.id,
+        provider: "codex",
+      });
+      await api(`/agents/sessions/${id}/turns`, { text: "List the files" });
+      expect((await chat(id, "waiting")).pendingRequest?.target).toBe("ls");
+      if (ending === "Codex crashes") {
+        process.kill(Number(await readFile(processId, "utf8")), "SIGKILL");
+        const ended = await chat(id, "error");
+        expect(ended.pendingRequest).toBeUndefined();
+        expect(ended.messages.map(({ text }) => text)).toEqual([
+          "List the files",
+          "Codex stopped unexpectedly. Try again.",
+        ]);
+        const { detail } = ended.messages[1]!;
+        expect(detail).toStartWith("Codex process exited (SIGKILL).");
+        expect(detail).toContain("ERROR codex_core: stream disconnected");
+      }
+      child.kill();
+      expect(await child.exited).toBe(0);
+      expect(await readFile(join(root, "agents.json"), "utf8")).toContain(
+        "List the files",
+      );
+    } finally {
+      child.kill("SIGKILL");
+      await child.exited;
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  20_000,
 );

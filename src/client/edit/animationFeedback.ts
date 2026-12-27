@@ -3,6 +3,7 @@ import { AnnotationSchema } from "../../shared/project";
 import { TimelineViewSchema } from "../../shared/timeline/schema";
 import type { AnimationFeedbackSchema } from "../../shared/timeline/schema";
 import { toSeconds } from "../../shared/timeline/apply";
+import { animationStayed } from "../../shared/timeline/labels";
 import { api, json } from "../api";
 import { showToast } from "../workspace";
 import { queueNoteChange } from "./noteStore";
@@ -20,13 +21,9 @@ export function showAnimationFeedback(
 ) {
   const first = feedback.clips[0];
   if (!first) return;
-  const message =
-    feedback.clips.length > 1
-      ? `${feedback.clips.length} clips left their animation behind.`
-      : `${first.label}'s animation stayed behind.`;
   dismissAnimationFeedback();
   dismiss = showToast(
-    message,
+    animationStayed(feedback.clips),
     {
       label: "Ask agent",
       run: () => {

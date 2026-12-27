@@ -8,6 +8,7 @@ import { z } from "zod";
 import { TimelineSettingsSchema } from "./timeline/schema";
 import { JobStateSchema } from "./jobs";
 import { CaptionHandEditSchema } from "./captions";
+import { NearbyCaptionsSchema } from "./captionLines";
 
 export const PROJECT_DOCUMENT_PATH = "cutroom.json";
 
@@ -85,6 +86,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
   start: z.number().nullable(),
   end: z.number().nullable(),
   audible: z.boolean(),
+  checkingPauses: z.boolean().optional(),
   clips: z.array(
     z.object({
       id: z.string(),
@@ -97,6 +99,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
             index: z.number().int(),
             timelineStart: z.number(),
             timelineEnd: z.number(),
+            scrap: z.boolean().optional(),
           }),
         ]),
       ),
@@ -105,17 +108,26 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
   words: z.array(
     WordSchema.extend({
       cut: z.boolean(),
+      /** Edited timeline edge to seek to for a word omitted from the recording. */
+      cutAt: z.number().optional(),
       timelineStart: z.number().nullable(),
       /** Where the word stops on the timeline; null with `timelineStart`. */
       timelineEnd: z.number().nullable(),
+      /** Under a quarter of the word plays: what a cut beside it left, at any speed. */
+      scrap: z.boolean().optional(),
       /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
       afterInsert: z.boolean().optional(),
+      /** Sound in the middle of the gap rules it out as a pause. */
+      soundBefore: z.boolean().optional(),
+      /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */
+      cutAwayAt: z.number().optional(),
     }),
   ),
   duration: z.number().nonnegative(),
 });
 /** An import's result: the script, whether it replaced the file's earlier words, and what its captions lost then. */
 export const TranscriptImportedSchema = TranscriptViewSchema.extend({
+  skippedWords: z.int().nonnegative().optional(),
   replaced: z.boolean(),
   captionCorrectionsCleared: z.number().int().nonnegative(),
   /** What the import replaced in captions someone had changed by hand. */
@@ -134,6 +146,9 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
     }),
   ),
   notices: z.array(z.string()).optional(),
+  nearbyCaptions: NearbyCaptionsSchema.optional(),
+  /** The pauses Tighten kept, because a clip over them can't be cut there. */
+  left: z.number().optional(),
 });
 /** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
 export const TranscriptListSchema = z.object({
@@ -186,8 +201,6 @@ export const ProjectSummarySchema = z.object({
   /** Seconds. */
   duration: z.number().nonnegative(),
   clips: z.number().int().nonnegative(),
-  /** Agent edits on the root timeline still waiting for review, counted by pass. */
-  toReview: z.number().int().nonnegative(),
 });
 /** Control characters and bidirectional overrides would hide or reorder what a name shows. */
 const showsAsWritten = (name: string) =>
@@ -424,7 +437,7 @@ export const MediaClipSchema = z.object({
   uses: z.number().int().positive(),
   /**
    * The editing proxy the preview plays for a video the browser cannot decode, such as HEVC or
-   * ProRes. Absent for a video that plays as it is.
+   * ProRes. Absent for a video that plays as it is, or that the open timeline does not play.
    */
   proxy: JobStateSchema.optional(),
   /** A video's timeline filmstrip, done once every tile is made. */
@@ -435,8 +448,12 @@ export const MediaListSchema = z.object({ media: z.array(MediaClipSchema) });
 export const MediaSourcesPageSchema = z.object({
   limit: z.number().int().min(1).max(100).default(25),
   offset: z.number().int().nonnegative().default(0),
-  /** Only the media this composition file places. Asking for a video's proxy starts making it. */
-  composition: z.string().min(1).optional(),
+  /** Asking for a video's proxy starts making it. */
+  composition: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Only the media this composition file places"),
 });
 
 export const HistoryPageSchema = z.object({

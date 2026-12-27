@@ -14,6 +14,7 @@ import type {
 } from "../../../shared/timeline/region";
 import { REGION_NAMES } from "../../../shared/timeline/labels";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
+import { moveRadio } from "../../components/radioKeys";
 import { EditorToolsContext } from "../editorTools";
 import { editTimeline } from "../timeline";
 import { zoomBoxAt } from "../regionCommands";
@@ -67,6 +68,7 @@ export function Segments<T extends string>({
       className="inspector-region-segments"
       role="radiogroup"
       aria-label={label}
+      onKeyDown={moveRadio}
     >
       {options.map((option) => (
         <button
@@ -74,6 +76,7 @@ export function Segments<T extends string>({
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          tabIndex={option.value === value ? 0 : -1}
           disabled={disabled}
           onClick={() => {
             if (option.value !== value) onChange(option.value);
@@ -281,13 +284,19 @@ export function RegionSection({
         />
       )}
       <Row label="Ease">
-        <div className="inspector-eases" role="radiogroup" aria-label="Ease">
+        <div
+          className="inspector-eases"
+          role="radiogroup"
+          aria-label="Ease"
+          onKeyDown={moveRadio}
+        >
           {REGION_EASES.map((ease) => (
             <button
               key={ease}
               type="button"
               role="radio"
               aria-checked={region.ease === ease}
+              tabIndex={region.ease === ease ? 0 : -1}
               aria-label={EASE_LABELS[ease]}
               data-tip={EASE_LABELS[ease]}
               disabled={disabled}

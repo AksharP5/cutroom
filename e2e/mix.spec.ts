@@ -290,6 +290,7 @@ test("drag clip gain and fades in single undo steps, then match stereo preview l
   await page.getByRole("button", { name: /^Current time/ }).click();
   await page.getByLabel("Go to time").pressSequentially("400");
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+A");
   await page
     .locator('[data-clip="music"]')
     .click({ position: { x: 40, y: 7 } });
@@ -309,9 +310,7 @@ test("drag clip gain and fades in single undo steps, then match stereo preview l
   await page.getByRole("button", { name: /^Current time/ }).click();
   await page.getByLabel("Go to time").pressSequentially("200");
   await page.keyboard.press("Enter");
-  await page
-    .locator('[data-clip="music"]')
-    .click({ position: { x: 40, y: 7 } });
+  await expect(page.locator('[data-clip="music"]')).toHaveClass(/\bselected\b/);
   await page.keyboard.press("w");
   await expect
     .poll(async () => ({
@@ -1983,6 +1982,7 @@ test("Space keeps the step it was set to through save, undo and reload, and rese
     .click({ position: { x: 40, y: 7 } });
   await rack.getByRole("button", { name: "Reverb", exact: true }).click();
   expect((await music()).fx[0]?.params).toMatchObject({ wet: 0.31 });
+  await expect(space).toHaveValue("0.52");
   await agree();
 
   // At 50%, Wet changed by hand, then a double-click on Space puts the profile's Wet back.
@@ -2228,6 +2228,90 @@ test("Duck under voice lowers a music bed only while the voice speaks, Normalize
   );
 });
 
+test("Duck, Carve and Normalize change nothing when another timeline opens while they measure", async ({
+  page,
+  request,
+}, info) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Mix two timelines", duration: 4 },
+      })
+    ).json(),
+  );
+  for (const [name, frequency] of [
+    ["Narration.wav", 440],
+    ["Music.wav", 110],
+  ] as const)
+    await exec("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `sine=frequency=${frequency}:sample_rate=48000:duration=4`,
+      join(project.path, name),
+    ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="4" data-fps="30"><audio id="narration" src="Narration.wav" data-start="0" data-duration="4" data-track-index="1"></audio><audio id="music" src="Music.wav" data-start="0" data-duration="4" data-track-index="2"></audio></main></body></html>',
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  const duplicated = await request.post(`${api}/timelines/duplicate`, {
+    data: { name: "Cut" },
+  });
+  expect(duplicated.ok()).toBe(true);
+  const read = async () =>
+    Promise.all(
+      ["index.html", "Cut.html"].map(
+        async (composition) =>
+          TimelineViewSchema.parse(
+            await (
+              await request.get(`${api}/timeline?composition=${composition}`)
+            ).json(),
+          ).timeline.clips,
+      ),
+    );
+  const initial = await read();
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  await media.getByRole("button", { name: /^Compositions/ }).click();
+  const open = async (path: string) => {
+    const row = media.locator(`[data-path="${path}"]`);
+    await row.dblclick();
+    await expect(row).toHaveAttribute("aria-current", "true");
+  };
+  for (const item of [
+    "Duck under voice",
+    "Carve under voice",
+    "Normalize loudness to -16 LUFS",
+  ]) {
+    await open("index.html");
+    const measured = Promise.withResolvers<void>();
+    await page.route("**/audio/*?composition=*", async (route) => {
+      const response = await route.fetch();
+      await measured.promise;
+      await route.fulfill({ response });
+    });
+    await page
+      .locator('[data-clip="music"]')
+      .click({ button: "right", position: { x: 40, y: 7 } });
+    await openMenuGroup(page, "Audio");
+    await page.getByRole("menuitem", { name: item }).click();
+    await open("Cut.html");
+    measured.resolve();
+    await expect
+      .soft(page.locator(".toast"))
+      .toContainText(
+        "Nothing changed because index.html is no longer open. Open it and try again.",
+      );
+    await page.screenshot({ path: info.outputPath(`${item}.png`) });
+    expect.soft(await read(), item).toEqual(initial);
+    await page.unroute("**/audio/*?composition=*");
+  }
+});
+
 test("Carve under voice cuts a music bed only in the voice's bands, plays the cut in preview and export, and undoes in one step", async ({
   page,
   request,
@@ -2295,9 +2379,6 @@ test("Carve under voice cuts a music bed only in the voice's bands, plays the cu
   expect(html).toContain("data-fx-carve=");
   expect(html).toContain("fromCarve");
 
-  await page
-    .locator('[data-clip="music"]')
-    .click({ position: { x: 40, y: 7 } });
   const rack = page.getByRole("group", { name: "Effects" });
   await expect(
     rack.getByRole("button", { name: "Carve 2.5 kHz", exact: true }),

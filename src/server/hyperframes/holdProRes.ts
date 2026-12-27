@@ -4,7 +4,29 @@ import { runFfmpeg, runFfprobe } from "@hyperframes/engine";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import { ExportStageError } from "./renderFailure.ts";
 
-/** ProRes frames are independent packets, so holds need no second encode. */
+/**
+ * The frames an overlay is captured at. With `holds`, each of those stands until the next, so the
+ * rest are neither captured nor stored.
+ */
+export function capturedFrames({
+  start,
+  end,
+  holds,
+}: {
+  start: number;
+  end: number;
+  holds?: number[];
+}) {
+  if (!holds) return Array.from({ length: end - start }, (_, at) => start + at);
+  const inside = holds.filter((frame) => frame > start && frame < end);
+  return [...new Set([start, ...inside])].sort((a, b) => a - b);
+}
+
+/**
+ * Gives each sample its place on the timeline. ProRes frames are independent packets, so this needs
+ * no second encode. `repeat` fills every held frame with a copy of its sample, for a file that
+ * leaves Cutroom; without it each sample is stored once and lasts until the next.
+ */
 export async function holdProRes({
   samples,
   directory,
@@ -12,6 +34,7 @@ export async function holdProRes({
   frames,
   end,
   fps,
+  repeat,
   signal,
 }: {
   samples: string;
@@ -20,6 +43,7 @@ export async function holdProRes({
   frames: number[];
   end: number;
   fps: Fps;
+  repeat: boolean;
   signal: AbortSignal;
 }) {
   const run = async (args: string[]) => {
@@ -52,11 +76,13 @@ export async function holdProRes({
   await writeFile(
     playlist,
     frames
-      .map((frame, index) =>
-        `file caption-${String(index).padStart(6, "0")}.mov\n`.repeat(
-          (frames[index + 1] ?? end) - frame,
-        ),
-      )
+      .map((frame, index) => {
+        const file = `file caption-${String(index).padStart(6, "0")}.mov\n`;
+        const held = (frames[index + 1] ?? end) - frame;
+        return repeat
+          ? file.repeat(held)
+          : `${file}duration ${((held * fps.den) / fps.num).toFixed(6)}\n`;
+      })
       .join(""),
   );
   // Concat probes each entry. MOV already has all the stream info, so don't
@@ -75,7 +101,10 @@ export async function holdProRes({
     "-c",
     "copy",
     "-bsf:v",
-    `setts=pts=N*${fps.den}:dts=N*${fps.den}:duration=${fps.den}`,
+    // The list's durations are in microseconds, so each time is put back on its frame.
+    repeat
+      ? `setts=pts=N*${fps.den}:dts=N*${fps.den}:duration=${fps.den}`
+      : `setts=ts=round(PTS/${fps.den})*${fps.den}:duration=${fps.den}`,
     "-video_track_timescale",
     timescale,
     output,
@@ -92,7 +121,7 @@ export async function holdProRes({
     ],
     signal,
   );
-  if (Number(count) !== end - frames[0]!)
+  if (Number(count) !== (repeat ? end - frames[0]! : frames.length))
     throw new ExportStageError(
       "encode",
       new Error("The caption layer has the wrong frame count."),

@@ -1,0 +1,57 @@
+.keyframe-curve {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: visible;
+  border: 0;
+  border-radius: var(--radius-float);
+  background: var(--surface-float);
+  box-shadow: var(--shadow-float);
+  outline: 0;
+}
+.keyframe-curve .inspector-segments button {
+  flex: 1;
+}
+.keyframe-curve .inspector-segments svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+}
+.keyframe-curve-graph {
+  display: block;
+  margin-top: var(--space-2);
+  overflow: visible;
+  touch-action: none;
+}
+.keyframe-curve-graph path {
+  fill: none;
+  stroke-width: var(--stroke-hair);
+}
+.keyframe-curve-frame {
+  stroke: var(--line);
+}
+.keyframe-curve-arm {
+  stroke: var(--glyph);
+}
+.keyframe-curve-graph .keyframe-curve-line {
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+}
+.keyframe-curve-handle {
+  fill: var(--selection);
+  stroke: transparent;
+  stroke-width: 12;
+  cursor: grab;
+}
+.keyframe-curve-handle:active {
+  cursor: grabbing;
+}
+.keyframe-curve-handle:focus-visible {
+  outline: 0;
+  fill: var(--surface-float);
+  stroke: var(--focus-ring-color);
+  stroke-width: 2;
+}

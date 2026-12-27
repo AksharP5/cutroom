@@ -1,3 +1,11 @@
+import type { Transcript } from "../../shared/project";
+import { AttachmentSchema } from "../../shared/transcriptInput";
+import {
+  importWords,
+  existingScript,
+  preparedScript,
+  transcriptMedia,
+} from "../transcript/import";
 import { ProjectFormatSchema } from "../../shared/projectFormat";
 import { planFormat } from "./format";
 import { extname } from "node:path";
@@ -31,8 +39,10 @@ import type { ReviewService } from "../projects/review";
 import type { Movement } from "../projects/reviewLedger";
 import { z } from "zod";
 import { Hono } from "hono";
+import type { MediaService } from "../media/service";
 import type { PlacementCheck } from "../hyperframes/placement";
 import { appliedHint } from "../hyperframes/placement";
+import { slowExportNotice } from "../hyperframes/browserFrames";
 import { planPreviewPipeline } from "../hyperframes/pipelinePlan";
 import {
   isPinnedGsap,
@@ -43,7 +53,7 @@ import type { Context } from "hono";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
-import type { OfflinePictures } from "../../shared/preview";
+import type { OfflinePictures, PreviewRevision } from "../../shared/preview";
 import type { Annotation, Project, ProjectSummary } from "../../shared/project";
 import {
   TimelineError,
@@ -84,7 +94,6 @@ import {
 import type {
   Clip,
   Command,
-  CommandBatch,
   CommandInput,
   RippleCut,
   Timeline,
@@ -92,10 +101,10 @@ import type {
   Track,
 } from "../../shared/timeline/schema";
 import { cutMarks } from "../transcript/cuts";
-import { playedTranscript } from "../transcript/played";
+import { cutWordsOf, playedTranscript } from "../transcript/played";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
-import { scenesWithFootage } from "../projects/sceneSources";
+import { sceneElements, scenesWithFootage } from "../projects/sceneSources";
 import { isMissing, readSource } from "../projects/store";
 import {
   STILL_SECONDS,
@@ -119,6 +128,7 @@ import {
   projectPath,
   projectWritePath,
 } from "../projects/path";
+import { checkFillImage } from "../projects/media";
 import type { ProjectStore } from "../projects/store";
 import {
   compositionScope,
@@ -139,6 +149,8 @@ import type { HostedComposition, ParsedComposition } from "./composition";
 import type { HistoryWho } from "../history/historyLog";
 import { joinSourceCheck, rejoinSourceCheck } from "./joinSource";
 import { animationFeedback } from "./animationFeedback";
+import { moveAnimation } from "./moveAnimation";
+import { hasRamp } from "../../shared/timeline/speed";
 import {
   mediaFacts,
   missingMediaPaths,
@@ -171,9 +183,14 @@ import { addLut, bakeGrade, readCube } from "../grade/luts";
 import {
   followEdit,
   generatedCaptionIds,
+  insetNotice,
+  placedCaptions,
   resizeHosts,
 } from "../captions/project";
+import { formatTimecode } from "../../shared/timeline/timecode";
+import { coveredCaptions } from "../captions/covered";
 import { linkedBoxes } from "../hyperframes/linkedFootage";
+import { titleNotices } from "./titleNotice";
 import {
   TimelineReplyFormatSchema,
   agentEditReply,
@@ -296,6 +313,8 @@ function moveNotes(
   return notesMoved;
 }
 
+/** Copies that can still be pasted. */
+const CLIPBOARDS_KEPT = 32;
 /** The fields a split or trim rewrites on the piece it leaves; the rest stay the clip's own. */
 const CUT_FIELDS = [
   "start",
@@ -361,7 +380,13 @@ function rippleDiff(
       })
       .map(({ id }) => id),
   );
-  const shiftedClipIds = new Set<string>();
+  /** A file's grade or role changes its clips' picture without changing the clips. */
+  const sameSource = (src: string | null) =>
+    src === null ||
+    (Bun.deepEquals(before.sourceGrades?.[src], after.sourceGrades?.[src]) &&
+      Bun.deepEquals(before.sources?.[src], after.sources?.[src]));
+  const shiftedClips = new Map<string, number>();
+  const unchangedClipIds = new Set<string>();
   const shiftedByDelta = new Map<number, number>();
   const removedByTrack = new Map<number, Array<{ from: number; to: number }>>();
   const movement: Movement = { ripples, splits: [], removed: [] };
@@ -384,12 +409,20 @@ function rippleDiff(
       continue;
     }
     const delta = next.start - prev.start;
+    // Track mixing writes a route on every clip with sound, which is not a change to the clip.
+    if (
+      (isAudioKind(prev.kind) || prev.hasAudio) &&
+      !namedClipIds.has(prev.id) &&
+      sameSource(prev.src) &&
+      (prev === next || Bun.deepEquals(prev, next))
+    )
+      unchangedClipIds.add(prev.id);
     if (
       delta !== 0 &&
       !namedClipIds.has(prev.id) &&
       Bun.deepEquals({ ...prev, start: 0 }, { ...next, start: 0 })
     ) {
-      shiftedClipIds.add(prev.id);
+      shiftedClips.set(prev.id, delta);
       const earliest = shiftedByDelta.get(delta);
       if (earliest === undefined || next.start < earliest)
         shiftedByDelta.set(delta, next.start);
@@ -410,7 +443,8 @@ function rippleDiff(
   }
 
   return {
-    shiftedClipIds,
+    shiftedClips,
+    unchangedClipIds,
     cutClipIds,
     frames: [...cutFrames].sort((a, b) => a - b),
     movement:
@@ -423,30 +457,35 @@ function rippleDiff(
 /** Who History names for the stylesheets Cutroom rewrites after an upgrade. */
 const GENERATED_STYLES: HistoryWho = { kind: "outside", name: "Cutroom" };
 
+const TimelineEditSchema = CommandBatchSchema.extend({
+  transcript: AttachmentSchema.optional(),
+});
+type TimelineEdit = z.infer<typeof TimelineEditSchema>;
+
 /** An agent's edit is answered with what it changed rather than the whole timeline. */
 const AgentReplySchema = z.object({
   reply: TimelineReplyFormatSchema.optional(),
   fullTimeline: z.literal("1").optional(),
 });
 
+/** Clips a paste adds, as they were in the composition they were copied from. */
+export interface CopiedClips {
+  composition: string;
+  clipIds: readonly string[];
+  parsed: ParsedComposition;
+}
+
 export function createTimelineRoutes(
   store: ProjectStore,
   reviews: ReviewService,
   checkPlacement?: PlacementCheck,
+  media?: Pick<MediaService, "request">,
 ) {
   const listeners = new Map<
     string,
     Set<(feedback: z.infer<typeof AnimationFeedbackSchema>) => void>
   >();
-  const clipboards = new Map<
-    string,
-    {
-      projectId: string;
-      composition: string;
-      clipIds: string[];
-      parsed: ParsedComposition;
-    }
-  >();
+  const clipboards = new Map<string, CopiedClips & { projectId: string }>();
   const views = projectViews;
   const read = async (project: Project, composition: string) => {
     const [source, document] = await Promise.all([
@@ -479,6 +518,31 @@ export function createTimelineRoutes(
    * Undo never steps back to. If the write fails the file stays as it was, and the next edit
    * rewrites the sheets anyway.
    */
+  /** Footage above the pipeline's size limit draws from its editing proxy once that is made. */
+  const largeFootage = async (
+    project: Project,
+    composition: string,
+    refusals: ReadonlyMap<string, string>,
+  ) => {
+    const left = new Map(refusals);
+    const preparing: string[] = [];
+    await Promise.all(
+      [...refusals.keys()].map(async (src) => {
+        const path = localMediaPath(composition, src);
+        if (path === null || !media) return;
+        const proxy = await media
+          .request(project, path, "proxy")
+          .catch((error: unknown) => {
+            if (!(error instanceof HttpError))
+              console.warn("Could not make an editing proxy:", error);
+            return null;
+          });
+        if (proxy?.artifact) left.delete(src);
+        else if (proxy && proxy.state.status !== "failed") preparing.push(path);
+      }),
+    );
+    return { refusals: left, preparing };
+  };
   const readCurrent = async (project: Project, composition: string) => {
     const current = await read(project, composition);
     if (refreshGeneratedStyles(current.parsed) === null) return current;
@@ -544,11 +608,12 @@ export function createTimelineRoutes(
     seen.add(path);
     const parsed = await readComposition(project, path);
     for (const clip of parsed?.timeline.clips ?? []) {
-      const hosted =
-        clip.kind === "composition" && clip.src
-          ? localMediaPath(path, clip.src)
-          : null;
-      if (hosted && (await plays(project, hosted, target, seen))) return true;
+      if (clip.kind !== "composition" || !clip.src) continue;
+      // A hand-written scene may name its child from the project's root.
+      for (const from of [path, "index.html"]) {
+        const hosted = localMediaPath(from, clip.src);
+        if (hosted && (await plays(project, hosted, target, seen))) return true;
+      }
     }
     return false;
   };
@@ -561,7 +626,7 @@ export function createTimelineRoutes(
     composition: string,
     sources: readonly string[],
   ) => {
-    const hosted = new Map<string, HostedComposition>();
+    const hosted = new Map<string, HostedComposition & { seconds: number }>();
     for (const src of new Set(sources)) {
       const path = localMediaPath(composition, src);
       const parsed =
@@ -583,6 +648,7 @@ export function createTimelineRoutes(
         id: attrs["data-composition-id"]!,
         width: attrs["data-width"] ?? null,
         height: attrs["data-height"] ?? null,
+        seconds: toSeconds(parsed.timeline.duration, parsed.timeline.fps),
       });
     }
     return hosted;
@@ -590,12 +656,14 @@ export function createTimelineRoutes(
 
   const prepareEdit = async (
     project: Project,
-    batch: CommandBatch,
+    batch: TimelineEdit,
     agent: boolean,
     origin?: string,
     /** The composition as the caller read it in the same window. */
     known?: Awaited<ReturnType<typeof read>>,
     rippleTakes?: ReadonlySet<string>,
+    /** Copies the batch pastes, by clipboard id, that only this edit can use. */
+    copies?: ReadonlyMap<string, CopiedClips>,
   ) => {
     const { composition } = batch;
     const current = known ?? (await read(project, composition));
@@ -686,6 +754,9 @@ export function createTimelineRoutes(
           undeclaredFontReason(missing, declared),
         );
     }
+    for (const command of batch.commands)
+      if (command.type === "setClip")
+        await checkFillImage(project, composition, command.style?.fill);
     const notices = new Set<string>();
     const skippedClips = new Map<
       string,
@@ -694,8 +765,11 @@ export function createTimelineRoutes(
     const snapshots = new Map<string, ParsedComposition>();
     for (const command of batch.commands) {
       if (command.type !== "paste") continue;
-      const snapshot = clipboards.get(command.clipboardId);
-      if (!snapshot || snapshot.projectId !== project.id)
+      const copied = clipboards.get(command.clipboardId);
+      const snapshot =
+        copies?.get(command.clipboardId) ??
+        (copied?.projectId === project.id ? copied : undefined);
+      if (!snapshot)
         throw new TimelineError(
           "not_found",
           "The clip clipboard is unavailable in this project. Copy the clips again.",
@@ -782,6 +856,8 @@ export function createTimelineRoutes(
     const ripples: Ripple[] = [];
     const allRipples: Ripple[] = [];
     const shifts = new Map<string, number>();
+    /** Clips that slipped or changed speed, so what they show didn't only move. */
+    const retimed = new Set<string>();
     let last = current.parsed.timeline;
     const labels: string[] = format
       ? [editLabel([format], current.parsed.timeline, "")]
@@ -791,9 +867,6 @@ export function createTimelineRoutes(
     const shortened = new Map<number, Set<string>>();
     const gaps = new Map<number, { name: string; count: number }>();
     const applied: Command[] = [];
-    const hasScript = [current.parsed, ...snapshots.values()].some((source) =>
-      /<script\b/i.test(source.html),
-    );
     let joinSourceRefusal;
     if (batch.commands.some(({ type }) => type === "join")) {
       const policy = previewTimingPolicy(project.path);
@@ -819,6 +892,15 @@ export function createTimelineRoutes(
     const timelineBefore = {
       ...current.parsed.timeline,
       footageScenes: [...footageScenes],
+      // Script's Restore opens time to bring words back, so only edits sent as commands stop at them.
+      cutWords: known
+        ? undefined
+        : await cutWordsOf(
+            project,
+            composition,
+            current.document.transcripts,
+            current.parsed.timeline,
+          ),
     };
     // Each command reads and writes the source map at the clip’s current frame.
     const edited = canonicalTimeline(
@@ -879,7 +961,6 @@ export function createTimelineRoutes(
               editLabel([command], before, "Edited timeline", "done"),
             );
             if (
-              !hasScript ||
               command.type === "setVersions" ||
               command.type === "setVersion" ||
               command.type === "addVersion" ||
@@ -897,6 +978,22 @@ export function createTimelineRoutes(
                 animationOrigin(clip, after.fps) -
                   animationOrigin(old, before.fps),
               );
+              // Both ends are rounded to a millionth, so a slide's distance can be a millionth off.
+              // A frame is thousands of times that.
+              const slid =
+                old.duration === clip.duration &&
+                Math.abs(delta - frameTime(clip.start - old.start, after.fps)) <
+                  2e-6;
+              if (
+                delta &&
+                (before.fps !== after.fps ||
+                  (!slid &&
+                    (old.duration === clip.duration ||
+                      old.playbackRate !== clip.playbackRate ||
+                      hasRamp(old) ||
+                      hasRamp(clip))))
+              )
+                retimed.add(clip.id);
               if (delta)
                 shifts.set(
                   clip.id,
@@ -927,6 +1024,9 @@ export function createTimelineRoutes(
             ]),
           ),
           mediaLengths: lengths,
+          sceneLengths: new Map(
+            [...hosted].map(([src, { seconds }]) => [src, seconds]),
+          ),
           silentMedia: silent,
           mediaRates: rates,
           mediaFiles: files,
@@ -936,32 +1036,31 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
-    // How far each new piece's content moved, so its own animation can move with it.
-    const pieceShifts = new Map<string, number>();
+    // How far each clip's content moved, so what is timed or animated inside it can move with it.
+    const contentShifts = new Map(shifts);
     const splitClipIds = new Set<string>();
-    if (origins.size) {
-      const sources = new Map(
-        timelineBefore.clips.map((clip) => [clip.id, clip]),
-      );
-      for (const clip of last.clips) {
-        const origin = origins.get(clip.id);
-        const source =
-          origin && "copyOf" in origin && sources.get(origin.copyOf);
-        if (!source) continue;
-        splitClipIds.add(source.id);
-        pieceShifts.set(
-          clip.id,
-          frameTime(
-            Math.round(
-              ((animationOrigin(clip, last.fps) -
-                animationOrigin(source, timelineBefore.fps)) *
-                last.fps.num) /
-                last.fps.den,
-            ),
-            last.fps,
+    for (const clip of last.clips) {
+      const origin = origins.get(clip.id);
+      if (!origin || !("copyOf" in origin || "clipboardId" in origin)) continue;
+      const [from, id] =
+        "copyOf" in origin
+          ? [timelineBefore, origin.copyOf]
+          : [snapshots.get(origin.clipboardId)!.timeline, origin.clipId];
+      const source = from.clips.find((item) => item.id === id);
+      if (!source) continue;
+      if ("copyOf" in origin) splitClipIds.add(source.id);
+      contentShifts.set(
+        clip.id,
+        frameTime(
+          Math.round(
+            ((animationOrigin(clip, last.fps) -
+              animationOrigin(source, from.fps)) *
+              last.fps.num) /
+              last.fps.den,
           ),
-        );
-      }
+          last.fps,
+        ),
+      );
     }
     if (!applied.length && batch.commands.every(({ type }) => type === "join"))
       throw new TimelineError("unsupported", [...notices].join(" "));
@@ -1050,11 +1149,39 @@ export function createTimelineRoutes(
       if (exported) freezeExports.set(src, sourceUrl(composition, exported));
     }
     const readBack = {
+      mediaSizes: sizes,
       mediaLengths: lengths,
       silentMedia: silent,
       mediaFiles: files,
       footageScenes,
     };
+    const { page } = current.parsed;
+    const animated =
+      shifts.size > 0 && page.scripts.some(({ uses }) => uses?.tweens.length);
+    const animation = moveAnimation(current.parsed, timeline, {
+      shifts,
+      moved: new Set([...shifts.keys()].filter((id) => !retimed.has(id))),
+      split: splitClipIds,
+      pasted: [...origins.values()].flatMap((origin) =>
+        "clipboardId" in origin
+          ? (snapshots.get(origin.clipboardId)!.elements.get(origin.clipId) ??
+            [])
+          : [],
+      ),
+      scenes: await sceneElements(
+        project.path,
+        composition,
+        animated
+          ? [
+              ...new Set(
+                page.elements.flatMap(
+                  ({ attrs }) => attrs["data-composition-src"] ?? [],
+                ),
+              ),
+            ]
+          : [],
+      ),
+    });
     const html = resizeHosts(
       patchComposition(
         current.parsed,
@@ -1065,7 +1192,8 @@ export function createTimelineRoutes(
         freezeExports,
         format,
         readBack,
-        pieceShifts,
+        format ? undefined : contentShifts,
+        animation.edits,
       ),
       resized,
       size ?? frame,
@@ -1078,6 +1206,20 @@ export function createTimelineRoutes(
       ...readBack,
     });
     const { timeline: written } = writtenSource;
+    // Captions this edit rewrites are not on disk yet; captions_list has their notice after it.
+    if (
+      agent &&
+      !captionFiles.length &&
+      batch.commands.some(
+        (command) => command.type === "setScene" && command.scene === "inset",
+      )
+    ) {
+      const notice = insetNotice(
+        await placedCaptions(project, composition, writtenSource),
+        written,
+      );
+      if (notice) notices.add(notice);
+    }
     let audioTail: TimelineView["audioTail"];
     if (
       applied.some(
@@ -1114,6 +1256,35 @@ export function createTimelineRoutes(
         notices.add(`Audio runs ${by} past the picture.`);
       }
     }
+    if (agent) {
+      const named = new Set(
+        batch.commands.flatMap((command) =>
+          command.type === "setClip" ? [command.clipId] : [],
+        ),
+      );
+      for (const [id, origin] of origins) if ("insert" in origin) named.add(id);
+      for (const notice of titleNotices(written, size ?? frame, named))
+        notices.add(notice);
+    }
+    const footage = new Set(
+      written.clips.flatMap(({ id, kind }) => {
+        const origin = origins.get(id);
+        return origin && "insert" in origin && !isAudioKind(kind) ? [id] : [];
+      }),
+    );
+    const covered =
+      footage.size && written.clips.some(({ captions }) => captions)
+        ? coveredCaptions(
+            written,
+            await placedCaptions(project, composition, writtenSource),
+            footage,
+            sizes,
+          )
+        : undefined;
+    if (covered)
+      notices.add(
+        `Covers the captions from ${formatTimecode(covered.from, written.fps)}.`,
+      );
     if (!timelineReadbackMatches(written, timeline))
       throw new TimelineError(
         "unsupported",
@@ -1121,6 +1292,18 @@ export function createTimelineRoutes(
           ? "This format cannot preserve the composition’s timing exactly on the new grid."
           : "This edit cannot be written to the composition exactly. Edit the source instead.",
       );
+    if (
+      agent &&
+      isTimelinePath(composition) &&
+      batch.commands.some((command) => "grade" in command && command.grade)
+    ) {
+      const notice = await slowExportNotice(
+        current.parsed,
+        writtenSource,
+        project.path,
+      );
+      if (notice) notices.add(notice);
+    }
     const priorGroups = new Map(
       current.parsed.timeline.authoredAudioGroups?.map((group) => [
         group.id,
@@ -1168,7 +1351,31 @@ export function createTimelineRoutes(
           });
           return source?.content ?? null;
         },
+        animation.followed,
       );
+    let attachment: Transcript | undefined;
+    if (batch.transcript) {
+      const { input, skippedWords } = await importWords(
+        project,
+        composition,
+        batch.transcript,
+      );
+      const mediaPath = await transcriptMedia(
+        project,
+        composition,
+        input.mediaPath,
+        written,
+      );
+      attachment = preparedScript({ ...input, mediaPath });
+      labels.push("Attached transcript");
+      summaries.push("Attached transcript");
+      notices.add(
+        `Attached ${input.words.length} words to ${mediaPath}.` +
+          (skippedWords
+            ? ` Skipped ${skippedWords} words without usable times.`
+            : ""),
+      );
+    }
     const agentLabel =
       agent && batch.label ? agentLabelSuffix(batch.label) : "";
     const label = agent
@@ -1199,7 +1406,10 @@ export function createTimelineRoutes(
     );
     // The save writes nothing, so no edit happened whatever the commands asked for.
     const unchanged =
-      settingsKept && html === current.source.content && !captionFiles.length;
+      !attachment &&
+      settingsKept &&
+      html === current.source.content &&
+      !captionFiles.length;
     const summary = unchanged
       ? "Changed nothing"
       : factual + cutSuffix + agentLabel;
@@ -1264,11 +1474,13 @@ export function createTimelineRoutes(
       shifts,
       splitClipIds,
       history: {
-        category: markers
-          ? ("marker" as const)
-          : text
-            ? ("text" as const)
-            : undefined,
+        category: attachment
+          ? undefined
+          : markers
+            ? ("marker" as const)
+            : text
+              ? ("text" as const)
+              : undefined,
       },
       summary,
       encodedSummary,
@@ -1287,7 +1499,10 @@ export function createTimelineRoutes(
             rangeCut,
             current.parsed.timeline,
             await Promise.all(
-              current.document.transcripts
+              (attachment
+                ? [...current.document.transcripts, attachment]
+                : current.document.transcripts
+              )
                 .filter((transcript) => transcript.sourceFile === composition)
                 .map((transcript) =>
                   playedTranscript(
@@ -1299,9 +1514,8 @@ export function createTimelineRoutes(
             ),
           )
         : diff.frames.map((frame) => ({ frame })),
-      shiftedClipIds: diff.shiftedClipIds.size
-        ? diff.shiftedClipIds
-        : undefined,
+      shiftedClips: diff.shiftedClips.size ? diff.shiftedClips : undefined,
+      unchangedClipIds: diff.unchangedClipIds,
       // A bed or grade the ripple only cut is marked by its cut frame, not its whole length.
       cutClipIds: diff.cutClipIds,
       movement: diff.movement,
@@ -1327,6 +1541,10 @@ export function createTimelineRoutes(
             409,
             "The timeline changed since it was read. Read it again before editing.",
           );
+        if (attachment) {
+          await existingScript(project, attachment, document.transcripts);
+          document.transcripts.push(attachment);
+        }
         // Recorded before the write, so an id is spent even if the write fails.
         await recordClipIds(
           project,
@@ -1377,6 +1595,7 @@ export function createTimelineRoutes(
                 timeline,
                 ripples,
               ) ||
+              attachment ||
               !Bun.deepEquals(
                 settings,
                 timelines[composition] ?? emptyTimelineSettings(),
@@ -1397,8 +1616,19 @@ export function createTimelineRoutes(
             fileContentVersion(html),
             timelines[composition] ?? emptyTimelineSettings(),
           ),
-          timeline: written,
+          timeline: {
+            ...written,
+            cutWords: await cutWordsOf(
+              project,
+              composition,
+              document.transcripts,
+              written,
+            ),
+          },
           ...(audioTail && { audioTail }),
+          ...(covered && {
+            coversCaptions: { clipId: covered.clipId, track: covered.track },
+          }),
           size: compositionSize(writtenSource.root),
           drawsOutsideClips: drawsOutsideClips(writtenSource) || undefined,
           detectAnimation,
@@ -1433,6 +1663,7 @@ export function createTimelineRoutes(
         splitClipIds: ReadonlySet<string>;
       },
     ) => void,
+    copies?: ReadonlyMap<string, CopiedClips>,
   ) => {
     const current = await read(project, composition);
     const prepared = await prepareEdit(
@@ -1446,11 +1677,12 @@ export function createTimelineRoutes(
       undefined,
       current,
       rippleTakes,
+      copies,
     );
     check?.(current.parsed, prepared);
     return {
       ...(await prepared.save()),
-      shiftedClipIds: prepared.shiftedClipIds,
+      shiftedClips: prepared.shiftedClips,
       marks: prepared.marks,
       movement: prepared.movement,
       ripples: prepared.cutSuffix,
@@ -1469,11 +1701,22 @@ export function createTimelineRoutes(
       composition,
       async () => {
         try {
-          const { parsed, revision } = await readCurrent(project, composition);
+          const { document, parsed, revision } = await readCurrent(
+            project,
+            composition,
+          );
           return {
             composition,
             revision,
-            timeline: parsed.timeline,
+            timeline: {
+              ...parsed.timeline,
+              cutWords: await cutWordsOf(
+                project,
+                composition,
+                document.transcripts,
+                parsed.timeline,
+              ),
+            },
             size: compositionSize(parsed.root),
             drawsOutsideClips: drawsOutsideClips(parsed) || undefined,
           } satisfies TimelineView;
@@ -1500,6 +1743,24 @@ export function createTimelineRoutes(
       c.req.query("clipEdits") === "1",
     );
     return c.json(snapshot, snapshot.error === undefined ? 200 : 422);
+  });
+  // What a tab compares with the timeline it shows, without the timeline being read.
+  api.get("/projects/:id/timeline/revision", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    const [source, document] = await Promise.all([
+      readSource(project, composition),
+      store.document(project),
+    ]);
+    return c.json({
+      source: source.version,
+      timeline: revisionOf(
+        source.version,
+        document.timelines[composition] ?? emptyTimelineSettings(),
+      ),
+    } satisfies PreviewRevision);
   });
   // The picture clips at a frame whose file is missing or on the web. The frame itself draws without them.
   api.get("/projects/:id/timeline/offline", async (c) => {
@@ -1545,7 +1806,7 @@ export function createTimelineRoutes(
         reviews.list(project),
       ]);
       const passes = pendingPasses(edits);
-      // A pass made for a note waits as the note while the note is in play, so it counts once.
+      // Edits for active notes are already represented by those notes.
       const holding = new Set(
         notes
           .filter((note) =>
@@ -1564,11 +1825,7 @@ export function createTimelineRoutes(
             frames: members.flatMap(({ frames }) => frames ?? []),
           };
         });
-      return c.json({
-        hasChanges: passes.length > 0,
-        pending: changes.length,
-        changes,
-      } satisfies ReviewChanges);
+      return c.json({ changes } satisfies ReviewChanges);
     }
     const snapshot = await reviews.readComposition(
       project,
@@ -1726,6 +1983,11 @@ export function createTimelineRoutes(
         facts,
         revision,
       } = await readCurrent(project, composition);
+      const { refusals, preparing } = await largeFootage(
+        project,
+        composition,
+        footageRefusals,
+      );
       const libraries = new Set<string>();
       await Promise.all(
         ["assets/vendor/gsap.min.js", "gsap.min.js"].map(async (path) => {
@@ -1744,7 +2006,7 @@ export function createTimelineRoutes(
           source.content,
           parsed.timeline.fps,
           libraries,
-          footageRefusals,
+          refusals,
           new Map(
             parsed.timeline.clips.flatMap((clip) =>
               clip.sceneSteps ? [[clip.id, clip.sceneSteps]] : [],
@@ -1782,7 +2044,8 @@ export function createTimelineRoutes(
         revision: source.version,
         timelineRevision: revision,
         colours: Object.fromEntries(footageColours),
-        sourceRefusals: Object.fromEntries(footageRefusals),
+        sourceRefusals: Object.fromEntries(refusals),
+        preparing,
         plan: boxes && "reason" in plan ? classify() : plan,
         placement,
       });
@@ -1799,15 +2062,11 @@ export function createTimelineRoutes(
         const value = Number(root.attrs[name]);
         return Number.isFinite(value) && value > 0 ? value : fallback;
       };
-      const passes = pendingPasses(
-        await reviews.changeDetails(project, "index.html"),
-      );
       return c.json({
         width: size("data-width", 1920),
         height: size("data-height", 1080),
         duration: toSeconds(timeline.duration, timeline.fps),
         clips: timeline.clips.length,
-        toReview: passes.length,
       } satisfies ProjectSummary);
     } catch (error) {
       return refused(c, error);
@@ -1825,6 +2084,9 @@ export function createTimelineRoutes(
         throw new HttpError(409, "The timeline changed. Copy the clips again.");
       const clips = copyClips(current.parsed.timeline, input.clipIds);
       const id = crypto.randomUUID();
+      // Each copy holds its whole timeline, so old ones go.
+      for (const old of [...clipboards.keys()].slice(0, 1 - CLIPBOARDS_KEPT))
+        clipboards.delete(old);
       clipboards.set(id, {
         projectId: project.id,
         composition: canonicalProjectPath(input.composition),
@@ -1996,7 +2258,7 @@ export function createTimelineRoutes(
       await c.req.json(),
     );
     try {
-      const { tracks, settings } = await destinations(project, composition);
+      const { tracks } = await destinations(project, composition);
       for (const kind of ["video", "audio"] as const)
         if (
           chosen[kind] !== undefined &&
@@ -2008,11 +2270,10 @@ export function createTimelineRoutes(
             "not_found",
             `Track ${chosen[kind]} is not ${kind === "audio" ? "an" : "a"} ${kind} track on this timeline.`,
           );
-      const next = {
-        ...settings,
-        destinations: { ...settings.destinations, ...chosen },
-      };
-      await views.save(project, composition, next);
+      const next = await views.update(project, composition, (current) => ({
+        ...current,
+        destinations: { ...current.destinations, ...chosen },
+      }));
       return c.json(destinationIndexes(tracks, next));
     } catch (error) {
       return refused(c, error);
@@ -2046,7 +2307,7 @@ export function createTimelineRoutes(
   const commitBatch = async (
     c: Context,
     project: Project,
-    batch: CommandBatch,
+    batch: TimelineEdit,
     match?: Awaited<ReturnType<typeof matchGrade>>,
   ) => {
     const { composition } = batch;
@@ -2103,7 +2364,8 @@ export function createTimelineRoutes(
               frame: prepared.frame,
               marks: prepared.marks,
               movement: prepared.movement,
-              shiftedClipIds: prepared.shiftedClipIds,
+              shiftedClips: prepared.shiftedClips,
+              unchangedClipIds: prepared.unchangedClipIds,
               cutClipIds: prepared.cutClipIds,
             },
           };
@@ -2115,7 +2377,8 @@ export function createTimelineRoutes(
           frame: (result) => result.frame,
           marks: (result) => result.marks,
           movement: (result) => result.movement,
-          shiftedClipIds: (result) => result.shiftedClipIds,
+          shiftedClips: (result) => result.shiftedClips,
+          unchangedClipIds: (result) => result.unchangedClipIds,
           cutClipIds: (result) => result.cutClipIds,
           origin: echoOrigin,
         },
@@ -2188,7 +2451,7 @@ export function createTimelineRoutes(
   };
   api.post("/projects/:id/commands", async (c) => {
     const project = await store.get(c.req.param("id"));
-    const input = parseInput(CommandBatchSchema, await c.req.json());
+    const input = parseInput(TimelineEditSchema, await c.req.json());
     return commitBatch(c, project, {
       ...input,
       composition: canonicalProjectPath(input.composition),

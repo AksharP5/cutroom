@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { parse, parseFragment, serialize, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { parseFpsWithDefault } from "@hyperframes/core";
+import { RATE_TARGET } from "@hyperframes/core/audio-automation";
 import { SOUND_ATTRIBUTES } from "../../shared/preview";
 import type { PreviewSound, PreviewTiming } from "../../shared/preview";
 import type { Project } from "../../shared/project";
@@ -10,11 +11,12 @@ import { renderCaptions } from "../captions/captions";
 import { placedCaptions } from "../captions/project";
 import { mixCompositionInstances } from "../timeline/composition";
 import { compiledWindow, fingerprint } from "./previewTiming";
+import { isRampSlice } from "./rampPreview";
 import { soundSrc } from "./soundPreview";
 
 type Node = DefaultTreeAdapterTypes.Element;
 type Sound = { id: string; shape: string; node: Node };
-export type SoundRead = { rest: string; sounds: Sound[] };
+export type SoundRead = { rest: string; page: string; sounds: Sound[] };
 
 const ROOT = "index.html";
 /** What names a clip or groups it with others, which nothing plays differently for. */
@@ -60,7 +62,7 @@ const soundless = (node: Node): boolean =>
   attribute(node, "data-composition-src") === undefined &&
   children(node).every(soundless);
 
-/** What a clip plays apart from its place, automation and fades: equal for pieces of one clip. */
+/** What a clip plays apart from its place, level, automation and fades: equal for pieces of one clip. */
 const shapeOf = (node: Node) =>
   JSON.stringify(
     node.attrs
@@ -71,7 +73,8 @@ const shapeOf = (node: Node) =>
 
 /**
  * Every sound at the top of a saved timeline as its preview would play it, without compiling, and
- * a hash of all else that could be heard. Null when only a compile can say.
+ * hashes of all else that could be heard and of all else on the page. Null when only a compile can
+ * say.
  * `silentScenes` are the scene files known to hold no sound, whose hosts may move.
  */
 export function readSounds(
@@ -119,6 +122,14 @@ export function readSounds(
     if (scene !== undefined && silentScenes.has(scene)) continue;
     if (!soundless(node)) kept.push(node);
   }
+  const hash = () =>
+    createHash("sha256").update(serialize(document)).digest("hex");
+  root.childNodes = root.childNodes.filter(
+    (node) =>
+      !("tagName" in node && node.tagName === "audio") &&
+      !("value" in node && !node.value.trim()),
+  );
+  const rendered = hash();
   root.childNodes = kept;
   root.attrs = root.attrs.filter(({ name }) => name !== "data-duration");
   // No stylesheet changes what a sound plays, and generated ones follow the clips.
@@ -131,10 +142,7 @@ export function readSounds(
     for (const node of children(parent)) drop(node);
   };
   drop(document);
-  return {
-    rest: createHash("sha256").update(serialize(document)).digest("hex"),
-    sounds,
-  };
+  return { rest: hash(), page: rendered, sounds };
 }
 
 /** The scenes a page mounts whose files hold nothing that plays or runs. */
@@ -210,6 +218,34 @@ function servedPiece(html: string, sound: Sound) {
   return serializeOuter(node);
 }
 
+/** A clip's served markup where its page plays it now: an update in place moves only its values. */
+function timedMarkup(
+  html: string,
+  values: PreviewTiming["clips"][number]["values"],
+) {
+  const [node] = parseFragment(html).childNodes;
+  if (!node || !("tagName" in node)) return html;
+  node.attrs = [
+    ...node.attrs.filter(({ name }) => !(name in values)),
+    ...Object.entries(values).flatMap(([name, value]) =>
+      value === null || value === undefined ? [] : [{ name, value }],
+    ),
+  ];
+  return serializeOuter(node);
+}
+
+/** Whether a sound changes speed along the way, which the page plays from prepared sound. */
+const rampedSound = (node: Node) =>
+  !!attribute(node, "data-automation")?.includes(`"${RATE_TARGET}"`);
+/** What the page's prepared sound for a speed change replaces on its element. */
+const PREPARED = [
+  "src",
+  "data-automation",
+  "data-media-start",
+  "data-playback-start",
+  "data-playback-rate",
+];
+
 const soundValues = (node: Node): PreviewSound["values"] =>
   Object.fromEntries(
     SOUND_ATTRIBUTES.map((name) => [name, attribute(node, name) ?? null]),
@@ -232,7 +268,7 @@ export const sameSounds = (before: SoundRead, after: SoundRead) =>
 
 /**
  * The saved timeline's sounds for a page that loaded `before`, or null when anything heard changed
- * other than where its sounds start and end, their automation and fades. `compiled` is the page's
+ * other than where its sounds start and end, their levels, automation and fades. `compiled` is the page's
  * own timing: a quick read that disagrees with its compile about any sound is not trusted.
  */
 export function savedSounds(
@@ -242,17 +278,23 @@ export function savedSounds(
 ): PreviewSound[] | null {
   if (before.rest !== after.rest) return null;
   const served = new Map(
-    compiled.flatMap(({ id, html }) =>
-      html?.startsWith("<audio") ? [[id, html] as const] : [],
+    compiled.flatMap((clip) =>
+      clip.html?.startsWith("<audio")
+        ? [[clip.id, timedMarkup(clip.html, clip.values)] as const]
+        : [],
     ),
   );
   if (served.size !== before.sounds.length) return null;
   const known = new Map(before.sounds.map((sound) => [sound.id, sound]));
+  /** The page's own elements of sounds it plays prepared, which may only move. */
+  const prepared = new Map<string, Node>();
   const twins = new Map<string, string>();
   for (const sound of before.sounds) {
     const html = served.get(sound.id);
     const [node] = html ? parseFragment(html).childNodes : [];
     if (!html || !node || !("tagName" in node)) return null;
+    const ramped =
+      rampedSound(sound.node) && isRampSlice(attribute(node, "src"));
     const heard = (name: string) => {
       const value = attribute(sound.node, name);
       const played = attribute(node, name);
@@ -264,20 +306,45 @@ export function savedSounds(
     };
     if (
       [...sound.node.attrs, ...node.attrs].some(
-        ({ name }) => !COMPILED.includes(name) && !heard(name),
+        ({ name }) =>
+          !COMPILED.includes(name) &&
+          !(ramped && PREPARED.includes(name)) &&
+          !heard(name),
       )
     )
       return null;
-    if (!twins.has(sound.shape)) twins.set(sound.shape, html);
+    if (ramped) prepared.set(sound.id, node);
+    else if (!twins.has(sound.shape)) twins.set(sound.shape, html);
   }
   const sounds: PreviewSound[] = [];
   for (const sound of after.sounds) {
     const old = known.get(sound.id);
     if (old && old.shape !== sound.shape) return null;
+    // Another speed, or another part of one, is sound the page doesn't have.
+    if (
+      prepared.size &&
+      rampedSound(sound.node) &&
+      !(
+        old &&
+        SOUND_ATTRIBUTES.every(
+          (name) =>
+            name === "data-start" ||
+            name === "data-end" ||
+            attribute(old.node, name) === attribute(sound.node, name),
+        )
+      )
+    )
+      return null;
     const twin = served.get(sound.id) ?? twins.get(sound.shape);
     const html = twin && servedPiece(twin, sound);
     if (!html) return null;
-    sounds.push({ id: sound.id, values: soundValues(sound.node), html });
+    const values = soundValues(sound.node);
+    const node = prepared.get(sound.id);
+    if (node)
+      for (const name of SOUND_ATTRIBUTES)
+        if (PREPARED.includes(name))
+          values[name] = attribute(node, name) ?? null;
+    sounds.push({ id: sound.id, values, html });
   }
   return sounds;
 }

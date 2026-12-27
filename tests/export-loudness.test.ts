@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
@@ -216,4 +216,106 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   120_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a WAV export plays audio from a web address, and a second scan reuses the first one's render",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-web-audio-"));
+    const options = process.env.NODE_OPTIONS;
+    try {
+      const tone = join(root, "tone.wav");
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=1 ${tone}`;
+      const answer = join(root, "answer.mjs");
+      await writeFile(
+        answer,
+        `import { readFile } from "node:fs/promises";
+import { _setDownloadFetchForTests } from ${JSON.stringify(import.meta.resolve("@hyperframes/engine"))};
+_setDownloadFetchForTests(async () => new Response(await readFile(${JSON.stringify(tone)})));`,
+      );
+      process.env.NODE_OPTIONS = `--import ${answer}`;
+      await writeFile(
+        join(root, "index.html"),
+        `<main data-composition-id="main" data-duration="1" data-fps="30">
+          <audio id="voice" src="https://media.example.com/tone.wav" data-start="0" data-duration="1"></audio>
+        </main>`,
+      );
+      const outputPath = join(root, "mix.wav");
+      await mix(root, 30, outputPath);
+      const { lufs } = await measureLoudness(outputPath);
+      expect(lufs).toBeGreaterThan(-30);
+      await mix(root, 30);
+      expect(await readdir(join(root, "cache", "units"))).toHaveLength(1);
+    } finally {
+      if (options === undefined) delete process.env.NODE_OPTIONS;
+      else process.env.NODE_OPTIONS = options;
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "changing a clip's level mixes again from the clips already prepared, and sounds the same as a first mix",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-kept-"));
+    const fresh = `${root}-fresh`;
+    try {
+      const record = (hz: number) =>
+        Bun.$`ffmpeg -v error -y -f lavfi -i ${`aevalsrc=0.3*sin(2*PI*(${hz}+90*t)*t)|0.2*sin(2*PI*311*t):s=44100:d=6`} -c:a pcm_s24le ${join(root, "take.wav")}`;
+      const page = (levels: { voice: number; points: number; warm: number }) =>
+        writeFile(
+          join(root, "index.html"),
+          `<main data-composition-id="main" data-duration="5" data-fps="30">
+            <audio id="voice" src="take.wav" data-start="0" data-duration="1.5" data-volume="${levels.voice}" data-fade-in="0.3" data-fade-out="0.4"></audio>
+            <audio id="next" src="take.wav" data-start="1.5" data-duration="1" data-media-start="1.5"></audio>
+            <audio id="points" src="take.wav" data-start="2.2" data-duration="1.4" data-volume="${levels.points}" data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":0.2},{"t":1.2,"v":1}]}]}'></audio>
+            <audio id="warm" src="take.wav" data-start="3" data-duration="1" data-volume="${levels.warm}" data-fx-chain='{"version":1,"nodes":[{"type":"compressor","id":"c","params":{"threshold":-24}}]}'></audio>
+            <audio id="ramp" src="take.wav" data-start="3.4" data-duration="1.6" data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":0.5},{"t":1.6,"v":2}]}]}'></audio>
+          </main>`,
+        );
+      const exported = async (folder: string) => {
+        await rm(join(folder, "mix.wav"), { force: true });
+        await mix(folder, 150, join(folder, "mix.wav"));
+        return (
+          await Bun.$`ffmpeg -v error -i ${join(folder, "mix.wav")} -f s24le -`.quiet()
+        ).stdout;
+      };
+      const sameAsFirstMix = async () => {
+        await rm(fresh, { recursive: true, force: true });
+        await cp(root, fresh, {
+          recursive: true,
+          filter: (path) => path !== join(root, "cache"),
+        });
+        const kept = await exported(root);
+        expect(kept.some((byte) => byte !== 0)).toBe(true);
+        expect(kept.equals(await exported(fresh))).toBe(true);
+        return kept;
+      };
+      const prepared = async () =>
+        (await readdir(join(root, "cache", "clips"))).length;
+
+      await record(200);
+      await page({ voice: 0.8, points: 0.9, warm: 0.7 });
+      await mix(root, 150);
+      expect(await prepared()).toBe(5);
+
+      await page({ voice: 0.4, points: 0.9, warm: 0.7 });
+      const quieter = await sameAsFirstMix();
+      expect(await prepared()).toBe(5);
+
+      // Volume points and effects are part of the prepared sound, and so is the level ahead of them.
+      await page({ voice: 0.4, points: 0.5, warm: 0.3 });
+      expect((await sameAsFirstMix()).equals(quieter)).toBe(false);
+      expect(await prepared()).toBe(7);
+
+      await record(400);
+      expect((await sameAsFirstMix()).equals(quieter)).toBe(false);
+      expect(await prepared()).toBe(12);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(fresh, { recursive: true, force: true });
+    }
+  },
+  90_000,
 );

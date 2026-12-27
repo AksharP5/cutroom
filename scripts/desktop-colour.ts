@@ -141,6 +141,8 @@ try {
     if (window === window.top)
       localStorage.setItem("cutroom.footagePipeline", "false");
   });
+  // Opening a project only changes the address after the #, which doesn't run the script above.
+  await page.reload();
   for (const source of sources) {
     const response = await fetch(`${base}/api/cutroom/projects`, {
       method: "POST",

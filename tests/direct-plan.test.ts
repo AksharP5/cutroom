@@ -16,6 +16,7 @@ import {
 import type { HostedComposition } from "../src/server/timeline/composition";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { transitionStyle } from "../src/server/timeline/transitions";
+import { DEFAULT_HEAD } from "../src/shared/timeline/scene";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import { DirectPlanSchema } from "../src/server/hyperframes/directSchema";
@@ -141,6 +142,38 @@ test("Cutroom's own cuts and b-roll export from the source, and a managed title 
         captures: [{ start: 96, end: 110, reason: expect.any(String) }],
       });
     }
+    // Titles in chosen fonts keep their layers, until someone edits the sheet that sets the fonts.
+    const chosen = edit(
+      html,
+      ["Oswald", "Instrument Sans"].map((font, index) => ({
+        type: "insert",
+        track: 3,
+        at: index * 30,
+        clip: { kind: "title", text: font, duration: 30, title: { font } },
+      })),
+    );
+    const fontPlan = (page: string) =>
+      planDirectExport(page, fps, { start: 0, end: 60 }, LIBRARY_SCRIPTS);
+    const layered = fontPlan(chosen);
+    expect(layered).toMatchObject({
+      segments: expect.arrayContaining([
+        expect.objectContaining({ overlays: [expect.any(String)] }),
+      ]),
+    });
+    expect(layered).not.toHaveProperty("captures");
+    expect(
+      fontPlan(
+        chosen.replace(
+          'font-family:"Oswald",sans-serif',
+          'font-family:"Fraunces",sans-serif;opacity:.5',
+        ),
+      ),
+    ).toMatchObject({
+      captures: [
+        { start: 0, end: 30 },
+        { start: 30, end: 60 },
+      ],
+    });
     // Captured alone over transparency, an overlay could not blend with the footage.
     expect(
       planDirectExport(
@@ -324,14 +357,11 @@ test("a title over graded footage or b-roll keeps every frame on the source, swi
       ),
     )[2];
   expect(broll("scale:1.2")).toEqual([30, 60, "broll.mp4", "name", false]);
-  expect(broll("opacity:0.5")).toEqual([
-    30,
-    60,
-    "broll shows what lies beneath it",
-  ]);
+  // The footage shows through a faded cut, and a look over both waits for the blend.
+  expect(broll("opacity:0.5")).toEqual([30, 60, "broll.mp4", "name", false]);
 });
 
-test("a zoom punches into a full-frame video on the source, and a zoomed title or placed clip goes to the browser", () => {
+test("a zoom punches into a full-frame or placed video on the source, and a zoomed title goes to the browser", () => {
   const title = titleAttributes(defaultTitle(fps), fps)
     .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
     .join("");
@@ -358,10 +388,14 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
     [30, 60, "name", true],
     [60, 90, null, true],
   ]);
-  // Moved by the inspector, the picture is placed, which the zoom does not draw on.
+  // Moved by the inspector, the picture is placed, and the zoom moves it further.
   expect(
     runs([zoom, { type: "setClip", clipId: "talk", scaleX: 1.1, scaleY: 1.1 }]),
-  ).toBe('The zoom on "talk" needs the browser');
+  ).toEqual([
+    [0, 30, null, false],
+    [30, 60, "name", false],
+    [60, 90, null, false],
+  ]);
   // A zoom layer above the title magnifies the title as well. The reason names the title, not
   // the talking head's own zoom, which the source path draws.
   const push = {
@@ -383,7 +417,47 @@ test("a zoom punches into a full-frame video on the source, and a zoomed title o
     ]);
 });
 
-test("keyframes send only their own clip's frames to the browser, and a keyframed title keeps its layer", () => {
+test("a blur box draws on the pictures beneath it, not under a clip that hides it, and a zoom above it needs the browser", () => {
+  const video = (id: string, track: number, start: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="${3 - start}" data-media-start="0" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0, 2])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="3">${video("talk", 0, 0)}${video("broll", 2, 1)}</main></body></html>`;
+  const layer = (
+    track: number,
+    effect: "blur" | "zoom",
+    [at, duration]: [number, number],
+  ): CommandInput => ({
+    type: "insert",
+    track,
+    at,
+    clip: {
+      kind: "adjustment",
+      id: effect,
+      label: effect,
+      duration,
+      region: { effect, box: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 } },
+    },
+  });
+  const plan = planDirectExport(
+    edit(html, [layer(1, "blur", [0, 90]), layer(3, "zoom", [15, 60])]),
+    fps,
+    null,
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(
+    plan.segments.map((run) => [
+      run.start,
+      run.end,
+      run.kind === "source" ? !!run.finish : run.reason,
+    ]),
+  ).toEqual([
+    [0, 15, true],
+    [15, 30, 'Blur on "blur" reads underlying footage'],
+    [30, 75, false],
+    [75, 90, false],
+  ]);
+});
+
+test("keyframed crops send only their own clip's frames to the browser, and a keyframed title keeps its layer", () => {
   const title = titleAttributes(defaultTitle(fps), fps)
     .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
     .join("");
@@ -401,7 +475,27 @@ test("keyframes send only their own clip's frames to the browser, and a keyframe
     },
   });
   const plan = planDirectExport(
-    edit(html, [slide("name"), slide("b")]),
+    edit(html, [
+      slide("name"),
+      {
+        type: "setClip",
+        clipId: "b",
+        keyframes: {
+          crop: [
+            {
+              frame: 0,
+              value: { top: 0, right: 0, bottom: 0, left: 0 },
+              ease: "linear",
+            },
+            {
+              frame: 15,
+              value: { top: 40, right: 0, bottom: 0, left: 0 },
+              ease: "linear",
+            },
+          ],
+        },
+      },
+    ]),
     fps,
     null,
   );
@@ -420,7 +514,7 @@ test("keyframes send only their own clip's frames to the browser, and a keyframe
 });
 
 test("keyframes that punch into footage draw from the source while the picture covers the frame", () => {
-  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><video id="next" src="next.mp4" muted data-start="1" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main></body></html>`;
+  const html = `<!doctype html><html><head><style>body{background:#000}</style>${trackStackingStyle("main", [0])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><video id="next" src="next.mp4" muted data-start="1" data-duration="1" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main></body></html>`;
   const plan = (x: number, scale: number) =>
     planDirectExport(
       edit(html, [
@@ -463,7 +557,8 @@ test("keyframes that punch into footage draw from the source while the picture c
     y: -90,
   });
   expect(next).toMatchObject({ kind: "source", src: "next.mp4", start: 30 });
-  // Moved further than the punch-in hides, or shrunk, it shows what lies beneath.
+  // Moved further than the punch-in hides, or shrunk, it shows what lies beneath. Once it rests, it
+  // draws where it stopped.
   for (const [x, scale] of [
     [170, 1.5],
     [0, 0.9],
@@ -471,11 +566,16 @@ test("keyframes that punch into footage draw from the source while the picture c
     expect(plan(x, scale)).toMatchObject({
       segments: [
         {
-          kind: "capture",
           start: 0,
-          end: 30,
-          reason: 'The motion on "talk" needs the browser',
+          end: 10,
+          placement: { beneath: "#000000" },
+          moves: Array.from({ length: 10 }, (_, at) => ({
+            start: at,
+            x: Number(((x * at) / 10).toFixed(4)),
+            scaleX: Number((1 + ((scale - 1) * at) / 10).toFixed(6)),
+          })),
         },
+        { start: 10, end: 30, placement: { x, scaleX: scale } },
         { kind: "source", start: 30 },
       ],
     });
@@ -516,6 +616,82 @@ test("a look above a title grades the title with its footage, and one below grad
     [null, [], []],
     [null, [], []],
   ]);
+});
+
+test("a vignette exports from the source over everything and beneath a title, but not under another", () => {
+  const vignette = (track: number) =>
+    `<div id="look${track}" class="clip" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading="{&quot;details&quot;:{&quot;vignette&quot;:0.4}}"></div>`;
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const runs = (tracks: number[], page = "#000", scale = "") => {
+    const plan = planDirectExport(
+      `<!doctype html><html><head><style>body{background:${page}}</style>${trackStackingStyle("main", [0, 2, ...tracks].sort())}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="2"><video id="talk" src="talk.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover${scale}"></video><div id="name" class="clip" data-start="1" data-duration="1" data-track-index="2"${title}>Name</div>${tracks.map(vignette).join("")}</main></body></html>`,
+      fps,
+      null,
+    );
+    return ("reason" in plan ? plan.captures! : plan.segments).map((run) =>
+      run.kind === "source"
+        ? [
+            run.vignette?.vignette,
+            run.overlays?.join(),
+            run.underVignette?.vignette,
+          ]
+        : run.reason,
+    );
+  };
+  const browser = "The vignette needs the composited picture";
+  const direct = [
+    [0.4, undefined, undefined],
+    [0.4, "name", undefined],
+  ];
+  expect(runs([3])).toEqual(direct);
+  expect(runs([1])).toEqual([direct[0], [undefined, "name", 0.4]]);
+  expect(runs([1, 3])).toEqual([browser, [0.4, "name", 0.4]]);
+  expect(runs([3], "#000", ";scale:0.8")).toEqual(direct);
+  // The browser darkens the picture and leaves the page colour around it alone.
+  expect(runs([3], "#fff", ";scale:0.8")).toEqual([browser]);
+});
+
+test("a look's vignette exports from the source over a zoomed picture, unless the zoom moves the look too", () => {
+  const region = {
+    effect: "zoom",
+    box: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+  } as const;
+  const grade = { details: { vignette: 0.4 } };
+  const zoom: CommandInput = { type: "setClip", clipId: "v", region };
+  const layer = (track: number, id: string, change: object): CommandInput[] => [
+    {
+      type: "insert",
+      track,
+      at: 0,
+      clip: { kind: "adjustment", id, duration: 60 },
+    },
+    { type: "setClip", clipId: id, ...change },
+  ];
+  const runs = (commands: CommandInput[]) => {
+    const plan = planDirectExport(edit(page(), commands), fps, null);
+    return ("reason" in plan ? plan.captures! : plan.segments).map((run) =>
+      run.kind === "source" ? [!!run.zoom, run.vignette?.vignette] : run.reason,
+    );
+  };
+  const browser = "The vignette needs the composited picture";
+  expect(runs([zoom, ...layer(1, "look", { grade })])).toEqual([[true, 0.4]]);
+  expect(
+    runs([...layer(1, "push", { region }), ...layer(2, "look", { grade })]),
+  ).toEqual([[true, 0.4]]);
+  expect(
+    runs([...layer(1, "look", { grade }), ...layer(2, "push", { region })]),
+  ).toEqual([browser]);
+  expect(runs([{ ...zoom, grade }])).toEqual([browser]);
+  // A look without a vignette grades the clip after its own.
+  const warm = { adjust: { temperature: 0.2 } };
+  expect(
+    runs([
+      { type: "setClip", clipId: "v", grade },
+      ...layer(1, "look", { grade: warm }),
+    ]),
+  ).toEqual([[false, 0.4]]);
 });
 
 const video = (attributes = "", style = "") =>
@@ -621,10 +797,34 @@ test("a cross dissolve blends the cut it reveals from the source, each side grad
     ],
     [68, 120, "b.mp4", 1.2, null, null, 1],
   ]);
-  // A faded cut beneath shows what lies under it, so the browser draws the dissolve.
+  // A faded cut beneath shows the page, which the look must not grade.
   expect(
     runs(html([{ type: "setClip", clipId: "a", opacity: 0.5 }]))[1],
-  ).toEqual([53, 68, "a shows what lies beneath it"]);
+  ).toEqual([
+    53,
+    68,
+    "A colour adjustment grades a dissolve over the page colour",
+  ]);
+  // Where the cuts leave bars, a title over the dissolve must not let the look grade the bars.
+  const narrow = { scaleX: 0.8, scaleY: 0.8 };
+  expect(
+    runs(
+      html([
+        { type: "setClip", clipId: "a", ...narrow },
+        { type: "setClip", clipId: "b", ...narrow },
+        {
+          type: "insert",
+          track: 1,
+          at: 50,
+          clip: { kind: "title", id: "name", text: "Name", duration: 30 },
+        },
+      ]),
+    ).find(([start]) => start === 53),
+  ).toEqual([
+    53,
+    68,
+    "A colour adjustment grades a dissolve over the page colour",
+  ]);
 });
 
 test("a blended clip draws from the source over the footage beneath it, except where something else must draw first", () => {
@@ -698,7 +898,7 @@ test("a blended clip draws from the source over the footage beneath it, except w
   ).toContainEqual([55, 65, "leak blends with the picture beneath it"]);
 });
 
-test("a masked clip draws from the source over the footage beneath it, except where something else must draw first", () => {
+test("a mask keeps the sources underneath visible through rotation and a dissolve", () => {
   const clip = (id: string, track: number, start: number, seconds: number) =>
     `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="${seconds}" data-media-start="1" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
   const mask = {
@@ -751,11 +951,9 @@ test("a masked clip draws from the source over the footage beneath it, except wh
     "cam.mp4",
     mask,
   ]);
-  expect(runs([{ type: "setClip", clipId: "cam", rotation: 10 }])).toEqual([
-    [0, 30, "a.mp4", null],
-    [30, 90, "cam is rotated over another picture"],
-    [90, 120, "b.mp4", null],
-  ]);
+  expect(runs([{ type: "setClip", clipId: "cam", rotation: 10 }])).toEqual(
+    masked,
+  );
   // The dissolve has to finish before the masked clip covers part of it.
   expect(
     runs([
@@ -766,7 +964,7 @@ test("a masked clip draws from the source over the footage beneath it, except wh
         transition: { duration: 10 },
       },
     ]),
-  ).toContainEqual([55, 65, "cam shows what lies beneath it"]);
+  ).toContainEqual([55, 65, "a.mp4", "b.mp4", "cam.mp4", mask]);
 });
 
 test("a dissolve into or out of a still plans the still for the server to size", () => {
@@ -806,6 +1004,73 @@ test("a dissolve into or out of a still plans the still for the server to size",
   });
 });
 
+test("a logo above captions and titles draws from its file over their layers", () => {
+  const box =
+    "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
+  const footage = (id: string, track: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="${track}" style="${box}"></video>`;
+  const captions = `<div id="captions" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-start="0" data-duration="2" data-track-index="2"></div>`;
+  const logo = (style = "") =>
+    `<img id="logo" class="clip" src="logo.png" data-start="0" data-duration="2" data-track-index="4" style="${box};scale:0.3${style}">`;
+  const plan = (body: string) => {
+    const planned = planDirectExport(page({ body }), fps, null);
+    return "reason" in planned ? planned.captures : planned.segments;
+  };
+  expect(plan(footage("a", 0) + captions + logo(";opacity:0.5"))).toMatchObject(
+    [
+      {
+        kind: "source",
+        src: "a.mp4",
+        overlays: [
+          "captions",
+          {
+            src: "logo.png",
+            still: { fit: "contain" },
+            placement: { scaleX: 0.3, opacity: 0.5 },
+          },
+        ],
+      },
+    ],
+  );
+  // A look under the logo grades the pictures beneath it and leaves the logo alone.
+  const look = (track: number) =>
+    `<div id="look${track}" data-start="0" data-duration="2" data-track-index="${track}" data-cutroom-adjustment data-color-grading='{"adjust":{"contrast":0.3},"details":{"vignette":0.4}}'></div>`;
+  expect(plan(footage("a", 0) + look(1) + logo())).toMatchObject([
+    {
+      kind: "source",
+      src: "a.mp4",
+      adjustments: [{ adjust: { contrast: 0.3 } }],
+      underVignette: { vignette: 0.4 },
+      overlays: [{ src: "logo.png" }],
+    },
+  ]);
+  // A video over the captions still hides them, so the logo joins the pictures.
+  const [hidden] =
+    plan(footage("a", 0) + captions + footage("b", 3) + logo()) ?? [];
+  expect(hidden).toMatchObject({ src: "logo.png", under: [{ src: "b.mp4" }] });
+  expect(hidden).not.toHaveProperty("overlays");
+  // The note names what lies over the captions, not the captions.
+  expect(
+    plan(
+      footage("a", 0) +
+        captions +
+        footage("b", 3).replace("contain", "contain;scale:0.5") +
+        logo(),
+    ),
+  ).toMatchObject([
+    {
+      kind: "capture",
+      reason: '"b" needs the whole frame because it sits over "captions"',
+    },
+  ]);
+  // Blending needs the captions and the footage as one picture.
+  expect(
+    plan(footage("a", 0) + captions + logo(";mix-blend-mode:screen")),
+  ).toMatchObject([
+    { kind: "capture", reason: expect.stringContaining("blends with") },
+  ]);
+});
+
 test("a clip whose dissolves in and out overlap goes to the browser while they do", () => {
   const top = video(
     ' data-transition-in="dissolve" data-transition-in-duration="1.5" data-transition-out="dissolve" data-transition-out-duration="1.5"',
@@ -834,6 +1099,78 @@ test("a plain clip at 30000/1001 plans its source time from its own start", () =
     durationFrames: 31,
     segments: [{ start: 1, end: 31, src: "v.mp4", mediaStart: 1.25 }],
   });
+});
+
+test("a clip's constant speed or its ramp draws from the source", () => {
+  const points = [
+    { t: 0, v: 2, ease: "in-out" },
+    { t: 1, v: 0.5 },
+  ];
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [{ target: "rate", points }],
+  });
+  const planned = (attributes: string) =>
+    planDirectExport(page({ body: video(attributes) }), fps, null);
+  expect(planned(' data-playback-rate="2"')).toMatchObject({
+    segments: [{ kind: "source", src: "v.mp4", playbackRate: 2 }],
+  });
+  expect(planned(` data-automation='${automation}'`)).toMatchObject({
+    segments: [
+      {
+        kind: "source",
+        src: "v.mp4",
+        playbackRate: { target: "rate", points },
+      },
+    ],
+  });
+});
+
+test("motion blur sends only the frames where something moves to the browser", () => {
+  const title = titleAttributes(defaultTitle(fps), fps)
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("");
+  const clip = (id: string, start: number) =>
+    `<video id="${id}" src="${id}.mp4" muted data-start="${start}" data-duration="2" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`;
+  const html = `<!doctype html><html><head>${trackStackingStyle("main", [0, 2])}${titleStyle([])}</head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="6" data-motion-blur="on" data-motion-blur-events="on">${clip("fast", 0)}${clip("slow", 2)}${clip("still", 4)}<div id="name" class="clip" data-start="4" data-duration="2" data-track-index="2"${title}>Name</div></main></body></html>`;
+  const push = (
+    clipId: string,
+    scale: number,
+    frames: number,
+  ): CommandInput => ({
+    type: "setClip",
+    clipId,
+    keyframes: {
+      scale: [
+        { frame: 20, value: { x: 1, y: 1 }, ease: "linear" },
+        { frame: 20 + frames, value: { x: scale, y: scale }, ease: "linear" },
+      ],
+    },
+  });
+  // One punches in by half over 10 frames, the other creeps in by a hundredth over 30.
+  const plan = planDirectExport(
+    edit(html, [push("fast", 1.5, 10), push("slow", 1.01, 30)]),
+    fps,
+    null,
+  );
+  if ("reason" in plan) throw new Error(plan.reason);
+  const runs = plan.segments.map((run) =>
+    run.kind === "source"
+      ? [run.src, run.start, run.end]
+      : [run.reason, run.start, run.end],
+  );
+  expect(runs.slice(0, 5)).toEqual([
+    ["fast.mp4", 0, 18],
+    ['Motion blur on "fast" needs the browser', 18, 32],
+    ["fast.mp4", 32, 60],
+    ["slow.mp4", 60, 120],
+    ['Motion blur on "name" needs the browser', 120, runs[4]![2]],
+  ]);
+  // The title holds between its entrance and exit.
+  expect(runs.slice(5)).toEqual([
+    ["still.mp4", runs[4]![2], runs[6]![1]],
+    ['Motion blur on "name" needs the browser', runs[6]![1], 180],
+  ]);
 });
 
 const second = (track: number) =>
@@ -932,7 +1269,7 @@ test("the inspector's Position, Scale, Rotation, Crop and Opacity draw from the 
   ).toMatchObject({ still: { fit: "contain" }, placement: { scaleX: 1 } });
 });
 
-test("Inset keeps its fractional camera crop in both the export and viewer plans", () => {
+function pairedAngles() {
   const size = { width: 1920, height: 1080 };
   const parsed = parseComposition(
     page({ body: video() + second(1) })
@@ -943,6 +1280,56 @@ test("Inset keeps its fractional camera crop in both the export and viewer plans
       .replaceAll("<video ", '<video data-link="pair" '),
     emptyTimelineSettings(),
   );
+  return { size, parsed };
+}
+
+test("Camera exports the full 1440p angle at 1080p unless a head box frames it", () => {
+  const { size, parsed } = pairedAngles();
+  const camera = (head?: typeof DEFAULT_HEAD) => {
+    const timeline = applyAll(
+      {
+        ...parsed.timeline,
+        sources: {
+          "v.mp4": {
+            role: "camera",
+            size: { width: 2560, height: 1440 },
+            head,
+          },
+          "w.mp4": { role: "screen", size },
+        },
+      },
+      [
+        CommandSchema.parse({
+          type: "setScene",
+          from: 0,
+          to: 60,
+          scene: "camera",
+        }),
+      ],
+      { frameSize: size, newId: countingIds },
+    );
+    return planDirectExport(
+      patchComposition(parsed, timeline, new Map()),
+      fps,
+      null,
+    );
+  };
+  const full = camera();
+  expect(full).toMatchObject({ segments: [{ kind: "source", src: "v.mp4" }] });
+  if ("segments" in full)
+    expect(full.segments[0]).not.toHaveProperty("placement");
+  expect(camera(DEFAULT_HEAD)).toMatchObject({
+    segments: [
+      { kind: "source", src: "v.mp4", placement: { y: 108, scaleX: 1.3333 } },
+    ],
+  });
+  expect(
+    camera({ ...DEFAULT_HEAD, x: DEFAULT_HEAD.x + 0.5 / 2560 }),
+  ).toMatchObject({ reason: "v crops part of a pixel" });
+});
+
+test("Inset keeps its fractional camera crop in both the export and viewer plans", () => {
+  const { size, parsed } = pairedAngles();
   for (const head of [
     undefined,
     { x: 0.38, y: 0.19, width: 0.27, height: 0.52 },
@@ -983,7 +1370,7 @@ test("Inset keeps its fractional camera crop in both the export and viewer plans
   }
 });
 
-test("up to four placed pictures stack over the page colour, each unrotated and opaque", () => {
+test("up to four placed pictures stack over the page colour, turned or see-through ones too", () => {
   const under = (style = "", id = "under") =>
     second(0).replace('id="w"', `id="${id}"`).replace('100%"', `100%${style}"`);
   const stack = (html: string) => {
@@ -1029,12 +1416,11 @@ test("up to four placed pictures stack over the page colour, each unrotated and 
       }),
     ),
   ).toBe("More than four pictures show at once");
-  expect(stack(page({ body: under() + video("", ";opacity:0.5") }))).toBe(
-    "v shows what lies beneath it",
-  );
-  expect(
-    stack(page({ body: under() + video("", ";scale:0.5;rotate:5deg") })),
-  ).toBe("v is rotated over another picture");
+  for (const style of [";opacity:0.5", ";scale:0.5;rotate:5deg"])
+    expect(stack(page({ body: under() + video("", style) }))).toEqual([
+      "v.mp4 -",
+      "w.mp4 -",
+    ]);
   // A page without a known colour of its own shows the browser's default.
   expect(
     placed(
@@ -1074,7 +1460,14 @@ test("Main effects and gain leave the picture on the source", () => {
 
 // Each of these draws something FFmpeg's plain copy of the source would not, so it must use the browser.
 for (const [name, html] of [
-  ["a speed change", page({ body: video(' data-playback-rate="2"') })],
+  [
+    "automation other than speed",
+    page({
+      body: video(
+        ` data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":1}]}]}'`,
+      ),
+    }),
+  ],
   ["a translate of its own", page({ body: video("", ";translate:10px 0px") })],
   ["a transform", page({ body: video("", ";transform:scale(1.2)") })],
   [
@@ -1102,6 +1495,10 @@ for (const [name, html] of [
   [
     "a stylesheet on video",
     page({ head: "<style>video{filter:blur(2px)}</style>" }),
+  ],
+  [
+    "a stylesheet that names the video in capitals",
+    page({ head: "<style>VIDEO[SRC]{filter:blur(2px)}</style>" }),
   ],
   [
     "a pseudo-element on the stage",

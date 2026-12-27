@@ -81,10 +81,22 @@ export interface RuntimePlayer {
    * may show a quicker stand-in picture first, as long as the exact frame replaces it at rest.
    */
   seek(seconds: number, moving?: boolean): void;
+  /**
+   * Stops playback on the frame at `seconds`, or on the later one it shows by the time it stops,
+   * up to `last`. `later` hears how many frames later.
+   */
+  settle?(
+    seconds: number,
+    stop: { last: number; step: number },
+    later: (frames: number) => void,
+  ): void;
   /** Seconds on the runtime's own clock, which leads at 1x so audio stays in sync. */
   time(at?: DOMHighResTimeStamp): number;
   /** Continuous playback time paired with the instant it was observed in the preview. */
   clock(): PlaybackClock | null;
+  status?(): { buffering: boolean; seeking: boolean; runtimeTime: number };
+  /** Runs playback on from `clock` at 1x, waiting for no media, until called with null. */
+  followClock?(clock: PlaybackClock | null): void;
   /** False once the runtime stops by itself at the end of the composition. */
   playing(): boolean;
   setMuted(muted: boolean): void;
@@ -136,17 +148,25 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     held: false as Hold,
     /** The viewer still shows an earlier picture while the playhead's frame loads. */
     loadingFrame: false,
-    /** Play was pressed and waits for the picture to take an edit; Play again takes it back. */
+    /** Play was pressed and waits, for the timeline or for an edit; Play again takes it back. */
     starting: false,
+    /** The preview failed before it showed anything, so nothing plays until one loads. */
+    blocked: false,
+    /** An explicit seek can bring the current frame back into view after a pan. */
+    seeks: 0,
     /** Counts frame steps, so a step's sound can follow it. */
     steps: 0,
+    /** A preview can finish a few frames past Pause. This is still playback, not a seek. */
+    corrections: 0,
   }));
 
   const get = use.getState;
   const set = use.setState;
   let player: RuntimePlayer | null = null;
+  let followed: PlaybackClock | null = null;
   let tick = 0;
-  let follows = 0;
+  let following: { cut: boolean } | undefined;
+  let commandId = 0;
   let origin = { frame: 0, at: 0 };
   let lastVolume = 1;
   /** One pass of Play Around: plays `first` to `end`, then the playhead goes back to `back`. */
@@ -157,11 +177,21 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
   let waiting = 0;
   let starts = 0;
-  let observer: ((now: number) => void) | null = null;
+  /** Set while the timeline is still being read. Placing the playhead then keeps a waiting start. */
+  let opening: object | null = null;
+  /** How the start waiting on `opening` plays: at the speed the last press asked for. */
+  let opensInto = stopped;
+  let observer: ((now: number, stall?: string) => void) | null = null;
+  let lastTick = 0;
+  let waitingSince = 0;
+  let retried = false;
 
   const endWait = () => {
     waiting = 0;
     if (get().starting) set({ starting: false });
+  };
+  const cancelStart = () => {
+    if (!opening) endWait();
   };
   const clamp = (frame: number) =>
     Number.isFinite(frame)
@@ -190,16 +220,18 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       : { first: 0, end: duration };
   }
 
-  function park(frame: number, held: Hold = false) {
-    endWait();
+  function park(frame: number, held: Hold = false, seeks = get().seeks) {
+    cancelStart();
     around = null;
     cancelAnimationFrame(tick);
     player?.pause();
-    set({ state: stopped, frame, held, momentary: false });
+    set({ state: stopped, frame, held, momentary: false, seeks });
     if (!held) show(frame);
   }
 
   function restart(frame: number) {
+    waitingSince = 0;
+    retried = false;
     origin = { frame, at: performance.now() };
     set({ frame });
     show(frame);
@@ -238,7 +270,32 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       set({ frame });
       if (state.kind !== "playing") show(frame);
     }
-    observer?.(now);
+    // A suspended window has no display ticks. Only recover a clock that stood still
+    // through continuous visible playback, once until the playhead moves again.
+    const visible = typeof document === "undefined" || !document.hidden;
+    if (
+      !runtime ||
+      frame !== previousFrame ||
+      !visible ||
+      now - lastTick > 1000 ||
+      // Seeking again would restart the read that the preview is waiting for.
+      runtime.status?.().buffering
+    ) {
+      waitingSince = 0;
+      retried = false;
+    } else if (!waitingSince) waitingSince = now;
+    lastTick = now;
+    const retry =
+      runtime &&
+      waitingSince &&
+      !retried &&
+      !followed &&
+      now - waitingSince >= Math.max(2000, (2000 * fps.den) / fps.num);
+    observer?.(now, retry ? "Restarted stalled preview clock" : undefined);
+    if (retry) {
+      restart(previousFrame);
+      retried = true;
+    }
     tick = requestAnimationFrame(advance);
   }
 
@@ -247,8 +304,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     settleWithin?: { first: number; end: number },
   ) {
     endWait();
-    const { state: previous, duration, frame: shown } = get();
-    if (!duration) return;
+    const { state: previous, duration, frame: shown, blocked } = get();
+    if (!duration || (blocked && velocity(next))) return;
     // Read the runtime before pausing: its last clock message can trail the picture.
     let frame = shown;
     if (previous.kind === "playing" && player) {
@@ -260,11 +317,25 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
           : clamp(frame);
     }
     cancelAnimationFrame(tick);
-    player?.pause();
-    set({ state: next, frame, held: false, momentary: false });
     const speed = velocity(next);
+    const settles = !speed && previous.kind === "playing" && player?.settle;
+    if (!settles) player?.pause();
+    set({ state: next, frame, held: false, momentary: false });
     if (!speed) {
-      show(frame);
+      if (!settles) return show(frame);
+      const last =
+        settleWithin && settleWithin.first < settleWithin.end
+          ? Math.max(frame, settleWithin.end - 1)
+          : duration - 1;
+      const { fps } = get();
+      settles(
+        frameTime(frame, fps),
+        { last: frameTime(last, fps), step: frameTime(1, fps) },
+        (frames) => {
+          if (get().state === next && get().frame === frame)
+            set({ frame: frame + frames, corrections: get().corrections + 1 });
+        },
+      );
       return;
     }
     const { first, end } = bounds();
@@ -283,7 +354,30 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
 
   const transport = {
     use,
+    /** A pending jump must yield even to a seek while paused or Play waiting for an edit. */
+    get commandId() {
+      return commandId;
+    },
     clock: () => player?.clock() ?? null,
+    playbackStatus() {
+      const clock = player?.clock();
+      return {
+        ...player?.status?.(),
+        runtimePlaying: player?.playing(),
+        clockAgeMs: clock
+          ? Math.max(
+              0,
+              Math.round(performance.timeOrigin + performance.now() - clock.at),
+            )
+          : null,
+      };
+    },
+    /** Playback keeps time with `clock`, through a new document too, until called with null. */
+    followClock(clock: PlaybackClock | null) {
+      if (followed === clock) return;
+      followed = clock;
+      player?.followClock?.(clock);
+    },
     playBounds: bounds,
     /**
      * Where a shuttle's playhead is at page time `at`, in frames between whole ones; the frame
@@ -299,8 +393,15 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       );
     },
     dispatch(event: TransportEvent) {
+      commandId++;
       // Space again before a waiting start runs takes it back.
       if (waiting && event.type === "toggle") return endWait();
+      if (opening && (event.type === "toggle" || event.type === "shuttle")) {
+        opensInto = transition(waiting ? opensInto : stopped, event);
+        waiting = ++starts;
+        set({ starting: true });
+        return;
+      }
       const { state, loop, range, span } = get();
       const next = transition(state, event);
       const settlingMarkedLoop =
@@ -344,11 +445,37 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     beforeWaitedStart(next: (() => void) | null) {
       beforeStart = next;
     },
-    cancelStart() {
+    cancelStart,
+    /**
+     * A timeline is about to be read, so Play waits for it, and one already waiting still does.
+     * Call the returned function once the timeline is read and the playhead is where it was left.
+     */
+    open() {
+      const id = (opening = {});
+      return () => {
+        if (opening !== id) return;
+        opening = null;
+        if (!waiting) return;
+        endWait();
+        // A Script edit can start as the timeline opens. Play still waits for its new picture.
+        if (opensInto.kind === "playing" && get().held === "saving")
+          return transport.dispatch({ type: "toggle" });
+        run(opensInto);
+      };
+    },
+    /** The project is closing: nothing pressed in it plays in the next one. */
+    close() {
+      opening = null;
       endWait();
+      set({ blocked: false });
+    },
+    /** The preview failed with nothing to show, or a new one is loading. */
+    block(blocked: boolean) {
+      if (blocked) park(get().frame);
+      if (get().blocked !== blocked) set({ blocked });
     },
     /** Calls `next` on every display frame of playback, once the playhead has moved. */
-    observe(next: ((now: number) => void) | null) {
+    observe(next: typeof observer) {
       observer = next;
     },
     setMomentary(momentary: boolean) {
@@ -364,8 +491,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      * Pressing again restarts the pass. Any other playback or seek ends it where it is.
      */
     playAround(first: number, end: number) {
-      const { frame, duration } = get();
-      if (!duration) return;
+      const { frame, duration, blocked } = get();
+      if (!duration || blocked) return;
+      commandId++;
       const pass = around ?? {
         first: clamp(first),
         end: Math.min(Math.max(end, first + 1), duration),
@@ -377,12 +505,13 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     },
     /** Moves the playhead and stops playback; the latest seek wins. */
     seek(frame: number) {
+      commandId++;
       if (get().state.kind === "scrubbing") {
         set({ frame: clamp(frame) });
         show(get().frame);
         return;
       }
-      park(clamp(frame));
+      park(clamp(frame), false, get().seeks + 1);
     },
     /**
      * Moves the playhead with an edit, such as Q's ripple trim or a placement, and stops.
@@ -391,20 +520,31 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
      * Call the returned function once the server has answered the edit.
      */
     follow(frame: number) {
-      const id = ++follows;
+      commandId++;
+      const edit = { cut: false };
+      following = edit;
       park(clamp(frame), "saving");
       return () => {
-        if (id === follows && get().held === "saving") set({ held: "saved" });
+        if (edit === following && get().held === "saving")
+          set({ held: "saved" });
       };
     },
     /** Pin the old picture until a word cut tells us where its edge landed. */
     followCut(frame: number) {
       const { state, held } = get();
-      if (held || state.kind !== "stopped" || get().frame !== frame) return;
-      const id = ++follows;
+      // A new Script cut can arrive while the previous picture is still catching up.
+      if (
+        (held === "saving" && !following?.cut) ||
+        state.kind !== "stopped" ||
+        get().frame !== frame
+      )
+        return;
+      commandId++;
+      const edit = { cut: true };
+      following = edit;
       set({ held: "saving" });
       return (splice?: number) => {
-        if (id !== follows || get().held !== "saving") return;
+        if (edit !== following || get().held !== "saving") return;
         if (splice === undefined || splice === frame) set({ held: false });
         else set({ held: "saved", frame: clamp(splice) });
       };
@@ -488,6 +628,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         next !== previous &&
         get().state.kind === "playing";
       if (!handoff) previous?.pause();
+      if (followed && next !== previous) {
+        previous?.followClock?.(null);
+        next?.followClock?.(followed);
+      }
       player = next;
       if (!next) return park(get().frame);
       next.setVolume?.(get().volume);

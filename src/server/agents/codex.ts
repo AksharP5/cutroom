@@ -22,6 +22,7 @@ import {
   agentInstructions,
   agentPrompt,
   completeMessage,
+  describeFailure,
   toolCalls,
 } from "./runtime";
 import type { AgentRuntime, ModelSelection, RuntimeOptions } from "./runtime";
@@ -90,6 +91,11 @@ export const codexItemSchema = z
     status: z.string().optional(),
   })
   .passthrough();
+/** How a command's or file edit's row reads: running until Codex says how it ended. */
+const rowStatus = (method: string, status?: string) => {
+  if (method !== "item/completed") return "streaming";
+  return status === "failed" || status === "declined" ? "failed" : "complete";
+};
 const deltaSchema = z.object({
   threadId: z.string(),
   itemId: z.string(),
@@ -342,7 +348,7 @@ export class CodexRuntime implements AgentRuntime {
           }),
       ]);
     } catch (error) {
-      if (!this.turnFinished && this.turnId) {
+      if (!this.turnFinished && this.turnId && this.client.connected) {
         try {
           await this.interrupt();
         } catch (stopError) {
@@ -365,13 +371,12 @@ export class CodexRuntime implements AgentRuntime {
   private receive(message: RpcMessage) {
     const params = message.params ?? {};
     if (message.method === "cutroom/disconnected") {
-      const error = new Error(
-        typeof params.message === "string"
-          ? params.message
-          : "The Codex connection closed.",
-      );
+      const error =
+        params.error instanceof Error
+          ? params.error
+          : new Error("The Codex connection closed.");
       if (this.active) this.active.reject(error);
-      else this.options.emit({ type: "error", message: error.message });
+      else this.options.emit({ type: "error", ...describeFailure(error) });
       return;
     }
     if (!this.threadId || params.threadId !== this.threadId) return;
@@ -464,27 +469,26 @@ export class CodexRuntime implements AgentRuntime {
               "Shell",
               toolTarget({ command: shellCommand(command) }, this.options.cwd),
             ),
-            status: !completed
-              ? "streaming"
-              : item.status === "failed" || item.status === "declined"
-                ? "failed"
-                : "complete",
+            status: rowStatus(message.method, item.status),
           },
         });
       }
       if (item.type === "fileChange")
         this.options.emit({
           type: "message",
-          message: completeMessage(
-            item.changes?.map((change) => change.path).join("\n") ??
-              "Editing project files",
-            "tool",
-            item.id,
-            "Files",
-            item.changes
-              ?.map((change) => toolTarget(change, this.options.cwd))
-              .join(", "),
-          ),
+          message: {
+            ...completeMessage(
+              item.changes?.map((change) => change.path).join("\n") ??
+                "Editing project files",
+              "tool",
+              item.id,
+              "Files",
+              item.changes
+                ?.map((change) => toolTarget(change, this.options.cwd))
+                .join(", "),
+            ),
+            status: rowStatus(message.method, item.status),
+          },
         });
       if (item.type === "mcpToolCall") {
         const tool = `${item.server ?? "MCP"}: ${item.tool ?? "tool"}`;

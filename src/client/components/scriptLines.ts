@@ -1,4 +1,5 @@
 import type { TranscriptView } from "../../shared/project";
+import { SENTENCE_END } from "../../shared/repeats";
 
 export type ScriptWord = TranscriptView["words"][number] & {
   index: number;
@@ -11,8 +12,6 @@ export type ScriptLine = {
   start: number | null;
   words: ScriptWord[];
 };
-
-const SENTENCE_END = /[.!?…。！？]["'”’)\]]*$/;
 
 export function scriptLines(
   view: TranscriptView,
@@ -43,7 +42,11 @@ export function scriptLines(
         i <= play || (showCutWords && view.words[i]?.cut);
         i++
       )
-        words.push({ ...view.words[i]!, clipId: clip.id, index: words.length });
+        words.push({
+          ...view.words[i]!,
+          clipId: clip.id,
+          index: words.length,
+        });
     }
     return { clip, start: clip.start, words: words.slice(start) };
   });
@@ -83,6 +86,79 @@ export function scriptLines(
     characters += word.text.length + 1;
   }
   return { lines, words, playing };
+}
+
+type Script = ReturnType<typeof scriptLines>;
+
+/**
+ * A word edit can split or merge timeline clips without changing a single word on the page.
+ * Keep the breaks the reader saw, but use the live words and times. A razor, a reorder or
+ * switching layouts starts a fresh layout.
+ */
+export function keepWordRows(
+  before: Script,
+  next: Script,
+  layout: "Cuts" | "Paragraphs",
+  clipCountChanged: boolean,
+): Script {
+  if (before.words.length !== next.words.length) return next;
+  let edited = false;
+  for (const word of next.words) {
+    const prior = before.words[word.index]!;
+    if (
+      prior.id !== word.id ||
+      prior.text !== word.text ||
+      prior.replay !== word.replay
+    )
+      return next;
+    edited ||= prior.cut !== word.cut;
+  }
+  // A save can give the new clips permanent IDs. Only a new split or join changes the rows.
+  if (!edited && clipCountChanged) return next;
+  const clips = new Map(next.lines.map(({ clip }) => [clip?.id, clip]));
+  const lines: ScriptLine[] = [];
+  for (const row of before.lines) {
+    const first = row.words[0];
+    if (!first) {
+      const clip = clips.get(row.clip?.id);
+      if (clip && !clip.words.length)
+        lines.push({ clip, start: clip.start, words: [] });
+      continue;
+    }
+    const words = next.words.slice(first.index, first.index + row.words.length);
+    const live = words.find((word) => !word.cut);
+    const clip = layout === "Cuts" && live ? clips.get(live.clipId) : undefined;
+    // A merged clip gets just one clickable time.
+    if (clip) clips.delete(clip.id);
+    lines.push({
+      words,
+      clip,
+      start:
+        clip?.start ??
+        (layout === "Paragraphs" ? (live?.timelineStart ?? null) : null),
+    });
+  }
+  return { ...next, lines };
+}
+
+/** Hide after laying out the text so a hidden passage never changes later paragraph breaks. */
+export function visibleScript(
+  script: Script,
+  hidden: ReadonlySet<string>,
+): Script {
+  const words: ScriptWord[] = [];
+  const lines: ScriptLine[] = [];
+  for (const line of script.lines) {
+    const start = words.length;
+    for (const word of line.words)
+      if (!hidden.has(word.id))
+        words.push(
+          word.index === words.length ? word : { ...word, index: words.length },
+        );
+    if (start !== words.length || !line.words.length)
+      lines.push({ ...line, words: words.slice(start) });
+  }
+  return { lines, words, playing: script.playing };
 }
 
 /**

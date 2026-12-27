@@ -135,7 +135,9 @@ export function isMissing(error: unknown): boolean {
 export function unavailableProjectFile(error: unknown): boolean {
   return (
     isMissing(error) ||
-    (error instanceof Error && "code" in error && error.code === "ENOTDIR") ||
+    (error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOTDIR" || error.code === "ENAMETOOLONG")) ||
     (error instanceof HttpError && [403, 404].includes(error.status))
   );
 }

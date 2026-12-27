@@ -236,6 +236,33 @@ test("imported font files are declared with the family, weight and style their o
   expect(await fixture.timelineFonts()).toContain("Cutroom Block");
 });
 
+test("a name record cut short leaves the font's family readable", async () => {
+  const font = Buffer.from(blockFont({ family: "Cutroom Block" }));
+  const family = Buffer.from("Cutroom Block", "utf16le").swap16();
+  const record = font.indexOf(
+    Buffer.from([0, 3, 0, 1, 4, 9, 0, 1, 0, family.length]),
+  );
+  font.writeUInt16BE(family.length - 1, record + 8);
+  expect(readFontFile(font).family).toBe("Cutroom Bloc");
+});
+
+test("a Google font is added beside an imported one whose name differs only by a space", async () => {
+  const fixture = await fontsFixture();
+  await fixture.importFiles([
+    new File([blockFont({ family: "BlockSans" })], "BlockSans.ttf"),
+  ]);
+  const add = async () =>
+    (await fixture.addGoogle({ family: "Block Sans", weights: [400] })).json();
+  expect(await add()).toEqual({
+    families: ["Block Sans"],
+    files: ["assets/fonts/BlockSans-400-2.ttf"],
+  });
+  expect(await fixture.timelineFonts()).toEqual(
+    expect.arrayContaining(["BlockSans", "Block Sans"]),
+  );
+  expect(await add()).toEqual({ families: ["Block Sans"], files: [] });
+});
+
 test("a font's own name cannot write markup or CSS into index.html, and a file that is not a font is refused", async () => {
   const fixture = await fontsFixture();
   await fixture.importFiles([

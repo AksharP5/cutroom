@@ -1,6 +1,8 @@
 // The export worker loads this file in Node through schema.ts: erasable type syntax only.
 import { z } from "zod";
 
+/** An adjustment layer's length when nothing else says how long it covers. */
+export const LAYER_SECONDS = 3;
 export const REGION_EFFECTS = ["zoom", "blur", "highlight"] as const;
 export const REGION_EASES = [
   "linear",
@@ -48,7 +50,7 @@ export const RegionSchema = z.object({
       "zoom punches in so the box fills the frame; blur blurs inside or outside the box; highlight dims (and optionally blurs) everything outside the box",
     ),
   box: RegionBoxSchema.describe(
-    "The region, in fractions of the composition frame (0 to 1, from the top left). A zoom's box keeps the frame's shape: width and height are the same fraction, and the zoom is 1/width",
+    "The region, in fractions of the composition frame (0 to 1, from the top left). To frame what timeline_view shows, divide x and width by the image's width and y and height by its height, with some margin. A zoom's box keeps the frame's shape around the box given: width and height are the same fraction, and the zoom is 1/width, up to 10x",
   ),
   in: ramp.describe(
     "Frames from the clip's first frame over which the effect eases in; 0 starts it at full strength",

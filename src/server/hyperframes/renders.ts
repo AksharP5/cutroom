@@ -1,13 +1,4 @@
-import { randomUUID } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -18,7 +9,9 @@ import {
   sep,
 } from "node:path";
 import type { Stats } from "node:fs";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
+import { writeFileAtomically } from "../atomicWrite";
 import { isMissing, projectStatePath } from "../projects/path";
 import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
@@ -154,12 +147,12 @@ export function createRenderIndex() {
       ...render,
       path: storedPath(root, render.path),
     }));
-    await mkdir(dirname(path), { recursive: true });
-    const temporary = `${path}.${randomUUID()}.tmp`;
-    await writeFile(temporary, `${JSON.stringify({ renders }, null, 2)}\n`, {
-      mode: 0o600,
-    });
-    await rename(temporary, path);
+    await mkdirWithinProjectAsync(root, dirname(path));
+    await writeFileAtomically(
+      path,
+      `${JSON.stringify({ renders }, null, 2)}\n`,
+      0o600,
+    );
   };
 
   async function list(project: Pick<Project, "path">): Promise<RenderFile[]> {

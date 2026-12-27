@@ -62,8 +62,8 @@ async function pcmData(file: FileHandle) {
   throw new Error("Decoded ramp audio has no PCM data.");
 }
 
-export function wavHeader(frames: number) {
-  const bytes = frames * FRAME_BYTES;
+export function wavHeader(frames: number, frameBytes = FRAME_BYTES) {
+  const bytes = frames * frameBytes;
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
   header.writeUInt32LE(bytes + 36, 4);
@@ -72,9 +72,9 @@ export function wavHeader(frames: number) {
   header.writeUInt16LE(1, 20);
   header.writeUInt16LE(CHANNELS, 22);
   header.writeUInt32LE(SAMPLE_RATE, 24);
-  header.writeUInt32LE(SAMPLE_RATE * FRAME_BYTES, 28);
-  header.writeUInt16LE(FRAME_BYTES, 32);
-  header.writeUInt16LE(16, 34);
+  header.writeUInt32LE(SAMPLE_RATE * frameBytes, 28);
+  header.writeUInt16LE(frameBytes, 32);
+  header.writeUInt16LE((frameBytes / CHANNELS) * 8, 34);
   header.write("data", 36);
   header.writeUInt32LE(bytes, 40);
   return header;
@@ -83,7 +83,8 @@ export function wavHeader(frames: number) {
 /**
  * Stretch `frames` output samples whose source sample at output sample `j` is `sourceAt(j)`
  * (absolute source seconds). `pcm` holds the source from `origin`, a whole source sample. Source
- * before 0 or past what was decoded is silence. The stretcher reads and writes in fixed blocks.
+ * before 0 or past what was decoded is silence. The stretcher reads and writes in fixed blocks, and
+ * the output keeps the source's 16 or 24 bits.
  */
 async function stretchAudio(
   pcmPath: string | null,
@@ -130,42 +131,51 @@ async function stretchAudio(
     Float32Array,
     Float32Array,
   ];
-  const input = Buffer.alloc(capacity * FRAME_BYTES);
-  const output = Buffer.alloc(Math.max(INTERVAL, outputLatency) * FRAME_BYTES);
   const begin = Math.round(sourceAt(0) * SAMPLE_RATE);
   const sourceFrame = (frame: number) =>
     Math.round(sourceAt(frame) * SAMPLE_RATE) - begin;
 
   const reader = pcmPath ? await open(pcmPath, "r") : null;
   try {
-    const pcm = reader ? await pcmData(reader) : { offset: 0, bytes: 0 };
+    const pcm = reader
+      ? await pcmData(reader)
+      : { offset: 0, bytes: 0, frameBytes: FRAME_BYTES };
+    const { frameBytes } = pcm;
+    const sampleBytes = frameBytes / CHANNELS;
+    const scale = 2 ** (sampleBytes * 8 - 1);
+    const quantize = (sample: number) =>
+      Math.max(-scale, Math.min(scale - 1, Math.round(sample * scale)));
+    const input = Buffer.alloc(capacity * frameBytes);
+    const output = Buffer.alloc(Math.max(INTERVAL, outputLatency) * frameBytes);
     const writer = await open(destination, "w");
     try {
-      await writer.writeFile(wavHeader(frames));
+      await writer.writeFile(wavHeader(frames, frameBytes));
       const feed = async (start: number, count: number) => {
         signal?.throwIfAborted();
         const absolute = begin + start;
         // Source before its first sample is silence.
         const silent = Math.min(count, Math.max(0, -absolute));
-        const position = (absolute + silent - origin) * FRAME_BYTES;
+        const position = (absolute + silent - origin) * frameBytes;
         const length = Math.max(
           0,
-          Math.min((count - silent) * FRAME_BYTES, pcm.bytes - position),
+          Math.min((count - silent) * frameBytes, pcm.bytes - position),
         );
-        input.fill(0, 0, silent * FRAME_BYTES);
+        input.fill(0, 0, silent * frameBytes);
         const { bytesRead } =
           reader && length
             ? await reader.read(
                 input,
-                silent * FRAME_BYTES,
+                silent * frameBytes,
                 length,
                 pcm.offset + position,
               )
             : { bytesRead: 0 };
-        input.fill(0, silent * FRAME_BYTES + bytesRead, count * FRAME_BYTES);
+        input.fill(0, silent * frameBytes + bytesRead, count * frameBytes);
         for (let index = 0; index < count; index++) {
-          leftIn[index] = input.readInt16LE(index * FRAME_BYTES) / 32768;
-          rightIn[index] = input.readInt16LE(index * FRAME_BYTES + 2) / 32768;
+          const at = index * frameBytes;
+          leftIn[index] = input.readIntLE(at, sampleBytes) / scale;
+          rightIn[index] =
+            input.readIntLE(at + sampleBytes, sampleBytes) / scale;
         }
       };
       const collect = async (offset: number, count: number) => {
@@ -176,19 +186,13 @@ async function stretchAudio(
           index < count;
           index++
         ) {
-          output.writeInt16LE(
-            Math.round(
-              Math.max(-1, Math.min(32767 / 32768, leftOut[index]!)) * 32768,
-            ),
-            bytes,
+          output.writeIntLE(quantize(leftOut[index]!), bytes, sampleBytes);
+          output.writeIntLE(
+            quantize(rightOut[index]!),
+            bytes + sampleBytes,
+            sampleBytes,
           );
-          output.writeInt16LE(
-            Math.round(
-              Math.max(-1, Math.min(32767 / 32768, rightOut[index]!)) * 32768,
-            ),
-            bytes + 2,
-          );
-          bytes += FRAME_BYTES;
+          bytes += frameBytes;
         }
         if (bytes) await writer.writeFile(output.subarray(0, bytes));
       };

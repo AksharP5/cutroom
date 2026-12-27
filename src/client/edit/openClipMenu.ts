@@ -8,13 +8,21 @@ import { clipName } from "../../shared/timeline/labels";
 import { canBecomeLook, layerToLook } from "../../shared/timeline/look";
 import { ApiError, api, json } from "../api";
 import { freezeAt } from "./keys";
+import { beatsIn } from "../../shared/timeline/beats";
+import { editBeats, useBeats } from "./beats";
 import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
-import { editTimeline, hasClipboard, useTimeline } from "./timeline";
+import {
+  editTimeline,
+  clipboardKind,
+  stillOpen,
+  useTimeline,
+} from "./timeline";
 import { copiedStyle, copyStyle, pasteStyle } from "./copyStyle";
 import { addClipVersion } from "./versions";
 import { useTransport } from "./transport";
 import { silenceUnderRecording } from "../../shared/timeline/sync";
+import { previewMediaPath } from "../../shared/media";
 
 const PlanSchema = z.object({
   label: z.string(),
@@ -89,12 +97,17 @@ async function measureBeds(
  */
 async function applyPlan(
   projectId: string,
+  composition: string,
   measured: () => Promise<z.infer<typeof PlanSchema>>,
   working: string,
 ) {
   const dismiss = showToast(working, null, { tone: "info" });
   try {
     const plan = await measured();
+    if (!stillOpen(composition)) {
+      dismiss();
+      return;
+    }
     if (
       plan.revision &&
       plan.revision !== useTimeline.getState().view?.revision
@@ -114,13 +127,12 @@ async function applyPlan(
     if (!applied || !plan.notice) return;
     const dismissNotice = showToast(
       plan.notice,
-      muteCamera(projectId, plan, () => dismissNotice()),
+      muteCamera(projectId, composition, plan, () => dismissNotice()),
       { tone: "info" },
     );
   } catch (error) {
     dismiss();
-    if (!(error instanceof ApiError)) throw error;
-    showToast(error.message);
+    showToast(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -130,11 +142,12 @@ const bedNames = (beds: readonly Clip[]) =>
 /** Offers to silence the camera once a separate recording of the take is synced to it. */
 function muteCamera(
   projectId: string,
+  composition: string,
   { camera, synced }: z.infer<typeof PlanSchema>,
   onRun: () => void,
 ) {
   const { view } = useTimeline.getState();
-  if (!view || !camera || !synced) return null;
+  if (view?.composition !== composition || !camera || !synced) return null;
   const files = [camera, ...synced.map(({ src }) => src)];
   if (!silenceUnderRecording(view.timeline, files).length) return null;
   const label = "Mute camera sound";
@@ -143,16 +156,31 @@ function muteCamera(
     run: () => {
       onRun();
       if (useTimeline.getState().view?.composition !== view.composition) return;
-      void editTimeline(projectId, { name: label }, (current) =>
-        silenceUnderRecording(current, files),
-      );
+      void editTimeline(projectId, { name: label }, (current) => {
+        const commands = silenceUnderRecording(current, files);
+        if (!commands.length)
+          showToast(
+            "Camera sound unchanged. Check the linked recording.",
+            null,
+            {
+              tone: "info",
+            },
+          );
+        return commands;
+      });
     },
   };
 }
 
 /** The Media row listing a clip's file, when the panel shows it. */
-function mediaRow(clip: Clip | undefined) {
-  const path = clip?.src?.replace(/^\.\//, "");
+function mediaRow(composition: string, clip: Clip | undefined) {
+  const path =
+    clip?.src &&
+    previewMediaPath(
+      composition,
+      clip.src,
+      useWorkspace.getState().fileChanges,
+    );
   const row = path
     ? document.querySelector<HTMLElement>(
         `.media-row[data-path="${CSS.escape(path)}"]`,
@@ -173,8 +201,12 @@ export function openClipMenu(
 ) {
   const { view, selection, keyframeRows } = useTimeline.getState();
   if (!view) return;
+  // The menu acts on the whole clip, so a part of it is let go.
+  const { part, ...clips } = selection;
+  if (part) useTimeline.setState({ selection: clips });
   const { gap } = selection;
   const row = mediaRow(
+    view.composition,
     clicked ?? view.timeline.clips.find((clip) => selection.ids.has(clip.id)),
   );
   openContextMenu(
@@ -194,7 +226,7 @@ export function openClipMenu(
       timeline: view.timeline,
       selection: selection.ids,
       frame: useTransport.getState().frame,
-      clipboard: hasClipboard(projectId),
+      clipboard: clipboardKind(projectId),
       copiedStyle: copiedStyle(projectId),
       inspector: useWorkspace.getState().inspector,
       onReveal: row && (() => row.focus()),
@@ -236,18 +268,28 @@ export function openClipMenu(
       onDuck: (beds, voices) =>
         void applyPlan(
           projectId,
+          view.composition,
           () => measureBeds(projectId, view.composition, "duck", beds, voices),
           `Ducking ${bedNames(beds)}…`,
         ),
       onCarve: (beds, voices) =>
         void applyPlan(
           projectId,
+          view.composition,
           () => measureBeds(projectId, view.composition, "carve", beds, voices),
           `Carving ${bedNames(beds)}…`,
         ),
+      beats: beatsIn(
+        useBeats.getState().files,
+        view.composition,
+        view.timeline.fps,
+      ),
+      onBeats: (clip, edit) =>
+        void editBeats(projectId, view.composition, clip, edit),
       onSync: (clips) =>
         void applyPlan(
           projectId,
+          view.composition,
           () =>
             measure(projectId, view.composition, "sync", {
               clipIds: clips.map((clip) => clip.id),
@@ -257,6 +299,7 @@ export function openClipMenu(
       onNormalize: (clips, mode) =>
         void applyPlan(
           projectId,
+          view.composition,
           () =>
             measure(projectId, view.composition, "loudness", {
               clipIds: clips.map((clip) => clip.id),

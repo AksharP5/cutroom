@@ -8,11 +8,13 @@ import {
 import { clampFadesToDuration } from "@hyperframes/core/audio-fade";
 import { getAudioFxDef } from "@hyperframes/core/audio-fx";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
+import { mediaName } from "../../shared/media";
 import { mainChain } from "../../shared/timeline/fx";
 import type { FxNode } from "../../shared/timeline/fx";
 import { cubicBezier, valueAt } from "../../shared/timeline/keyframes";
 import type { KeyframeValues } from "../../shared/timeline/keyframes";
 import { BLEND_MODES } from "../../shared/timeline/elementStyle";
+import { colourOnly } from "../../shared/timeline/grade";
 import type { Grade } from "../../shared/timeline/grade";
 import { REGION_EASE_CURVES } from "../../shared/timeline/region";
 import type { Region } from "../../shared/timeline/region";
@@ -532,7 +534,7 @@ function keyOrigin(clip: Clip, media: ClipMedia, start: Rational): Rational {
 
 /** What Resolve and the summary call a clip. */
 export const label = (clip: Clip) =>
-  clip.label ?? clip.textPreview ?? (clip.src ? basename(clip.src) : clip.id);
+  clip.label ?? clip.textPreview ?? (clip.src ? mediaName(clip.src) : clip.id);
 
 const where = (context: Context, clip: Clip) =>
   `"${oneLine(label(clip))}" at ${formatTimecode(clip.start, context.fps)} on ${context.trackNames.get(clip.track) ?? "its track"}`;
@@ -687,6 +689,7 @@ function animation<V>(
 
 const UNSUPPORTED_STYLES = [
   ["fill", "background fill"],
+  ["border", "border"],
   ["borderRadius", "corner radius"],
   ["shadow", "drop shadow"],
   ["blur", "blur"],
@@ -1106,7 +1109,11 @@ export function planResolveTimeline(input: PlanInput): Plan {
 
   // Resolve sorts audio lanes from the lowest up, so A1 is the deepest lane.
   const soundTracks = [
-    ...audioTracks.map((index) => `audio ${index}`),
+    ...new Set(
+      [...audioTracks, ...sounds.map((clip) => clip.track)].map(
+        (index) => `audio ${index}`,
+      ),
+    ),
     ...[...new Set(embedded.map((clip) => clip.track))]
       .sort((a, b) => a - b)
       .map((index) => `video ${index}`),
@@ -1115,7 +1122,9 @@ export function planResolveTimeline(input: PlanInput): Plan {
     context.audioLanes.set(key, -(soundTracks.length - order)),
   );
   const laneOfSound = (clip: Clip) =>
-    context.audioLanes.get(`${kindOf(clip.track, clip)} ${clip.track}`)!;
+    context.audioLanes.get(
+      `${isAudioKind(clip.kind) ? "audio" : "video"} ${clip.track}`,
+    )!;
   const fileUrls = new Map<string, string>();
   const urlOf = (path: string) => {
     let url = fileUrls.get(path);
@@ -1747,6 +1756,12 @@ export function planResolveTimeline(input: PlanInput): Plan {
     context.notes.push(
       `Resolve may trim the empty tail after ${formatTimecode(mediaEnd, fps)}. Extend a black generator to ${formatTimecode(end, fps)} to restore that time.`,
     );
+  const graded = pictures.filter(({ id }) => !input.baked?.has(id));
+  // A clip that shows is drawn into a layer with its vignette, so only hidden ones reach here.
+  if (graded.some(({ grade }) => grade?.details?.vignette))
+    context.notes.push(
+      "The vignette on clips that are turned off, or on a hidden track, is not carried. Add it in Resolve if you turn them on.",
+    );
 
   const sequenceFormat = element("format", {
     id: "r1",
@@ -1807,16 +1822,10 @@ export function planResolveTimeline(input: PlanInput): Plan {
     links,
     tracks: targetTracks,
     notes: context.notes,
-    grades: pictures.flatMap((clip) =>
-      clip.grade && !input.baked?.has(clip.id)
-        ? [
-            {
-              ...pictureTarget(clip),
-              grade: clip.grade,
-            },
-          ]
-        : [],
-    ),
+    grades: graded.flatMap((clip) => {
+      const grade = clip.grade && colourOnly(clip.grade);
+      return grade ? [{ ...pictureTarget(clip), grade }] : [];
+    }),
   };
 }
 

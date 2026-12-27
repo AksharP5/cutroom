@@ -60,19 +60,12 @@ export type AllIntraCadence = {
   readonly maxDelta: number;
 };
 
-/**
- * Reads sorted keyframe presentation timestamps (in seconds) from an ISO BMFF (MP4/MOV) movie
- * header without allocating per-frame records. Returns an `AllIntraCadence` summary when the
- * video track omits `stss`, or `null` for non-MP4 files, fragmented files, or complex edit lists.
- */
-export async function readMp4Keyframes(
-  path: string,
-): Promise<readonly number[] | AllIntraCadence | null> {
+/** The movie header of an ISO BMFF (MP4/MOV) file, or null when none comes before its media. */
+async function readMovie(path: string): Promise<Box | null> {
   const file = Bun.file(path);
   const fileSize = file.size;
   if (fileSize < 16) return null;
 
-  let moov: Box | undefined;
   for (let at = 0; at + 8 <= fileSize;) {
     const headBytes = new Uint8Array(
       await file.slice(at, Math.min(fileSize, at + 16)).arrayBuffer(),
@@ -100,14 +93,31 @@ export async function readMp4Keyframes(
       const body = new Uint8Array(
         await file.slice(at + header, at + length).arrayBuffer(),
       );
-      moov = {
+      return {
         type: "moov",
         data: new DataView(body.buffer, body.byteOffset, body.byteLength),
       };
-      break;
     }
     at += length;
   }
+  return null;
+}
+
+/** Whether an MP4 or MOV keeps its samples in fragments, which its header does not list. */
+export async function isFragmented(path: string) {
+  const movie = await readMovie(path);
+  return !!movie && !!childBox(movie, "mvex");
+}
+
+/**
+ * Reads sorted keyframe presentation timestamps (in seconds) from an ISO BMFF (MP4/MOV) movie
+ * header without allocating per-frame records. Returns an `AllIntraCadence` summary when the
+ * video track omits `stss`, or `null` for non-MP4 files, fragmented files, or complex edit lists.
+ */
+export async function readMp4Keyframes(
+  path: string,
+): Promise<readonly number[] | AllIntraCadence | null> {
+  const moov = await readMovie(path);
   if (!moov) return null;
   if (childBox(moov, "mvex")) return null;
 

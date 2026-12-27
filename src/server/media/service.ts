@@ -1,20 +1,27 @@
 import {
   lstat,
-  mkdir,
   mkdtemp,
   readdir,
   rename,
   rm,
   stat,
+  statfs,
   utimes,
+  writeFile,
 } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { MediaInfoSchema, makesProxy } from "../../shared/media";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
+import {
+  MediaInfoSchema,
+  drawsFromProxy,
+  makesProxy,
+} from "../../shared/media";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import type { JobState } from "../../shared/jobs";
 import type { Project } from "../../shared/project";
+import { isMkvRecording } from "./input";
 import { projectPath } from "../projects/store";
 import { projectStatePath } from "../projects/path";
 import {
@@ -23,6 +30,7 @@ import {
   mediaCacheKey,
   mediaFingerprint,
 } from "./cacheKeys";
+import { footageHeader } from "./header";
 import { FilmstripSchema, PiecesSchema, filmstripLayout } from "./protocol";
 import type {
   Filmstrip,
@@ -39,6 +47,7 @@ import {
   pieceSpans,
   proxySamplesFile,
 } from "./pieces";
+import { ownerMark } from "../unfinished";
 import { startMediaWorker } from "./process";
 import { probeNvenc } from "../hyperframes/nvenc";
 import type { z } from "zod";
@@ -107,6 +116,11 @@ type MediaJob = {
   ready?: ReturnType<typeof Promise.withResolvers<boolean>>;
   /** A ramp run an export waits for: it goes ahead of the background passes. */
   foreground?: boolean;
+  /**
+   * An editing proxy of a video that plays without it: it is made alone, once no other pass is
+   * left, and waits while the viewer plays.
+   */
+  spare?: boolean;
 };
 /**
  * A clip with no editing proxy shows no picture at all, so its proxy comes before strips. A
@@ -168,10 +182,25 @@ const background = (kind: MediaKind) =>
   kind === "filmstrip" || kind === "scrub" || kind === "ramp" || kind === "pcm";
 
 export type MediaService = ReturnType<typeof createMediaService>;
-export type OriginalSounds = Map<string, true | (() => Promise<boolean>)>;
+export type SoundChecks = Map<string, true | (() => Promise<boolean>)>;
+export type SoundOptions = {
+  pins?: RampPins;
+  soundChecks?: SoundChecks;
+  /** The viewer can switch to the recording's WAV on its next pause. */
+  pending?: Promise<boolean>[];
+};
+// A linked MKV can keep playing the original while its WAV is prepared.
+export const canKeepSound = (
+  path: string,
+  format: "m4a" | "wav" | null | undefined,
+) => format === null || (format === "wav" && isMkvRecording(path));
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = "ramp-runs";
 const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
+/** Room previews past the budget leave on the disk, for saves, history and an export. */
+const DISK_ROOM = 5 * 2 ** 30;
+/** About the most a frame of a 1080p editing proxy takes. */
+const PROXY_FRAME_BYTES = 90_000;
 
 export function createMediaService(
   options: {
@@ -180,6 +209,8 @@ export function createMediaService(
     failureTtlMs?: number;
     /** Bytes of previews each of a project's cache folders keeps. Recent ones stay even past it. */
     cacheBytes?: number;
+    /** Free bytes on the disk that holds a cache folder. */
+    freeBytes?: (cache: string) => Promise<number>;
     removeDirectory?: (directory: string) => Promise<void>;
     /** Whether NVENC works here; asked once, before the first editing proxy. */
     nvenc?: () => Promise<boolean>;
@@ -194,6 +225,12 @@ export function createMediaService(
       `CUTROOM_RAMP_CACHE_MB must be a positive number of MiB, not "${budget}".`,
     );
   const cacheBytes = options.cacheBytes ?? 10 * 2 ** 30;
+  const freeBytes =
+    options.freeBytes ??
+    (async (cache: string) => {
+      const { bavail, bsize } = await statfs(cache);
+      return bavail * bsize;
+    });
   const rampRunBytes = options.rampRunBytes ?? Number(budget) * 2 ** 20;
   /**
    * How many holders keep each ramp run file or sound copy folder: an open preview document or
@@ -250,8 +287,8 @@ export function createMediaService(
   };
   /**
    * Removes the least recently used artifacts once a folder is over its budget. Those used in the
-   * last day stay even past it: a project whose footage needs more would otherwise make the same
-   * strips, waveforms and proxies again without end.
+   * last day stay even past it while the disk has room: a project whose footage needs more would
+   * otherwise make the same strips, waveforms and proxies again without end.
    */
   const trimCache = (cache: string, current: string) => {
     const task = maintenance.then(async () => {
@@ -273,11 +310,14 @@ export function createMediaService(
       directories.sort((a, b) => a.modified - b.modified);
       let total = directories.reduce((sum, { size }) => sum + size, 0);
       const inUse = Date.now() - CACHE_KEEP_MS;
+      let free = total > cacheBytes ? await freeBytes(cache) : Infinity;
       for (const { path, modified, size } of directories) {
-        if (total <= cacheBytes || modified > inUse) break;
+        if (total <= cacheBytes || (modified > inUse && free >= DISK_ROOM))
+          break;
         if (path === current || jobs.has(path) || pinned.has(path)) continue;
         await removeDirectory(path);
         total -= size;
+        free += size;
       }
       roomLeft.set(cache, cacheBytes - total);
     });
@@ -287,9 +327,10 @@ export function createMediaService(
   /** The project's run folder, made if missing; refused if it or a folder above it is a link. */
   const runFolder = async (project: Project) => {
     const path = `.cutroom/cache/${RUNS}`;
-    await mkdir(await projectStatePath(project, path, true), {
-      recursive: true,
-    });
+    await mkdirWithinProjectAsync(
+      project.path,
+      await projectStatePath(project, path, true),
+    );
     return projectStatePath(project, path);
   };
   /** Whether a run file holds `frames` settled samples, past which only the flush lies. */
@@ -345,6 +386,7 @@ export function createMediaService(
       job.work && wanted(job) ? job.work.askedAt : -1;
     queue.sort(
       (a, b) =>
+        Number(!!a.spare) - Number(!!b.spare) ||
         rank(a) - rank(b) ||
         askedAt(b) - askedAt(a) ||
         (a.kind === "frame"
@@ -354,7 +396,7 @@ export function createMediaService(
     while (!closing && queue.length) {
       const active = [...running.keys()];
       const regular = active.filter(
-        (job) => job.kind !== "filmstrip" && !framed(job.kind),
+        (job) => job.kind !== "filmstrip" && !framed(job.kind) && !job.spare,
       );
       const strips = [...active, ...queue].some(
         (job) => job.kind === "filmstrip",
@@ -366,6 +408,8 @@ export function createMediaService(
         // passes back until they are made.
         if (job.kind === "filmstrip") return true;
         if (job.kind === "thumbnail") return !decoding.length;
+        if (job.spare)
+          return !resume && !active.length && queue.every(({ spare }) => spare);
         if (framed(job.kind)) return frames < FRAME_WORKERS;
         if (regular.length >= SHARED_WORKERS) return false;
         // A shuttle needs its audio before it lets the paused previews resume.
@@ -517,17 +561,20 @@ export function createMediaService(
    * preview waits on, and to the short jobs (peaks, plans) the shared slots hold back.
    */
   const givesWay = (job: MediaJob) =>
-    !wanted(job) &&
-    queue.some((other) =>
-      other.kind === "proxy"
-        ? wanted(other)
-        : !background(other.kind) && !framed(other.kind),
-    );
+    job.spare
+      ? queue.some((other) => !other.spare)
+      : !wanted(job) &&
+        queue.some((other) =>
+          other.kind === "proxy"
+            ? wanted(other)
+            : !background(other.kind) && !framed(other.kind),
+        );
   const runProxy = async (
     job: MediaJob,
     work: ProxyWork,
     context: Pick<MediaTask, "source" | "ffmpeg" | "ffprobe" | "info"> & {
       identity: string;
+      project: string;
       directory: string;
       cache: string;
     },
@@ -582,7 +629,7 @@ export function createMediaService(
         clearTimeout(retiring.get(work.directory));
         retiring.delete(work.directory);
         await removeDirectory(work.directory);
-        await mkdir(work.directory, { recursive: true });
+        await mkdirWithinProjectAsync(context.project, work.directory);
       }
       while (work.done.size < spans.length) {
         if (machine.state.status !== "running") return;
@@ -614,7 +661,7 @@ export function createMediaService(
         };
         job.cancel = worker.cancel;
         try {
-          await worker.done;
+          await (job.spare ? yieldToViewer(worker) : worker.done);
         } catch (error) {
           if (stopped || machine.state.status !== "running") continue;
           // NVENC can still fail on a frame wider than 4096 pixels or at the driver's session
@@ -623,7 +670,7 @@ export function createMediaService(
           work.encoder = "x264";
           work.done.clear();
           await removeDirectory(work.directory);
-          await mkdir(work.directory, { recursive: true });
+          await mkdirWithinProjectAsync(context.project, work.directory);
         } finally {
           job.cancel = undefined;
           work.run = undefined;
@@ -642,7 +689,7 @@ export function createMediaService(
         throw new Error(
           "The source media changed during preview generation. Request it again.",
         );
-      await mkdir(context.directory, { recursive: true });
+      await mkdirWithinProjectAsync(context.project, context.directory);
       await rename(
         join(work.directory, mediaArtifacts.proxy),
         join(context.directory, mediaArtifacts.proxy),
@@ -715,7 +762,10 @@ export function createMediaService(
         !info.video
       )
         throw new HttpError(422, "The media has no video stream.");
-      if ((kind === "proxy" || kind === "pieces") && !makesProxy(info.video!))
+      if (
+        (kind === "proxy" || kind === "pieces") &&
+        !drawsFromProxy(info.video!)
+      )
         throw new HttpError(422, "This video needs no editing proxy.");
       if (kind === "copy") {
         const { codec, alpha, hdr } = info.video!;
@@ -759,12 +809,9 @@ export function createMediaService(
     );
     if (typeof requested !== "string" && key !== requested.completedProbe)
       throw new HttpError(409, "The source changed during its probe.");
-    await mkdir(await projectPath(project, ".cutroom", true), {
-      recursive: true,
-    });
     const cachePath = mediaCacheFolder(kind);
     const cache = await projectStatePath(project, cachePath, true);
-    await mkdir(cache, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, cache);
     // A run is one file in its own tier, kept within a byte budget rather than an entry count.
     // Its folder is app state: a link there is refused, so no write or removal leaves it.
     const runs = kind === "ramp" ? await runFolder(project) : "";
@@ -817,6 +864,17 @@ export function createMediaService(
     for (const [key, job] of jobs)
       if (job.retryAt !== undefined && job.retryAt <= Date.now())
         jobs.delete(key);
+    const spare = kind === "proxy" && !makesProxy(info!.video!);
+    if (spare && !jobs.has(directory)) {
+      const { duration, fps } = info!.video!;
+      // Its pieces and the file they are joined into exist side by side for a moment.
+      const room = DISK_ROOM + 2 * duration * fps * PROXY_FRAME_BYTES;
+      if ((await freeBytes(cache)) < room)
+        throw new HttpError(
+          503,
+          "There is not enough free disk space to make an editing proxy.",
+        );
+    }
     const existing = jobs.get(directory);
     if (existing && ramp?.foreground && !existing.foreground) {
       existing.foreground = true;
@@ -843,16 +901,22 @@ export function createMediaService(
     const machine = createJobMachine();
     const job: MediaJob = {
       kind,
+      spare,
       sequence: requestSequence,
       machine,
-      ready: ramp ? Promise.withResolvers<boolean>() : undefined,
+      ready:
+        ramp || kind === "sound" || kind === "probe"
+          ? Promise.withResolvers<boolean>()
+          : undefined,
       foreground: ramp?.foreground,
       run: async () => {
         let scratch: string | undefined;
         let failure: string | undefined;
         let cleanupFailure: string | undefined;
         try {
-          const made = (scratch = await mkdtemp(join(cache, ".media-")));
+          const made = (scratch = await mkdtemp(
+            join(cache, `.media-${ownerMark()}-`),
+          ));
           if (machine.state.status === "cancelling") return;
           // A strip runs a worker per sheet, several at once; cancelling stops them all.
           const cancels = new Set<() => void>();
@@ -861,6 +925,11 @@ export function createMediaService(
           };
           const work = async (sheet?: number) => {
             let tiles = 0;
+            // A file it cannot read goes to the worker without one, which says why it failed.
+            const header =
+              (kind === "probe" &&
+                (await footageHeader(source).catch(() => null))) ||
+              undefined;
             const worker = startMediaWorker(
               {
                 kind,
@@ -869,6 +938,7 @@ export function createMediaService(
                 ...(kind === "pieces" && { projectDir: project.path }),
                 ffmpeg,
                 ffprobe,
+                header,
                 info,
                 time,
                 ramp: ramp && { run: ramp.run, frames: ramp.frames },
@@ -902,9 +972,9 @@ export function createMediaService(
           if (film) {
             // Each sheet is served from the cache entry as soon as it is made; the strip's
             // metadata, written last, marks the entry complete.
-            await mkdir(
+            await mkdirWithinProjectAsync(
+              project.path,
               await projectStatePath(project, `${cachePath}/${key}`, true),
-              { recursive: true },
             );
             const making = new Map<number, Promise<void>>();
             let failed: unknown;
@@ -953,7 +1023,7 @@ export function createMediaService(
             const { end, layout } = film;
             if (!end) throw new Error("The media has no decoded video frames.");
             // The probe can count a container's length for a shorter video stream.
-            await Bun.write(
+            await writeFile(
               join(made, mediaArtifacts.filmstrip),
               JSON.stringify(
                 end === layout.count
@@ -1034,7 +1104,7 @@ export function createMediaService(
     if (pieces) {
       const work: ProxyWork = {
         pieces,
-        directory: join(cache, `.pieces-${key}`),
+        directory: join(cache, `.pieces-${ownerMark()}-${key}`),
         done: new Set(),
         waiters: new Map(),
         waiting: 0,
@@ -1046,6 +1116,7 @@ export function createMediaService(
       job.run = () =>
         runProxy(job, work, {
           source,
+          project: project.path,
           identity,
           info,
           ffmpeg,
@@ -1076,23 +1147,19 @@ export function createMediaService(
     };
   };
   /** A video's job of this kind, started if it has none; null when the media has no such job. */
-  const jobState = async (
+  const jobOf = (
     project: Project,
     path: string,
-    kind: "proxy" | "filmstrip",
-  ) => {
-    const result = await request(project, path, kind).catch(
-      (error: unknown) => {
-        if (
-          error instanceof HttpError &&
-          (error.status === 422 || error.status === 404)
-        )
-          return null;
-        throw error;
-      },
-    );
-    return result?.state ?? null;
-  };
+    kind: "probe" | "proxy" | "filmstrip",
+  ) =>
+    request(project, path, kind).catch((error: unknown) => {
+      if (
+        error instanceof HttpError &&
+        (error.status === 422 || error.status === 404)
+      )
+        return null;
+      throw error;
+    });
   /**
    * A ramp run of a source file, built once per key. Holding it in `pins` first keeps it
    * from being evicted while the document or export that asked for it is open. An export, or
@@ -1137,39 +1204,17 @@ export function createMediaService(
   };
   const probeFormat = async ({ artifact }: MediaResult) => {
     if (!artifact) return undefined;
-    return (
-      MediaInfoSchema.parse(await Bun.file(artifact).json()).soundCopy ?? null
+    const { soundCopy } = MediaInfoSchema.parse(
+      await Bun.file(artifact).json(),
     );
-  };
-  const soundFormat = async (
-    project: Project,
-    path: string,
-    originals?: OriginalSounds,
-  ) => {
-    const probe = await request(project, path, "probe");
-    const format = await probeFormat(probe);
-    if (format === null) originals?.set(path, true);
-    const { key, job, state } = probe;
-    if (
-      originals &&
-      job &&
-      (state.status === "queued" || state.status === "running")
-    ) {
-      const { machine } = job;
-      originals.set(
-        path,
-        async () =>
-          machine.state.status === "done" &&
-          (await probeFormat(
-            await request(project, path, { completedProbe: key }),
-          )) === null,
-      );
-    }
-    return format;
+    if (!soundCopy) return null;
+    return soundCopy === "m4a" ? "m4a" : "wav";
   };
   return {
     request,
-    soundFormat,
+    async soundFormat(project: Project, path: string) {
+      return probeFormat(await request(project, path, "probe"));
+    },
     rampRun,
     yieldToViewer,
     viewerActive() {
@@ -1183,6 +1228,7 @@ export function createMediaService(
       resume = setTimeout(() => {
         resume = undefined;
         for (const worker of previews) worker.pause(false);
+        pump();
       }, 2000);
       pump();
     },
@@ -1275,12 +1321,19 @@ export function createMediaService(
         `.cutroom/cache/${key}/${mediaArtifacts.scrub}`,
       );
     },
-    /** A video's editing proxy job, started if it has none; null for a video that needs none. */
-    proxyState: (project: Project, path: string) =>
-      jobState(project, path, "proxy"),
+    /** The editing proxy job of a video that cannot play without one, started if it has none. */
+    async proxyState(project: Project, path: string) {
+      const probe = await jobOf(project, path, "probe");
+      if (!probe?.artifact) return probe?.state ?? null;
+      const { video } = MediaInfoSchema.parse(
+        await Bun.file(probe.artifact).json(),
+      );
+      if (!video || !makesProxy(video)) return null;
+      return (await jobOf(project, path, "proxy"))?.state ?? null;
+    },
     /** A video's filmstrip job, started if it has none: done once every sheet is made. */
-    filmstripState: (project: Project, path: string) =>
-      jobState(project, path, "filmstrip"),
+    filmstripState: async (project: Project, path: string) =>
+      (await jobOf(project, path, "filmstrip"))?.state ?? null,
     /**
      * A video's sound alone, for the preview's `<audio>`, which asking starts: the copy's format,
      * and its file once made. Null until the video is probed, and for media whose sound it does
@@ -1289,19 +1342,50 @@ export function createMediaService(
     async sound(
       project: Project,
       path: string,
-      pins?: RampPins,
-      originals?: OriginalSounds,
+      { pins, soundChecks, pending }: SoundOptions = {},
     ) {
-      const format = await soundFormat(project, path, originals);
-      if (!format) return null;
-      const { artifact, state } = await request(
-        project,
-        path,
-        "sound",
-        0,
-        undefined,
-        pins,
-      );
+      const probe = await request(project, path, "probe");
+      const format = await probeFormat(probe);
+      if (canKeepSound(path, format)) soundChecks?.set(path, true);
+      const copy = () => request(project, path, "sound", 0, undefined, pins);
+      // The viewer may open before the first probe finishes. A replacement file
+      // belongs to a new preview, so only follow the probe we actually saw.
+      if (!format) {
+        const { key, job, state } = probe;
+        if (!job || (state.status !== "queued" && state.status !== "running"))
+          return null;
+        const checked = async () =>
+          probeFormat(await request(project, path, { completedProbe: key }));
+        soundChecks?.set(
+          path,
+          async () =>
+            job.machine.state.status === "done" &&
+            canKeepSound(path, await checked()),
+        );
+        if (pending && isMkvRecording(path) && job.ready)
+          pending.push(
+            job.ready.promise
+              .then(async (done) => {
+                if (!done || (await checked()) !== "wav") return false;
+                const result = await copy();
+                return (
+                  !!result.artifact || (result.job?.ready?.promise ?? false)
+                );
+              })
+              .catch((error: unknown) => {
+                if (!(error instanceof HttpError && error.status === 409))
+                  console.warn(
+                    "Could not prepare the recording's sound:",
+                    error,
+                  );
+                return false;
+              }),
+          );
+        return null;
+      }
+      const { artifact, state, job } = await copy();
+      if (format === "wav" && isMkvRecording(path) && job?.ready)
+        pending?.push(job.ready.promise);
       return { format, artifact: artifact ?? null, state };
     },
     /** A video's editing proxy as the preview asks for it, which marks it as waited on. */

@@ -1,5 +1,5 @@
 import { clipEnd, toFrames } from "../../shared/timeline/apply";
-import { defaultRegion } from "../../shared/timeline/region";
+import { LAYER_SECONDS, defaultRegion } from "../../shared/timeline/region";
 import type {
   Region,
   RegionBox,
@@ -13,9 +13,6 @@ import type {
   Track,
 } from "../../shared/timeline/schema";
 import { nextTrackIndex, shownTracks } from "../../shared/timeline/tracks";
-
-/** A new layer's length without In and Out marks around the playhead. */
-const LAYER_SECONDS = 3;
 
 /** A box of the frame's shape at `scale`, centred on a point and kept inside the frame. */
 export function zoomBoxAt(x: number, y: number, side: number): RegionBox {

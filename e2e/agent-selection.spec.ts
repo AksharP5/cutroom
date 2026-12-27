@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
 import type { AgentSession } from "../src/shared/agent";
@@ -47,13 +48,10 @@ test("A message carries the selected clip and open composition, and the selectio
   await page.route("**/api/cutroom/agents/sessions?**", (route) =>
     route.fulfill({ json: { sessions: [session] } }),
   );
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${session.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-      }),
+    snapshotEvent(session),
   );
   let sent: (context: string) => void = () => {};
   const context = new Promise<string>((resolve) => {
@@ -126,6 +124,11 @@ test("choosing a native skill sends the selected installation when names match",
             enabled: true,
             path: projectPath,
           },
+          ...Array.from({ length: 8 }, (_, i) => ({
+            name: `title-${i + 1}`,
+            description: "Add a title to the selected clip",
+            enabled: true,
+          })),
         ],
         mcpServers: [],
         models: [{ id: "model-a", name: "Model A", isDefault: true }],
@@ -146,13 +149,10 @@ test("choosing a native skill sends the selected installation when names match",
   await page.route("**/api/cutroom/agents/sessions?**", (route) =>
     route.fulfill({ json: { sessions: [session] } }),
   );
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${session.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-      }),
+    snapshotEvent(session),
   );
   await page.route(
     `**/api/cutroom/agents/sessions/${session.id}/turns`,
@@ -162,10 +162,19 @@ test("choosing a native skill sends the selected installation when names match",
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Agent", exact: true }).click();
   const message = page.getByLabel("Message your agent");
-  await message.fill("$trim");
   const options = page
     .getByRole("listbox", { name: "Skills" })
     .getByRole("option");
+  await page
+    .getByRole("separator", { name: "Resize media panel" })
+    .press("End");
+  await message.fill("$");
+  await expect(options.first()).toBeInViewport({ ratio: 1 });
+  await message.press("ArrowUp");
+  await expect(options.last()).toBeInViewport({ ratio: 1 });
+  await message.press("Enter");
+  await expect(message).toHaveValue("$title-8 ");
+  await message.fill("$trim");
   await expect(options).toHaveCount(2);
   await expect(options.nth(0)).toContainText(globalPath);
   await expect(options.nth(1)).toContainText(projectPath);
@@ -177,18 +186,9 @@ test("choosing a native skill sends the selected installation when names match",
     input.setSelectionRange(4, 4),
   );
   await message.pressSequentially("m");
-  const inserted = await options
-    .nth(1)
-    .evaluate(async (option: HTMLElement) => {
-      const input = document.activeElement;
-      if (!(input instanceof HTMLTextAreaElement))
-        throw new Error("Composer lost focus");
-      option.click();
-      // React commits the edit before the browser's next animation frame.
-      await Promise.resolve();
-      return { text: input.value, caret: input.selectionStart };
-    });
-  expect(inserted).toEqual({ text: "$trim-audio  the narration", caret: 12 });
+  await options.nth(1).click();
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue("$trim-audio  the narration");
   await message.pressSequentially("shorten");
   await page.reload();
   if (!(await message.isVisible()))

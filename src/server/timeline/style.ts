@@ -3,12 +3,17 @@ import type { Declaration } from "lightningcss";
 import { z } from "zod";
 import { CropSchema } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
-import { transformStyle } from "../../shared/timeline/transform";
+import {
+  cropAndFilter,
+  cropFilterOf,
+  transformStyle,
+} from "../../shared/timeline/transform";
 import type { ClipTransform } from "../../shared/timeline/transform";
 import {
   BLEND_NAMES,
   BLEND_MODES,
   ElementStyleSchema,
+  readImageCss,
   styleDeclarations,
 } from "../../shared/timeline/elementStyle";
 import { readMask } from "../../shared/timeline/mask";
@@ -176,6 +181,8 @@ function readStyle(style: string | undefined) {
       crop: null,
     };
   }
+  if (!read.crop && !read.restriction)
+    read.crop = shadowCrop(latestDeclarations(style).get("filter"));
   return read;
 }
 
@@ -186,6 +193,7 @@ export const clipStyle = (
   opacity: clip.opacity === null ? null : String(clip.opacity),
   ...transformStyle(clip),
   ...styleDeclarations(clip.style),
+  ...cropAndFilter(clip),
 });
 
 const NUMBER = String.raw`-?\d+(?:\.\d+)?`;
@@ -196,16 +204,81 @@ const px = (value: string) => {
   const found = PIXELS.exec(value);
   return found ? Number(found[1]) : undefined;
 };
-const GRADIENT = exact(
+const PLAIN_GRADIENT = exact(
   `linear-gradient\\((${NUMBER})deg, (${HEX}), (${HEX})\\)`,
 );
+const AT = `at (?<x>${NUMBER})% (?<y>${NUMBER})%`;
+const GRADIENT = exact(
+  `(?<repeat>repeating-)?(?:(?<linear>linear)-gradient\\((?<angle>${NUMBER})deg|(?<radial>radial)-gradient\\((?<shape>[a-z]+) (?<size>[a-z-]+) ${AT}|(?<conic>conic)-gradient\\(from (?<from>${NUMBER})deg ${AT.replaceAll("?<", "?<c")})(?<stops>(?:, ${HEX} ${NUMBER}%)+)\\)`,
+);
+/** A gradient as `gradientCss` writes it; the schema judges its values. */
+function readGradient(value: string) {
+  const plain = PLAIN_GRADIENT.exec(value);
+  if (plain) return { angle: Number(plain[1]), from: plain[2], to: plain[3] };
+  const found = GRADIENT.exec(value)?.groups;
+  if (!found) return;
+  const { linear, radial, conic, shape, size } = found;
+  return {
+    type: linear ?? radial ?? conic,
+    ...(!radial && { angle: Number(found["angle"] ?? found["from"]) }),
+    ...(radial && { shape, size }),
+    ...(!linear && {
+      x: Number(found["x"] ?? found["cx"]),
+      y: Number(found["y"] ?? found["cy"]),
+    }),
+    repeat: found["repeat"] !== undefined,
+    stops: found["stops"]!.slice(2)
+      .split(", ")
+      .map((stop) => {
+        const [color, position] = stop.split(" ");
+        return { color, position: Number.parseFloat(position!) };
+      }),
+  };
+}
 const FILTER = exact(
   `(?:drop-shadow\\((${NUMBER})px (${NUMBER})px (${NUMBER})px (${HEX})\\))? ?(?:blur\\((${NUMBER})px\\))?`,
 );
+/** The crop ahead of a shadow, in the exact form `cropAndFilter` writes. */
+const CROP_FILTER = new RegExp(
+  `^${cropFilterOf("RIGHT", "BOTTOM", "LEFT", "TOP")
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(
+      /RIGHT|BOTTOM|LEFT|TOP/g,
+      (edge) => `(?<${edge}>${NUMBER})`,
+    )} (?=drop-shadow\\()`,
+);
+function shadowCrop(filter: string | undefined) {
+  const found = CROP_FILTER.exec(filter ?? "")?.groups;
+  if (!found || !FILTER.test(filter!.replace(CROP_FILTER, ""))) return null;
+  const crop = CropSchema.safeParse({
+    top: Number(found["TOP"]),
+    right: 0 - Number(found["RIGHT"]),
+    bottom: 0 - Number(found["BOTTOM"]),
+    left: Number(found["LEFT"]),
+  });
+  return crop.success ? crop.data : null;
+}
+
+const LINE = exact(`(${NUMBER})px (?:solid )?(${HEX})`);
+const line = (value: string, scale = 1) => {
+  const found = LINE.exec(value);
+  return found
+    ? { color: found[2], width: Number(found[1]) / scale }
+    : undefined;
+};
+
+/** A corner radius, or four, as `cornersCss` writes them. */
+export function readCorners(value: string) {
+  const corners = value.split(" ").map(px);
+  return corners.length === 1 ? corners[0] : corners;
+}
+
 /** Each owned property's value, read back only in the exact form `styleDeclarations` writes. */
-const READERS: Record<
-  StyleProperty,
-  (value: string) => Partial<Record<keyof ElementStyle, unknown>>
+const READERS: Partial<
+  Record<
+    StyleProperty,
+    (value: string) => Partial<Record<keyof ElementStyle, unknown>>
+  >
 > = {
   "font-family": (value) => ({
     fontFamily: /^"([^"\\]*)", sans-serif$/.exec(value)?.[1],
@@ -213,6 +286,9 @@ const READERS: Record<
   "font-size": (value) => ({ fontSize: px(value) }),
   "font-weight": (value) => ({
     fontWeight: /^\d{3}$/.test(value) ? Number(value) : undefined,
+  }),
+  "font-style": (value) => ({
+    italic: { italic: true, normal: false }[value],
   }),
   "letter-spacing": (value) => ({
     letterSpacing: exact(`${NUMBER}em`).test(value)
@@ -225,15 +301,12 @@ const READERS: Record<
   color: (value) => ({ color: value }),
   "text-align": (value) => ({ textAlign: value }),
   "text-transform": (value) => ({ textTransform: value }),
-  background: (value) => {
-    const gradient = GRADIENT.exec(value);
-    return {
-      fill: gradient
-        ? { angle: Number(gradient[1]), from: gradient[2], to: gradient[3] }
-        : value,
-    };
-  },
-  "border-radius": (value) => ({ borderRadius: px(value) }),
+  "-webkit-text-stroke": (value) => ({ stroke: line(value, 2) }),
+  background: (value) => ({
+    fill: readGradient(value) ?? readImageCss(value) ?? value,
+  }),
+  outline: (value) => ({ border: line(value) }),
+  "border-radius": (value) => ({ borderRadius: readCorners(value) }),
   filter: (value) => {
     const found = value ? FILTER.exec(value) : null;
     if (!found) return {};
@@ -270,15 +343,8 @@ export function readElementStyle(style: string | undefined): ElementStyle {
   const kept = readElementStyles.get(style);
   if (kept) return kept;
   if (readElementStyles.size >= READ_STYLES_KEPT) readElementStyles.clear();
-  const latest = new Map<string, string>();
-  for (const declaration of declarations(style)) {
-    const colon = declaration.indexOf(":");
-    if (colon > 0)
-      latest.set(
-        declaration.slice(0, colon).trim().toLowerCase(),
-        declaration.slice(colon + 1).trim(),
-      );
-  }
+  const latest = latestDeclarations(style);
+  latest.set("filter", latest.get("filter")?.replace(CROP_FILTER, "") ?? "");
   let read: ElementStyle = {};
   for (const [property, reader] of Object.entries(READERS)) {
     const value = latest.get(property);
@@ -293,18 +359,38 @@ export function readElementStyle(style: string | undefined): ElementStyle {
     // Only a value written exactly as Cutroom writes it, so reading never rounds or recases one.
     if (
       parsed.success &&
-      styleDeclarations(parsed.data)[property as StyleProperty] === value
+      Object.entries(styleDeclarations(parsed.data)).every(
+        ([name, written]) => written === null || latest.get(name) === written,
+      )
     )
       read = { ...read, ...parsed.data };
   }
-  if (read.shadow) Object.freeze(read.shadow);
-  if (read.mask) Object.freeze(read.mask);
-  if (read.fill && typeof read.fill === "object") Object.freeze(read.fill);
+  for (const value of Object.values(read))
+    if (typeof value === "object") {
+      Object.freeze(value);
+      if ("box" in value) Object.freeze(value.box);
+      if ("stops" in value) value.stops.forEach(Object.freeze);
+      if ("stops" in value) Object.freeze(value.stops);
+    }
   const frozen = Object.keys(read).length
     ? Object.freeze(read)
     : EMPTY_ELEMENT_STYLE;
   readElementStyles.set(style, frozen);
   return frozen;
+}
+
+/** The last value of each property in a style attribute. */
+function latestDeclarations(style: string) {
+  const latest = new Map<string, string>();
+  for (const declaration of declarations(style)) {
+    const colon = declaration.indexOf(":");
+    if (colon > 0)
+      latest.set(
+        declaration.slice(0, colon).trim().toLowerCase(),
+        declaration.slice(colon + 1).trim(),
+      );
+  }
+  return latest;
 }
 
 /** Top-level declarations of a style attribute, split outside strings and parentheses. */
@@ -328,27 +414,34 @@ function declarations(style: string) {
   return [...parts, part].map((item) => item.trim()).filter(Boolean);
 }
 
-/** The effective inline colour binding, including authored !important precedence. */
-export function readColourVariable(
+/** The variable an inline property is bound to, including authored !important precedence. */
+function readStyleVariable(
   style: string | undefined,
+  property: "color" | "font-family",
 ): string | undefined {
   if (!style?.includes("var(")) return;
-  let color: { value: string; important: boolean } | undefined;
+  let found: { value: string; important: boolean } | undefined;
   for (const declaration of declarations(style)) {
     const colon = declaration.indexOf(":");
-    if (declaration.slice(0, colon).trim().toLowerCase() !== "color") continue;
+    if (declaration.slice(0, colon).trim().toLowerCase() !== property) continue;
     const raw = declaration.slice(colon + 1).trim();
     const important = /!\s*important\s*$/i.test(raw);
-    if (!color?.important || important)
-      color = {
+    if (!found?.important || important)
+      found = {
         value: raw.replace(/!\s*important\s*$/i, "").trim(),
         important,
       };
   }
-  return /^var\(\s*--([A-Za-z_][A-Za-z0-9_-]*)\s*\)$/.exec(
-    color?.value ?? "",
+  // A font may name a fallback after the variable.
+  return /^var\(\s*--([A-Za-z_][A-Za-z0-9_-]*)\s*\)(?:\s*,.*)?$/.exec(
+    found?.value ?? "",
   )?.[1];
 }
+
+export const readColourVariable = (style: string | undefined) =>
+  readStyleVariable(style, "color");
+export const readFontVariable = (style: string | undefined) =>
+  readStyleVariable(style, "font-family");
 
 /**
  * Rewrites only the owned declarations that changed and keeps every other declaration as
@@ -370,4 +463,16 @@ export function writeClipStyle(
     value === null ? [] : [`${property}: ${value}`],
   );
   return [...kept, ...written].join("; ") || null;
+}
+
+/**
+ * The style with a crop moved ahead of the shadow it cuts off, as an earlier build or another
+ * editor leaves them, or null when it has none.
+ */
+export function uncutShadow(style: string | undefined): string | null {
+  if (!style?.includes("clip-path")) return null;
+  const { crop, restriction } = readClipStyle(style);
+  const look = readElementStyle(style);
+  if (!crop || restriction || !look.shadow) return null;
+  return writeClipStyle(style, cropAndFilter({ crop, style: look }));
 }

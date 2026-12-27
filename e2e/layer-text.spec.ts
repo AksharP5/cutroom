@@ -117,7 +117,22 @@ test("Inspector edits one nested text layer in the live viewer and one Undo rest
       animations: "disabled",
     });
   await screenshot("before");
-  await field.fill("Autumn release");
+  await field.fill("Autumn preview");
+  await expect(subtitle).toHaveText("Autumn preview");
+  await expect(viewer.locator("#heading")).toHaveText("Field notes");
+  expect(await readFile(file, "utf8")).toBe(authored);
+  await field.press("Escape");
+  await expect(subtitle).toHaveText("Spring release");
+  await expect(field).toHaveValue("Spring release");
+  // An outside change to the same file leaves half-typed words in the field.
+  await field.fill("Autumn");
+  await writeFile(file, authored.replace("Design team", "Design crew"));
+  await expect(viewer.locator("#footer")).toHaveText("Design crew");
+  await expect(field).toBeFocused();
+  await field.pressSequentially(" release");
+  await writeFile(file, authored);
+  await expect(viewer.locator("#footer")).toHaveText("Design team");
+  await expect(subtitle).toHaveText("Autumn release");
   await field.press("Enter");
   await expect(subtitle).toBeVisible();
   await expect(subtitle).toHaveText("Autumn release");

@@ -1,7 +1,8 @@
 /**
  * Just enough ISO BMFF (MP4, MOV) to feed WebCodecs: the first video track's codec, decoder
  * description, colour tags and sample table, read with byte ranges so the media stays on disk.
- * Fragmented files and anything else unusual throw, and the clip stays with HyperFrames.
+ * Anything unusual throws, and the clip stays with HyperFrames. A fragmented file throws too,
+ * and is drawn from a rewrapped copy.
  */
 
 export interface Sample {
@@ -40,6 +41,13 @@ export const LIMITS = {
   samples: 2_000_000,
   sample: 64 << 20,
 };
+
+/** A fragmented file's header lists only its first fragment, if any. */
+export class FragmentedVideoError extends Error {
+  constructor() {
+    super("Fragmented video needs a copy the pipeline can read.");
+  }
+}
 
 class Box {
   constructor(
@@ -196,6 +204,7 @@ export async function readVideoTrack(
   { allowInitialDelay = false } = {},
 ): Promise<VideoTrack> {
   const movie = await readMovie(read, size);
+  if (movie.child("mvex")) throw new FragmentedVideoError();
   const track = movie
     .children()
     .filter((box) => box.type === "trak")
@@ -413,6 +422,12 @@ export async function readVideoTrack(
   };
 }
 
+export class MediaRouteError extends Error {
+  constructor(readonly status: number) {
+    super(`The media route answered ${status}.`);
+  }
+}
+
 /** Byte ranges of one URL, the way the media routes serve them. */
 export async function openRanges(url: string, signal: AbortSignal) {
   // Read the front once: fast-start media and every scrub proxy put the sample table here.
@@ -422,7 +437,7 @@ export async function openRanges(url: string, signal: AbortSignal) {
   });
   if (probe.status !== 206 && probe.status !== 200) {
     await probe.body?.cancel();
-    throw new Error(`The media route answered ${probe.status}.`);
+    throw new MediaRouteError(probe.status);
   }
   const size = Number(
     /\/(\d+)$/.exec(probe.headers.get("content-range") ?? "")?.[1] ??
@@ -442,7 +457,7 @@ export async function openRanges(url: string, signal: AbortSignal) {
       signal,
     });
     if (response.status !== 206 && response.status !== 200)
-      throw new Error(`The media route answered ${response.status}.`);
+      throw new MediaRouteError(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
     return response.status === 200 ? bytes.subarray(start, end) : bytes;
   };

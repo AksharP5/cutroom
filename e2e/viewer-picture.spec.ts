@@ -8,6 +8,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import type { CommandInput } from "../src/shared/timeline/schema";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
@@ -32,9 +33,7 @@ const numberIn = (rgba: Uint8Array) => {
 
 /** The ordinal the viewer's resting picture carries. */
 async function shownLabel(page: Page) {
-  const png = (await page.locator(".edit-picture").screenshot()).toString(
-    "base64",
-  );
+  const png = (await capture(page.locator(".edit-picture"))).toString("base64");
   return page.evaluate(async (png) => {
     const bitmap = await createImageBitmap(
       new Blob([Uint8Array.from(atob(png), (char) => char.charCodeAt(0))], {
@@ -142,7 +141,7 @@ type Row = {
     page: Page,
     timed: (edit: () => Promise<void>) => Promise<void>,
   ) => Promise<void>;
-  /** Plain 1x clips the footage pipeline can draw: true for both, "only" for the pipeline alone. */
+  /** Clips the footage pipeline can draw: true for both, "only" for the pipeline alone. */
   pipeline?: boolean | "only";
 };
 
@@ -184,6 +183,7 @@ const ROWS: Row[] = [
   },
   {
     name: "P5 ramp a hair after a 23.976 frame",
+    pipeline: true,
     fps: { num: 24000, den: 1001 },
     frames: 24,
     async setup(dir) {
@@ -206,6 +206,7 @@ const ROWS: Row[] = [
   },
   {
     name: "P6 geometric ramp",
+    pipeline: true,
     fps: thirty,
     frames: 150,
     async setup(dir) {
@@ -221,6 +222,7 @@ const ROWS: Row[] = [
   },
   {
     name: "P7 geometric ramp split at 60, dissolving into the next clip",
+    pipeline: true,
     fps: thirty,
     frames: 180,
     async setup(dir) {
@@ -382,6 +384,7 @@ const ROWS: Row[] = [
     // HyperFrames' runtime alone shows the picture before export's at P6's frames 13 and 15,
     // so only a new table after the move passes at frames 14 and 16.
     name: "P6 ramp moved a frame later by a live timing update",
+    pipeline: true,
     fps: thirty,
     frames: 160,
     async setup(dir) {
@@ -400,6 +403,7 @@ const ROWS: Row[] = [
   },
   {
     name: "P6 ramp moved a frame later and back by live timing updates",
+    pipeline: true,
     fps: thirty,
     frames: 160,
     async setup(dir) {
@@ -990,6 +994,7 @@ test("a resting picture Chromium decodes wrong is sought once more, then reporte
   await page.keyboard.press("ArrowRight");
   await expect(stage).toHaveAttribute("data-preview-ready");
   expect(await shownLabel(page)).toBe(13);
+  await expect(page.locator(".editor-error")).toHaveCount(0);
 });
 
 test("a picture held before its source's index arrives moves to export's picture when it does", async ({

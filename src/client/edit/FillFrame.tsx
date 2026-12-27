@@ -13,7 +13,7 @@ import {
   previewPosition,
   previewTransform,
   usePictureMove,
-  usePictureScale,
+  usePictureTransform,
 } from "./preview";
 import { editTimeline, useTimeline } from "./timeline";
 import { useTransport } from "./transport";
@@ -112,8 +112,8 @@ export function FillFrame({
       frame < clipEnd(clip),
   );
   const moving = usePictureMove((state) => state.move !== null);
-  const scaling = usePictureScale((state) => state.scale !== null);
-  if (!clip || !shape || !shown || moving || scaling) return null;
+  const transforming = usePictureTransform((state) => state.draft !== null);
+  if (!clip || !shape || !shown || moving || transforming) return null;
 
   const frameShape = frame.width / frame.height;
   // The bars are above and below a wide picture, or either side of a tall one.

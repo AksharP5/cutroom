@@ -26,6 +26,25 @@ export function sameValue(a: unknown, b: unknown): boolean {
   );
 }
 
+/**
+ * `next`, with each clip and setting that has not changed since `shown` kept as the same object, so
+ * only what an edit touched renders and draws again.
+ */
+export function keepUnchanged(shown: Timeline, next: Timeline): Timeline {
+  const known = new Map(shown.clips.map((clip) => [clip.id, clip]));
+  const kept = {
+    ...next,
+    clips: next.clips.map((clip) => {
+      const before = known.get(clip.id);
+      return before && sameValue(before, clip) ? before : clip;
+    }),
+  };
+  for (const key of Object.keys(kept))
+    if (sameValue(Reflect.get(shown, key), Reflect.get(kept, key)))
+      Reflect.set(kept, key, Reflect.get(shown, key));
+  return sameValue(shown, kept) ? shown : kept;
+}
+
 function sameClip(seen: Clip, clip: Clip | undefined) {
   if (seen === clip) return true;
   if (!clip) return false;
@@ -97,6 +116,7 @@ export function editAnchors(
         type === "freeze" ||
         type === "move" ||
         type === "pasteGrade" ||
+        type === "setScene" ||
         type === "setClip",
     )
   )

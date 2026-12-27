@@ -534,6 +534,7 @@ describe("agent conversations", () => {
       target: "index.html",
       text: "The file was updated.",
       status: "complete",
+      completedAt: expect.any(String),
     };
     expect(service.get(session.id).messages).toContainEqual(
       expect.objectContaining(expected),
@@ -1070,6 +1071,11 @@ for await (const line of createInterface({input:process.stdin})) {
       const shell={id:"shell",type:"commandExecution",command:"/usr/bin/bash -lc 'cat '\\''my notes.txt'\\'''",status:"inProgress",aggregatedOutput:null};
       event("item/started",shell);
       event("item/completed",{...shell,status:"completed",aggregatedOutput:"ok"});
+      for (const [id, status] of [["write","completed"],["refused","declined"]]) {
+        const change={id,type:"fileChange",changes:[{path:"index.html"}],status:"inProgress"};
+        event("item/started",change);
+        event("item/completed",{...change,status});
+      }
       reply({method:"turn/completed",params:{threadId:"native-session",turn:{id:"native-turn",status:"completed",error:null}}});
       continue;
     }
@@ -1391,6 +1397,10 @@ test("Codex emits tool rows and failures in order without waiting for late clip 
     // The login shell Codex wraps every command in is not part of the row.
     ["shell", "streaming", "Shell", "cat 'my notes.txt'"],
     ["shell", "complete", "Shell", "cat 'my notes.txt'"],
+    ["write", "streaming", "Files", "index.html"],
+    ["write", "complete", "Files", "index.html"],
+    ["refused", "streaming", "Files", "index.html"],
+    ["refused", "failed", "Files", "index.html"],
   ]);
   expect(
     events.find(
@@ -1489,6 +1499,43 @@ test("Always allow is saved per project, rejects other tools, and revocation can
     JSON.parse(await readFile(join(dataDir, "agents.json"), "utf8"))
       .cutroomEdits[project.id],
   ).toBe(false);
+});
+
+test("Always allow chosen while the run fails leaves the chat stopped", async () => {
+  const run = Promise.withResolvers<void>();
+  const { service, project } = await setup(
+    factory(async (options) => {
+      void options.request({
+        id: "edit",
+        kind: "approval",
+        tool: "mcp__cutroom_studio__timeline_edit",
+        title: "Edit the timeline?",
+        input: {},
+        canAllowCutroomEdits: true,
+      });
+      await run.promise;
+    }),
+  );
+  const { id } = await service.create({
+    projectId: project.id,
+    provider: "codex",
+  });
+  await service.send(id, { text: "Edit", skills: [], attachments: [] });
+  await idle(service, id, "waiting");
+  const save = service.setPermissions.bind(service);
+  service.setPermissions = async (...permission) => {
+    run.reject(new Error("Codex stopped."));
+    await idle(service, id, "error");
+    return save(...permission);
+  };
+  await expect(
+    service.respond(id, {
+      requestId: "edit",
+      decision: "allow",
+      alwaysAllowCutroomEdits: true,
+    }),
+  ).rejects.toThrow("cancelled");
+  expect(service.get(id).status).toBe("error");
 });
 
 test("Codex uses privileged MCP approval metadata, honors explicit prompt rules, and never auto-answers server forms or other tools", async () => {

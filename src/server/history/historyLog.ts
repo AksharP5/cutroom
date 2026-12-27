@@ -6,10 +6,12 @@
 import {
   closeSync,
   constants,
+  fstatSync,
+  ftruncateSync,
   mkdirSync,
   openSync,
   readFileSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
@@ -175,7 +177,14 @@ export function saveRecord(
     return writeLog(file, log);
   }
   try {
-    writeSync(fd, `${JSON.stringify(record)}\n`);
+    const { size } = fstatSync(fd);
+    try {
+      writeFileSync(fd, `${JSON.stringify(record)}\n`);
+    } catch (error) {
+      // A full disk can take part of the line, which the next record would be glued to.
+      ftruncateSync(fd, size);
+      throw error;
+    }
   } finally {
     closeSync(fd);
   }
@@ -299,13 +308,53 @@ function ownerOf(
   return (entry) => mine(entry) || mine(redoneBy.get(entry.id) ?? entry);
 }
 
+const WRITTEN_AS_TEXT =
+  /\.(html|css|js|mjs|cjs|ts|tsx|jsx|json|jsonl|md|txt|srt|vtt)$/i;
+
+/** The files the newest entry left in the folder. */
+export function standingFiles(log: HistoryLog): Manifest {
+  const manifest = new Map(log.baseline);
+  for (const entry of log.entries) applyEntry(manifest, entry, "after");
+  return manifest;
+}
+
+/** Whether `oldest`, or an undo of it, took out a file the folder does not hold: its only copy is here. */
+function holdsOnlyCopy(log: HistoryLog, oldest: HistoryEntry): boolean {
+  const tookOut = log.entries.filter(
+    (entry) =>
+      (entry === oldest &&
+        (entry.restoredTo !== undefined || entry.undoes !== undefined)) ||
+      entry.undoes === oldest.id,
+  );
+  if (!tookOut.length) return false;
+  const undone = undoneIds(log.entries);
+  const inFolder = new Set(standingFiles(log).values());
+  const isWrittenBack = (id: string, path: string, before: string) =>
+    log.entries.some(
+      (entry) =>
+        entry.undoes === id &&
+        !undone.has(entry.id) &&
+        entry.files.some((file) => file.path === path && file.after === before),
+    );
+  return tookOut.some(({ id, files }) =>
+    files.some(
+      ({ path, before, after }) =>
+        before !== null &&
+        !inFolder.has(before) &&
+        (after === null || !WRITTEN_AS_TEXT.test(path)) &&
+        !(undone.has(id) && isWrittenBack(id, path, before)),
+    ),
+  );
+}
+
 /**
- * Folds the oldest entry into the baseline unless it is pinned. ponytail: an old pin therefore holds everything
- * after it; per-point snapshots would lift that. Returns whether one was folded.
+ * Folds the oldest entry into the baseline unless it is pinned or holds an only copy. ponytail: either therefore
+ * holds everything after it; per-point snapshots would lift that. Returns whether one was folded.
  */
 export function foldOldest(log: HistoryLog): boolean {
   const oldest = log.entries[0];
-  if (!oldest || log.pins.has(oldest.id)) return false;
+  if (!oldest || log.pins.has(oldest.id) || holdsOnlyCopy(log, oldest))
+    return false;
   applyEntry(log.baseline, oldest, "after");
   log.entries.shift();
   return true;

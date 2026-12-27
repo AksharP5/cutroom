@@ -1,6 +1,6 @@
 # HyperFrames source
 
-Cutroom builds core, engine, lint, parsers, producer, share and studio-server from [HyperFrames v0.10.69](https://github.com/heygen-com/hyperframes/tree/3eb71f5abbad0334efc2f4a69bee4ba500933570). The source lives in `vendor/hyperframes` with its Apache-2.0 license. The published `hyperframes` CLI stays pinned separately for transcription and Library compatibility.
+Cutroom builds core, engine, lint, parsers, producer, share and studio-server from [HyperFrames v0.10.72](https://github.com/heygen-com/hyperframes/tree/892602e4f8257c95a00a553315ca3e09bec647e4). The source lives in `vendor/hyperframes` with its Apache-2.0 license. The published `hyperframes` CLI stays pinned separately for transcription and Library compatibility.
 
 `bun install --frozen-lockfile` builds the packages after installing Cutroom. `bun run build:hyperframes` rebuilds them after a source edit. The build works in a temporary copy, uses the vendor lockfile, and packages the results in the same layout as the npm packages. Your last eight builds stay in `hyperframes-builds` in [Cutroom's cache folder](editing.md#export-storage), so another checkout of the same source copies a build instead of repeating it. Bun links the results in `vendor/@hyperframes` so both Bun and the Node render worker resolve the packages against Cutroom's dependencies.
 

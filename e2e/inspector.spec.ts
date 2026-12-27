@@ -7,12 +7,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 import { historyStep } from "./menus";
 
 const exec = promisify(execFile);
 
-test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the shown opacity", async ({
+test("inspector commits, scrubs, cancels, clears marks on MCP edits and exports the shown opacity", async ({
   page,
   request,
   baseURL,
@@ -181,7 +181,13 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
     // Observe the frame that the timeline lands. Changes must already be in that same frame.
     await page.evaluate(() => {
       const observer = new MutationObserver(() => {
-        if (!document.querySelector('[data-agent-span~="picture"]')) return;
+        if (
+          document.querySelector<HTMLInputElement>(
+            'input[aria-label="Opacity"]',
+          )?.value !== "40%"
+        )
+          return;
+        observer.disconnect();
         requestAnimationFrame(
           () =>
             (document.documentElement.dataset.ledgerInFrame = String(
@@ -224,7 +230,7 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
       /Agent label: "Agent opacity"/,
     );
     await expect(
-      agentRow.getByRole("button", { name: "Accept", exact: true }),
+      agentRow.getByRole("button", { name: "Clear mark", exact: true }),
     ).toBeVisible();
     expect(
       (
@@ -247,22 +253,24 @@ test("inspector commits, scrubs, cancels, accepts real MCP edits and exports the
       ).isError,
     ).not.toBe(true);
     await expect(
-      agentRow.getByRole("button", { name: "Accept", exact: true }),
+      agentRow.getByRole("button", { name: "Clear mark", exact: true }),
     ).toBeVisible();
     await expect(agentRow).not.toContainText("Accepted");
+    await openAgentEdits(page);
     await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(1);
-    // The waiting pass leads under "To review" and its count.
     await expect(inspector.locator(".inspector-history > summary")).toHaveText(
-      /^To review\s*1$/,
+      /^Changes\s*\d+$/,
     );
-    await agentRow.getByRole("button", { name: "Accept", exact: true }).click();
+    await agentRow
+      .getByRole("button", { name: "Clear mark", exact: true })
+      .click();
     await expect(page.locator('[data-agent-span~="picture"]')).toHaveCount(0);
-    // Accepted work loses its rule and its buttons, and says Accepted.
+    // Clearing the mark leaves the edit in place.
     await expect(
-      agentRow.getByRole("button", { name: "Accept", exact: true }),
+      agentRow.getByRole("button", { name: "Clear mark", exact: true }),
     ).toHaveCount(0);
     await expect(agentRow).not.toHaveAttribute("data-pending", "true");
-    await expect(agentRow).toContainText("Accepted");
+    await expect(agentRow.getByRole("button", { name: /^Undo/ })).toBeVisible();
   } finally {
     await client.close();
   }
@@ -457,15 +465,6 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
     });
     expect(result.ok()).toBe(true);
   }
-  const edits = (await read()).clipEdits!;
-  for (const edit of edits.slice(1))
-    expect(
-      (
-        await request.post(`${path}/review/changes/accept`, {
-          data: { editId: edit.id },
-        })
-      ).ok(),
-    ).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/#project/${project.id}`);
   await page.locator('[data-clip="opening-title"]').click();
@@ -489,30 +488,24 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
   );
   // Three rows by default, so the clip's own fields stay in view.
   await expect(rows).toHaveCount(3);
-  const pending = rows.filter({ hasText: "Set opacity to 1%" });
-  await expect(
-    pending.getByRole("button", { name: "Accept", exact: true }),
-  ).toBeVisible();
-  const title = await pending
-    .locator(".inspector-change")
-    .getAttribute("title");
-  expect(title).toContain("Set opacity to 1%");
-  expect(title).not.toMatch(/T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
-  expect(title).toMatch(/\d{1,2}:\d{2}/);
-  await expect(pending.locator(".inspector-number")).toHaveText("1%");
-  // Pending agent work leads the inspector, and the bounded list fits in view.
-  const changesBounds = await inspector
-    .locator(".inspector-history")
-    .boundingBox();
-  const panelBounds = await inspector.boundingBox();
-  expect(changesBounds!.y + changesBounds!.height).toBeLessThan(
-    panelBounds!.y + panelBounds!.height,
+  await expect(rows.first()).toContainText("Set opacity to 15%");
+  await expect(inspector.locator(".inspector-history > summary")).toHaveText(
+    "Changes 15",
   );
-  await page.screenshot({ path: info.outputPath("bounded-1440.png") });
+  await expect(
+    inspector.getByRole("button", { name: "Accept", exact: true }),
+  ).toHaveCount(0);
   await inspector
     .getByRole("button", { name: "Show all (15)", exact: true })
     .click();
   await expect(rows).toHaveCount(15);
+  const oldest = rows.last();
+  const title = await oldest.locator(".inspector-change").getAttribute("title");
+  expect(title).toContain("Set opacity to 1%");
+  expect(title).not.toMatch(/T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
+  expect(title).toMatch(/\d{1,2}:\d{2}/);
+  await expect(oldest.locator(".inspector-number")).toHaveText("1%");
+  await page.screenshot({ path: info.outputPath("history-1440.png") });
   await inspector
     .getByRole("button", { name: "Show less", exact: true })
     .click();
@@ -541,10 +534,9 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
     .getByRole("button", { name: "Show all (16)", exact: true })
     .click();
   await expect(
-    pending.getByRole("button", { name: "Accept", exact: true }),
+    oldest.getByRole("button", { name: "Clear mark", exact: true }),
   ).toBeVisible();
-  await expect(pending).not.toContainText("Edited by you");
-  await expect(pending).not.toContainText("Accepted");
+  await expect(oldest).toContainText("Set opacity to 1%");
   await inspector
     .getByRole("button", { name: "Show less", exact: true })
     .click();
@@ -734,7 +726,7 @@ test("with nothing selected the inspector shows the timeline, its markers and it
   await markers.filter({ hasText: "Ending" }).getByRole("button").click();
   await expect(clock).toHaveText("00:00:08:00");
 
-  // Project view shows Yours with m:ss times and does not duplicate pending agent review rows.
+  // Project view shows Yours with m:ss times and only lists the owner’s edits.
   const historySummary = inspector.locator(".inspector-history > summary");
   await expect(historySummary).toHaveText(/^Yours\s*\d+$/);
   const caret = historySummary.locator("svg");
@@ -769,10 +761,10 @@ test("with nothing selected the inspector shows the timeline, its markers and it
   await expect(inspector.locator(".inspector-clip strong")).toHaveText("Intro");
   await expect(page.locator('[data-clip="intro"]')).toHaveClass(/selected/);
 
-  // Pending agent work shows under To review when its clip is selected.
+  // Selecting the clip shows the agent edit in its history.
   await page.locator('[data-clip="outro"]').click();
   await expect(inspector.locator(".inspector-history > summary")).toHaveText(
-    /^To review\s*1$/,
+    /^Changes\s*\d+$/,
   );
   const change = inspector
     .locator(".inspector-changes li")

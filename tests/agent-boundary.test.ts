@@ -57,7 +57,6 @@ test("an active conversation cannot write another project's JavaScript or add it
     const args = {
       projectId: own.id,
       path: "index.html",
-      file_path: "harmless.txt",
       expectedVersion: ownSource.version,
       content: ownSource.content.replace(
         "Drop media in, or ask your agent to start.",
@@ -68,6 +67,18 @@ test("an active conversation cannot write another project's JavaScript or add it
       (await toolApproval("mcp__cutroom_studio__source_write", args, own.path))
         .title,
     ).toBe("Write index.html?");
+    expect(
+      await client.callTool({
+        name: "source_write",
+        arguments: { ...args, file_path: "harmless.txt" },
+      }),
+    ).toMatchObject({
+      isError: true,
+      content: [
+        { text: expect.stringContaining("Unknown field at file_path") },
+      ],
+    });
+    expect((await readSource(own)).content).toBe(ownSource.content);
     expect(
       (await client.callTool({ name: "source_write", arguments: args }))
         .isError,

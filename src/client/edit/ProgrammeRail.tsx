@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useAgentEditsVisible } from "../workspace";
+import { mergeRanges } from "../../shared/timeline/apply";
 import { agentSpans } from "../timeline/math";
 import { useTimeline } from "./timeline";
 import { frameAtScrubPointer, transport } from "./transport";
@@ -89,13 +91,24 @@ export function ProgrammeRail({
   const clips = timeline?.clips;
   const agentChanges = useTimeline((state) => state.view?.agentChanges);
   const agentMarks = useTimeline((state) => state.view?.agentMarks);
-  const spans = useMemo(
-    () =>
-      clips && (agentChanges?.length || agentMarks?.length)
-        ? agentSpans(clips, new Set(agentChanges), agentMarks)
-        : [],
-    [clips, agentChanges, agentMarks],
-  );
+  const inspecting = useAgentEditsVisible();
+  const spans = useMemo(() => {
+    if (
+      !inspecting ||
+      !clips ||
+      !resolvedWidth ||
+      !(agentChanges?.length || agentMarks?.length)
+    )
+      return [];
+    // The rail only shows coverage. Merge overlapping two-pixel marks so the dash
+    // pattern runs continuously, even when hundreds of cuts fall inside a changed clip.
+    const minimum = (2 * duration) / resolvedWidth;
+    return mergeRanges(
+      agentSpans(clips, new Set(agentChanges), agentMarks).map(
+        ({ from, to }) => [from, Math.max(to, from + minimum)],
+      ),
+    );
+  }, [inspecting, clips, agentChanges, agentMarks, duration, resolvedWidth]);
   const played = useRef<HTMLSpanElement>(null);
   const tick = useRef<HTMLSpanElement>(null);
   const windowMark = useRef<HTMLSpanElement>(null);
@@ -239,43 +252,39 @@ export function ProgrammeRail({
       style={
         inline ? undefined : { top, left: resolvedLeft, width: resolvedWidth }
       }
+      onPointerEnter={(event) => {
+        if (event.pointerType === "touch" || !duration || drag.current) return;
+        const { left, width } = event.currentTarget.getBoundingClientRect();
+        if (!width) return;
+        hover.current = { left, width };
+        movePointer(event);
+      }}
+      onPointerLeave={() => {
+        hover.current = null;
+        preview.current?.hide();
+      }}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !duration || drag.current) return;
+        preview.current?.hide(true);
+        const { left, width } = event.currentTarget.getBoundingClientRect();
+        if (!width) return;
+        const next = frameAtScrubPointer(
+          event.clientX,
+          { left, width },
+          duration,
+        );
+        drag.current = { id: event.pointerId, left, width, next, request: 0 };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        onScrubChange?.(true);
+        transport.scrub(next);
+      }}
+      onPointerMove={movePointer}
+      onPointerUp={endScrub}
+      onPointerCancel={endScrub}
+      onLostPointerCapture={endScrub}
     >
-      <div
-        ref={rail}
-        className="programme-rail"
-        aria-hidden="true"
-        onPointerEnter={(event) => {
-          if (event.pointerType === "touch" || !duration || drag.current)
-            return;
-          const { left, width } = event.currentTarget.getBoundingClientRect();
-          if (!width) return;
-          hover.current = { left, width };
-          movePointer(event);
-        }}
-        onPointerLeave={() => {
-          hover.current = null;
-          preview.current?.hide();
-        }}
-        onPointerDown={(event) => {
-          if (event.button !== 0 || !duration || drag.current) return;
-          preview.current?.hide(true);
-          const { left, width } = event.currentTarget.getBoundingClientRect();
-          if (!width) return;
-          const next = frameAtScrubPointer(
-            event.clientX,
-            { left, width },
-            duration,
-          );
-          drag.current = { id: event.pointerId, left, width, next, request: 0 };
-          event.currentTarget.setPointerCapture(event.pointerId);
-          onScrubChange?.(true);
-          transport.scrub(next);
-        }}
-        onPointerMove={movePointer}
-        onPointerUp={endScrub}
-        onPointerCancel={endScrub}
-        onLostPointerCapture={endScrub}
-      >
+      <div ref={rail} className="programme-rail" aria-hidden="true">
+        <span className="programme-line-hit" />
         <div className="programme-chapters" style={{ maskImage: mask }}>
           <span ref={played} className="programme-played" />
         </div>
@@ -285,7 +294,7 @@ export function ProgrammeRail({
             style={spanStyle(range.in ?? 0, range.out ?? duration, duration)}
           />
         )}
-        {spans.map(({ from, to }) => (
+        {spans.map(([from, to]) => (
           <span
             key={`${from}-${to}`}
             className="programme-agent"

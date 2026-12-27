@@ -92,6 +92,8 @@ const rows = (
     onCarve() {},
     onNormalize() {},
     onSync() {},
+    beats: null,
+    onBeats() {},
     onFreeze() {},
     onAddVersion() {},
     onBackground() {},
@@ -145,6 +147,18 @@ test("a menu row for a keymap action shows the keymap's label and its first key"
   ).toEqual(plain);
 });
 
+test("keyframes can paste only onto a selected picture under the playhead", () => {
+  const menu = (frame: number) =>
+    disabled(rows({ selected: ["a"], clipboard: "keyframes", frame }));
+  expect(menu(30)).not.toContain(keymap.editPaste.label);
+  expect(menu(30)).toContain(keymap.editPasteInsert.label);
+  expect(menu(30)).toContain(keymap.editPasteAttributes.label);
+  expect(menu(90)).toContain(keymap.editPaste.label);
+  expect(disabled(rows({ clipboard: "keyframes", frame: 30 }))).toContain(
+    keymap.editPaste.label,
+  );
+});
+
 test("the clip menu offers an edit only when its key would act on the selection", () => {
   // Nothing selected: only the rows that need no clip, and nothing copied to paste.
   expect(
@@ -159,22 +173,22 @@ test("the clip menu offers an edit only when its key would act on the selection"
     keymap.editPaste.label,
     keymap.editPasteInsert.label,
   ]);
-  expect(disabled(rows({ clipboard: true }))).toEqual([]);
+  expect(disabled(rows({ clipboard: "clips" }))).toEqual([]);
   // A selected clip can be cut, lifted and turned off; split waits for the playhead inside it,
   // and one clip has nothing to link to. Its style pastes once a picture's style, not a
   // title's, has been copied, and its grade once a grade has.
   for (const frame of [30, 90])
-    expect(disabled(rows({ selected: ["a"], clipboard: true, frame }))).toEqual(
-      [
-        keymap.editM2SplitClip.label,
-        keymap.editLink.label,
-        keymap.clipResetRetime.label,
-        "Freeze frame",
-        "Paste style",
-        "Paste grade",
-        "Reveal media",
-      ],
-    );
+    expect(
+      disabled(rows({ selected: ["a"], clipboard: "clips", frame })),
+    ).toEqual([
+      keymap.editM2SplitClip.label,
+      keymap.editLink.label,
+      keymap.clipResetRetime.label,
+      "Freeze frame",
+      "Paste style",
+      "Paste grade",
+      "Reveal media",
+    ]);
   expect(
     disabled(rows({ selected: ["a"], frame: 30, copiedGrade: true })),
   ).not.toContain("Paste grade");
@@ -192,7 +206,7 @@ test("the clip menu offers an edit only when its key would act on the selection"
     disabled(
       rows({
         selected: ["a"],
-        clipboard: true,
+        clipboard: "clips",
         frame: 31,
         copiedStyle: "title",
         copiedGrade: true,
@@ -208,7 +222,7 @@ test("the clip menu offers an edit only when its key would act on the selection"
     disabled(
       rows({
         selected: ["a"],
-        clipboard: true,
+        clipboard: "clips",
         frame: 31,
         copiedStyle: "style",
         copiedGrade: true,
@@ -265,10 +279,28 @@ test("menu keys wrap at the ends and search labels by what was typed", () => {
   search.at = 0;
   expect(menuStep(key("c"), labels, 4, search)).toBe(0);
   expect(menuStep(key("o"), labels, 0, search)).toBe(1);
+  // More letters stay on the item they reached, though a later one matches too.
+  search.at = 0;
+  const copies = ["Paste", "Copy", "Copy style"];
+  expect(menuStep(key("c"), copies, 0, search)).toBe(1);
+  expect(menuStep(key("o"), copies, 1, search)).toBe(1);
   expect(
     menuStep({ ...key("x"), ctrlKey: true }, labels, 0, search),
   ).toBeNull();
   expect(menuStep(key("Enter"), labels, 0, search)).toBeNull();
+  expect(menuStep(key("ArrowRight"), labels, 0, search)).toBeNull();
+
+  // In a grid of three, up and down keep the column, and the short last row still counts.
+  const step = (name: string, index: number) =>
+    menuStep(key(name), labels, index, search, 3);
+  expect(step("ArrowRight", 2)).toBe(3);
+  expect(step("ArrowLeft", 0)).toBe(4);
+  expect(step("ArrowDown", 1)).toBe(4);
+  expect(step("ArrowDown", 2)).toBe(4);
+  expect(step("ArrowDown", 4)).toBe(1);
+  expect(step("ArrowUp", 4)).toBe(1);
+  expect(step("ArrowUp", 0)).toBe(3);
+  expect(step("ArrowUp", 2)).toBe(4);
 });
 
 test("ducking several selected music clips leaves the music out of the voices", () => {

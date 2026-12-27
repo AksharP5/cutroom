@@ -1,5 +1,5 @@
-// Modified by Cutroom so audio pieces that only touch, to within a sample, are not reported as overlapping,
-// so an overlap names both of its elements, and so a caller can choose the file each scene reference names.
+// Modified by Cutroom so an overlap names both of its elements, and so a caller can choose the file each
+// scene reference names.
 export { shouldBlockRender } from "./shouldBlockRender.js";
 import { createHash } from "node:crypto";
 import { parse as parseJs } from "acorn";
@@ -68,7 +68,13 @@ import type {
   HyperframeLinterOptions,
 } from "./types.js";
 import type { ParsableDocumentLike } from "@hyperframes/parsers/sub-composition-validity";
-import { isAudibleVideo, isAudibleVideoTag, mediaSrcOf, mediaSrcTagRe } from "./utils";
+import {
+  isAudibleVideo,
+  isAudibleVideoTag,
+  mediaSrcOf,
+  mediaSrcTagRe,
+  spansOverlapBeyondRounding,
+} from "./utils";
 
 /** Adapts `parseLintHtml` to the `checkSubCompositionUsability` contract. */
 function parseSubCompHtml(html: string): ParsableDocumentLike {
@@ -1082,12 +1088,6 @@ function audioSpanOf(
   };
 }
 
-/**
- * Times written to the microsecond can make a piece's start plus duration pass the next piece's
- * start by a microsecond or two. An overlap shorter than one sample at 48 kHz layers no sound.
- */
-const AUDIBLE_OVERLAP_SECONDS = 1 / 48_000;
-
 const formatSeconds = (t: number) => (Number.isFinite(t) ? String(Number(t.toFixed(2))) : "end");
 
 function lintDuplicateAudioTracks(projectDir: string, rootHtml: string): HyperframeLintFinding[] {
@@ -1098,7 +1098,7 @@ function lintDuplicateAudioTracks(projectDir: string, rootHtml: string): Hyperfr
       const [a, b] =
         tracks[i]!.start <= tracks[j]!.start ? [tracks[i]!, tracks[j]!] : [tracks[j]!, tracks[i]!];
       if (a.trackIndex !== b.trackIndex) continue;
-      if (Math.min(a.end, b.end) - Math.max(a.start, b.start) > AUDIBLE_OVERLAP_SECONDS) {
+      if (spansOverlapBeyondRounding(a.start, a.end, b.start, b.end)) {
         findings.push({
           code: "duplicate_audio_track",
           severity: "warning",

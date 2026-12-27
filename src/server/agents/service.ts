@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentSessionSchema } from "../../shared/agent";
@@ -15,6 +15,7 @@ import type {
   ConfigureAgentSession,
   CreateAgentSession,
 } from "../../shared/agent";
+import { writeFileAtomically } from "../atomicWrite";
 import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
 import type { ProjectStore } from "../projects/store";
@@ -23,7 +24,7 @@ import { environmentVersion } from "./environment";
 import { createNativeRuntimeFactory } from "./factory";
 import { isCutroomEdit } from "./tool-permissions";
 import { projectNames } from "./tool-subject";
-import { completeMessage } from "./runtime";
+import { completeMessage, describeFailure } from "./runtime";
 import type { AgentRuntime, ModelSelection, RuntimeFactory } from "./runtime";
 import {
   projectAttachments,
@@ -651,7 +652,7 @@ export class AgentService {
       if (!this.disposed && this.requireSession(id).status === "running")
         this.apply(id, {
           type: "error",
-          message: error instanceof Error ? error.message : String(error),
+          ...describeFailure(error),
           ...(error instanceof NativeSessionConflict
             ? { code: error.code }
             : {}),
@@ -894,7 +895,7 @@ export class AgentService {
         if (session.status !== "error")
           this.apply(id, {
             type: "error",
-            message: error instanceof Error ? error.message : String(error),
+            ...describeFailure(error),
           });
         void this.persist().catch((failure) => this.storageFailed(failure));
       });
@@ -998,7 +999,7 @@ export class AgentService {
         );
       await this.setPermissions(session.projectId, true);
       if (
-        queue[0] !== current ||
+        this.pendingRequests.get(id)?.[0] !== current ||
         operation?.kind !== "turn" ||
         operation.controller.signal.aborted
       )
@@ -1111,6 +1112,7 @@ export class AgentService {
     for (const message of this.requireSession(id).messages) {
       if (message.status !== "streaming") continue;
       message.status = status;
+      message.completedAt = new Date().toISOString();
       this.emit(id, { type: "message", message: { ...message } });
     }
   }
@@ -1123,13 +1125,20 @@ export class AgentService {
       const index = session.messages.findIndex(
         (message) => message.id === event.message.id,
       );
-      if (index < 0) session.messages.push(event.message);
-      else
-        session.messages[index] = {
+      const known = session.messages[index];
+      if (!known) session.messages.push(event.message);
+      else {
+        const ended =
+          known.status === "streaming" && event.message.status !== "streaming"
+            ? session.updatedAt
+            : known.completedAt;
+        event.message = {
           ...event.message,
-          createdAt:
-            session.messages[index]?.createdAt ?? event.message.createdAt,
+          createdAt: known.createdAt,
+          ...(ended && { completedAt: ended }),
         };
+        session.messages[index] = event.message;
+      }
     }
     if (event.type === "delta") {
       const message = session.messages.find(
@@ -1150,7 +1159,10 @@ export class AgentService {
     }
     if (event.type === "error") {
       session.status = "error";
-      const message = completeMessage(event.message, "system");
+      const message = {
+        ...completeMessage(event.message, "system"),
+        ...(event.detail && { detail: event.detail }),
+      };
       session.messages.push(message);
       this.emit(id, { type: "message", message });
       this.emit(id, { type: "status", status: "error" });
@@ -1198,9 +1210,7 @@ export class AgentService {
         cutroomEdits: this.cutroomEdits,
       });
       await mkdir(this.options.dataDir, { recursive: true });
-      const temporary = `${this.path}.${crypto.randomUUID()}.tmp`;
-      await writeFile(temporary, content, { mode: 0o600 });
-      await rename(temporary, this.path);
+      await writeFileAtomically(this.path, content, 0o600);
       if (
         change &&
         turns &&

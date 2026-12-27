@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { seedLibrary } from "./library-fixture";
 
@@ -194,7 +195,7 @@ test("a library item plays live in the source viewer, and its marked part places
   expect(errors).toEqual([]);
 });
 
-test("a transition dropped on a cut plays over both clips, centred on the track above", async ({
+test("a transition dropped on a cut plays over both clips, on the track above", async ({
   page,
   request,
 }) => {
@@ -239,10 +240,10 @@ test("a transition dropped on a cut plays over both clips, centred on the track 
   await expect
     .poll(async () =>
       (await timeline()).timeline.clips.find((clip) =>
-        clip.src?.endsWith("tr-fixture.html"),
+        clip.src?.endsWith("fade-through.html"),
       ),
     )
-    .toMatchObject({ start: 45, duration: 30, track: 1 });
+    .toMatchObject({ start: 49, duration: 30, track: 1 });
 });
 
 test("a preview that cannot be built says so and closes the source", async ({
@@ -280,13 +281,14 @@ test("a library preview that never becomes ready closes and shows the timeline",
     await route.abort().catch(() => {});
   });
   try {
+    await hurryDeadlines(page);
     await openLibraryItem(page, "Lower Third, Fixture");
     const source = page.getByRole("group", { name: "Source" });
     await expect(source).toBeVisible();
     await blocked.promise;
     await expect(page.locator(".toast")).toContainText(
       "Lower Third, Fixture could not be opened. The preview did not finish loading.",
-      { timeout: 18_000 },
+      { timeout: 8_000 },
     );
     await expect(source).toHaveCount(0);
     await expect(timelinePreview).toBeVisible();

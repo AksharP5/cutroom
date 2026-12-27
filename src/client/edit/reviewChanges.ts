@@ -17,8 +17,7 @@ const changesPath = (projectId: string, composition: string) =>
   `/projects/${encodeURIComponent(projectId)}/timeline/changes?composition=${encodeURIComponent(composition)}`;
 
 /**
- * The pending agent batch that Changes lists first for these clips, in the agent's words, with
- * how many more there are. Null when none of them waits for review.
+ * The most recent marked batch for these clips, in the agent's words, and how many more there are.
  */
 export async function pendingBatchLabel(
   projectId: string,
@@ -30,7 +29,6 @@ export async function pendingBatchLabel(
     InspectorChangesSchema,
     { method: "POST", body: JSON.stringify({ view: "inspector", clipIds }) },
   );
-  // Changes lists the newest first.
   const pending = rows?.filter(pendingEdit).toReversed() ?? [];
   const [first] = pending;
   if (!first) return null;
@@ -119,7 +117,7 @@ export function useInspectorChanges(
   );
 }
 
-/** The open timeline's agent passes waiting for review, for Review and its tab's count. */
+/** Marked edits in the open timeline. */
 export function useProjectReviewChanges(projectId: string, visible: boolean) {
   return useDetails(
     projectId,
@@ -129,8 +127,8 @@ export function useProjectReviewChanges(projectId: string, visible: boolean) {
   );
 }
 
-/** Accepts a row's pass: every clip it touched, or only `clipIds` where the row was for a selection. */
-export const acceptChangeRow = (
+/** Clears marks for every clip a row touched, or only `clipIds` where the row was for a selection. */
+export const clearChangeMark = (
   projectId: string,
   edit: InspectorChange,
   composition: string,

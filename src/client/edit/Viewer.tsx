@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { z } from "zod";
 import { flushSync } from "react-dom";
 import {
   PREVIEW_FRAME_TIMEOUT,
@@ -51,6 +52,7 @@ import {
 import { emptySelection } from "../timeline/selection";
 import type { SaveNote } from "./NoteLayer";
 import { transport, useTransport } from "./transport";
+import { captionLinesAt, savedCaptionLines } from "./nearbyCaptions";
 import { EmptyProject } from "./EmptyProject";
 import { useSource } from "./source";
 import { actionFor } from "../keymap";
@@ -68,12 +70,16 @@ import {
 import {
   createPageSeparation,
   createViewerWait,
+  HANDOFF_AHEAD_SECONDS,
+  HANDOFF_FADE_LEAD_MS,
+  HANDOFF_REST_MS,
   LOADING_FRAME,
   paintViewerWait,
   PLAYBACK_START_LEAD_SECONDS,
   transitionHandoff,
 } from "./viewerHandoff";
 import { editPicture, followEditPicture } from "./editFrame";
+import { followSilence } from "./silence";
 import { previewSettled } from "../lint";
 import { usePipeline } from "../pipeline/setting";
 import type { attachPipeline } from "../pipeline/pipeline";
@@ -103,6 +109,8 @@ function place(start: number, end: number, size: number, focus: number) {
 /** Includes live verification, navigation, preparation, and the first fully visible paint. */
 const READY_TIMEOUT = 15_000;
 const PIPELINE_DRAW_TIMEOUT = 1_000;
+/** How far ahead of the playhead a page hears about an edit before its save, which takes well under this. */
+const EXPECTED_SECONDS = 8;
 /**
  * Warm one candidate over the last confirmed picture. Only a visible paint can
  * confirm its replacement; a failed or superseded candidate is retired.
@@ -160,6 +168,7 @@ export function Viewer({
   );
   // The footage pipeline draws the videos beneath the preview while it is active.
   const pipelineCanvas = useRef<HTMLCanvasElement>(null);
+  const directCanvas = useRef<HTMLCanvasElement>(null);
   // Over the preview: cutouts above a title or graphic, such as a presenter over words.
   const pipelineAbove = useRef<HTMLCanvasElement>(null);
   const pipeline = useRef<ReturnType<typeof attachPipeline>>(null);
@@ -176,12 +185,14 @@ export function Viewer({
   useEffect(() => {
     const canvas = pipelineCanvas.current;
     const above = pipelineAbove.current;
-    if (!pipelineEnabled || !canvas || !above) return;
+    const direct = directCanvas.current;
+    if (!pipelineEnabled || !canvas || !above || !direct) return;
     // Loaded only once the setting is on.
     let gone = false;
     void import("../pipeline/pipeline")
       .then(({ attachPipeline }) => {
-        if (!gone) pipeline.current = attachPipeline(projectId, canvas, above);
+        if (!gone)
+          pipeline.current = attachPipeline(projectId, canvas, above, direct);
       })
       .catch((error: unknown) => {
         if (gone) return;
@@ -197,14 +208,12 @@ export function Viewer({
     };
   }, [projectId, pipelineEnabled]);
   useEffect(() => recordPlayback(projectId), [projectId]);
+  useEffect(() => followSilence(projectId), [projectId]);
   useEffect(() => {
     let lastActivity = -Infinity;
     const closing = new AbortController();
-    const unsubscribe = useTransport.subscribe((state, previous) => {
-      if (state.frame === previous.frame && state.state === previous.state)
-        return;
-      if (state.state.kind === "stopped" && !usePipeline.getState().active)
-        return;
+    // Encoding previews waits while the viewer needs the processor.
+    const active = () => {
       const now = performance.now();
       if (now - lastActivity < 1000) return;
       lastActivity = now;
@@ -212,7 +221,29 @@ export function Viewer({
         method: "POST",
         signal: closing.signal,
       }).catch(() => {});
+    };
+    const unsubscribe = useTransport.subscribe((state, previous) => {
+      if (state.frame === previous.frame && state.state === previous.state)
+        return;
+      if (state.state.kind === "stopped" && !usePipeline.getState().active)
+        return;
+      active();
     });
+    const listening = { capture: true, signal: closing.signal };
+    window.addEventListener(
+      "pointermove",
+      ({ buttons }) => {
+        if (buttons) active();
+      },
+      listening,
+    );
+    window.addEventListener(
+      "keydown",
+      ({ repeat }) => {
+        if (repeat) active();
+      },
+      listening,
+    );
     return () => {
       unsubscribe();
       closing.abort();
@@ -239,8 +270,8 @@ export function Viewer({
   );
   /** A document loaded during a footage hold ends it once it is the confirmed picture. */
   const releasesHold = useRef<number | null>(null);
-  const [rampReady, setRampReady] = useState<number | null>(null);
-  const rampSwap = useRef<{ gen: number; previous: number } | null>(null);
+  const [audioReady, setAudioReady] = useState<number | null>(null);
+  const audioSwap = useRef<{ gen: number; previous: number } | null>(null);
   const nativeRampDocuments = useRef(new Set<number>());
   const [separateFrom] = useState(createPageSeparation);
   const [mixedRevision, setMixedRevision] = useState<number | null>(null);
@@ -277,7 +308,7 @@ export function Viewer({
       : null;
   const live =
     handoff.kind === "promoting" &&
-    rampSwap.current?.gen !== handoff.candidate.gen
+    audioSwap.current?.gen !== handoff.candidate.gen
       ? handoff.candidate
       : handoff.confirmed;
   const fallback = usePipeline((state) => state.fallback);
@@ -334,6 +365,21 @@ export function Viewer({
     restoring,
     handoff.retiring,
   ]);
+
+  useEffect(() => {
+    const picture = handoff.confirmed;
+    const preview = picture && connections.current.get(picture.gen);
+    if (!preview || !pipelineActive) return;
+    const send = (frame: number | null) =>
+      preview.handBack(
+        frame === null ? null : frameTime(frame, useTransport.getState().fps),
+      );
+    send(usePipeline.getState().handsBackAt);
+    return usePipeline.subscribe(({ active, handsBackAt }, previous) => {
+      // Once it has handed back, the videos loaded for it are the ones on screen.
+      if (active && handsBackAt !== previous.handsBackAt) send(handsBackAt);
+    });
+  }, [pipelineActive, handoff.confirmed]);
 
   const waitLabel = useRef<HTMLDivElement>(null);
   const [showWait] = useState(() =>
@@ -532,6 +578,63 @@ export function Viewer({
       if (kind !== "loading" && kind !== "promoting") resolve();
       else settled.current = resolve;
     });
+  /** Settles once the server has said whether the page that connected last takes edits in place. */
+  const authorizing = useRef<Promise<void> | null>(null);
+  /** Called when the page being loaded connects, before it is shown. */
+  const connected = useRef<(() => void) | null>(null);
+  /**
+   * Waits for the project's first page and says whether it can take an edit made while it loads.
+   * Loading another page in its stead would start the wait again. The canvas has to cover it, as
+   * the page shows the picture from before the edit.
+   */
+  const openingPageTakesEdit = async (signal: AbortSignal) => {
+    const gen = latest.current;
+    if (
+      !pipeline.current ||
+      shownHandoff.current.confirmed ||
+      documentCompositions.current.get(gen) !== ROOT_COMPOSITION
+    )
+      return false;
+    const kept = await new Promise<boolean>((resolve) => {
+      const check = () => {
+        const { active, stopped } = usePipeline.getState();
+        if (
+          signal.aborted ||
+          stopped !== null ||
+          useTransport.getState().state.kind !== "stopped" ||
+          (!active && connections.current.has(gen))
+        )
+          done(false);
+      };
+      const stops = [
+        usePipeline.subscribe(check),
+        useTransport.subscribe(check),
+      ];
+      const done = (kept: boolean) => {
+        for (const stop of stops) stop();
+        signal.removeEventListener("abort", check);
+        connected.current = null;
+        resolve(kept);
+      };
+      signal.addEventListener("abort", check);
+      connected.current = check;
+      check();
+      // An edit saved while the server compiled the page leaves it unable to take edits.
+      void fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/isolated-preview?document=${documentId.current}-${gen}&cutroom-status=1`,
+        { signal },
+      )
+        .then((response) => response.json())
+        .then((status) => {
+          if (!z.object({ allowed: z.boolean() }).parse(status).allowed)
+            done(false);
+        })
+        .catch(() => done(false));
+      void waitForPicture().then(() => done(!!shownHandoff.current.confirmed));
+    });
+    if (kept) await authorizing.current;
+    return kept;
+  };
   /**
    * A stopped pipeline draws a saved edit from footage it reads from the server, and reading the
    * edit's document keeps a long timeline's server busy, so the picture goes first. Ends as soon as
@@ -661,7 +764,7 @@ export function Viewer({
           !change.version ||
           connections.current.get(confirmed.gen)?.saved?.source !==
             change.version)) ||
-      rampSwap.current?.gen === gen ||
+      audioSwap.current?.gen === gen ||
       loadingRevision.current?.revision === revision ||
       useTransport.getState().state.kind !== "stopped" ||
       previewQuery(gen) !== previewQuery(confirmed.gen) ||
@@ -681,16 +784,16 @@ export function Viewer({
   const reload = (
     revision: number,
     deadline = performance.now() + READY_TIMEOUT,
-    ramp?: { previous: number } | "native",
+    audio?: { previous: number } | "native",
     attempt?: number,
   ) => {
     starting.current?.attempt.abort();
     latest.current = ++generation.current;
-    rampSwap.current =
-      ramp && ramp !== "native"
-        ? { gen: latest.current, previous: ramp.previous }
+    audioSwap.current =
+      audio && audio !== "native"
+        ? { gen: latest.current, previous: audio.previous }
         : null;
-    if (ramp === "native") nativeRampDocuments.current.add(latest.current);
+    if (audio === "native") nativeRampDocuments.current.add(latest.current);
     documentCompositions.current.set(latest.current, shownComposition.current);
     documentVariables.current.set(
       latest.current,
@@ -701,21 +804,21 @@ export function Viewer({
     transition({ type: "navigate", gen: latest.current, deadline, attempt });
   };
   const canPromote = (gen: number) => {
-    const ramp = rampSwap.current;
+    const audio = audioSwap.current;
     const transport = useTransport.getState();
     if (
-      ramp?.gen !== gen ||
+      audio?.gen !== gen ||
       (transport.state.kind === "stopped" && !transport.held)
     )
       return true;
     // Keep the same running player if Play arrives while the prepared document warms.
-    rampSwap.current = null;
-    setRampReady(ramp.previous);
+    audioSwap.current = null;
+    setAudioReady(audio.previous);
     transition({ type: "cancelled", gen });
     return false;
   };
   useLayoutEffect(() => {
-    if (!candidate || rampSwap.current?.gen !== candidate.gen) return;
+    if (!candidate || audioSwap.current?.gen !== candidate.gen) return;
     if (!canPromote(candidate.gen)) return;
     return useTransport.subscribe(() => {
       canPromote(candidate.gen);
@@ -723,9 +826,9 @@ export function Viewer({
   }, [candidate?.gen]);
   useEffect(() => {
     if (
-      rampReady === null ||
+      audioReady === null ||
       handoff.kind !== "showing" ||
-      handoff.confirmed?.gen !== rampReady
+      handoff.confirmed?.gen !== audioReady
     )
       return;
     const apply = () => {
@@ -737,14 +840,14 @@ export function Viewer({
         editPicture()
       )
         return;
-      setRampReady(null);
+      setAudioReady(null);
       stop();
-      reload(shownRevision.current, undefined, { previous: rampReady });
+      reload(shownRevision.current, undefined, { previous: audioReady });
     };
     const stop = useTransport.subscribe(apply);
     apply();
     return stop;
-  }, [rampReady, handoff]);
+  }, [audioReady, handoff]);
   useLayoutEffect(() => {
     const closing = new AbortController();
     refresh.current = previewRefresh(
@@ -754,6 +857,7 @@ export function Viewer({
         if (!pipeline.current?.loadedRevision)
           await pipelineDrawsEdit(closing.signal);
         if (
+          !(await openingPageTakesEdit(closing.signal)) &&
           timingEligible.current &&
           useTransport.getState().state.kind === "stopped"
         )
@@ -789,6 +893,41 @@ export function Viewer({
             deadline: readyDeadline,
           });
         try {
+          const { kind } = useTransport.getState().state;
+          // Without the footage pipeline a playing page can take an edit further ahead.
+          const native =
+            !usePipeline.getState().active && change.path === ROOT_COMPOSITION;
+          const playing = kind === "playing" && native;
+          if (
+            preview &&
+            (playing || (kind === "stopped" && native && !editPicture())) &&
+            documentCompositions.current.get(picture.gen) ===
+              ROOT_COMPOSITION &&
+            !owner.current.retained
+          ) {
+            const shown = await preview
+              .showScenes(change.version, signal)
+              .catch((reason: unknown) => {
+                console.debug("The scenes need a fresh document:", reason);
+                return false;
+              });
+            if (signal.aborted || !isLatest()) return;
+            if (shown) {
+              setMixedRevision(change.revision);
+              transition({ type: "mixed", revision: change.revision });
+              reportEditorError("viewer", null);
+              if (!playing)
+                await preview
+                  .confirmScenes(signal)
+                  .catch((reason: unknown) =>
+                    console.debug(
+                      "The next edit needs a fresh document:",
+                      reason,
+                    ),
+                  );
+              return;
+            }
+          }
           if (
             picture &&
             unconfirmedClipPage.current !== picture.gen &&
@@ -801,7 +940,7 @@ export function Viewer({
               change.path === PROJECT_DOCUMENT_PATH) &&
             documentCompositions.current.get(picture.gen) ===
               ROOT_COMPOSITION &&
-            useTransport.getState().state.kind === "stopped" &&
+            (kind === "stopped" || playing) &&
             !editPicture()
           ) {
             const timing = new AbortController();
@@ -811,12 +950,14 @@ export function Viewer({
               PREVIEW_TIMING_TIMEOUT_MS,
             );
             let started = false;
-            const stop = useTransport.subscribe((state, previous) => {
+            const stop = useTransport.subscribe((state) => {
               // The page finishes an update it has started, even once Play stops waiting for it.
-              if (started && state.state.kind === "playing") return;
+              if (started && (playing || state.state.kind === "playing"))
+                return;
+              // It finishes one before the playhead moves too.
               if (
-                state.state.kind !== "stopped" ||
-                state.frame !== previous.frame
+                state.state.kind !== kind &&
+                (playing || state.state.kind !== "scrubbing")
               )
                 timing.abort();
             });
@@ -830,10 +971,14 @@ export function Viewer({
               return true;
             };
             try {
-              const { frame, fps } = useTransport.getState();
               if (
                 await preview.updateTiming(
-                  frameTime(frame, fps),
+                  playing
+                    ? null
+                    : () => {
+                        const { frame, fps } = useTransport.getState();
+                        return frameTime(frame, fps);
+                      },
                   timingSignal,
                   isLatest,
                   landed,
@@ -845,8 +990,9 @@ export function Viewer({
                   },
                 )
               ) {
-                // The update drew the playhead's frame, so this document is current.
+                // The page shows the edit at the playhead, so this document is current.
                 pins.current.delete(picture.gen);
+                showCaptionLine.current?.();
                 transition({
                   type: "updated",
                   gen: picture.gen,
@@ -874,10 +1020,43 @@ export function Viewer({
             (preview.beneath ||
               useTransport.getState().state.kind === "playing")
           ) {
-            const joined = joinSavedSounds(change.path);
+            const joined = joinSavedSounds();
             // An Undo first takes back the sounds it undoes, so the check can keep this page.
             if (preview.beneath) await joined;
             if (signal.aborted || !isLatest()) return;
+            if (
+              joined &&
+              (/\.html?$/i.test(change.path) ||
+                change.path === PROJECT_DOCUMENT_PATH)
+            ) {
+              // Read again: an outside edit can reach the disk before the timeline shows it.
+              const sounds = await preview.readSounds();
+              if (signal.aborted || !isLatest()) return;
+              if (sounds?.mix) {
+                await joined;
+                if (sounds.version !== pipeline.current?.drawnSource) {
+                  await readOutsideEdit(projectId);
+                  await pipeline.current?.planning;
+                }
+                if (signal.aborted || !isLatest()) return;
+                if (mayHear(picture.gen, preview, sounds))
+                  await preview.joinSounds(sounds).catch(() => false);
+                // The page plays the whole edit now, so no other page has to replace it.
+                if (
+                  sounds.version === pipeline.current?.drawnSource &&
+                  mayTakeSounds(picture.gen) &&
+                  !pipeline.current.holding &&
+                  (await preview.mix(sounds.mix, signal).catch(() => false))
+                ) {
+                  if (signal.aborted || !isLatest()) return;
+                  setMixedRevision(change.revision);
+                  transition({ type: "mixed", revision: change.revision });
+                  reportEditorError("viewer", null);
+                  return;
+                }
+                if (signal.aborted || !isLatest()) return;
+              }
+            }
           }
           if (
             preview &&
@@ -892,10 +1071,11 @@ export function Viewer({
               pipeline.current?.loadedRevision === preview.linked;
             const live =
               shownMix &&
-              usePipeline.getState().active &&
-              (linked ||
-                (useTransport.getState().state.kind === "playing" &&
-                  !pipeline.current?.holding))
+              (shownMix.startsWith("timing:") ||
+                (usePipeline.getState().active &&
+                  (linked ||
+                    (useTransport.getState().state.kind === "playing" &&
+                      !pipeline.current?.holding))))
                 ? `&cutroom-layout=${documentId.current}-${picture.gen}&cutroom-shown=${encodeURIComponent(shownMix)}` +
                   (linked
                     ? `&cutroom-applied=${encodeURIComponent(JSON.stringify(pipeline.current?.applied))}`
@@ -1102,19 +1282,27 @@ export function Viewer({
     unconfirmedClipPage.current !== gen &&
     !owner.current.retained;
   /** Whether a page may take saved sounds: the canvas must draw that same saved edit already. */
-  const mayHear = <Sounds extends Pick<PreviewSounds, "version">>(
+  const mayHear = <Sounds extends Pick<PreviewSounds, "version" | "signature">>(
     gen: number,
     preview: ReturnType<typeof connectPreview>,
     sounds: Sounds | null | undefined,
   ): sounds is Sounds =>
     !!sounds &&
-    sounds.version !== preview.heard &&
+    (sounds.version !== preview.heard ||
+      sounds.signature !== preview.state.mixSignature) &&
     sounds.version === pipeline.current?.drawnSource &&
     mayTakeSounds(gen);
   const joining = useRef<{
     preview: ReturnType<typeof connectPreview>;
     revision: string;
     done: Promise<void>;
+  } | null>(null);
+  /** The timeline as last saved, whose clips the page most likely has. */
+  const lastSaved = useRef<Timeline | null>(null);
+  /** The timeline a page played before it took newer sounds. */
+  const beneathTimeline = useRef<{
+    preview: ReturnType<typeof connectPreview>;
+    timeline: Timeline;
   } | null>(null);
   const soundRead = useRef<{
     preview: ReturnType<typeof connectPreview>;
@@ -1135,7 +1323,7 @@ export function Viewer({
    * Gives the page that has the transport the shown edit's sounds, once it is saved and the canvas
    * draws it. Its replacement takes longer than playback can take to reach the edit.
    */
-  const joinSavedSounds = (path = ROOT_COMPOSITION) => {
+  const joinSavedSounds = () => {
     const shown = shownPreview();
     const revision = useTimeline.getState().view?.revision;
     if (!shown || !revision || !usePipeline.getState().active) return;
@@ -1145,21 +1333,27 @@ export function Viewer({
       joining.current.revision === revision
     )
       return joining.current.done;
-    preview.dropLoadingSounds();
+    const played = beneathTimeline.current;
+    const undone =
+      preview.beneath &&
+      played?.preview === preview &&
+      sameValue(savedView()?.timeline, played.timeline);
+    // An Undo's sounds may be loading already.
+    if (!undone) preview.dropLoadingSounds();
     const join = async () => {
-      const read =
-        path === PROJECT_DOCUMENT_PATH ? null : readSavedSounds(preview);
+      const read = readSavedSounds(preview);
       await pipeline.current?.planning;
-      // Changes that arrive together keep only the last one's path, which can hide the root's.
-      if (!read && pipeline.current?.drawnSource === preview.heard) return;
       // An Undo needs no read: the page still holds what it played before.
       const { beneath } = preview;
+      const own = beneathTimeline.current;
       if (
+        own?.preview === preview &&
+        sameValue(savedView()?.timeline.tracks, own.timeline.tracks) &&
         mayHear(gen, preview, beneath) &&
         (await preview.joinSounds(beneath).catch(() => false))
       )
         return;
-      let sounds = await (read ?? readSavedSounds(preview));
+      let sounds = await read;
       await pipeline.current?.planning;
       if (sounds && sounds.version !== pipeline.current?.drawnSource) {
         // An outside edit, such as an agent's, that the timeline has yet to show.
@@ -1181,9 +1375,116 @@ export function Viewer({
     const preview = gen !== undefined && connections.current.get(gen);
     return preview ? { gen, preview } : null;
   };
+  // The page takes an edit after the canvas has drawn it, so the edit's caption line goes ahead
+  // with the picture.
+  const showCaptionLine = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    let last: {
+      preview: ReturnType<typeof connectPreview>;
+      lines: string;
+    } | null = null;
+    const show = () => {
+      const { byRevision } = savedCaptionLines.getState();
+      if (!last && !byRevision.size) return;
+      const preview =
+        shownPreview()?.preview ?? connections.current.get(latest.current);
+      if (last && last.preview !== preview) last = null;
+      if (!preview) return;
+      const { frame, state } = useTransport.getState();
+      const view = savedView();
+      const still = pipeline.current?.still;
+      const stopped = state.kind === "stopped" && usePipeline.getState().active;
+      // The last picture and its line stay until the canvas draws the next one.
+      if (
+        stopped &&
+        (!view || still?.revision !== view.revision || still.frame !== frame)
+      )
+        return;
+      const captions =
+        stopped &&
+        view &&
+        preview.shownSource !== pipeline.current?.drawnSource &&
+        byRevision.get(view.revision);
+      const lines = (captions && captionLinesAt(captions, view, frame)) || [];
+      const next = JSON.stringify(lines);
+      if (next === (last?.lines ?? "[]")) return;
+      last = lines.length ? { preview, lines: next } : null;
+      preview.showCaptionLines(lines);
+    };
+    const stops = [
+      savedCaptionLines.subscribe(show),
+      useTransport.subscribe(show),
+      usePipeline.subscribe(show),
+    ];
+    let attached: typeof pipeline.current = null;
+    const follow = () => {
+      if (attached === pipeline.current) return;
+      attached = pipeline.current;
+      if (attached) stops.push(attached.onChange(show));
+    };
+    stops.push(usePipeline.subscribe(follow));
+    follow();
+    showCaptionLine.current = show;
+    return () => {
+      showCaptionLine.current = null;
+      for (const stop of stops) stop();
+    };
+  }, [projectId]);
+  /** Lets the playing page drop the sounds an edit took away before the edit is saved. */
+  const expectShownSounds = () => {
+    const shown = shownPreview();
+    const { view } = useTimeline.getState();
+    if (
+      !shown ||
+      !view ||
+      !usePipeline.getState().active ||
+      !mayTakeSounds(shown.gen)
+    )
+      return;
+    const { clips, fps } = view.timeline;
+    const rate = fps.num / fps.den;
+    const { frame } = useTransport.getState();
+    const until = frame + EXPECTED_SECONDS * rate;
+    const saved = lastSaved.current?.clips ?? clips;
+    const alike = (clip: (typeof clips)[number]) => {
+      let fallback: string | undefined;
+      for (const other of saved) {
+        if (
+          other.kind !== "audio" ||
+          other.src !== clip.src ||
+          other.track !== clip.track ||
+          other.volume !== clip.volume ||
+          other.playbackRate !== clip.playbackRate
+        )
+          continue;
+        if (other.id === clip.id) return other.id;
+        fallback ??= other.id;
+      }
+      return fallback;
+    };
+    shown.preview.expectSounds(
+      clips
+        .filter(
+          ({ kind, start, duration }) =>
+            kind === "audio" &&
+            start + duration > frame - rate &&
+            start < until,
+        )
+        .map((clip) => ({
+          id: clip.id,
+          like: alike(clip),
+          start: clip.start / rate,
+          duration: clip.duration / rate,
+          mediaStart: clip.mediaStart ?? 0,
+          rate: clip.playbackRate,
+        })),
+      until / rate,
+    );
+  };
   // A paused update can outlast the time Play waits for it. Its sounds alone are ready sooner.
   useLayoutEffect(() => {
     transport.beforeWaitedStart(() => {
+      expectShownSounds();
       const shown = shownPreview();
       const sounds = shown && shown.preview.savedSounds;
       if (shown && mayHear(shown.gen, shown.preview, sounds))
@@ -1194,27 +1495,25 @@ export function Viewer({
   // Playback may be about to reach a saved cut, so its sounds do not wait for the file's event.
   useLayoutEffect(() => {
     let last = savedView();
-    let clips = last?.timeline.clips;
-    /** The timeline a page played before it took newer sounds. */
-    let own: {
-      preview: ReturnType<typeof connectPreview>;
-      timeline: Timeline;
-    } | null = null;
     /** An Undo's sounds went ahead of its answer, which may still refuse it. */
     let ahead = false;
+    const keepOwn = () => {
+      const preview = shownPreview()?.preview;
+      if (
+        preview &&
+        !preview.beneath &&
+        last &&
+        pipeline.current?.plannedSource(last.revision) === preview.heard
+      )
+        beneathTimeline.current = { preview, timeline: last.timeline };
+    };
     const goBack = () => {
       const shown = shownPreview();
       if (!shown) return;
       const { gen, preview } = shown;
       const { beneath } = preview;
-      if (!beneath) {
-        if (
-          last &&
-          pipeline.current?.plannedSource(last.revision) === preview.heard
-        )
-          own = { preview, timeline: last.timeline };
-        return;
-      }
+      if (!beneath) return keepOwn();
+      const own = beneathTimeline.current;
       const view = useTimeline.getState().view;
       if (
         ahead ||
@@ -1229,15 +1528,27 @@ export function Viewer({
       joining.current = null;
       void preview.joinSounds(beneath).catch(() => {});
     };
-    return useTimeline.subscribe(() => {
+    return useTimeline.subscribe((now, before) => {
+      if (
+        now.view &&
+        now.view.timeline !== before.view?.timeline &&
+        useTransport.getState().state.kind === "playing"
+      )
+        expectShownSounds();
       const view = savedView();
+      if (view) lastSaved.current = view.timeline;
       if (!view) return goBack();
-      last = view;
-      const saved = view.timeline.clips;
-      if (saved === clips && !ahead) return;
-      const edited = ahead || (!!clips && !sameValue(saved, clips));
+      const { clips, tracks } = view.timeline;
+      const edited =
+        ahead ||
+        (!!last &&
+          !(
+            sameValue(clips, last.timeline.clips) &&
+            sameValue(tracks, last.timeline.tracks)
+          ));
       ahead = false;
-      clips = saved;
+      if (edited) keepOwn();
+      last = view;
       if (!edited || !usePipeline.getState().active) return;
       // Paused, the whole update shows the edit. Play may not wait for it to end.
       if (useTransport.getState().state.kind !== "playing") {
@@ -1272,7 +1583,7 @@ export function Viewer({
         !!change.version &&
         change.version === shownRootVersion(handoff.confirmed) &&
         latest.current === candidate.gen &&
-        rampSwap.current?.gen !== candidate.gen &&
+        audioSwap.current?.gen !== candidate.gen &&
         !needsPage &&
         useTransport.getState().state.kind === "playing" &&
         previewQuery(candidate.gen) === previewQuery(handoff.confirmed.gen)
@@ -1364,6 +1675,17 @@ export function Viewer({
       }),
     [],
   );
+  // The browser's Back button can bring this page back from memory with its preview shut down.
+  useEffect(() => {
+    const show = ({ persisted }: PageTransitionEvent) => {
+      if (!persisted) return;
+      transport.dispatch({ type: "stop" });
+      checking.current?.abort();
+      reload(shownRevision.current);
+    };
+    window.addEventListener("pageshow", show);
+    return () => window.removeEventListener("pageshow", show);
+  }, []);
   // A clip's versions load with a new document, over the last picture, when its list opens or
   // it is selected; switching between them afterwards needs no load.
   useEffect(() => {
@@ -1488,16 +1810,21 @@ export function Viewer({
     const timer = window.setTimeout(() => {
       if (gen !== latest.current || requestedRevision !== shownRevision.current)
         return;
-      const ramp =
-        rampSwap.current?.gen === gen
-          ? { previous: rampSwap.current.previous }
+      const audio =
+        audioSwap.current?.gen === gen
+          ? { previous: audioSwap.current.previous }
           : nativeRampDocuments.current.has(gen)
             ? "native"
             : undefined;
-      reload(requestedRevision, undefined, ramp, attempt);
+      reload(requestedRevision, undefined, audio, attempt);
     }, delay);
     return () => clearTimeout(timer);
   }, [handoff, revision, composition]);
+
+  useLayoutEffect(() => {
+    if (handoff.confirmed) return transport.block(false);
+    if (handoff.kind !== "showing") transport.block(handoff.kind === "failed");
+  }, [handoff]);
 
   const failHandoff = (
     gen: number,
@@ -1599,7 +1926,7 @@ export function Viewer({
     if (!picture) return;
     const preview = connections.current.get(picture.gen);
     if (!preview) return;
-    if (rampSwap.current?.gen === picture.gen) rampSwap.current = null;
+    if (audioSwap.current?.gen === picture.gen) audioSwap.current = null;
     if (loadingRevision.current?.gen === picture.gen)
       loadingRevision.current = null;
     useWorkspace.setState({
@@ -1634,8 +1961,8 @@ export function Viewer({
     const useAuthoredAudio = () => {
       const shown = shownHandoff.current.confirmed;
       if (gen !== latest.current && shown?.gen !== gen) return;
-      if (rampSwap.current?.gen === gen) {
-        rampSwap.current = null;
+      if (audioSwap.current?.gen === gen) {
+        audioSwap.current = null;
         loadingRevision.current = null;
         transition({ type: "cancelled", gen });
         return;
@@ -1678,22 +2005,24 @@ export function Viewer({
     const reloaded = connections.current.has(gen);
     connections.current.get(gen)?.dispose();
     connections.current.set(gen, preview);
+    connected.current?.();
     try {
       const inspection = await preview.inspect();
       preview.resize();
       // A pending footage-pipeline reply can keep inspection out of transport state.
-      if (inspection.rampPending) {
+      if (inspection.audioPending) {
         void preview
-          .waitForRamp()
+          .waitForAudio()
           .then((ready) => {
             if (ready && gen === latest.current && !preview.signal.aborted)
-              setRampReady(gen);
+              setAudioReady(gen);
           })
           .catch((error: unknown) => {
             if (!preview.signal.aborted)
-              console.debug("Ramp audio could not be prepared:", error);
+              console.debug("Preview audio could not be prepared:", error);
           });
       }
+      showCaptionLine.current?.();
       const { active, drawn, native } = usePipeline.getState();
       const holding = pipeline.current?.holding;
       if (active && !holding) preview.pipeline(true, drawn, native);
@@ -1705,6 +2034,7 @@ export function Viewer({
         // A bridge hint can start authorization, never grant it. Painting does not wait.
         const permission = preview.authorizeTiming();
         if (owner.current.retained) await permission;
+        authorizing.current = permission.catch(() => {});
         void permission
           .then(() => {
             if (gen !== latest.current || preview.signal.aborted) return;
@@ -1829,7 +2159,16 @@ export function Viewer({
         });
       };
       const outgoing = attached.current;
-      if (outgoing && outgoing !== preview && !outgoing.signal.aborted) {
+      const { confirmed } = shownHandoff.current;
+      // Another timeline's page is not what Play started, so it has no clock to take over from.
+      if (
+        outgoing &&
+        outgoing !== preview &&
+        !outgoing.signal.aborted &&
+        confirmed &&
+        documentCompositions.current.get(confirmed.gen) ===
+          documentCompositions.current.get(gen)
+      ) {
         // Start the candidate from a painted frame ahead of playback. The old
         // document owns the picture, clock and audio until the candidate is running.
         const currentDocument = () => {
@@ -1951,7 +2290,7 @@ export function Viewer({
           let silencing = false;
           let committed = false;
           try {
-            const started = await preview.startForHandoff(
+            let started = await preview.startForHandoff(
               signal,
               performance.timeOrigin + performance.now() + early * 1000,
             );
@@ -1983,10 +2322,29 @@ export function Viewer({
                 );
               return true;
             };
-            if (fellBehind(missedBy())) continue;
-            // Only a replacement still caught up after the old sound is muted is shown.
+            // Heard ahead of the old sound, the replacement would skip some of it.
+            for (let tries = 0; tries < 4; tries += 1) {
+              const late = missedBy();
+              if (late === null || (late <= 0 && late > -HANDOFF_AHEAD_SECONDS))
+                break;
+              // Changing speed costs a moment of its own, so aim for the most it may be ahead.
+              const by = late + HANDOFF_AHEAD_SECONDS;
+              if (Math.abs(by) >= 0.5) break;
+              started = await preview.nudge(by, signal);
+              signal.throwIfAborted();
+              if (!samePass() || !beforeRangeEnd()) break;
+            }
+            if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
+              continue;
+            preview.player.setVolume?.(useTransport.getState().volume);
+            // Only a replacement still caught up once it is heard is shown.
             silencing = true;
-            await outgoing.silenceForHandoff(signal);
+            const at = now() + HANDOFF_FADE_LEAD_MS;
+            const fading = AbortSignal.any([signal, AbortSignal.timeout(500)]);
+            await Promise.all([
+              outgoing.fadeSound(0, at, fading),
+              preview.fadeSound(1, at, fading),
+            ]);
             signal.throwIfAborted();
             if (!samePass() || !beforeRangeEnd() || fellBehind(missedBy()))
               continue;
@@ -2005,7 +2363,14 @@ export function Viewer({
             if (!committed) {
               shown = -1;
               preview.player.pause();
-              if (silencing) outgoing.restoreAudio();
+              const now = performance.timeOrigin + performance.now();
+              const restore = (page: typeof preview, at: number) =>
+                page.fadeSound(1, at).catch((reason: unknown) => {
+                  console.debug("The preview kept its sound down:", reason);
+                });
+              if (silencing) void restore(outgoing, now);
+              // What a paused page still had to play stays unheard.
+              void restore(preview, now + HANDOFF_REST_MS);
             }
           }
         }
@@ -2287,6 +2652,7 @@ export function Viewer({
           className="edit-pipeline"
           hidden={!pipelineActive && !keepCanvas}
         />
+        <canvas ref={directCanvas} className="edit-direct" hidden />
         {slots.map((gen) => {
           const retained =
             handoff.kind === "promoting" &&
@@ -2358,6 +2724,11 @@ export function Viewer({
           box={box}
           frame={live}
           scale={{ x: width / live.width, y: height / live.height }}
+          stage={{
+            width: stageSize.width,
+            // The rail lies over what reaches below the picture.
+            height: Math.min(box.top + box.height, stageSize.height),
+          }}
           active={mode === "select"}
           onToggleFullscreen={onToggleFullscreen}
         />

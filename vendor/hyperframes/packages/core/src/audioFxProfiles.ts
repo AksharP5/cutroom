@@ -1,3 +1,4 @@
+// Modified by Cutroom to tell two knob positions that round to the same value apart by the other parameters.
 /**
  * One knob over several, for the five effects that cannot honestly have one
  * real parameter nominated as the control that matters.
@@ -198,7 +199,7 @@ export function applyAudioFxProfile(
 export function audioFxProfileStrength(type: string, params: HfAudioFxParamValues): number {
   const profile = getAudioFxProfile(type);
   if (!profile) return 0.5;
-  const key = profile.derives[0];
+  const [key, ...others] = profile.derives;
   if (key === undefined) return 0.5;
   const value = params[key];
   if (typeof value !== "number") return 0.5;
@@ -211,17 +212,27 @@ export function audioFxProfileStrength(type: string, params: HfAudioFxParamValue
   // The grid IS the knob's own resolution (0.01), not something finer: a finer
   // grid lands between two settable positions and rounds to a neighbour, which
   // is how a search can be off by a step even where the curve is exact.
-  // Searching only reachable values makes the round trip exact.
+  //
+  // Two positions can round to the same value there, so the profile's other
+  // parameters settle a tie. Positions they cannot tell apart sound the same.
   const STEPS = 100;
   let best = 0.5;
   let bestErr = Infinity;
+  let bestTie = Infinity;
   for (let i = 0; i <= STEPS; i += 1) {
     const s = to2(i / STEPS);
-    const at = profile.at(s)[key];
+    const set = profile.at(s);
+    const at = set[key];
     if (typeof at !== "number") continue;
     const err = Math.abs(at - value);
-    if (err < bestErr) {
+    if (err > bestErr) continue;
+    const tie = others.reduce(
+      (sum, other) => sum + Math.abs(Number(set[other]) - Number(params[other])),
+      0,
+    );
+    if (err < bestErr || tie < bestTie) {
       bestErr = err;
+      bestTie = tie;
       best = s;
     }
   }

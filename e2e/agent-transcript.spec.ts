@@ -57,6 +57,54 @@ test("Enter and Space toggle a tool reached by Tab without playing the timeline"
   await expect(output).toBeVisible();
 });
 
+test("a crashed agent is one sentence, with its own output in a closed row", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Codex crash");
+  const turn = agentTurn(project.id);
+  const text = "Codex stopped unexpectedly. Try again.";
+  const detail = "ERROR codex_core: stream disconnected\n".repeat(200);
+  await playSession(page, [
+    turn.session(
+      [turn.ask, { ...turn.reply, id: "crash", role: "system", text, detail }],
+      "error",
+    ),
+  ]);
+  await page.route("**/capabilities?provider=codex**", (route) =>
+    route.fulfill({
+      json: {
+        provider: "codex",
+        available: false,
+        skills: [],
+        models: [],
+        error: text,
+        detail,
+      },
+    }),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const chat = page.getByRole("complementary", { name: "Agent chat" });
+  const message = chat.locator(".message-system");
+  await expect(message.getByText(text)).toBeVisible();
+  const output = message.locator("pre");
+  await expect(output).toBeHidden();
+  await message.getByText("Details").click();
+  await expect(output).toBeVisible();
+  await expect(output).toContainText("stream disconnected");
+  expect((await output.boundingBox())?.height).toBeLessThanOrEqual(220);
+
+  await chat.getByRole("button", { name: /^Model: / }).click();
+  const menu = page.getByRole("dialog", { name: "Model and effort" });
+  await expect(menu.getByText(text)).toBeVisible();
+  await expect(menu.locator("pre")).toBeHidden();
+  await menu.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(menu.locator("pre")).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(menu.locator("pre")).toBeHidden();
+});
+
 test("the chat composer queues a follow-up during work and lets you resume it after Stop", async ({
   page,
   request,
@@ -150,7 +198,10 @@ test("a finished reply shows the turn time and its code can be copied with the k
   const reply = {
     ...turn.reply,
     text: "```js\n" + code + "```",
-    createdAt: new Date(Date.parse(turn.ask.createdAt) + 72_000).toISOString(),
+    createdAt: new Date(Date.parse(turn.ask.createdAt) + 5_000).toISOString(),
+    completedAt: new Date(
+      Date.parse(turn.ask.createdAt) + 72_000,
+    ).toISOString(),
   };
   const stream = await playSession(page, [
     turn.session([turn.ask, { ...reply, status: "streaming" }], "running"),
@@ -271,9 +322,7 @@ test("a live all-failed group finishing does not steal focus from the composer",
   await page.keyboard.press("Enter");
   await session.advance();
   await expect(summary).toHaveText("Reading 1 file");
-  const composer = page.getByPlaceholder(
-    "Ask for an edit, or draw on the picture",
-  );
+  const composer = page.getByRole("textbox", { name: "Message your agent" });
   await composer.focus();
   await page.keyboard.type("keep typing");
   await session.advance();
@@ -519,73 +568,6 @@ test("a finished all-failed step group renders plain summary text instead of a n
     "Worked for 15s · 2 steps",
   );
   await expect(rows(page)).toHaveCount(2);
-});
-
-test("a late review count scrolls the review button into view and pressing Enter moves focus to Review", async ({
-  page,
-  request,
-}) => {
-  await page.setViewportSize({ width: 1024, height: 640 });
-  const project = await createProject(request, "Late review button");
-  const turn = agentTurn(project.id);
-  const longReply = {
-    ...turn.reply,
-    text: Array.from(
-      { length: 18 },
-      (_, index) => `Updated clip ${index + 1} timing and curve.`,
-    ).join("\n\n"),
-  };
-  await playSession(page, [turn.session([turn.ask, longReply], "idle")]);
-  const releaseReview = Promise.withResolvers<void>();
-  await page.route(
-    `**/api/cutroom/projects/${project.id}/timeline/changes*`,
-    async (route) => {
-      const body = route.request().postDataJSON() as { view?: string } | null;
-      if (body?.view !== "review") {
-        await route.continue();
-        return;
-      }
-      await releaseReview.promise;
-      await route.fulfill({
-        json: { hasChanges: true, pending: 2, changes: [] },
-      });
-    },
-  );
-  await page.goto(`/#project/${project.id}`);
-
-  const chat = page.getByRole("complementary", { name: "Agent chat" });
-  const transcript = chat.locator(".chat-messages");
-  await expect(
-    chat.getByText("Updated clip 18 timing and curve."),
-  ).toBeVisible();
-  expect(
-    await transcript.evaluate((el) => el.scrollHeight > el.clientHeight),
-  ).toBe(true);
-  const toReview = chat.locator(".chat-to-review");
-  await expect(toReview).toHaveCount(0);
-
-  releaseReview.resolve();
-  await expect(toReview).toBeVisible();
-  await expect(toReview).toContainText("2 changes to review");
-  await expect
-    .poll(async () => {
-      const [listBox, buttonBox] = await Promise.all([
-        transcript.boundingBox(),
-        toReview.boundingBox(),
-      ]);
-      if (!listBox || !buttonBox) return false;
-      return (
-        buttonBox.y >= listBox.y - 1 &&
-        buttonBox.y + buttonBox.height <= listBox.y + listBox.height + 1
-      );
-    })
-    .toBe(true);
-
-  await toReview.focus();
-  await page.keyboard.press("Enter");
-  const reviewTab = page.getByRole("button", { name: "Review", exact: true });
-  await expect(reviewTab).toHaveAttribute("aria-pressed", "true");
-  await expect(reviewTab).toBeFocused();
 });
 
 test("a staged approval lists each command, keeps raw input collapsed, and answers from the keyboard", async ({

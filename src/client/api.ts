@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EventStream } from "./eventStream";
 import {
   EDIT_HISTORY_HEADER,
   EDIT_WARNING_HEADER,
@@ -10,7 +11,7 @@ export const tabOrigin = crypto.randomUUID();
 /** App, timeline and preview share one project connection per tab. */
 const projectStreams = new Map<
   string,
-  { source: EventSource; listeners: number }
+  { source: EventStream; listeners: number }
 >();
 
 export function subscribeProjectEvents(
@@ -20,6 +21,10 @@ export function subscribeProjectEvents(
     | "file-change"
     | "export"
     | "ready"
+    | "gone"
+    /** What the server sends between these two is lost. */
+    | "dropped"
+    | "reconnected"
     | "view"
     | "variables"
     | "matte"
@@ -29,7 +34,7 @@ export function subscribeProjectEvents(
   let stream = projectStreams.get(projectId);
   if (!stream) {
     stream = {
-      source: new EventSource(
+      source: new EventStream(
         `/api/cutroom/projects/${encodeURIComponent(projectId)}/events?origin=${tabOrigin}`,
       ),
       listeners: 0,
@@ -38,13 +43,33 @@ export function subscribeProjectEvents(
   }
   const shared = stream;
   shared.listeners++;
-  shared.source.addEventListener(type, listener);
+  const stop = shared.source.listen(type, listener);
   return () => {
-    shared.source.removeEventListener(type, listener);
+    stop();
     if (--shared.listeners) return;
     shared.source.close();
     projectStreams.delete(projectId);
   };
+}
+
+/** Tells this tab of a file that changed while its events were lost, as the server would have. */
+export function announceMissedChange(
+  projectId: string,
+  path: string,
+  version: string | null,
+) {
+  const source = projectStreams.get(projectId)?.source;
+  source?.announce("message", JSON.stringify({ changed: path, version }));
+  source?.announce(
+    "file-change",
+    JSON.stringify({
+      projectId,
+      path,
+      version,
+      affectsPreview: true,
+      affectedCompositions: null,
+    }),
+  );
 }
 
 export class ApiError extends Error {
@@ -166,7 +191,8 @@ export function frameTimecode(seconds: number, fps: number): string {
 }
 
 export function timecode(seconds: number): string {
-  const value = Math.max(0, seconds);
-  const minutes = Math.floor(value / 60);
-  return `${String(minutes).padStart(2, "0")}:${String(Math.floor(value % 60)).padStart(2, "0")}.${String(Math.floor((value % 1) * 100)).padStart(2, "0")}`;
+  // 8.29 * 100 is 828.9999999999999, which is still 829 hundredths.
+  const hundredths = Math.floor(Math.max(0, seconds) * 100 + 1e-6);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(Math.floor(hundredths / 6000))}:${pad(Math.floor(hundredths / 100) % 60)}.${pad(hundredths % 100)}`;
 }

@@ -314,6 +314,15 @@ async function start() {
     const error = await shell.openPath(path);
     if (error) throw new Error(error);
   });
+  ipcMain.handle("cutroom:close-held", async (event, value: unknown) => {
+    if (!fromCutroom(event) || !window)
+      throw new Error("Only Cutroom can say why it stays open.");
+    await dialog.showMessageBox(window, {
+      type: "info",
+      message: z.string().parse(value),
+      buttons: ["Return to Cutroom"],
+    });
+  });
   ipcMain.handle("cutroom:update-state", (event) => {
     if (!fromCutroom(event))
       throw new Error("Only Cutroom can read update status.");
@@ -388,12 +397,6 @@ async function start() {
   });
   window.webContents.on("will-prevent-unload", () => {
     restartForUpdate = false;
-    if (!window) return;
-    void dialog.showMessageBox(window, {
-      type: "info",
-      message: "Save or discard the voiceover take before closing Cutroom.",
-      buttons: ["Return to take"],
-    });
   });
   window.on("closed", () => {
     window = undefined;

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { DuplicateJobSchema, ProjectSchema } from "../src/shared/project";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { menuRow } from "./menus";
 
@@ -125,12 +126,14 @@ for (const supersede of [false, true]) {
         },
       );
       try {
+        const restoreDeadlines = await hurryDeadlines(page);
         await save(1);
         await expect(stage).toHaveAttribute("data-handoff", "loading");
         await expect(stage).not.toHaveAttribute("data-preview-ready");
         expect(await shownFrame(page)).toBe(7);
-        await expect(preparing).toBeVisible({ timeout: 22_000 });
-        await expect.poll(() => navigations, { timeout: 22_000 }).toBe(2);
+        await expect(preparing).toBeVisible({ timeout: 10_000 });
+        await expect.poll(() => navigations, { timeout: 10_000 }).toBe(2);
+        await restoreDeadlines();
         if (supersede) {
           expect(await shownFrame(page)).toBe(7);
           await save(2);
@@ -1131,10 +1134,20 @@ test("the footage pipeline parking an editing proxy during sample lookup does no
       await route.continue();
     },
   );
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.searchParams.get("path") !== "recording.mkv") return;
+    if (url.pathname.endsWith("/media/source")) reads.push("original");
+    if (url.pathname.endsWith("/media/proxy"))
+      reads.push(request.headers().range === "bytes=0-0" ? "probe" : "proxy");
+  });
   await page.goto(`/#project/${project.id}`);
   const stage = page.locator(".edit-stage");
   await expect(stage).toHaveAttribute("data-pipeline", "on");
   await expect(stage).toHaveAttribute("data-preview-ready", /\d/);
   expect(delayedSamples).toBeGreaterThan(0);
+  expect(reads[0]).toBe("proxy");
+  expect(reads).not.toContain("original");
   await expect(page.getByText("tainted")).toHaveCount(0);
 });

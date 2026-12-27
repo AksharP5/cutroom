@@ -72,8 +72,7 @@ export function ledgerChanges<T extends ClipEdits[number]>(
 }
 
 /**
- * Agent passes still waiting for review: pending edits grouped by the history entry that
- * made them, one row per pass however many clips it touched.
+ * Marked agent edits grouped by history entry, one row however many clips it touched.
  */
 export const pendingPasses = <T extends ClipEdits[number]>(
   edits: readonly T[],
@@ -115,10 +114,6 @@ export function passStops(
 }
 
 export const ReviewChangesSchema = z.object({
-  /** Any agent edit waits, including one made for a note. */
-  hasChanges: z.boolean(),
-  /** Passes that wait for review, except those waiting as a note still in play: they count as the note. */
-  pending: z.number().int().nonnegative(),
   changes: z.array(ReviewPassSchema),
 });
 export type ReviewChanges = z.infer<typeof ReviewChangesSchema>;
@@ -134,15 +129,3 @@ export const AcceptRowSchema = z.object({
   composition: z.string(),
   clipIds: z.array(z.string()).optional(),
 });
-
-/** `limit` recent rows, making room for every pending agent edit even when it is older. */
-export function shownChanges<T extends ClipEdits[number]>(
-  edits: T[],
-  expanded: boolean,
-  limit: number,
-): T[] {
-  const recent = edits.toReversed();
-  if (expanded) return recent;
-  let slots = Math.max(0, limit - edits.filter(pendingEdit).length);
-  return recent.filter((edit) => pendingEdit(edit) || slots-- > 0);
-}

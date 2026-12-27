@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Locator } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
 
 const masterPeak = (audio: Locator) =>
   audio.evaluate(async (element) => {
@@ -129,7 +131,7 @@ for (const mode of [
       : "<style>body{margin:0}video{position:absolute;inset:0;width:100%;height:100%;}</style>";
     const picture = parked
       ? `<video id="picture" class="clip" ${media} muted data-start="0" data-duration="18" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>`
-      : `<video id="picture" class="clip" ${timing} ${embedded ? `data-has-audio="true" data-fx-chain='${fx}'` : "muted"} data-track-index="0"></video>`;
+      : `<video id="picture" class="clip" ${timing} ${embedded ? `data-hf-id="hf-ab18" data-has-audio="true" data-fx-chain='${fx}'` : "muted"} data-track-index="0"></video>`;
     const content = `
       <main id="${id}" data-composition-id="${id}" data-no-timeline data-width="640" data-height="360" data-fps="30" data-duration="${duration}">
       <hf-audio-group id="dialogue" data-volume="0.5"></hf-audio-group>
@@ -150,7 +152,7 @@ for (const mode of [
     const release = Promise.withResolvers<void>();
     let prepared = false;
     await page.route(
-      (url) => url.searchParams.get("cutroom-ramp") === "1",
+      (url) => url.searchParams.get("cutroom-audio-ready") === "1",
       async (route) => {
         const response = await route.fetch({ timeout: 30_000 });
         prepared = (await response.json()).ready === true;
@@ -290,7 +292,7 @@ for (const mode of [
       });
       const beforeReady = (await time.textContent())?.trim();
       const reply = page.waitForResponse((response) =>
-        response.request().url().includes("cutroom-ramp=1"),
+        response.request().url().includes("cutroom-audio-ready=1"),
       );
       release.resolve();
       await reply;
@@ -461,15 +463,17 @@ for (const mode of [
           "</main>",
           '<div id="new-layer" data-start="0" data-duration="6" data-track-index="2">New layer</div></main>',
         );
+        const restoreDeadlines = await hurryDeadlines(page);
         await writeFile(source, savedSource);
         await expect(stage).toHaveAttribute("data-handoff", "loading");
         await expect(page.getByText("Preparing preview")).toBeVisible({
-          timeout: 20_000,
+          timeout: 10_000,
         });
         await expect(live).toHaveAttribute("src", prepared!);
         await expect(page.locator(".editor-error")).toContainText("in time", {
-          timeout: 40_000,
+          timeout: 20_000,
         });
+        await restoreDeadlines();
         await expect(stage).toHaveAttribute("data-handoff", "showing");
         await expect(live).toHaveAttribute("src", prepared!);
         await expect(audio).toHaveCount(1);
@@ -513,6 +517,18 @@ for (const mode of [
       expect(await readFile(source, "utf8")).toBe(savedSource);
       await page.screenshot({ path: info.outputPath("prepared-ramp.png") });
       if (embedded) {
+        // The prepared sound belongs to the video even though it's a separate element.
+        await writeFile(
+          source,
+          html
+            .replace('data-start="0"', 'data-start="1"')
+            .replace('data-duration="6"', 'data-duration="7"'),
+        );
+        await expect(frame.locator("#picture")).toHaveAttribute(
+          "data-start",
+          "1",
+        );
+        await expect(audio).toHaveAttribute("data-start", "1");
         // Changing the real muted attribute would make this authored picture vanish.
         const ready = await live.getAttribute("src");
         await writeFile(
@@ -570,3 +586,87 @@ for (const mode of [
       release.resolve();
     }
   });
+
+test("a graded clip slowed to a quarter keeps dissolving between its own pictures", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Slow fade", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=0x1648c9:s=320x180:r=8:d=4",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    join(project.path, "slow.mp4"),
+  ]);
+  const ramp = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        points: [
+          { t: 0, v: 0.25 },
+          { t: 2, v: 0.26 },
+        ],
+      },
+    ],
+  });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>body{margin:0}video{position:absolute;inset:0;width:100%;height:100%}</style></head><body>
+      <main id="main" data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30" data-duration="4">
+      <video id="first" class="clip" src="slow.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0"></video>
+      <video id="slow" class="clip" src="slow.mp4" muted data-start="2" data-duration="2" data-media-start="1" data-track-index="0" data-automation='${ramp}' data-color-grading='{"adjust":{"exposure":0.2}}'></video>
+      </main></body></html>`,
+  );
+  const route = `/api/cutroom/projects/${project.id}`;
+  const { revision } = await (await request.get(`${route}/timeline`)).json();
+  const dissolved = await request.post(`${route}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "setTransition",
+          from: "first",
+          to: "slow",
+          transition: { kind: "dissolve", duration: 45, alignment: "start" },
+        },
+      ],
+    },
+  });
+  expect(dissolved.status(), await dissolved.text()).toBe(200);
+
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await seekFrame(page, 45);
+  const canvas = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("[data-hf-color-grading-canvas]");
+  const steps = canvas.evaluate(async (element) => {
+    const seen = new Set<number>();
+    const deadline = performance.now() + 10_000;
+    while (performance.now() < deadline) {
+      const opacity = Number(getComputedStyle(element).opacity);
+      if (opacity > 0 && opacity < 1) seen.add(opacity);
+      else if (seen.size > 0) break;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return seen.size;
+  });
+  await page.keyboard.press("Space");
+  // The clip shows about three new pictures during the dissolve.
+  expect(await steps).toBeGreaterThan(7);
+});

@@ -29,7 +29,6 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       entryFile: "index.html",
       html: `<div data-composition-id="main" data-width="64" data-height="64" data-duration="10"><div data-composition-src="scenes/card.html" data-start="1" data-duration="2"></div></div>`,
       fps: { num: 30, den: 1 },
-      quality: "standard",
       start: 36,
       end: 39,
       holds: [36, 38],
@@ -65,7 +64,6 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       );
       for (const change of [
         { start: 37, end: 40, holds: [37, 39] },
-        { quality: "high" as const },
         { fps: { num: 24, den: 1 } },
         { html: layer.html.replace('data-width="64"', 'data-width="32"') },
         { sources: { [scene]: "<div>new words</div>" } },
@@ -108,6 +106,8 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         `<script>window.addEventListener('hf-seek', e => draw(e.detail.time, '/card' + '.png'))</script>`,
       );
       await (await cache()).save(output);
+      await mkdir(join(projectDir, "renders"));
+      await writeFile(join(projectDir, "renders/last-export.mp4"), "export");
       expect(await (await cache()).restore(join(dir, "same.mov"))).toBe(true);
       const later = await cache({
         html: layer.html.replace('data-start="1"', 'data-start="3"'),

@@ -28,8 +28,8 @@ const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 test("NVENC parts get their tier's settings, one GOP and the capture path's colour tags", () => {
   for (const [quality, preset, cq] of [
     ["draft", "p3", "30"],
-    ["standard", "p5", "23"],
-    ["high", "p5", "20"],
+    ["standard", "p4", "23"],
+    ["high", "p4", "20"],
   ] as const) {
     const args = partEncoderArgs(
       sourceEncoder({ plan: plan(1920, 1080), fps, quality }, "h264_nvenc"),

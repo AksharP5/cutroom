@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { timelineWorkload } from "../scripts/timeline-performance";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { waitForPreview } from "./preview-ready";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
 import {
@@ -48,6 +49,11 @@ const budgets = {
     editorLayouts: 24, // 6 to 18
     editorForced: 24, // 0 to 16
     editorRestyled: 2800, // 1846
+  },
+  // Cross a dozen cuts at Fit. Inheriting the cursor on every body restyled over 30,000 elements.
+  hover: {
+    editorRestyled: 3000,
+    editorForced: 0,
   },
   // 40 pointer moves of 2 px on a clip, then Esc.
   drag: {
@@ -258,6 +264,10 @@ test(
     await fit();
 
     const { x: middle, y, right } = await timelinePick(page, clip);
+    await page.mouse.move(middle, y);
+    await measure("hover", () =>
+      page.mouse.move(middle + 60, y, { steps: 40 }),
+    );
     const pointerGesture = async (x: (step: number) => number, at = y) => {
       await page.mouse.move(x(0), at);
       await page.mouse.down();
@@ -276,9 +286,10 @@ test(
     const end = right - 1.25;
     await measure("trim", () => pointerGesture((step) => end - (step % 10)));
     await expect(page.locator('[data-clip-outline="talk-3"]')).toBeVisible();
+    await expect(page.locator('[data-clip-outline="voice-3"]')).toBeVisible();
 
-    await page.mouse.click(middle, y);
-    await expect(page.locator('[data-clip-outline="talk-3"]')).toBeVisible();
+    // Leave the trim handle without clicking the selected clip again.
+    await page.mouse.move(middle, y);
     await page.waitForTimeout(300);
     await measure("ripple delete", () =>
       edit(() => page.keyboard.press("Delete")),
@@ -403,5 +414,73 @@ test(
         results[gesture]!.preview.styles,
         `${gesture}: preview work seen`,
       ).toBeGreaterThan(0);
+  },
+);
+
+test(
+  "a change to one clip redraws its part of a 500-clip timeline, and only once",
+  { tag: "@performance" },
+  async ({ page, request }) => {
+    test.setTimeout(180_000);
+    await installWorkCounters(page);
+    await watchFilmstrip(page, false);
+    const project = await timelineWorkload(request, 500);
+    const { clips } = await readTimeline(request, project.id);
+    await page.goto(`/#project/${project.id}`);
+    await waitForPreview(page, { timing: true });
+    await waitForTimelineBodies(page);
+    await filmstripSettle(page, clips);
+    for (let step = 0; step < 10; step++)
+      await page.keyboard.press("Control+Equal");
+    await page.waitForTimeout(700);
+    await settle(page);
+    const bodyPaints = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { cutroomWork: { bodyPaints: number } })
+            .cutroomWork.bodyPaints,
+      );
+    const work = async (perform: () => Promise<unknown>) => {
+      const start = await bodyPaints();
+      const after = await page
+        .locator(".edit-stage")
+        .getAttribute("data-preview-ready");
+      await perform();
+      await waitForPreview(page, { after });
+      await settle(page);
+      return (await bodyPaints()) - start;
+    };
+
+    const { revision } = TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    );
+    const outside = await work(async () => {
+      const response = await request.post(
+        `/api/cutroom/projects/${project.id}/commands`,
+        {
+          data: {
+            composition: "index.html",
+            expectedRevision: revision,
+            commands: [{ type: "setClip", clipId: "voice-3", volume: 0.5 }],
+          },
+        },
+      );
+      expect(response.ok(), await response.text()).toBe(true);
+    });
+    expect(outside, "full redraws for another editor's level change").toBe(0);
+
+    const { x, y } = await timelinePick(
+      page,
+      await timelineClip(request, project.id, "voice-3"),
+    );
+    await page.mouse.click(x, y);
+    await expect(page.locator('[data-clip-outline="voice-3"]')).toBeVisible();
+    await settle(page);
+    expect(
+      await work(() => page.keyboard.press("x")),
+      "full redraws for a lift, as it is pressed and not as it is saved",
+    ).toBeLessThanOrEqual(1);
   },
 );

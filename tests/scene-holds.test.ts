@@ -16,8 +16,9 @@ import {
   storedTimeline,
   timelineReadbackMatches,
 } from "../src/server/timeline/composition";
-import { sceneAt, sceneRuns } from "../src/shared/timeline/scene";
+import { DEFAULT_HEAD, sceneAt, sceneRuns } from "../src/shared/timeline/scene";
 import { planFormat } from "../src/server/timeline/format";
+import { lintEdit } from "../src/server/hyperframes/editLint";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import { visibleAt, waitingForAngle } from "../src/client/pipeline/layers";
@@ -53,7 +54,13 @@ const run = (timeline: Timeline, commands: CommandInput[]) =>
       mediaLengths,
       frameSize,
       mediaSizes: new Map([
-        ["camera.mp4", { width: 1920, height: 1080 }],
+        [
+          "camera.mp4",
+          timeline.sources?.["camera.mp4"]?.size ?? {
+            width: 1920,
+            height: 1080,
+          },
+        ],
         ["screen.mp4", { width: 1280, height: 720 }],
       ]),
       newId: (base) => `${base}-${++ids}`,
@@ -151,6 +158,247 @@ const layoutKeys = (t: Timeline) => {
     ),
   );
 };
+
+/** Early versions saved the automatic framing in the picture without setting a head box. */
+function legacyCamera(
+  base: ReturnType<typeof setup>,
+  from: number,
+  to: number,
+) {
+  const src = "camera.mp4";
+  const camera = {
+    ...base.timeline.sources![src]!,
+    size: { width: 2560, height: 1440 },
+  };
+  const sources = { ...base.timeline.sources, [src]: camera };
+  const close = save(
+    base.html,
+    {
+      ...base.timeline,
+      sources: { ...sources, [src]: { ...camera, head: DEFAULT_HEAD } },
+    },
+    [{ type: "setScene", from, to, scene: "camera" }],
+  );
+  return {
+    html: close.html,
+    timeline: { ...close.timeline, sources },
+    camera,
+    sources,
+  };
+}
+
+test("older Camera close-ups survive unrelated edits until Head box is reset", () => {
+  const base = setup();
+  const src = "camera.mp4";
+  for (const to of [180, 90]) {
+    const close = legacyCamera(base, 0, to);
+    const { sources, camera } = close;
+    const old = settingsOf(close.timeline);
+    const loaded = parseComposition(close.html, old, { mediaLengths });
+    expect(settingsOf(loaded.timeline)).toEqual(old);
+    expect(
+      lintEdit(close.html, "index.html", old).map((f) => f.code),
+    ).not.toContain("scene_head_cropped");
+    const saved = save(loaded.html, loaded.timeline, [
+      { type: "setClip", clipId: "voice", volume: 0.5 },
+    ]);
+    const shot = (t: Timeline) => {
+      const clip = cam(t);
+      expect(sceneAt(clip, 0)).toBe("camera");
+      return clip.sceneSteps
+        ? sceneRuns(t, frameSize)(clip)[0]!.placement
+        : clip;
+    };
+    expect(shot(saved.timeline)).toMatchObject({ scaleX: 1.3333, y: 108 });
+    const wide = save(saved.html, saved.timeline, [
+      { type: "setSource", src, head: null },
+    ]);
+    expect(shot(wide.timeline)).toMatchObject({
+      scaleX: null,
+      y: null,
+      crop: null,
+    });
+    if (to === 90) {
+      expect(sceneAt(cam(wide.timeline), 90)).toBe("side");
+      const split = save(saved.html, saved.timeline, [
+        { type: "split", at: 90 },
+      ]);
+      expect(cam(split.timeline).scaleX).toBe(1.3333);
+      expect(
+        split.timeline.clips.find(
+          (c) => c.src === src && c.start === 90 && c.kind === "video",
+        )?.scene,
+      ).toBe("side");
+      const released = save(saved.html, saved.timeline, [
+        { type: "setSource", src, role: null },
+      ]);
+      expect(cam(released.timeline).keyframes?.scale?.[0]?.value.x).toBe(
+        1.3333,
+      );
+    } else {
+      const unmeasured = {
+        ...old,
+        sources: { ...sources, [src]: { role: "camera" as const } },
+      };
+      const mediaSizes = new Map([[src, camera.size]]);
+      const older = parseComposition(close.html, unmeasured, {
+        mediaLengths,
+        mediaSizes,
+      });
+      const changed = applyAll(
+        older.timeline,
+        [
+          CommandSchema.parse({
+            type: "setClip",
+            clipId: "voice",
+            volume: 0.5,
+          }),
+        ],
+        { mediaSizes, frameSize, mediaLengths },
+      );
+      expect(cam(changed).scaleX).toBe(1.3333);
+    }
+  }
+});
+
+test("restoring an old close-up leaves wide shots from the same file and the source settings alone", () => {
+  const base = setup();
+  const close = legacyCamera(base, 0, 180);
+  const settings = settingsOf(close.timeline);
+  for (const to of [90, 180]) {
+    const wide = save(base.html, close.timeline, [
+      { type: "setScene", from: 0, to, scene: "camera" },
+    ]);
+    const original = close.html.match(/<video id="cam"[^>]*><\/video>/)![0];
+    const restored = original
+      .replace('id="cam"', 'id="legacy"')
+      .replace('data-start="0"', 'data-start="6"')
+      .replace('data-link="take"', 'data-link="other"');
+    const html = wide.html.replace("</main>", restored + "</main>");
+    const { html: written, timeline: after } = save(html, close.timeline, [
+      { type: "setClip", clipId: "voice", volume: 0.5 },
+    ]);
+    expect(after.clips.find((c) => c.id === "legacy")).toMatchObject({
+      scaleX: 1.3333,
+      y: 108,
+    });
+    expect(sceneAt(cam(after), 0)).toBe("camera");
+    expect(
+      sceneRuns(after, frameSize)(cam(after))[0]!.placement.scaleX,
+    ).toBeNull();
+    expect(settingsOf(after)).toEqual(settings);
+    expect(
+      lintEdit(written, "index.html", settingsOf(after)).map((f) => f.code),
+    ).not.toContain("scene_head_cropped");
+  }
+});
+
+for (const [position, from, to, at] of [
+  ["before", 0, 90, 120],
+  ["after", 90, 180, 60],
+] as const) {
+  test(`rejoin an older Camera shot ${position} a split in Side by side`, () => {
+    const original = legacyCamera(setup(true), from, to);
+    const split = save(original.html, original.timeline, [
+      { type: "split", at },
+    ]);
+    const right = split.timeline.clips.find(
+      (c) => c.src === "camera.mp4" && c.start === at,
+    )!;
+    const joined = save(split.html, split.timeline, [
+      { type: "join", from: "cam", to: right.id },
+    ]);
+    const shots = sceneRuns(joined.timeline, frameSize)(cam(joined.timeline));
+    expect(shots.map((s) => s.frame)).toEqual([0, 90]);
+    expect(shots.find((s) => s.frame === from)!.placement.scaleX).toBe(1.3333);
+  });
+}
+
+test("a ripple trim restores the old close-up across a cut inside Side by side", () => {
+  const original = legacyCamera(setup(true), 0, 60);
+  const html = original.html.replace(
+    "</main>",
+    `<audio id="bed" src="bed.wav" data-track-index="2" data-start="0" data-duration="3"></audio>
+<audio id="vo" src="voice.wav" data-track-index="3" data-start="0" data-duration="${80 / 30}"></audio>
+<audio id="tail" src="voice.wav" data-track-index="3" data-start="${80 / 30}" data-media-start="3" data-duration="3"></audio></main>`,
+  );
+  const held = save(html, original.timeline, [
+    { type: "setScene", from: 120, to: 180, scene: "inset" },
+  ]);
+  const trim = (to: number) => ({
+    type: "trim" as const,
+    clipId: "bed",
+    edge: "end" as const,
+    ripple: true,
+    to,
+  });
+  const cut = save(held.html, held.timeline, [trim(70)]);
+  const restored = save(cut.html, cut.timeline, [trim(90)]);
+  expect(cam(restored.timeline).duration).toBe(180);
+  expect(cam(restored.timeline).sceneSteps).toEqual(
+    cam(held.timeline).sceneSteps,
+  );
+  expect(
+    sceneRuns(restored.timeline, frameSize)(cam(restored.timeline))[0]!
+      .placement.scaleX,
+  ).toBe(1.3333);
+
+  // A cut word makes the voice restore ten frames from each side in separate steps.
+  const scripted = run(
+    { ...held.timeline, cutWords: { "voice.wav": [[80 / 30, 3]] } },
+    [trim(70)],
+  );
+  const back = run(scripted, [trim(90)]);
+  expect(
+    back.clips
+      .filter((c) => c.kind === "video")
+      .map((c) => [c.start, c.duration]),
+  ).toEqual([
+    [0, 180],
+    [0, 180],
+  ]);
+  expect(cam(back).sceneSteps).toEqual(cam(held.timeline).sceneSteps);
+});
+
+for (const [edge, close, at, wide, to] of [
+  ["start", 90, 60, 0, 30],
+  ["end", 0, 120, 150, 150],
+] as const) {
+  test(`Join protects wide Camera shots trimmed off the ${edge}`, () => {
+    const original = legacyCamera(setup(true), close, close + 90);
+    const split = save(original.html, original.timeline, [
+      { type: "split", at },
+    ]);
+    const right = split.timeline.clips.find(
+      (c) => c.src === "camera.mp4" && c.start === at,
+    )!;
+    const changed = save(split.html, split.timeline, [
+      { type: "setScene", from: wide, to: wide + 30, scene: "camera" },
+    ]);
+    const trimmed = save(changed.html, changed.timeline, [
+      { type: "trim", clipId: edge === "start" ? "cam" : right.id, edge, to },
+    ]);
+    expect(() =>
+      run(trimmed.timeline, [{ type: "join", from: "cam", to: right.id }]),
+    ).toThrow(/framing differs/);
+  });
+}
+
+test("joining an older close-up to a new wide Camera shot cannot silently zoom the wide shot", () => {
+  const original = legacyCamera(setup(true), 0, 90);
+  const split = save(original.html, original.timeline, [
+    { type: "split", at: 120 },
+  ]);
+  const right = split.timeline.clips.find(
+    (c) => c.src === "camera.mp4" && c.start === 120,
+  )!;
+  const wide = save(split.html, split.timeline, [
+    { type: "setScene", from: 120, to: 180, scene: "camera" },
+  ]);
+  expect(() =>
+    run(wide.timeline, [{ type: "join", from: "cam", to: right.id }]),
+  ).toThrow(/framing differs/);
+});
 
 test("a scene three frames before a dissolve changes no sound, FX, link or transition", () => {
   const base = setup();
@@ -380,6 +628,35 @@ test("a constant speed change shows each held layout and keyframe on the source 
     expect([19, 20, 21].map((f) => sceneAt(cam(third.timeline), f))).toEqual([
       "side",
       shown,
+      "side",
+    ]);
+  }
+});
+
+test("a speed ramp shows each held layout on the source frames it was set on", () => {
+  const base = setup(true);
+  const held = save(base.html, base.timeline, [
+    { type: "setScene", from: 60, to: 120, scene: "inset" },
+  ]);
+  const ramped = save(held.html, held.timeline, [
+    {
+      type: "setSpeed",
+      clipId: "cam",
+      points: [
+        { frame: 0, speed: 2, ease: "hold" },
+        { frame: 45, speed: 1 },
+      ],
+    },
+  ]);
+  for (const id of ["cam", "scr"]) {
+    const clip = ramped.timeline.clips.find((c) => c.id === id)!;
+    // Source frame 60 plays at 30, and 120 at 75: 90 frames by 45, then 30 more.
+    expect([0, 29, 30, 74, 75, 89].map((f) => sceneAt(clip, f))).toEqual([
+      "side",
+      "side",
+      "inset",
+      "inset",
+      "side",
       "side",
     ]);
   }
@@ -769,6 +1046,39 @@ test("a piece with a picture dissolve still takes a layout change partway throug
     cam(dissolved.timeline).transitionOut,
   );
   expect(cam(held.timeline).transitionOut?.kind).toBe("dissolve");
+  // The piece with the layout change still fades at the cut when it exports from the sources.
+  const fades = (saved: typeof held) => {
+    const plan = planDirectExport(
+      saved.html.replace(
+        "<head>",
+        "<head><style>body { background: #000 }</style>",
+      ),
+      { num: 30, den: 1 },
+      { start: 0, end: 180 },
+      undefined,
+      undefined,
+      layouts(saved.timeline),
+    );
+    if ("reason" in plan) throw new Error(plan.reason);
+    return plan.segments.flatMap((run) => {
+      const fade =
+        run.kind === "capture"
+          ? run.reason
+          : [run, ...(run.under ?? [])].find(({ dissolve }) => dissolve)
+              ?.dissolve;
+      return fade ? [{ start: run.start, end: run.end, fade }] : [];
+    });
+  };
+  const fade = { start: 85, frames: 10, edge: "in" as const };
+  expect(fades(dissolved)).toEqual([
+    { start: 85, end: 90, fade },
+    { start: 90, end: 95, fade },
+  ]);
+  expect(fades(held)).toEqual(fades(dissolved));
+  const later = save(dissolved.html, dissolved.timeline, [
+    { type: "setScene", from: 120, to: 150, scene: "inset" },
+  ]);
+  expect(fades(later)).toEqual(fades(dissolved));
 });
 
 test("a layout released to None everywhere, or by clearing the role, takes the next manual move", () => {

@@ -26,9 +26,12 @@ export function sourceCache<T>(open: (path: string) => Promise<T>) {
       const current = opened.get(path);
       return !!current && ready.has(current);
     },
+    /** Whether any file had failed. */
     forgetFailures() {
+      const any = failed.size > 0;
       for (const path of failed) opened.delete(path);
       failed.clear();
+      return any;
     },
     remove(path: string) {
       const found = opened.get(path);

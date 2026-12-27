@@ -7,6 +7,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { seekFrame } from "./position-helpers";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 
 // A trace snapshots every frame after each step, which slows stepping enough to hide the race.
@@ -50,9 +51,7 @@ async function resting(page: Page, frame: number) {
           : [`${element.id}: ${names.join(", ")}`];
       }),
     ),
-    picture: (await page.locator(".edit-picture").screenshot()).toString(
-      "base64",
-    ),
+    picture: (await capture(page.locator(".edit-picture"))).toString("base64"),
   };
 }
 

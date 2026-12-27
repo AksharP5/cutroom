@@ -15,6 +15,8 @@ export interface SelectedClip {
   kind: ClipKind;
   start: number;
   end: number;
+  /** The one part of it that is picked, as layer_text_list names it. */
+  part?: string;
 }
 
 export interface EditorContext {
@@ -25,6 +27,8 @@ export interface EditorContext {
   selectedElementIds: string[];
   /** The selected clips by name, for the agent. */
   selectedClips?: SelectedClip[];
+  /** The one picked element that is in no clip, as layer_text_list names it. */
+  selectedPart?: string;
   /** The In and Out marks in seconds, Out exclusive; absent when neither is set. */
   range?: { in: number | null; out: number | null };
 }

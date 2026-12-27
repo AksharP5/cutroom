@@ -1,6 +1,6 @@
 import { parse, defaultTreeAdapter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { localMediaPath } from "../../shared/media";
+import { localMediaPath, sourceUrl } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import {
@@ -247,7 +247,7 @@ export async function auditionDocument(
   const standby: string[] = [];
   for (const [index, version] of clip.versions.entries()) {
     if (index === active) continue;
-    // The document's base is the project folder, so a version is written from there.
+    // The document's base is the project folder, so a version's address is written from there.
     const path = localMediaPath(composition, version.src);
     if (
       path === null ||
@@ -255,6 +255,7 @@ export async function auditionDocument(
       path.split("/").some((part) => part.startsWith("."))
     )
       continue;
+    const url = sourceUrl("", path);
     const kept = Object.entries(element.attrs).filter(
       ([name]) => !OWN_ATTRIBUTES.has(name),
     );
@@ -263,7 +264,7 @@ export async function auditionDocument(
       ["data-cutroom-version", String(index)],
     ];
     if (clip.kind === "image") {
-      standby.push(`<img${attributeMarkup([...own, ["src", path], ...kept])}>`);
+      standby.push(`<img${attributeMarkup([...own, ["src", url], ...kept])}>`);
       continue;
     }
     const scene = await readSource(project, path).then(
@@ -278,7 +279,7 @@ export async function auditionDocument(
     standby.push(
       `<div${attributeMarkup([
         ...own,
-        ["data-composition-src", path],
+        ["data-composition-src", url],
         ["data-composition-id", id],
         ...(scene["data-width"]
           ? [["data-width", scene["data-width"]] as const]
@@ -376,7 +377,7 @@ function mediaAudition(
         path.split("/").some((part) => part.startsWith("."))
       )
         continue;
-      const url = path.split("/").map(encodeURIComponent).join("/");
+      const url = sourceUrl("", path);
       // The element starts at the transition handle, on the clip's own source map.
       const start =
         sourceAtEdge(

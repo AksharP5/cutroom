@@ -7,13 +7,13 @@ import type { Background } from "../../../shared/timeline/background";
 import { GradeSlider } from "./ColorSection";
 import type { Clip } from "../../../shared/timeline/schema";
 import { matteModelSize } from "../../../shared/matte";
+import { moveRadio } from "../../components/radioKeys";
 import { TimecodeText } from "../../components/TimecodeText";
 import { editTimeline } from "../timeline";
 import {
   cancelMatteModel,
   downloadMatteModel,
   retryMatte,
-  stopMatte,
   useClipMatte,
   useMatteView,
   useMattes,
@@ -68,10 +68,8 @@ export function BackgroundRow({
   // A failure or an empty clip shows the original picture, which is what Keep shows.
   const shown =
     removed && state !== "failed" && state !== "no-subject" ? "remove" : "keep";
-  /** Keep stops the clip's job and writes Keep whenever the project still says Remove. */
+  // Timeline sync stops the job only when no other clip still needs it.
   const keep = () => {
-    if (matte && "job" in matte && matte.job)
-      void stopMatte(projectId, matte.job);
     if (removed) void keepBackground(projectId, [clip]);
   };
   const choose = (mode: "keep" | "remove") => {
@@ -83,7 +81,7 @@ export function BackgroundRow({
         src: matte.src,
         from: matte.from,
         to: matte.to,
-      });
+      }).catch(() => {});
   };
   // Only the GPU footage pipeline draws the cutout; where HyperFrames draws the clip it is uncut.
   const pipelined = usePipeline(
@@ -120,6 +118,7 @@ export function BackgroundRow({
             className="inspector-segments"
             role="radiogroup"
             aria-label="Background"
+            onKeyDown={moveRadio}
           >
             {(["keep", "remove"] as const).map((mode) => (
               <button
@@ -327,6 +326,7 @@ function RefineRow({
           }
           onCommit={save}
           onReset={reset}
+          onCancel={() => useMatteView.setState({ draft: null })}
         />
         <output>{draft ?? background[edge]} px</output>
       </div>

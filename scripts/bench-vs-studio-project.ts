@@ -62,7 +62,6 @@ export const benchGrade = {
 
 export async function makeProject(
   directory: string,
-  graded = false,
   compatible = false,
   desktop?: "1080p" | "4k",
   format: "h264-30" | "h264-60" | "hevc-60" = "h264-30",
@@ -153,7 +152,7 @@ export async function makeProject(
   const cuts = Array.from(
     { length: count },
     (_, index) =>
-      `<video id="shot-${index}"${compatible ? "" : ' class="clip"'} src="${footage}" muted data-start="${index * clipSeconds}" data-duration="${clipSeconds}" data-media-start="${mediaStart(index, seconds)}" data-track-index="0"${graded ? ` data-color-grading='${JSON.stringify(benchGrade)}'` : ""} style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`,
+      `<video id="shot-${index}"${compatible ? "" : ' class="clip"'} src="${footage}" muted data-start="${index * clipSeconds}" data-duration="${clipSeconds}" data-media-start="${mediaStart(index, seconds)}" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>`,
   );
   const music = `<audio id="music" class="clip" src="music.m4a" data-start="0" data-duration="${length}" data-track-index="1" data-volume="0.5"></audio>`;
   const titles = Array.from(

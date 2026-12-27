@@ -21,6 +21,16 @@ export const PlaybackSampleSchema = z.strictObject({
   seek: z.boolean(),
   hidden: z.boolean(),
   exporting: z.boolean(),
+  playhead: z.int().nonnegative().optional(),
+  drawn: z.int().nonnegative().nullable().optional(),
+  runtimeTime: z.number().optional(),
+  clockAgeMs: z.int().nonnegative().nullable().optional(),
+  buffering: z.boolean().optional(),
+  seeking: z.boolean().optional(),
+  runtimePlaying: z.boolean().optional(),
+  audioPlaying: z.boolean().optional(),
+  muted: z.boolean().optional(),
+  stall: z.string().max(REASON_LENGTH).optional(),
 });
 export type PlaybackSample = z.infer<typeof PlaybackSampleSchema>;
 

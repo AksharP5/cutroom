@@ -119,7 +119,7 @@ test("selection follows the saved inset, but handles surround the whole fitted p
   };
   const camera = pictureLayer("camera", layer, 640, 360);
   expect(camera.hit(431, 151)).toBeNull();
-  expect(camera.hit(438, 151)).toEqual({
+  expect(camera.hit(438, 151)).toMatchObject({
     clipId: "camera",
     painted: true,
     box: { x: expect.closeTo(213.33, 6), y: 0, ...size },
@@ -136,7 +136,7 @@ test("selection follows the saved inset, but handles surround the whole fitted p
     360,
   );
   expect(screen.hit(108, 86)).toBeNull();
-  expect(screen.hit(108, 154)).toEqual({
+  expect(screen.hit(108, 154)).toMatchObject({
     clipId: "screen",
     painted: true,
     box: { x: 0, y: 90, width: 320, height: 180 },

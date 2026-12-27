@@ -87,18 +87,23 @@ export const SceneStrip = memo(function SceneStrip({
             }
             data-current={index === current || undefined}
             style={spanBox(run.from, run.to - run.from)}
-            onClick={() =>
+            onClick={() => {
+              const picked = marqueeSelection(
+                timeline,
+                [run.track],
+                run,
+                undefined,
+                linked,
+              );
               onSelect({
-                ...marqueeSelection(
-                  timeline,
-                  [run.track],
-                  run,
-                  undefined,
-                  linked,
-                ),
-                scene: { from: run.from, to: run.to },
-              })
-            }
+                ...picked,
+                scene: {
+                  from: run.from,
+                  to: run.to,
+                  clips: timeline.clips.filter(({ id }) => picked.ids.has(id)),
+                },
+              });
+            }}
           >
             <span>{SCENE_NAMES[run.scene]}</span>
           </button>

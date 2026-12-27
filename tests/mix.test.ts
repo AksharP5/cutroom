@@ -13,7 +13,7 @@ import {
   processCompositionAudio,
 } from "@hyperframes/engine";
 import { TimelineError, applyAll } from "../src/shared/timeline/apply";
-import { clipFades } from "../src/shared/timeline/mix";
+import { clipFades, openAutomation } from "../src/shared/timeline/mix";
 import {
   envelopeAt,
   envelopeHeight,
@@ -892,4 +892,30 @@ test("the right side of a Razor or ripple delete keeps the authored easing", () 
         3,
       );
   }
+});
+
+test("time opened inside a volume curve holds its level there and keeps the curve's shape on both sides", () => {
+  const lane = {
+    target: "volume",
+    points: [
+      { t: 0, v: 1, curve: 0.8 },
+      { t: 4, v: 0 },
+    ],
+  };
+  const opened = parseAutomation(
+    openAutomation(JSON.stringify({ version: 1, lanes: [lane] }), 1, 2)!,
+  ).lanes[0]!;
+  for (const [time, source] of [
+    [0.5, 0.5],
+    [1, 1],
+    [2, 1],
+    [3, 1],
+    [4, 2],
+    [5, 3],
+    [6, 4],
+  ] as const)
+    expect(sampleAutomationLane(opened, time)).toBeCloseTo(
+      sampleAutomationLane(lane, source),
+      3,
+    );
 });

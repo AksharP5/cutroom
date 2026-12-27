@@ -1,3 +1,5 @@
+import { ImportScriptSchema } from "../../shared/transcriptInput";
+import { importWords } from "../transcript/import";
 import {
   EDIT_HISTORY_HEADER,
   EDIT_SUMMARY_HEADER,
@@ -8,8 +10,8 @@ import { projectMutationGuard } from "./authorization";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { statSync, writeFileSync } from "node:fs";
-import { mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
 import { fileContentVersion } from "@hyperframes/studio-server";
@@ -34,7 +36,6 @@ import {
   RenameTimelineSchema,
   SourceWriteSchema,
   TranscribeInputSchema,
-  TranscriptImportSchema,
   PROJECT_DOCUMENT_PATH,
 } from "../../shared/project";
 import {
@@ -48,6 +49,8 @@ import {
 } from "../../shared/review";
 import type { ReviewActor } from "../../shared/review";
 import { AcceptRowSchema } from "../../shared/timeline/reviewChanges";
+import { CaptionTimesSchema } from "../../shared/captionLines";
+import { nearbyCaptions } from "../captions/nearby";
 import { HttpError } from "../../shared/errors";
 import {
   ExportDefaultsSchema,
@@ -60,11 +63,19 @@ import {
 } from "../../shared/media";
 import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
-import { nextExportName } from "../hyperframes/exportName";
+import { exportFolder, nextExportName } from "../hyperframes/exportName";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
+import { sweepLeftovers } from "./leftovers";
 import { listMedia } from "./media";
-import { mediaUses, relinkMedia, removeMedia, renameMedia } from "./mediaFiles";
+import {
+  emptyTrash,
+  mediaUses,
+  relinkMedia,
+  removeMedia,
+  renameMedia,
+  trashSize,
+} from "./mediaFiles";
 import { ReviewFileError, addAnnotation, reviewPosition } from "./review";
 import type { ReviewService } from "./review";
 import { ProjectFolderChangedError, readSource } from "./store";
@@ -72,9 +83,11 @@ import {
   timelineReplayEffects,
   createTimeline,
   duplicateTimeline,
+  renameScene,
   renameTimeline,
   timelineName,
 } from "./timelines";
+import { playedCompositions } from "./sceneSources";
 import { projectViews } from "./view";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
@@ -142,13 +155,13 @@ export function createProjectRoutes(
       201,
     ),
   );
-  api.post("/projects/import", async (c) =>
-    c.json(
-      await store.importProject(
-        parseInput(ImportProjectSchema, await c.req.json()),
-      ),
-    ),
-  );
+  api.post("/projects/import", async (c) => {
+    const project = await store.importProject(
+      parseInput(ImportProjectSchema, await c.req.json()),
+    );
+    void sweepLeftovers(project);
+    return c.json(project);
+  });
   api.get("/projects/:id", async (c) =>
     c.json(await store.get(c.req.param("id"))),
   );
@@ -160,7 +173,9 @@ export function createProjectRoutes(
     if (c.req.header(AGENT_HEADER) !== undefined)
       throw new HttpError(403, "Only the owner can say where a project moved.");
     const { path } = parseInput(RelocateProjectSchema, await c.req.json());
-    return c.json(await store.relocate(c.req.param("id"), path));
+    const project = await store.relocate(c.req.param("id"), path);
+    void sweepLeftovers(project);
+    return c.json(project);
   });
   // Removing only forgets the registry entry and requires direct access.
   api.delete("/projects/:id", async (c) => {
@@ -184,7 +199,7 @@ export function createProjectRoutes(
     const directory =
       !query.directory || query.directory === defaultDirectory
         ? defaultDirectory
-        : await realpath(query.directory);
+        : await exportFolder(query.directory);
     c.header("Cache-Control", "no-store");
     return c.json({
       directory,
@@ -260,10 +275,17 @@ export function createProjectRoutes(
     for (const file of media)
       if (named.get(`${file.sourceFile}\0${file.label}`)! > 1)
         file.label = file.mediaPath;
+    // Asking for a video's proxy starts making it, so only the open timeline's are asked for.
+    const played = await playedCompositions(
+      project.path,
+      (await projectViews.readOpen(project)) ?? "index.html",
+    );
     const videos = [
       ...new Set(
         media.flatMap((clip) =>
-          clip.kind === "video" ? [clip.mediaPath] : [],
+          clip.kind === "video" && played.has(clip.sourceFile)
+            ? [clip.mediaPath]
+            : [],
         ),
       ),
     ];
@@ -333,6 +355,15 @@ export function createProjectRoutes(
   api.post("/projects/:id/media/rename", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(MediaRenameSchema, await c.req.json());
+    if (/\.html?$/i.test(input.path)) {
+      const { composition, historyId } = await reviews.renameTimeline(
+        project,
+        c.req.header(AGENT_HEADER),
+        canonicalProjectPath(input.path),
+        () => renameScene(store, project, input, agentWho(c, project)),
+      );
+      return c.json({ path: composition, historyId });
+    }
     return c.json(
       await reviews.editAssets(
         project,
@@ -418,6 +449,11 @@ export function createProjectRoutes(
   api.post("/projects/:id/media/remove", async (c) => {
     const project = await store.get(c.req.param("id"));
     const input = parseInput(MediaRemoveSchema, await c.req.json());
+    if (exporting(project) === canonicalProjectPath(input.path))
+      throw new HttpError(
+        409,
+        `${input.path} is exporting. Wait for the export to finish or cancel it, then remove it.`,
+      );
     const result = await reviews.editAssets(
       project,
       c.req.header(AGENT_HEADER),
@@ -443,6 +479,16 @@ export function createProjectRoutes(
         409,
       );
     return c.json(result);
+  });
+  api.get("/projects/:id/media/trash", async (c) =>
+    c.json(await trashSize(await store.get(c.req.param("id")))),
+  );
+  api.delete("/projects/:id/media/trash", async (c) => {
+    if (c.req.header(AGENT_HEADER) !== undefined)
+      throw new HttpError(403, "Only the owner can empty a project's trash.");
+    const project = await store.get(c.req.param("id"));
+    await emptyTrash(store, project);
+    return c.json(await trashSize(project));
   });
   api.get("/projects/:id/source", async (c) =>
     c.json(
@@ -520,7 +566,7 @@ export function createProjectRoutes(
             }
             if (!source) {
               checkFolder();
-              await mkdir(dirname(absolute), { recursive: true });
+              await mkdirWithinProjectAsync(project.path, dirname(absolute));
               const destination = await projectWritePath(project, body.path, {
                 allowMissing: true,
               });
@@ -741,14 +787,20 @@ export function createProjectRoutes(
   });
   api.post("/projects/:id/transcripts/import", async (c) => {
     const project = await store.get(c.req.param("id"));
-    return c.json(
-      await transcripts.importTranscript(
-        project,
-        parseInput(TranscriptImportSchema, await c.req.json()),
-        { who: agentWho(c, project) },
-      ),
-      201,
+    const request = parseInput(ImportScriptSchema, await c.req.json());
+    const { input, skippedWords } = await importWords(
+      project,
+      request.sourceFile,
+      request,
     );
+    // Preserve the original HTTP contract for callers sending complete, identified words.
+    const replace =
+      request.replace ?? request.words?.every((word) => "id" in word) ?? false;
+    const imported = await transcripts.importTranscript(project, input, {
+      who: agentWho(c, project),
+      replace,
+    });
+    return c.json({ ...imported, ...(skippedWords && { skippedWords }) }, 201);
   });
   api.post("/projects/:id/transcribe", async (c) => {
     const project = await store.get(c.req.param("id"));
@@ -783,7 +835,12 @@ export function createProjectRoutes(
   api.post("/projects/:id/transcripts/:transcriptId/cuts", async (c) => {
     const project = await store.get(c.req.param("id"));
     const transcriptId = c.req.param("transcriptId");
-    const input = parseInput(CutWordsSchema, await c.req.json());
+    const body: unknown = await c.req.json();
+    const input = parseInput(CutWordsSchema, body);
+    const { captionTimes } = parseInput(
+      z.object({ captionTimes: CaptionTimesSchema }),
+      body,
+    );
     const transcript = (await store.document(project)).transcripts.find(
       (item) => item.id === transcriptId,
     );
@@ -800,6 +857,7 @@ export function createProjectRoutes(
           transcriptId,
           input,
           agentWho(c, project),
+          captionTimes,
         );
         review = result.review;
         label = result.label;
@@ -808,7 +866,7 @@ export function createProjectRoutes(
       input.noteId,
       {
         label: () => label,
-        shiftedClipIds: () => review?.shifted,
+        shiftedClips: () => review?.shifted,
         marks: () => review?.marks,
         movement: () => review?.movement,
       },
@@ -905,6 +963,15 @@ export function createProjectRoutes(
         ...result,
         ...effects,
         view: activeView,
+        ...(activeView?.timeline &&
+          input.captionTimes && {
+            nearbyCaptions: await nearbyCaptions(
+              project,
+              composition,
+              activeView.timeline,
+              input.captionTimes,
+            ),
+          }),
         history: await historySummary(project, history.list(), actor.who),
       });
       if (

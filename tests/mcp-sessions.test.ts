@@ -270,3 +270,45 @@ test("a call that reuses a running call's id is refused, and cancelling ends the
     await handler.dispose();
   }
 });
+
+test("cancelling one call of a batch still answers the others", async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let calls = 0;
+  const handler = createMcpHttpHandler({
+    fetch: async () => {
+      if (++calls === 2) entered.resolve();
+      await release.promise;
+      return Response.json({ id: "made" });
+    },
+  });
+  const { client, id } = await connect(handler);
+  const post = (body: object) =>
+    handler(new Request(request(id), { body: JSON.stringify(body) }));
+  const create = (id: number) => ({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/call",
+    params: { name: "project_create", arguments: { name: "Cut" } },
+  });
+  try {
+    const batch = post([create(7), create(8)]);
+    await entered.promise;
+    await post({
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: 7 },
+    });
+    release.resolve();
+    const answer = await batch;
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject([
+      { id: 7, error: { message: expect.stringContaining("Cancelled") } },
+      { id: 8, result: { content: [{ text: '{"id":"made"}' }] } },
+    ]);
+  } finally {
+    release.resolve();
+    await client.close();
+    await handler.dispose();
+  }
+});

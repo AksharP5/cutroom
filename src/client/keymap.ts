@@ -377,6 +377,11 @@ export const keymap = {
     label: "Fit the timeline, or return to the last zoom",
     keys: ["Shift+Z"],
   },
+  cutroomZoomToSelection: {
+    area: "View",
+    label: "Zoom to selection",
+    keys: ["Alt+Z"],
+  },
   viewZoomSubZoomIn: {
     area: "View",
     label: "Zoom the timeline in",
@@ -616,6 +621,7 @@ export const keymap = {
     label: "Delete keyframe",
     keys: ["Alt+]"],
   },
+  cutroomRecordMove: { area: "Edit", label: "Record move", keys: ["Alt+R"] },
   editSnapping: { area: "Tools", label: "Snapping", keys: ["Alt+C"] },
   editScrubAudio: {
     area: "Tools",

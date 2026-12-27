@@ -18,7 +18,13 @@ import {
   RATE_TARGET,
   serializeAutomation,
 } from "@hyperframes/core/audio-automation";
-import { clipBox, clipsByTrack, trackRows } from "../src/client/timeline/math";
+import {
+  clipBox,
+  clipGap,
+  clipsByTrack,
+  spanBox,
+  trackRows,
+} from "../src/client/timeline/math";
 import type { Row, RowLayout, RowSizes } from "../src/client/timeline/math";
 import {
   MEDIA_DRAG_TYPE,
@@ -306,6 +312,7 @@ function mountLaneHarness(init: HarnessOptions): MountedHarness {
     linkedSelection: true,
     tool: init.tool ?? "pointer",
     snapping: init.snapping ?? false,
+    beats: null,
     lanes: lanesRef,
     viewport: viewportRef,
     bodies: bodiesRef,
@@ -1267,5 +1274,114 @@ describe("place() incremental DOM updates", () => {
     expect(c1El.hidden).toBe(false);
     // Orphan is still not in base timeline, so place(timeline, timeline) hides it consistently with original behavior.
     expect(orphanEl.hidden).toBe(true);
+  });
+
+  test("a trimmed clip keeps its speed points, volume points and outline true to its new length, and its speed line drags it sideways", () => {
+    const lane = (target: string, points: { t: number; v: number }[]) =>
+      serializeAutomation({
+        version: HF_AUDIO_AUTOMATION_VERSION,
+        lanes: [{ target, points }],
+      });
+    const timeline = normalizeTimeline({
+      fps: FPS,
+      duration: 240,
+      tracks: [makeTrack(0, "video"), makeTrack(1, "audio")],
+      clips: [
+        makeClip("ramp", 0, 0, 120, {
+          automation: lane(RATE_TARGET, [
+            { t: 1, v: 1 },
+            { t: 3.5, v: 2 },
+          ]),
+        }),
+        makeClip("sound", 1, 0, 120, {
+          kind: "audio",
+          hasAudio: true,
+          automation: lane("volume", [
+            { t: 1, v: 1 },
+            { t: 3.5, v: 0.5 },
+          ]),
+        }),
+      ],
+      markers: [],
+      range: { in: null, out: null },
+    });
+    const harness = mountLaneHarness({
+      timeline,
+      ppf: 2,
+      snapping: false,
+      populateDom(lanes, tl, doc) {
+        for (const clip of tl.clips)
+          appendClipNodes(lanes, doc, clip, {
+            withOutline: true,
+            withMix: clip.hasAudio,
+            withSpeed: !clip.hasAudio,
+          });
+        const speed = lanes.querySelector("[data-clip-speed]")!;
+        const last = doc.createElement("span");
+        last.setAttribute("data-speed-point", "1");
+        const line = doc.createElement("span");
+        line.setAttribute("data-speed", "line");
+        speed.append(last, line);
+        for (const index of [0, 1]) {
+          const point = doc.createElement("i");
+          point.setAttribute("data-point", String(index));
+          lanes.querySelector("[data-clip-mix]")!.append(point);
+        }
+      },
+    });
+    const find = (selector: string) =>
+      harness.lanes.querySelector(selector) as HTMLElement;
+    const { handlers } = harness.getGestures();
+    const rows = trackRows(timeline.tracks, ROW_SIZES).rows;
+    const press = (target: string, track: number, x: number, to: number) => {
+      const row = rows.find((item) => item.track.index === track)!;
+      const y = 50 + row.top + row.height - 4;
+      handlers.onPointerDown(
+        makePointerEvent(find(target), harness.lanes, x, y),
+      );
+      handlers.onPointerMove(
+        makePointerEvent(find(target), harness.lanes, to, y),
+      );
+      harness.flushRaf();
+      return y;
+    };
+
+    press('[data-clip="ramp"]', 0, 338, 218);
+    expect(find('[data-speed-point="0"]').style.getPropertyValue("--at")).toBe(
+      "50%",
+    );
+    expect(find('[data-speed-point="1"]').hidden).toBe(true);
+    expect(find('[data-clip="ramp"]').style.transform).toBe(
+      "translate(0px, 0px) scaleX(0.5)",
+    );
+    const outline = find('[data-clip-outline="ramp"]').style;
+    expect(outline.transform).toBe("translate(0px, 0px) scaleX(1)");
+    expect(outline.width).toBe(
+      `calc(${spanBox(0, 120, clipGap(120, 2)).width} * 0.5)`,
+    );
+    handlers.onPointerCancel();
+    expect(find('[data-speed-point="0"]').style.getPropertyValue("--at")).toBe(
+      "25%",
+    );
+    expect(find('[data-speed-point="1"]').hidden).toBe(false);
+    expect(outline.width).toBe(spanBox(0, 120, clipGap(120, 2)).width);
+
+    harness.stepFrame(1000);
+    press('[data-clip="sound"]', 1, 338, 218);
+    expect(find('[data-point="0"]').hidden).toBe(false);
+    expect(find('[data-point="1"]').hidden).toBe(true);
+    handlers.onPointerCancel();
+    expect(find('[data-point="1"]').hidden).toBe(false);
+
+    harness.stepFrame(1000);
+    const y = press('[data-speed="line"]', 0, 200, 260);
+    handlers.onPointerUp(
+      makePointerEvent(find('[data-speed="line"]'), harness.lanes, 260, y, {
+        timeStamp: 1500,
+      }),
+    );
+    expect(harness.edits.at(-1)?.commands).toMatchObject([
+      { type: "move", clipIds: ["ramp"], by: 30 },
+    ]);
   });
 });

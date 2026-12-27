@@ -9,6 +9,7 @@ import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { MIXED_GREYS } from "./blend-greys";
+import { BT709 } from "./export-fixture";
 import { projectFixture } from "./project-fixture";
 
 const WIDTH = 320;
@@ -87,20 +88,15 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       });
       const inside = (name: string) => join(project.path, name);
       const size = `${WIDTH}x${HEIGHT}`;
-      const h264 = [
-        ...["-c:v", "libx264", "-crf", "4", "-pix_fmt", "yuv420p"],
-        ...["-color_primaries", "bt709", "-color_trc", "bt709"],
-        ...["-colorspace", "bt709"],
-      ];
-      const bt709 = "scale=out_color_matrix=bt709:out_range=tv";
+      const h264 = ["-c:v", "libx264", "-crf", "4"];
       await generate(
         inside("base.mp4"),
-        `testsrc2=s=${size}:r=30:d=3,format=rgb24,drawbox=w=${WIDTH / 2}:color=0x606060:t=fill,${bt709}`,
+        `testsrc2=s=${size}:r=30:d=3,format=rgb24,drawbox=w=${WIDTH / 2}:color=0x606060:t=fill,${BT709}`,
         h264,
       );
       await generate(
         inside("leak.mp4"),
-        `color=0xa0a0a0:s=${size}:r=30:d=3,format=rgb24,${bt709}`,
+        `color=0xa0a0a0:s=${size}:r=30:d=3,format=rgb24,${BT709}`,
         h264,
       );
       await generate(

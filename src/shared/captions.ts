@@ -1,20 +1,21 @@
 import { z } from "zod";
 import { fontFamily } from "./timeline/elementStyle";
 import { KeyframeValueSchemas } from "./timeline/schema";
+import type { TranscriptView } from "./project";
 
 export const CaptionWordTransformSchema = z.strictObject({
   x: KeyframeValueSchemas.position.shape.x
     .optional()
-    .describe("Horizontal offset in composition pixels"),
+    .describe("Composition pixels right"),
   y: KeyframeValueSchemas.position.shape.y
     .optional()
-    .describe("Vertical offset in composition pixels"),
+    .describe("Composition pixels down"),
   scale: KeyframeValueSchemas.scale.shape.x
     .optional()
-    .describe("Uniform scale, where 1 is the word's original size"),
+    .describe("1 is the word's original size"),
   rotation: KeyframeValueSchemas.rotation
     .optional()
-    .describe("Clockwise rotation in degrees"),
+    .describe("Degrees clockwise"),
 });
 export type CaptionWordTransform = z.infer<typeof CaptionWordTransformSchema>;
 export const CAPTION_WORD_TRANSFORM_DEFAULTS = {
@@ -56,6 +57,8 @@ export const replaceBareWord = (text: string, word: string) =>
 const seconds = z.number().finite().nonnegative();
 const wordId = z.string().min(1).max(200);
 const wordText = z.string().min(1).max(2_000);
+/** The most spoken words one correction covers. */
+export const MAX_CORRECTED_WORDS = 4;
 const wordTransforms = z.record(wordId, CaptionWordTransformSchema);
 const captionLines = z.array(z.array(wordId).min(1).max(100)).max(50_000);
 const captionColor = z
@@ -124,6 +127,8 @@ export const CaptionGroupSchema = z
   .object({
     start: seconds,
     end: seconds,
+    /** The line ends early, where the timeline cuts away to another clip. */
+    cutAway: z.boolean().optional(),
     words: z.array(CaptionWordSchema).min(1).max(100),
   })
   .refine(
@@ -136,8 +141,11 @@ export const CaptionsSchema = z.object({
   transcriptId: z.string().min(1).max(200),
   layout: CaptionLayoutSchema.optional(),
   groups: z.array(CaptionGroupSchema).max(50_000),
-  /** Corrections also belong to words which are temporarily cut from these lines. */
-  edits: z.record(wordId, wordText).default({}),
+  /**
+   * Corrections also belong to words which are temporarily cut from these lines. A word whose
+   * correction is empty shows with the word before it, as "room" does in "Cut room" read as "Cutroom".
+   */
+  edits: z.record(wordId, wordText.or(z.literal(""))).default({}),
   wordTransforms: wordTransforms.default({}),
 });
 
@@ -192,55 +200,60 @@ export const CaptionsViewSchema = z.object({
   edits: z.record(z.string(), z.string()),
   /** Geometry overrides by transcript word ID. */
   wordTransforms: wordTransforms.default({}),
+  /** What an agent should know about how these captions sit on the picture. */
+  notices: z.array(z.string()).optional(),
 });
 
-const noteId = z
-  .string()
-  .min(1)
-  .optional()
-  .describe(
-    "The claimed review note this edit addresses; required when several notes are claimed",
-  );
-const transcriptId = z
-  .string()
-  .min(1)
-  .describe("Transcript ID from transcripts_list");
+/** The captions to read, and the seconds of the composition to read their lines from. */
+export const CaptionsRangeSchema = z.object({
+  transcriptId: z
+    .string()
+    .optional()
+    .describe("One transcript's captions; omit for all"),
+  from: z.coerce
+    .number()
+    .nonnegative()
+    .optional()
+    .describe("Composition seconds; lines ending after it are returned"),
+  to: z.coerce
+    .number()
+    .positive()
+    .optional()
+    .describe("Composition seconds; lines starting before it are returned"),
+});
+
+const noteId = z.string().min(1).optional();
+const transcriptId = z.string().min(1);
 export const CaptionsEditSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("layout"),
     transcriptId,
     bottom: CaptionLayoutSchema.shape.bottom
       .nullable()
-      .describe(
-        "Height from the bottom as a percentage of the picture. Null restores automatic placement.",
-      ),
+      .describe("Percent of the picture up from the bottom."),
     fontSize: CaptionLayoutSchema.shape.fontSize
       .nullable()
-      .describe(
-        "Font size in picture pixels. Scales with the shorter side. Null restores automatic size.",
-      ),
+      .describe("Picture pixels. Scales with the shorter side."),
     textColor: captionColor
       .nullable()
       .optional()
-      .describe("Caption text as #rrggbb. Null restores white."),
+      .describe("#rrggbb. Null is white."),
     highlightColor: captionColor
       .nullable()
       .optional()
-      .describe(
-        "Spoken word or highlight block as #rrggbb. Null restores the default.",
-      ),
+      .describe("Spoken word or highlight block, #rrggbb."),
     wordsPerLine: CaptionLayoutSchema.shape.wordsPerLine.describe(
-      "Maximum words per automatic line. Null restores automatic length. Chosen splits and joins stay.",
+      "Maximum words per automatic line. Chosen splits and joins stay.",
     ),
     hold: z
       .boolean()
       .optional()
-      .describe("Keep each line visible until the next starts."),
+      .describe("Keep each line up until the next starts."),
     lines: captionLines
       .nullable()
       .optional()
       .describe(
-        "Split or join layout.lines from captions_list. Keep the same word IDs in the same order, including temporarily cut words. Null restores automatic line breaks.",
+        "Lines from captions_list, split or joined: every word ID between the first and last, in order, cut words too. Other lines stay.",
       ),
     noteId,
   }),
@@ -249,19 +262,17 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       action: z.literal("generate"),
       transcriptId,
       style: CaptionStyleSchema.optional().describe(
-        "Defaults to the captions' current style, or karaoke for new captions",
+        "Defaults to the current style, or karaoke for new captions",
       ),
       replaceHandEdits: z
         .boolean()
         .optional()
         .describe(
-          "Required to rewrite captions whose captions_list handEdits is not empty: it replaces those edits",
+          "Required when handEdits is not empty: it replaces those edits",
         ),
       noteId,
     })
-    .describe(
-      "Write the transcript's captions as one captions clip on its own track, or rewrite existing ones to follow the transcript's current timing and cuts. Edited words keep their text.",
-    ),
+    .describe("Write the captions for the current timing and cuts."),
   z
     .object({
       action: z.literal("style"),
@@ -269,62 +280,69 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       style: CaptionStyleSchema,
       noteId,
     })
-    .describe("Change existing captions' look; words and timing stay."),
+    .describe("Change the look of existing captions."),
   z
     .object({
       action: z.literal("font"),
       transcriptId,
       font: captionFont.describe(
-        "A family the project declares with @font-face (fonts_list), or null for the default: Instrument Sans where the timeline declares it, otherwise Inter",
+        "A family from fonts_list, or null for the default",
       ),
       noteId,
     })
-    .describe("Change existing captions' font; words and timing stay."),
-  z
-    .object({
-      action: z.literal("word"),
-      transcriptId,
-      wordId: z.string().min(1).max(200),
-      text: z
-        .string()
-        .max(200)
-        .overwrite(captionText)
-        .refine((text) => text.length > 0, "A caption word cannot be empty.")
-        .describe(
-          "The word as captions show it. The transcript keeps its own text; regenerating keeps this edit",
-        ),
-      noteId,
-    })
-    .describe("Change one caption word's text."),
+    .describe("Change the font of existing captions."),
+  z.object({
+    action: z.literal("word"),
+    transcriptId,
+    wordId: z.string(),
+    text: z
+      .string()
+      .max(200)
+      .overwrite(captionText)
+      .refine((text) => text.length > 0, "A caption word cannot be empty.")
+      .describe(
+        "As captions show it, kept when regenerating. The transcript keeps its own text",
+      ),
+    noteId,
+  }),
   z
     .object({
       action: z.literal("words"),
       transcriptId,
-      wordIds: z.array(wordId).min(1).max(200_000),
+      wordIds: z
+        .array(
+          z.union([
+            z.string(),
+            z.array(z.string()).min(1).max(MAX_CORRECTED_WORDS),
+          ]),
+        )
+        .min(1)
+        .max(200_000)
+        .describe(
+          'Nest neighbouring ids for a name heard as several words: [["w1","w2"],"w9"]',
+        ),
       text: z
         .string()
         .max(200)
         .overwrite(captionText)
         .refine((text) => text.length > 0, "A caption word cannot be empty.")
-        .describe("The word to show, without the punctuation around it"),
+        .describe("Without punctuation around it"),
       noteId,
     })
     .describe(
-      "Show the same corrected word for several transcript words, such as a name misheard throughout. Each keeps the punctuation around it. Cut words take the correction too.",
+      "Correct several words at once, such as a name misheard throughout. Each keeps its punctuation; cut words change too.",
     ),
   z
     .object({
       action: z.literal("transform"),
       transcriptId,
-      wordIds: z.array(wordId).min(1).max(200_000),
+      wordIds: z.array(z.string()).min(1).max(200_000),
       transform: CaptionWordTransformSchema.nullable().describe(
-        "Set the specified properties on each word. Pass null to reset every property on selected words.",
+        "Properties to set on each word; null resets them all.",
       ),
       noteId,
     })
-    .describe(
-      "Move, scale or rotate selected caption words without changing their text or timing.",
-    ),
+    .describe("Move, scale or rotate words; text and timing stay."),
 ]);
 
 /** Limits that keep an imported subtitle file within what an editor session can hold. */
@@ -355,6 +373,43 @@ export type CaptionWord = z.infer<typeof CaptionWordSchema>;
 export type CaptionGroup = z.infer<typeof CaptionGroupSchema>;
 export type Captions = z.infer<typeof CaptionsSchema>;
 export type CaptionsView = z.infer<typeof CaptionsViewSchema>;
+export type CaptionsRange = z.infer<typeof CaptionsRangeSchema>;
 export type CaptionsEdit = z.infer<typeof CaptionsEditSchema>;
 export type SubtitleFormat = z.infer<typeof SubtitleFormatSchema>;
 export type SubtitleImport = z.infer<typeof SubtitleImportSchema>;
+
+/**
+ * A transcript's words wherever captions show them: each at its place in the script, then again
+ * at each other place it plays, such as a quote the video opens on. A clip that repeats words
+ * while others are spoken adds none, since only one line fits at once.
+ */
+export function captionedWords({
+  words,
+  clips,
+}: Pick<TranscriptView, "words" | "clips">) {
+  const shown = words.flatMap(({ timelineStart }) => timelineStart ?? []);
+  const repeats: TranscriptView["words"] = [];
+  let reached = -Infinity;
+  for (const clip of clips) {
+    const own = new Set<number | null>();
+    const plays = clip.words
+      .flatMap((word) => {
+        if (typeof word !== "number") return [word];
+        own.add(words[word]!.timelineStart);
+        return [];
+      })
+      .sort((a, b) => a.timelineStart - b.timelineStart);
+    if (!plays.length) continue;
+    const first = plays[0]!.timelineStart;
+    const last = plays.at(-1)!.timelineStart;
+    if (
+      first <= reached ||
+      shown.some((at) => at >= first && at <= last && !own.has(at))
+    )
+      continue;
+    reached = last;
+    for (const { index, ...play } of plays)
+      repeats.push({ ...words[index]!, scrap: undefined, ...play });
+  }
+  return repeats.length ? [...words, ...repeats] : words;
+}

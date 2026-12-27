@@ -21,7 +21,8 @@ export type ScriptRevision = "saving" | number;
 export const scriptEdits = createStore<{
   projectId: string;
   composition: string;
-  cutAt?: number | "selection" | null;
+  /** A preselected word follows from its start. Direct edits follow from the current frame. */
+  cutAt?: number | "word" | "selection" | null;
   /** Null when no refusal came back: the edit may have saved before its reply was lost. */
   saved: Promise<
     boolean | { splice: number; entry: string; revision: string } | null

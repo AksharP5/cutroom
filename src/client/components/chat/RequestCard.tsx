@@ -55,6 +55,8 @@ export function RequestCard({
     });
   }, [batch, timeline]);
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
+  /** Typed beside the ticks of a question that takes several answers. */
+  const [added, setAdded] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [showInput, setShowInput] = useState(false);
@@ -64,7 +66,10 @@ export function RequestCard({
     setSending(true);
     setError("");
     try {
-      await onRespond(decision, answers, always);
+      const given = { ...answers };
+      for (const [id, text] of Object.entries(added))
+        if (text.trim()) given[id] = [...(answers[id] ?? []), text];
+      await onRespond(decision, given, always);
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -172,12 +177,7 @@ export function RequestCard({
                   setAnswers((current) => {
                     if (!question.multiple)
                       return { ...current, [question.id]: option };
-                    const value = current[question.id];
-                    const selected = Array.isArray(value)
-                      ? value
-                      : value
-                        ? [value]
-                        : [];
+                    const selected = [...(current[question.id] ?? [])];
                     return {
                       ...current,
                       [question.id]: event.target.checked
@@ -192,14 +192,12 @@ export function RequestCard({
           ))}
           <input
             aria-label={`Answer: ${question.question}`}
-            value={
-              typeof answers[question.id] === "string"
-                ? answers[question.id]
-                : ""
-            }
-            onChange={(event) =>
-              setAnswers({ ...answers, [question.id]: event.target.value })
-            }
+            value={(question.multiple ? added : answers)[question.id] ?? ""}
+            onChange={(event) => {
+              const answer = { [question.id]: event.target.value };
+              if (question.multiple) setAdded({ ...added, ...answer });
+              else setAnswers({ ...answers, ...answer });
+            }}
             placeholder="Write an answer"
           />
         </fieldset>

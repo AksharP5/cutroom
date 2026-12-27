@@ -22,9 +22,15 @@ import type {
 import { formatPercent } from "../../../shared/timeline/labels";
 import { reachedByKeyboard, restoreMenuFocus } from "../../keymap";
 import { SelectMenu } from "../../components/SelectMenu";
+import { moveRadio } from "../../components/radioKeys";
 import { FontMenu } from "./FontMenu";
+import { ItalicToggle, RadiusRow } from "./LookRows";
 import { showToast } from "../../workspace";
+import { changedCss, commitLookPreview, previewLook } from "../preview";
 import { editTimeline } from "../timeline";
+import { PROJECT_FONT } from "../../../shared/fonts";
+import { cornersCss } from "../../../shared/timeline/elementStyle";
+import { editTitle } from "../../../shared/timeline/title";
 import { parseField } from "./fields";
 import { ValueField } from "./ValueField";
 
@@ -69,6 +75,17 @@ const DEFAULT_STROKE: NonNullable<Title["stroke"]> = {
   color: "#000000",
   width: 3,
 };
+/** The inline CSS that draws what a drag can change of a title's look, over the title stylesheet. */
+const titleCss = (title: Title): Record<string, string | null> => ({
+  "font-size": `${title.size}px`,
+  color: title.color,
+  background: title.plate,
+  "border-radius": title.radius === null ? null : cornersCss(title.radius),
+  "text-shadow":
+    title.shadow && `0 .06em ${title.shadow.blur}px ${title.shadow.color}`,
+  "-webkit-text-stroke":
+    title.stroke && `${2 * title.stroke.width}px ${title.stroke.color}`,
+});
 const MAX_SIZE = 2000;
 const MIN_SIZE = 8;
 const MAX_MOTION_FRAMES = 100_000;
@@ -220,7 +237,10 @@ export function ColourFields({
   value,
   disabled,
   onCommit,
-}: ColourProps) {
+  onPreview,
+}: ColourProps & {
+  onPreview?(hex: string | null): void;
+}) {
   return (
     <>
       <ColourSwatch
@@ -228,6 +248,7 @@ export function ColourFields({
         value={value}
         disabled={disabled}
         onCommit={onCommit}
+        onPreview={onPreview}
       />
       <DraftField
         label={`${label} hex`}
@@ -266,10 +287,22 @@ export function TitleSection({
     change: TitleEdit,
     also: Partial<Extract<CommandInput, { type: "setClip" }>> = {},
   ) => {
-    void editTimeline(projectId, "Edit title", () => [
-      { type: "setClip", clipId: clip.id, title: change, ...also },
-    ]);
+    void commitLookPreview(() =>
+      editTimeline(projectId, "Edit title", () => [
+        { type: "setClip", clipId: clip.id, title: change, ...also },
+      ]),
+    );
   };
+  /** Draws a value on the picture while it is dragged; null puts the saved look back. */
+  const draft = (change: TitleEdit | null) =>
+    title &&
+    previewLook(
+      clip.id,
+      null,
+      change && changedCss(titleCss(title), titleCss(editTitle(title, change))),
+    );
+  const cancel = () => draft(null);
+  const plateRadius = { value: title ? title.size / 10 : undefined };
   return (
     <details
       open={open}
@@ -290,6 +323,7 @@ export function TitleSection({
               value={title.font}
               fonts={fonts}
               unset="Default"
+              shown={fonts.includes(PROJECT_FONT) ? PROJECT_FONT : "Inter"}
               disabled={disabled}
               onChange={(font) => edit({ font })}
             />
@@ -310,6 +344,12 @@ export function TitleSection({
                 if (weight) edit({ weight });
               }}
             />
+            <ItalicToggle
+              value={title.italic}
+              unset={false}
+              disabled={disabled}
+              onChange={(italic) => edit({ italic: !!italic })}
+            />
           </Row>
           <ValueField
             key={`${clip.id}:size`}
@@ -325,7 +365,10 @@ export function TitleSection({
               if (size === null) return;
               const whole = Math.round(size);
               if (whole !== title.size) edit({ size: whole });
+              else cancel();
             }}
+            onPreview={(size) => draft({ size })}
+            onCancel={cancel}
           />
           <Row label="Colour">
             <ColourFields
@@ -334,6 +377,7 @@ export function TitleSection({
               value={title.color}
               disabled={disabled}
               onCommit={(color) => edit({ color })}
+              onPreview={(color) => draft(color === null ? null : { color })}
             />
           </Row>
           <Row label="Align">
@@ -341,33 +385,7 @@ export function TitleSection({
               className="inspector-segments"
               role="radiogroup"
               aria-label="Align"
-              // A radio group moves its choice with the arrows, as native radios do, so the
-              // timeline's arrow keys never see them.
-              onKeyDown={(event) => {
-                const step = {
-                  ArrowLeft: -1,
-                  ArrowUp: -1,
-                  ArrowRight: 1,
-                  ArrowDown: 1,
-                }[event.key];
-                const last = TITLE_ALIGNMENTS.length - 1;
-                const current = TITLE_ALIGNMENTS.indexOf(title.align);
-                const next =
-                  event.key === "Home"
-                    ? 0
-                    : event.key === "End"
-                      ? last
-                      : step === undefined
-                        ? null
-                        : (current + step + last + 1) % (last + 1);
-                if (next === null || disabled) return;
-                event.preventDefault();
-                const align = TITLE_ALIGNMENTS[next]!;
-                if (align !== title.align) edit({ align });
-                event.currentTarget
-                  .querySelectorAll<HTMLButtonElement>("[role=radio]")
-                  [next]?.focus();
-              }}
+              onKeyDown={moveRadio}
             >
               {TITLE_ALIGNMENTS.map((align) => {
                 const Icon = ALIGN_ICONS[align];
@@ -422,9 +440,23 @@ export function TitleSection({
                 value={title.plate}
                 disabled={disabled}
                 onCommit={(plate) => edit({ plate })}
+                onPreview={(plate) => draft(plate === null ? null : { plate })}
               />
             )}
           </Row>
+          {title.plate !== null && (
+            <RadiusRow
+              key={`${clip.id}:radius`}
+              value={title.radius}
+              unset={[plateRadius, plateRadius, plateRadius, plateRadius]}
+              fps={fps}
+              disabled={disabled}
+              tip="Plate corner radius in composition pixels. Dimmed, it is a tenth of the font size. Type auto or double-click the label to go back to that."
+              onCommit={(radius) => edit({ radius })}
+              onPreview={(radius) => draft({ radius })}
+              onCancel={cancel}
+            />
+          )}
           <Row label="Shadow">
             <input
               type="checkbox"
@@ -445,6 +477,13 @@ export function TitleSection({
                 onCommit={(color) =>
                   title.shadow && edit({ shadow: { ...title.shadow, color } })
                 }
+                onPreview={(color) =>
+                  draft(
+                    color === null || !title.shadow
+                      ? null
+                      : { shadow: { ...title.shadow, color } },
+                  )
+                }
               />
             )}
           </Row>
@@ -464,7 +503,12 @@ export function TitleSection({
                 const whole = Math.round(blur);
                 if (whole !== title.shadow.blur)
                   edit({ shadow: { ...title.shadow, blur: whole } });
+                else cancel();
               }}
+              onPreview={(blur) =>
+                title.shadow && draft({ shadow: { ...title.shadow, blur } })
+              }
+              onCancel={cancel}
             />
           )}
           <Row label="Stroke">
@@ -487,6 +531,13 @@ export function TitleSection({
                 onCommit={(color) =>
                   title.stroke && edit({ stroke: { ...title.stroke, color } })
                 }
+                onPreview={(color) =>
+                  draft(
+                    color === null || !title.stroke
+                      ? null
+                      : { stroke: { ...title.stroke, color } },
+                  )
+                }
               />
             )}
           </Row>
@@ -506,7 +557,12 @@ export function TitleSection({
                 const whole = Math.round(width);
                 if (whole !== title.stroke.width)
                   edit({ stroke: { ...title.stroke, width: whole } });
+                else cancel();
               }}
+              onPreview={(width) =>
+                title.stroke && draft({ stroke: { ...title.stroke, width } })
+              }
+              onCancel={cancel}
             />
           )}
           {(["in", "out"] as const).map((edge) => (
@@ -547,11 +603,13 @@ export function AlphaColourFields({
   value,
   disabled,
   onCommit,
+  onPreview,
 }: {
   label: string;
   value: string;
   disabled: boolean;
   onCommit(value: string): void;
+  onPreview?(value: string | null): void;
 }) {
   const colour = value.slice(0, 7);
   const alpha = value.slice(7);
@@ -562,6 +620,9 @@ export function AlphaColourFields({
         value={colour}
         disabled={disabled}
         onCommit={(next) => onCommit(`${next}${alpha}`)}
+        onPreview={
+          onPreview && ((next) => onPreview(next && `${next}${alpha}`))
+        }
       />
       <DraftField
         label={`${label} opacity`}

@@ -17,8 +17,10 @@ import {
   micros,
   positionAtSource,
   retimedFrames,
+  secondsAtSource,
   secondsOf,
   sourceAt,
+  sourceSeconds,
   subtract,
 } from "./piece";
 import type { SourceTime } from "./piece";
@@ -37,7 +39,7 @@ import {
   versionsAtEdge,
 } from "./versions";
 import { firstTextLine, isAudioKind, MAX_VERSIONS } from "./schema";
-import { clipName as shownName } from "./labels";
+import { clipName } from "./labels";
 import type {
   Clip,
   Command,
@@ -52,8 +54,15 @@ import type {
   Transition,
   Version,
 } from "./schema";
-import { cutTitle, defaultTitle, editTitle, isTitle } from "./title";
 import {
+  TITLE_SECONDS,
+  cutTitle,
+  defaultTitle,
+  editTitle,
+  isTitle,
+} from "./title";
+import {
+  LAYER_SECONDS,
   cutRegion,
   defaultRegion,
   editRegion,
@@ -98,10 +107,17 @@ import {
   takesTransition,
 } from "./transition";
 import { newTrack, nextTrackIndex } from "./tracks";
+import {
+  followerLimits,
+  playedSource,
+  settleTaken,
+  takeByRipple,
+} from "./cutWords";
 import { editTransform, hasTransformEdit } from "./transform";
 import { editStyle, takesStyleField } from "./elementStyle";
 import {
   FREEZE_DIR,
+  STILL_SECONDS,
   localMediaPath,
   mediaKind,
   mediaName,
@@ -129,6 +145,7 @@ import { canRemoveBackground, editBackground } from "./background";
 import {
   closeKeyframes,
   moveKeyframe,
+  recordMove,
   holdKeyframes,
   joinKeyframes,
   openKeyframes,
@@ -147,11 +164,13 @@ import {
   paintScene,
   placeScenes,
   scenePartners,
+  sceneSpans,
   holdIfNeeded,
   joinScenes,
   sceneRuns,
   retimeScenes,
   windowScenes,
+  resetCameraFraming,
 } from "./scene";
 import type { Scene } from "./scene";
 import { formatTimecode } from "./timecode";
@@ -225,6 +244,8 @@ interface Batch {
   onCreate: OnCreate;
   /** Measured source lengths in seconds, by `src`, for inserted media. */
   mediaLengths: ReadonlyMap<string, number>;
+  /** How long each inserted scene plays by itself, in seconds, by `src`. */
+  sceneLengths: ReadonlyMap<string, number>;
   /** Every inserted `src` known to hold no audio stream. */
   silentMedia: ReadonlySet<string>;
   mediaRates: ReadonlyMap<string, number>;
@@ -243,6 +264,8 @@ interface Batch {
   onRippleShorten?: (clip: Clip) => void;
   rippleTakes: ReadonlySet<string>;
   state?: BatchState;
+  /** The timeline as it was before the batch's first command. */
+  before?: Timeline;
 }
 /**
  * Options for applying commands; `mediaLengths` holds measured source lengths by `src`, and
@@ -272,6 +295,7 @@ interface ApplyOptions {
   rippleTakes?: Batch["rippleTakes"];
   onCreate?: OnCreate;
   mediaLengths?: ReadonlyMap<string, number>;
+  sceneLengths?: Batch["sceneLengths"];
   silentMedia?: ReadonlySet<string>;
   mediaRates?: Batch["mediaRates"];
   mediaFiles?: Batch["mediaFiles"];
@@ -314,11 +338,21 @@ function buildFxChain(
   inputs: readonly FxInput[],
 ): FxNode[] {
   const nodes: FxNode[] = [];
+  // A new effect takes no id in use before or named later in the command.
+  const named = inputs.flatMap((input) =>
+    "id" in input && input.id
+      ? [{ id: input.id, type: input.type, params: {} }]
+      : [],
+  );
+  const taken = () => {
+    const chain = asHfChain([...previous, ...nodes]);
+    return { ...chain, nodes: [...chain.nodes, ...named] };
+  };
   for (const input of inputs) {
     if ("preset" in input) {
       const preset = getAudioFxPreset(input.preset)!;
       nodes.push(
-        ...audioFxPresetNodes(preset, asHfChain(nodes)).map((node) => ({
+        ...audioFxPresetNodes(preset, taken()).map((node) => ({
           id: node.id!,
           type: node.type,
           enabled: true,
@@ -330,7 +364,7 @@ function buildFxChain(
       continue;
     }
     if ("job" in input) {
-      const node = audioFxJobNode(getAudioFxJob(input.job)!, asHfChain(nodes));
+      const node = audioFxJobNode(getAudioFxJob(input.job)!, taken());
       nodes.push({
         id: node.id!,
         type: node.type,
@@ -341,7 +375,7 @@ function buildFxChain(
       });
       continue;
     }
-    const id = input.id ?? mintAudioFxNodeId(asHfChain(nodes));
+    const id = input.id ?? mintAudioFxNodeId(taken());
     if (nodes.some((node) => node.id === id))
       throw new TimelineError(
         "unsupported",
@@ -647,6 +681,7 @@ export function ripplePosition(
 }
 
 function applyIn(timeline: Timeline, command: Command, batch: Batch) {
+  batch.before ??= timeline;
   const state = syncBatchState(timeline, batch);
   const offset = batch.ripples.length;
   let next = run(timeline, command, batch, state);
@@ -692,6 +727,7 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   // A clip added after the last one, or without making room for it, shifts nothing.
   const fills =
     (command.type === "insert" || command.type === "paste") &&
+    command.mode !== "restore" &&
     (command.mode !== "insert" || command.at >= state.contentEnd);
   const settled = settle(timeline, next, state, fills);
   if (state.scenesPlaced && SCENE_INVARIANT_COMMANDS.has(command.type))
@@ -732,6 +768,7 @@ export function apply(
     rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
+    sceneLengths = new Map(),
     silentMedia = new Set(),
     mediaRates = new Map(),
     mediaFiles,
@@ -758,6 +795,7 @@ export function apply(
     rippleTakes,
     onCreate,
     mediaLengths,
+    sceneLengths,
     silentMedia,
     mediaRates,
     mediaFiles,
@@ -765,7 +803,54 @@ export function apply(
     frameSize,
     newId,
   });
-  return next === timeline ? timeline : updateVersionFits(fitTransitions(next));
+  return next === timeline
+    ? timeline
+    : settleTaken(updateVersionFits(fitTransitions(next)));
+}
+
+/** How many frames a clip inserted without a duration takes, and a notice that says which length it got. */
+function ownLength(
+  input: InsertClip | InsertTitle | InsertComposition | InsertAdjustment,
+  fps: Fps,
+  { mediaLengths, sceneLengths, onNotice }: Batch,
+) {
+  const told = (name: string, frames: number, why: string) => {
+    onNotice(
+      `${name} was given no duration and takes ${frames} frames, ${why}.`,
+    );
+    return frames;
+  };
+  const usual = (name: string, seconds: number) =>
+    told(name, toFrames(seconds, fps), `the usual ${seconds} seconds`);
+  if (input.kind === "title")
+    return usual(`Title "${firstTextLine(input.text)}"`, TITLE_SECONDS);
+  if (input.kind === "adjustment")
+    return usual("The adjustment layer", LAYER_SECONDS);
+  const name = mediaName(input.src);
+  if (input.kind === "image") return usual(name, STILL_SECONDS);
+  const scene = input.kind === "composition";
+  const length = (scene ? sceneLengths : mediaLengths).get(input.src);
+  if (!length)
+    throw new TimelineError(
+      "unsupported",
+      `Cutroom could not read how long ${name} is. Give the clip a duration in frames.`,
+    );
+  if (scene) return told(name, toFrames(length, fps), "its own length");
+  const frames = Math.floor(
+    ((length - input.mediaStart) * fps.num) / fps.den + 1e-6,
+  );
+  if (frames < 1)
+    throw new TimelineError(
+      "out_of_bounds",
+      `${name} ends at ${Number(length.toFixed(3))} seconds, so nothing plays from mediaStart ${input.mediaStart}.`,
+    );
+  return told(
+    name,
+    frames,
+    input.mediaStart
+      ? "the rest of the file from mediaStart"
+      : "the whole file",
+  );
 }
 
 /** Applies a batch atomically: the first failure throws with its command index. */
@@ -788,6 +873,7 @@ export function applyAll(
     rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
+    sceneLengths = new Map(),
     silentMedia = new Set(),
     mediaRates = new Map(),
     mediaFiles,
@@ -814,6 +900,7 @@ export function applyAll(
     onRippleShorten,
     rippleTakes,
     mediaLengths,
+    sceneLengths,
     silentMedia,
     mediaRates,
     mediaFiles,
@@ -856,7 +943,7 @@ export function applyAll(
   }, observed);
   if (result === observed) return timeline;
   // A roll trims both sides of a cut in turn, so transitions are settled once the batch is done.
-  const fitted = updateVersionFits(fitTransitions(result));
+  const fitted = settleTaken(updateVersionFits(fitTransitions(result)));
   if (!onApply) return fitted;
   return {
     ...fitted,
@@ -877,6 +964,55 @@ function assertTrackKind(
   throw new TimelineError(
     "track_kind",
     `Clip ${name} is ${isAudioKind(kind) ? "audio" : "picture"} and track ${track.index} is ${track.kind === "audio" ? "an" : "a"} ${track.kind} track.`,
+  );
+}
+
+/** The clip with each scene change on the frame that now shows its source, after a speed change. */
+function scenesOnSource(clip: Clip, retimed: Clip, fps: Fps): Clip {
+  if (!clip.sceneSteps) return retimed;
+  const before = resolveClip(clip, fps);
+  const after = resolveClip(retimed, fps);
+  return {
+    ...retimed,
+    sceneSteps: retimeScenes(
+      clip.sceneSteps,
+      (frame) =>
+        Number(
+          firstFrame(
+            positionAtSource(
+              after,
+              sourceAt(before, frames(clip.start + frame, fps)),
+            ),
+            fps,
+          ),
+        ) - retimed.start,
+    ),
+  };
+}
+
+/** A clip on a new speed ramp, with its volume points, effect automation, keyframes and scenes still on the footage. */
+function rampedOnSource(clip: Clip, ramped: Clip, fps: Fps): Clip {
+  const before = resolveClip(clip, fps);
+  const after = resolveClip(ramped, fps);
+  const start = frameTime(clip.start, fps);
+  const moved = (seconds: number) =>
+    secondsAtSource(
+      after,
+      sourceSeconds(
+        sourceAt(before, micros(Math.round((start + seconds) * 1e6))),
+      ),
+    ) - start;
+  return scenesOnSource(
+    clip,
+    {
+      ...ramped,
+      automation: retimeAutomation(ramped.automation, moved),
+      keyframes: retimeKeyframes(
+        clip.keyframes,
+        (frame) => (moved(frameTime(frame, fps)) * fps.num) / fps.den,
+      ),
+    },
+    fps,
   );
 }
 
@@ -1000,8 +1136,14 @@ function run(
           ranges.set(clip.track, track);
         }
         for (const [track, spans] of ranges)
-          for (const [from, to] of mergeRanges(spans).toReversed())
-            next = clearRange(next, track, from, to, fps, mint, fixed);
+          next = clearRanges(
+            next,
+            new Set([track]),
+            mergeRanges(spans),
+            fps,
+            mint,
+            fixed,
+          );
       }
       return { ...timeline, clips: next };
     }
@@ -1044,21 +1186,16 @@ function run(
       const edits = new Map(
         members.map((clip) => [clip.track, { at: edge(clip), change }]),
       );
-      return {
-        ...timeline,
-        clips: rippleTrim(timeline, trimmed, {
-          edge: command.edge,
-          at,
-          edits,
-          targets: [target.track],
-          fixed: ids,
-          mint,
-          copies,
-          onRippleCut: batch.onRippleCut,
-          onRippleGap: batch.onRippleGap,
-          canRejoin: batch.canRejoin,
-        }),
-      };
+      return rippleTrim(timeline, trimmed, {
+        edge: command.edge,
+        at,
+        edits,
+        targets: [target.track],
+        fixed: ids,
+        mint,
+        copies,
+        batch,
+      });
     }
     case "trimPlayhead": {
       const named = command.clipIds.map(find);
@@ -1125,23 +1262,17 @@ function run(
             change,
           });
       }
-      return {
-        ...timeline,
-        clips: ripple
-          ? rippleTrim(timeline, next, {
-              edge,
-              at: primaryAt,
-              edits,
-              targets: named.map((clip) => clip.track),
-              fixed: new Set(deltas.keys()),
-              mint,
-              copies,
-              onRippleCut: batch.onRippleCut,
-              onRippleGap: batch.onRippleGap,
-              canRejoin: batch.canRejoin,
-            })
-          : next,
-      };
+      if (!ripple) return { ...timeline, clips: next };
+      return rippleTrim(timeline, next, {
+        edge,
+        at: primaryAt,
+        edits,
+        targets: named.map((clip) => clip.track),
+        fixed: new Set(deltas.keys()),
+        mint,
+        copies,
+        batch,
+      });
     }
     case "roll":
     case "swap": {
@@ -1392,11 +1523,8 @@ function run(
       const ranges = mergeRanges(
         removing.map((clip) => [clip.start, clipEnd(clip)] as const),
       );
-      const report = rippleObserver(
-        timeline,
-        named.map((clip) => clip.track),
-        batch.onRippleCut,
-      );
+      // A target's own track counts too when closing the time cuts another clip on it.
+      const report = rippleObserver(timeline, [], batch.onRippleCut);
       // Close the selected intervals once on every participating track. Working right to left
       // keeps earlier ranges in the original timeline's coordinates.
       const whole = new Map<number, Clip[]>();
@@ -1600,10 +1728,9 @@ function run(
     }
     case "join": {
       const pairs = throughEdits(
-        clips,
+        timeline,
         find(command.from),
         find(command.to),
-        fps,
       );
       for (const [from] of pairs)
         if (trackAt(from.track)?.locked)
@@ -1782,7 +1909,11 @@ function run(
       };
     }
     case "insert": {
-      const { clip: input, track, at, mode } = command;
+      const { track, at, mode } = command;
+      const input = {
+        ...command.clip,
+        duration: command.clip.duration ?? ownLength(command.clip, fps, batch),
+      };
       if (command.linkedAudio && input.kind !== "video")
         throw new TimelineError(
           "track_kind",
@@ -2000,7 +2131,7 @@ function run(
         if (clip.sourceRestrictions?.copy)
           throw new TimelineError(
             "unsupported",
-            `${clip.label ?? clip.id} can't be copied. ${clip.sourceRestrictions.copy}`,
+            `${clipName(clip)} can't be copied. ${clip.sourceRestrictions.copy}`,
           );
         assertTrackKind(clip.kind, trackAt(clip.track), clip.id);
       }
@@ -2096,6 +2227,28 @@ function run(
       }
       const own = source.map((clip) => clip.track);
       const tracks = rippleTracks(timeline, own);
+      if (command.mode === "restore") {
+        const joined = new Map<string, string>();
+        next = openTime(
+          next,
+          tracks,
+          () => command.at,
+          duration,
+          timeline,
+          mint,
+          new Set(),
+          rippleObserver(timeline, own, batch.onRippleCut),
+          gapObserver(timeline, own, batch).report,
+          joined,
+          batch.canRejoin,
+          new Map(),
+          new Set(own),
+        );
+        assertLinksInStep(clips, next, tracks, copies, joined, fps, "paste");
+        batch.ripples.push({ at: command.at, change: duration });
+        assertRippleSync(timeline, next, tracks, copies);
+        return { ...timeline, clips: [...next, ...added] };
+      }
       const spans = (clip: Clip) =>
         clip.start < command.at && command.at < clipEnd(clip);
       const targets = withPartners(
@@ -2295,10 +2448,23 @@ function run(
               : ". Lower the speed or slip the source earlier."),
         );
       }
-      const changed = new Map(fitted.clips.map((clip) => [clip.id, clip]));
+      const changed = new Map(
+        fitted.clips.map((clip) => [
+          clip.id,
+          clip.versions
+            ? { ...clip, versions: shownVersionAt(clip, clip.mediaStart, fps) }
+            : clip,
+        ]),
+      );
       return {
         ...timeline,
-        clips: clips.map((clip) => changed.get(clip.id) ?? clip),
+        clips: clips.map((clip) => {
+          const retimed = changed.get(clip.id);
+          if (!retimed) return clip;
+          return takesSpeed(clip)
+            ? rampedOnSource(clip, retimed, fps)
+            : retimed;
+        }),
       };
     }
     case "setTiming": {
@@ -2482,30 +2648,19 @@ function run(
             const scale = clip.playbackRate / playbackRate;
             // A partner's start rounds to a frame, which moves its in-point under the points.
             const by = (mediaStart - resized.mediaStart!) / playbackRate;
-            resized.automation = retimeAutomation(clip.automation, scale, by);
+            resized.automation = retimeAutomation(
+              clip.automation,
+              (seconds) => seconds * scale + by,
+            );
             resized.keyframes = retimeKeyframes(
               clip.keyframes,
               (frame) => frame * scale + (by * fps.num) / fps.den,
             );
           }
-          if (!speedChanged || !clip.sceneSteps)
-            return [clip.id, resized] as const;
-          const before = resolveClip(clip, fps);
-          const after = resolveClip(resized, fps);
-          const sceneSteps = retimeScenes(
-            clip.sceneSteps,
-            (frame) =>
-              Number(
-                firstFrame(
-                  positionAtSource(
-                    after,
-                    sourceAt(before, frames(clip.start + frame, fps)),
-                  ),
-                  fps,
-                ),
-              ) - start,
-          );
-          return [clip.id, { ...resized, sceneSteps }] as const;
+          return [
+            clip.id,
+            speedChanged ? scenesOnSource(clip, resized, fps) : resized,
+          ] as const;
         }),
       );
       const retimed = clips.map((clip) => changed.get(clip.id) ?? clip);
@@ -2516,6 +2671,19 @@ function run(
         ),
       );
       if (!change) return { ...timeline, clips: retimed };
+      const overlay = liesOver(targets, clips);
+      const blocked =
+        overlay &&
+        change > 0 &&
+        [...changed.values()].find((clip) =>
+          retimed.some(
+            (other) =>
+              other !== clip &&
+              other.track === clip.track &&
+              overlaps(clip, other),
+          ),
+        );
+      if (overlay && !blocked) return { ...timeline, clips: retimed };
       batch.ripples.push({ at: clipEnd(target) + Math.min(0, change), change });
 
       const edges = new Map(targets.map((clip) => [clip.track, clipEnd(clip)]));
@@ -2523,7 +2691,7 @@ function run(
       const own = [...edges.keys()];
       const tracks = rippleTracks(timeline, [target.track]);
       const report = rippleObserver(timeline, own, batch.onRippleCut);
-      const gap = gapObserver(timeline, own, batch.onRippleGap);
+      const gap = gapObserver(timeline, own, batch);
       const joined = new Map<string, string>();
       const whole =
         change < 0
@@ -2556,9 +2724,10 @@ function run(
               mint,
               fixed,
               report,
-              gap,
+              gap.report,
               joined,
               batch.canRejoin,
+              followerLimits(timeline, batch.before ?? timeline),
             );
       if (change > 0)
         assertLinksInStep(
@@ -2579,7 +2748,36 @@ function run(
         command.linked === false ? target.id : undefined,
       );
       refuseWholeRemovals(timeline, whole, "trim");
-      return { ...timeline, clips: next };
+      if (blocked) {
+        const opened = timeline.tracks.filter(
+          ({ index }) =>
+            tracks.has(index) &&
+            !own.includes(index) &&
+            clips.some(
+              (clip) =>
+                clip.track === index && clipEnd(clip) > editPoint(index),
+            ),
+        );
+        if (opened.length)
+          batch.onNotice(
+            `${clipName(blocked)} had no room to grow on ${trackName(timeline, blocked.track)}, so this also opened ${Number(frameTime(change, fps).toFixed(1))} s on ${opened.map(({ index }) => trackName(timeline, index)).join(", ")}.`,
+          );
+      }
+      gap.tell();
+      return {
+        ...timeline,
+        clips: next,
+        ...(change < 0 && {
+          takenByRipple: takeByRipple(
+            timeline,
+            retimed.filter(
+              ({ id, track }) => tracks.has(track) && !fixed.has(id),
+            ),
+            (track) => editPoint(track) + change,
+            -change,
+          ),
+        }),
+      };
     }
     case "setClip": {
       const target = find(command.clipId);
@@ -2660,7 +2858,7 @@ function run(
         if (target.text === null)
           throw new TimelineError(
             "unsupported",
-            `${target.label ?? target.id} has no text to edit.`,
+            `${clipName(target)} has no text to edit.`,
           );
         if (target.sourceRestrictions?.text)
           throw new TimelineError(
@@ -2672,7 +2870,7 @@ function run(
         throw new TimelineError(
           "unsupported",
           target.sourceRestrictions?.title ??
-            `${target.label ?? target.id} is not a Cutroom title.`,
+            `${clipName(target)} is not a Cutroom title.`,
         );
       if (command.style !== undefined) {
         const refused = Object.keys(command.style).find(
@@ -2736,6 +2934,14 @@ function run(
             `${clipName(target)} has no background to remove. Only video clips do.`,
           );
         if (
+          editBackground(target.background, command.background) &&
+          hasRamp(target)
+        )
+          throw new TimelineError(
+            "unsupported",
+            `Clip ${target.id} has a speed ramp. Set a constant speed before removing its background.`,
+          );
+        if (
           command.background &&
           !command.background.mode &&
           !target.background
@@ -2783,45 +2989,39 @@ function run(
         ...timeline,
         clips: clips.map((clip) => {
           if (clip !== target) return clip;
+          const fx = command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx;
+          const replaced = clip.fx.filter(
+            (node) =>
+              (command.carve && node.carve) ||
+              !fx.some(({ id, type }) => id === node.id && type === node.type),
+          );
           const edited = {
             ...clip,
             fadeIn,
             fadeOut,
             ...(command.label !== undefined && { label: command.label }),
             ...(command.volume !== undefined && { volume: command.volume }),
-            ...(command.fx !== undefined && {
-              fx: buildFxChain(clip.fx, command.fx),
-            }),
+            fx: command.carve ? carveChain(fx, command.carve.bands) : fx,
             ...(command.carve && {
-              fx: carveChain(
-                command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx,
-                command.carve.bands,
-              ),
               carve: {
                 sources: command.carve.sources,
                 strength: command.carve.strength,
                 enabled: true,
               },
             }),
-            ...((command.automation !== undefined || command.carve) && {
-              // A replaced cut's lanes go, so a new cut minted with its id starts static.
-              automation: withoutFxLanes(
-                command.automation === undefined
-                  ? clip.automation
-                  : command.automation
-                    ? withVolumePoints(
-                        clip.automation,
-                        command.automation.volume,
-                        timeline.fps,
-                      )
-                    : clearAudioAutomation(clip.automation),
-                new Set(
-                  command.carve
-                    ? clip.fx.filter((node) => node.carve).map(({ id }) => id)
-                    : [],
-                ),
-              ),
-            }),
+            // A replaced effect's lanes go, so a new one minted with its id starts static.
+            automation: withoutFxLanes(
+              command.automation === undefined
+                ? clip.automation
+                : command.automation
+                  ? withVolumePoints(
+                      clip.automation,
+                      command.automation.volume,
+                      timeline.fps,
+                    )
+                  : clearAudioAutomation(clip.automation),
+              new Set(replaced.map(({ id }) => id)),
+            ),
             ...(command.x !== undefined && { x: command.x }),
             ...(command.y !== undefined && { y: command.y }),
             ...(transform && editTransform(clip, command)),
@@ -2865,9 +3065,11 @@ function run(
     }
     case "setKeyframe":
     case "removeKeyframe":
-    case "moveKeyframe": {
+    case "moveKeyframe":
+    case "recordMove": {
       const target = find(command.clipId);
-      const { property } = command;
+      const property =
+        command.type === "recordMove" ? "position" : command.property;
       if (isAudioKind(target.kind) || target.adjustment)
         throw new TimelineError(
           "unsupported",
@@ -2894,6 +3096,11 @@ function run(
           );
       };
       const edited = (() => {
+        if (command.type === "recordMove") {
+          inside(command.points[0]!.frame);
+          inside(command.points.at(-1)!.frame);
+          return recordMove(target, command.points, command.tolerance);
+        }
         if (command.type === "setKeyframe") {
           if (!at(command.frame)) inside(command.frame);
           return setKeyframe(
@@ -2975,7 +3182,7 @@ function run(
             }),
             ...(command.enabled !== undefined && { enabled: command.enabled }),
             ...(command.muted !== undefined && { muted: command.muted }),
-            ...(command.solo !== undefined && { solo: command.solo }),
+            solo: kind === "audio" && (command.solo ?? current.solo),
             ...(command.volume !== undefined && { volume: command.volume }),
             ...(command.fx !== undefined && {
               fx: buildFxChain(current.fx, command.fx),
@@ -3329,6 +3536,8 @@ function run(
           : others;
       const { sources: _, ...rest } = timeline;
       const kept = Object.keys(sources).length ? { ...rest, sources } : rest;
+      if (role && (command.head !== undefined || role !== current?.role))
+        kept.clips = resetCameraFraming(kept.clips, command.src);
       // A file's pieces start on Camera when it becomes an angle, and are handed back, placed as
       // they stand, when it stops being one.
       const scene = (clip: Clip) =>
@@ -4290,7 +4499,7 @@ export function rangeTracks(timeline: Timeline, ripple: boolean): Set<number> {
 }
 
 /** Sync lock admits following tracks. A locked track cannot be a target or a follower. */
-function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
+export function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
   const tracks = new Set(own);
   for (const { index, locked, syncLock } of timeline.tracks) {
     if (locked) tracks.delete(index);
@@ -4298,6 +4507,29 @@ function rippleTracks(timeline: Timeline, own: number[]): Set<number> {
   }
   return tracks;
 }
+
+/**
+ * Whether every picture among `targets` plays over a video or a scene, as B-roll does over a
+ * talking head. A still, title or shape under main footage is only its background.
+ */
+function liesOver(targets: Clip[], clips: Clip[]): boolean {
+  const pictures = targets.filter((clip) => !isAudioKind(clip.kind));
+  return (
+    pictures.length > 0 &&
+    pictures.every((clip) =>
+      clips.some(
+        (under) =>
+          under.track < clip.track &&
+          (under.kind === "video" || under.kind === "composition") &&
+          !targets.includes(under) &&
+          overlaps(under, clip),
+      ),
+    )
+  );
+}
+
+const overlaps = (a: Clip, b: Clip) =>
+  a.start < clipEnd(b) && b.start < clipEnd(a);
 
 type ReportCut = (
   track: number,
@@ -4324,18 +4556,35 @@ function rippleObserver(
   };
 }
 
-/** Reports empty frames an edit left on a track other than its own, by the track's name. */
+type ReportGap = (track: number, frames: number, words: boolean) => void;
+
+/**
+ * Reports empty frames an edit left on a track other than its own, by the track's name. `tell`
+ * gives one notice for the tracks left empty in place of cut words.
+ */
 function gapObserver(
   timeline: Timeline,
   own: readonly number[],
-  observe?: RippleGapObserver,
+  { onRippleGap, onNotice }: Pick<Batch, "onRippleGap" | "onNotice">,
 ) {
-  if (!observe) return;
-  return (index: number, frames: number) => {
+  const silenced = new Map<number, number>();
+  const report: ReportGap = (index, frames, words) => {
     if (own.includes(index)) return;
+    if (words) silenced.set(index, frames);
     const track = timeline.tracks.find((track) => track.index === index);
-    observe(index, track?.name || trackLabel(timeline, index), frames);
+    onRippleGap?.(index, track?.name || trackLabel(timeline, index), frames);
   };
+  const tell = () => {
+    if (!silenced.size) return;
+    const names = [...silenced.keys()].map((index) =>
+      trackName(timeline, index),
+    );
+    const seconds = frameTime(Math.max(...silenced.values()), timeline.fps);
+    onNotice(
+      `This left ${names.join(", ")} empty for ${Number(seconds.toFixed(1))} s, where cut words would have come back.`,
+    );
+  };
+  return { report, tell };
 }
 
 /**
@@ -4486,7 +4735,7 @@ function refuseWholeRemovals(
     .map((index) => track(index)?.name || trackLabel(timeline, index));
   const count = [...whole.values()].flat().length;
   const removes = `Would also remove ${count} clip${count === 1 ? "" : "s"} on ${names.join(", ")}`;
-  const [first, second, third] = long.map(([clip]) => shownName(clip!));
+  const [first, second, third] = long.map(([clip]) => clipName(clip!));
   const because = third
     ? `${long.length} long clips are selected`
     : second
@@ -4558,6 +4807,10 @@ export function trackLabel(timeline: Pick<Timeline, "tracks">, index: number) {
   ).length;
   return `${kind === "audio" ? "A" : "V"}${number}`;
 }
+
+export const trackName = (timeline: Timeline, index: number) =>
+  timeline.tracks.find((track) => track.index === index)?.name ||
+  trackLabel(timeline, index);
 
 const frameCount = (frames: number) =>
   `${frames} ${frames === 1 ? "frame" : "frames"}`;
@@ -5379,7 +5632,7 @@ export function slideRange(timeline: Timeline, clips: Clip[]) {
 
 /** Names the clip a split was refused for, and what stops it. */
 export const splitRefused = (clip: Clip, reason: string) =>
-  `${clip.label ?? clip.id} can't be split. ${reason}`;
+  `${clipName(clip)} can't be split. ${reason}`;
 
 function refuseRippleCut(
   clip: Clip,
@@ -5387,11 +5640,9 @@ function refuseRippleCut(
   edit: "ripple" | "lift" = "ripple",
 ): never {
   const track = trackLabel(timeline, clip.track);
-  const name =
-    clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
   throw new TimelineError(
     "unsupported",
-    `${name} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
+    `${clipName(clip)} on ${track} can't be cut here. ${clip.sourceRestrictions?.split ? `${clip.sourceRestrictions.split} ` : ""}Turn off ${edit === "lift" ? "auto-select" : "sync lock"} on ${track} to ${edit} without it.`,
   );
 }
 
@@ -5412,9 +5663,7 @@ function rippleTrim(
     fixed,
     mint,
     copies,
-    onRippleCut,
-    onRippleGap,
-    canRejoin,
+    batch,
   }: {
     edge: "start" | "end";
     at: number;
@@ -5423,15 +5672,15 @@ function rippleTrim(
     fixed: ReadonlySet<string>;
     mint: Minting;
     copies: ReadonlyMap<string, string>;
-    onRippleCut?: RippleCutObserver;
-    onRippleGap?: RippleGapObserver;
-    canRejoin?: Batch["canRejoin"];
+    batch: Batch;
   },
-): Clip[] {
+): Timeline {
   const own = [...edits.keys()];
   const tracks = rippleTracks(timeline, targets);
-  const report = rippleObserver(timeline, own, onRippleCut);
-  const gap = gapObserver(timeline, own, onRippleGap);
+  const report = rippleObserver(timeline, own, batch.onRippleCut);
+  const gap = gapObserver(timeline, own, batch);
+  const limits = followerLimits(timeline, batch.before ?? timeline);
+  let { takenByRipple } = timeline;
   const groups = new Map<number, Set<number>>();
   for (const [track, { change }] of edits) {
     const group = groups.get(change) ?? new Set<number>();
@@ -5466,16 +5715,26 @@ function rippleTrim(
     const participating = mixed ? group : tracks;
     const editPoint = (track: number) => edits.get(track) ?? { at, change };
     const before = next;
-    if (change < 0)
+    if (change < 0) {
+      const from = (track: number) => cutStart(editPoint(track));
       reportRemovedTime(
         next,
         participating,
-        (track) => cutStart(editPoint(track)),
+        from,
         -change,
         report,
         fixed,
         whole,
       );
+      takenByRipple = takeByRipple(
+        { ...timeline, takenByRipple },
+        next.filter(
+          ({ id, track }) => participating.has(track) && !fixed.has(id),
+        ),
+        from,
+        -change,
+      );
+    }
     next =
       change < 0
         ? removeTime(
@@ -5496,9 +5755,10 @@ function rippleTrim(
             mint,
             fixed,
             report,
-            gap,
+            gap.report,
             joined,
-            canRejoin,
+            batch.canRejoin,
+            limits,
           );
     if (change > 0)
       assertLinksInStep(
@@ -5520,7 +5780,8 @@ function rippleTrim(
   }
   assertRippleSync(timeline, next, tracks, copies);
   refuseWholeRemovals(timeline, whole, "trim");
-  return next;
+  gap.tell();
+  return { ...timeline, clips: next, takenByRipple };
 }
 
 /**
@@ -5637,7 +5898,10 @@ const compositionSpeed = (clip: Clip) =>
     `Clip ${clip.id} is a composition. Speed changes video and audio only; trim it to change its length.`,
   );
 
-/** Graphics have no video or audio source frames to preserve after a gap, so time taken out of their middle shortens them. */
+/**
+ * Graphics have no video or audio source frames to preserve after a gap, so time taken out of
+ * their middle shortens them. An adjustment layer is cut, as its effect is timed to the footage below.
+ */
 const shortensThrough = (
   clip: Clip,
   footageScenes: Timeline["footageScenes"],
@@ -5645,12 +5909,84 @@ const shortensThrough = (
   clip.kind === "image" ||
   (clip.kind === "composition" &&
     !(clip.src !== null && footageScenes?.includes(clip.src))) ||
-  (clip.kind === "element" && (clip.text !== null || clip.textPreview));
+  (clip.kind === "element" && !clip.adjustment && !clip.holdsFootage);
 
 type RangeShortening = {
   ids: ReadonlySet<string>;
   report: (from: number, clip: Clip) => void;
 };
+
+/** The clips a range shortens at their tails, with the envelopes they are left with. */
+function shortenedTails(
+  clips: readonly Clip[],
+  tracks: ReadonlySet<number>,
+  from: (track: number) => number,
+  duration: number,
+  fps: Fps,
+  ids: ReadonlySet<string>,
+) {
+  const trim = new Map<string, Pick<Clip, "keyframes" | "automation">>();
+  const spliceLinks = new Set<string>();
+  for (const clip of clips) {
+    const at = from(clip.track);
+    const ripples = tracks.has(clip.track);
+    if (
+      ids.has(clip.id) &&
+      ripples &&
+      !hasRamp(clip) &&
+      clip.start < at &&
+      clipEnd(clip) > at + duration
+    ) {
+      const first = at - clip.start;
+      const keyframes = closeKeyframes(clip, first, first + duration);
+      const automation = closeAutomation(
+        clip.automation,
+        first,
+        first + duration,
+        fps,
+      );
+      if (keyframes !== undefined && automation !== undefined) {
+        trim.set(clip.id, { keyframes, automation });
+        continue;
+      }
+    }
+    if (
+      clip.link &&
+      clipEnd(clip) > at &&
+      (ripples || clip.start < at + duration)
+    )
+      spliceLinks.add(clip.link);
+  }
+  for (const clip of clips)
+    if (clip.link && spliceLinks.has(clip.link)) trim.delete(clip.id);
+  return trim;
+}
+
+/** The clips a ripple would cut in two to take out a range, rather than shorten. */
+export function cutInTwo(
+  clips: readonly Clip[],
+  { from, to }: { from: number; to: number },
+  timeline: Timeline,
+  tracks: ReadonlySet<number>,
+  shortenThrough: ReadonlySet<string>,
+) {
+  const trim = shortenedTails(
+    clips,
+    tracks,
+    () => from,
+    to - from,
+    timeline.fps,
+    shortenThrough,
+  );
+  return clips.filter(
+    (clip) =>
+      tracks.has(clip.track) &&
+      clip.start < from &&
+      clipEnd(clip) > to &&
+      !trim.has(clip.id) &&
+      !shortensThrough(clip, timeline.footageScenes),
+  );
+}
 
 /** Clips by end, latest first: a binary max-heap. */
 class EndHeap {
@@ -5852,42 +6188,16 @@ function cutTime(
   const spans = (clip: Clip) =>
     clip.start < from(clip.track) &&
     clipEnd(clip) > from(clip.track) + duration;
-  const trim = new Map<string, Pick<Clip, "keyframes" | "automation">>();
-  const spliceLinks = new Set<string>();
-  if (shortening) {
-    const { fps } = timeline;
-    for (const clip of clips) {
-      const at = from(clip.track);
-      const ripples = tracks.has(clip.track);
-      if (
-        shortening.ids.has(clip.id) &&
-        ripples &&
-        !hasRamp(clip) &&
-        spans(clip)
-      ) {
-        const first = at - clip.start;
-        const keyframes = closeKeyframes(clip, first, first + duration);
-        const automation = closeAutomation(
-          clip.automation,
-          first,
-          first + duration,
-          fps,
-        );
-        if (keyframes !== undefined && automation !== undefined) {
-          trim.set(clip.id, { keyframes, automation });
-          continue;
-        }
-      }
-      if (
-        clip.link &&
-        clipEnd(clip) > at &&
-        (ripples || clip.start < at + duration)
+  const trim: ReturnType<typeof shortenedTails> = shortening
+    ? shortenedTails(
+        clips,
+        tracks,
+        from,
+        duration,
+        timeline.fps,
+        shortening.ids,
       )
-        spliceLinks.add(clip.link);
-    }
-    for (const clip of clips)
-      if (clip.link && spliceLinks.has(clip.link)) trim.delete(clip.id);
-  }
+    : new Map();
   const shortened = new Set<string>();
   for (const clip of clips) {
     const start = from(clip.track),
@@ -5960,6 +6270,7 @@ function samePiece(a: Clip, b: Clip): boolean {
         link: null,
         start: null,
         sceneSteps: null,
+        cameraCloseUp: null,
         duration: null,
         mediaStart: null,
         keyframes: null,
@@ -6087,7 +6398,7 @@ function restoreTime(
         );
       // Where the track should still play: time that ran through `at` runs through the frames
       // put back, and the rest moves with them or stays.
-      const expected = covered(clips).map(([start, end]) =>
+      const expected = covered(clips).map(([start, end]): [number, number] =>
         start >= at
           ? [start + duration, end + duration]
           : end > at
@@ -6117,9 +6428,10 @@ function restoreTime(
       // Empty frames between the track's clips where it should play.
       const after = covered(next);
       let empty = 0;
+      const wanted = mergeRanges(expected);
       for (const [index, [to]] of after.entries()) {
         const from = index ? after[index - 1]![1] : to;
-        for (const [start, end] of expected)
+        for (const [start, end] of wanted)
           empty += Math.max(0, Math.min(to, end) - Math.max(from, start));
       }
       if (empty) report(track, empty);
@@ -6167,8 +6479,8 @@ function playOn(
     next &&
     gap > 0 &&
     sameVersions(clip, next, gap, fps) &&
-    !clip.sourceRestrictions?.copy &&
-    !next.sourceRestrictions?.copy &&
+    !clip.sourceRestrictions?.ownIds &&
+    !next.sourceRestrictions?.ownIds &&
     !next.sourceRestrictions?.remove &&
     (!canRejoin || canRejoin(clip, next))
       ? { next, gap }
@@ -6214,8 +6526,9 @@ function sameOutcome(a: Outcome, b: Outcome): boolean {
 /**
  * Clips that open time as a cut does, split at the edge with the later piece moved, instead of
  * playing on: a speed-ramped clip, which has no rate to play on at; one with a dissolve out that
- * can't play on all the way, which would lose it; and every clip in a linked group whose outcomes
- * differ, so linked clips always move together.
+ * can't play on all the way, which would lose it; one `stopped` before cut words; one on a track in
+ * `taken`, where other clips fill the time; and every clip in a linked group whose outcomes differ,
+ * so linked clips always move together.
  */
 function heldBack(
   clips: readonly Clip[],
@@ -6224,7 +6537,9 @@ function heldBack(
   duration: number,
   fps: Fps,
   fixed: ReadonlySet<string>,
+  stopped: ReadonlySet<string>,
   canRejoin?: Batch["canRejoin"],
+  taken: ReadonlySet<number> = new Set(),
 ) {
   const follows = (clip: Clip) =>
     !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
@@ -6240,8 +6555,10 @@ function heldBack(
     clips
       .filter((clip) => {
         if (!tracks.has(clip.track) || fixed.has(clip.id)) return false;
+        if (stopped.has(clip.id)) return true;
         if (hasRamp(clip)) return crosses(clip);
         const on = plans.get(clip);
+        if (taken.has(clip.track)) return !!on;
         return on && clip.transitionOut && crosses(clip) && on.room < duration;
       })
       .map((clip) => clip.id),
@@ -6354,10 +6671,11 @@ function rejoined(
         ? between
         : Math.min(between, unplayedSource(right, clips, fps))),
     automation: joinAutomation(
-      left.automation,
-      right.automation,
-      frameTime(left.duration, fps),
-      frameTime(right.start - left.start, fps),
+      left,
+      right,
+      left.duration,
+      right.start - left.start,
+      fps,
     ),
     keyframes: joinKeyframes(
       left,
@@ -6368,11 +6686,60 @@ function rejoined(
   };
 }
 
+/** How many frames an earlier ripple took from a clip beside its start or its end. */
+function framesTaken(
+  clip: Clip,
+  side: "start" | "end",
+  fps: Fps,
+  limits: ReturnType<typeof followerLimits>,
+) {
+  const taken = clip.src === null ? undefined : limits.get(clip.src)?.taken;
+  if (!taken?.length || clip.mediaStart === null || clip.loop) return 0;
+  const edge = side === "start" ? clip.start : clipEnd(clip);
+  const [from, next] = playedSource(clip, edge, edge + 1, fps);
+  const frame = next - from;
+  const beside = side === "start" ? from - frame / 2 : from + frame / 2;
+  const range = taken.find(([start, end]) => start < beside && end > beside);
+  if (!range) return 0;
+  return Math.round(
+    (side === "start" ? from - range[0] : range[1] - from) / frame,
+  );
+}
+
+/**
+ * How many of the `duration` frames put in at a ripple's edge a clip that plays on (see `playOn`)
+ * can take before it reaches words cut from its file: as many as an earlier ripple took from it
+ * there, or else all or none. It stops where it meets its next piece, whose own source comes next.
+ */
+function framesBeforeCutWords(
+  clip: Clip,
+  { room, after }: NonNullable<ReturnType<typeof playOn>>,
+  duration: number,
+  fps: Fps,
+  limits: ReturnType<typeof followerLimits>,
+) {
+  const limit = clip.src === null ? undefined : limits.get(clip.src);
+  const reach = Math.min(room, after?.gap ?? Infinity);
+  if (!limit || !reach || clip.mediaStart === null || clip.loop)
+    return duration;
+  const end = clipEnd(clip);
+  const [from, to] = playedSource(clip, end, end + reach, fps);
+  const frame = (to - from) / reach;
+  const taken = framesTaken(clip, "end", fps, limits);
+  if (taken) return Math.min(reach, taken);
+  const reaches = limit.cut.some(
+    ([start, stop]) => start < to - frame / 2 && stop > from + frame / 2,
+  );
+  if (reaches) return 0;
+  return after?.gap === reach ? reach : duration;
+}
+
 /**
  * Lengthening a clip with ripple (a trim or speed change) puts time in at the old edge as a
  * restored cut does (see `restoreTime`): a clip playing across it plays on, and two pieces of one
  * clip meet again. Clips `heldBack` keeps from playing on are cut there instead, and their later
- * pieces move.
+ * pieces move. A clip that would reach cut words plays on only as far as an earlier ripple took,
+ * then the piece after it gets back what that ripple took from its start, and the rest stays empty.
  */
 function openTime(
   clips: Clip[],
@@ -6382,48 +6749,134 @@ function openTime(
   timeline: Timeline,
   mint: Minting,
   fixed: ReadonlySet<string>,
-  report?: ReportCut,
-  gap?: (track: number, frames: number) => void,
-  joined?: Map<string, string>,
-  canRejoin?: Batch["canRejoin"],
+  report: ReportCut | undefined,
+  gap: ReportGap,
+  joined: Map<string, string>,
+  sourceCanRejoin: Batch["canRejoin"],
+  limits: ReturnType<typeof followerLimits>,
+  taken?: ReadonlySet<number>,
 ): Clip[] {
-  const held = heldBack(
-    clips,
-    tracks,
-    at,
-    duration,
-    timeline.fps,
-    fixed,
-    canRejoin,
-  );
+  const { fps } = timeline;
+  const follows = (clip: Clip) =>
+    !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
+  const cutTracks = new Set<number>();
+  const empty = new Map<number, number>();
+  const silenced = new Set<number>();
   let next = clips;
-  for (const track of tracks) {
-    const point = at(track);
-    const cut = next.filter(
-      (clip) =>
-        held.has(clip.id) &&
-        clip.track === track &&
-        clip.start < point &&
-        point < clipEnd(clip),
-    );
-    for (const clip of cut)
-      if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
-    if (cut.length) report?.(track, 0);
-    next = splitClips(next, cut, point, timeline.fps, mint);
-  }
-  for (const track of tracks)
-    next = restoreTime(
+  for (let opened = 0; opened < duration;) {
+    // All tracks in this step check their linked angles before any of them moves.
+    const beforeStep = { ...timeline, clips: next };
+    const canRejoin = (left: Clip, right: Clip) =>
+      compatibleFraming(beforeStep, left, right) &&
+      (!sourceCanRejoin || sourceCanRejoin(left, right));
+    const point = (track: number) => at(track) + opened;
+    let step = duration - opened;
+    const stopped = new Set<string>();
+    const resumed = new Set<string>();
+    const resumedTracks = new Set<number>();
+    if (limits.size) {
+      for (const clip of next) {
+        if (!follows(clip) || clip.start !== point(clip.track)) continue;
+        const before = next.find(
+          (other) =>
+            other.track === clip.track &&
+            clipEnd(other) === clip.start &&
+            !fixed.has(other.id),
+        );
+        const taken = framesTaken(clip, "start", fps, limits);
+        if (!before || !taken || framesTaken(before, "end", fps, limits))
+          continue;
+        step = Math.min(step, taken);
+        for (const other of next) {
+          if (other !== clip && (!clip.link || other.link !== clip.link))
+            continue;
+          if (!follows(other) || other.start !== point(other.track)) continue;
+          resumed.add(other.id);
+          resumedTracks.add(other.track);
+        }
+      }
+      for (const clip of next) {
+        if (
+          resumedTracks.has(clip.track) &&
+          clipEnd(clip) === point(clip.track)
+        ) {
+          stopped.add(clip.id);
+          continue;
+        }
+        const on = playOn(
+          clip,
+          next,
+          point(clip.track),
+          duration - opened,
+          fps,
+          follows,
+          canRejoin,
+        );
+        if (!on) continue;
+        const frames = framesBeforeCutWords(
+          clip,
+          on,
+          duration - opened,
+          fps,
+          limits,
+        );
+        if (frames) step = Math.min(step, frames);
+        else {
+          stopped.add(clip.id);
+          silenced.add(clip.track);
+        }
+      }
+    }
+    const held = heldBack(
       next,
-      new Set([track]),
-      at(track),
-      duration,
-      timeline,
+      tracks,
+      point,
+      step,
+      fps,
       fixed,
-      gap,
-      held,
-      joined,
+      stopped,
       canRejoin,
+      taken,
     );
+    for (const track of tracks) {
+      const edge = point(track);
+      const cut = next.filter(
+        (clip) =>
+          held.has(clip.id) &&
+          clip.track === track &&
+          clip.start < edge &&
+          edge < clipEnd(clip),
+      );
+      for (const clip of cut)
+        if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
+      if (cut.length) cutTracks.add(track);
+      next = splitClips(next, cut, edge, fps, mint);
+    }
+    for (const track of tracks)
+      next = restoreTime(
+        next,
+        new Set([track]),
+        point(track),
+        step,
+        timeline,
+        fixed,
+        (index, frames) => {
+          if (!resumedTracks.has(index))
+            empty.set(index, (empty.get(index) ?? 0) + frames);
+        },
+        held,
+        joined,
+        canRejoin,
+      );
+    next = next.map((clip) =>
+      resumed.has(clip.id)
+        ? windowClip(clip, clip.start - step, clipEnd(clip), fps, "trim")
+        : clip,
+    );
+    opened += step;
+  }
+  for (const track of cutTracks) report?.(track, 0);
+  for (const [track, frames] of empty) gap(track, frames, silenced.has(track));
   return next;
 }
 
@@ -6542,7 +6995,7 @@ function keyframeValue<P extends KeyframeProperty>(
   if (!parsed.success)
     throw new TimelineError(
       "unsupported",
-      `That is not a ${property} value: ${parsed.error.issues[0]?.message ?? "invalid"}. position and scale take {x, y}, crop takes {top, right, bottom, left}, rotation and opacity take a number.`,
+      `That is not ${property === "opacity" ? "an" : "a"} ${property} value: ${parsed.error.issues[0]?.message ?? "invalid"}. position and scale take {x, y}, crop takes {top, right, bottom, left}, rotation and opacity take a number.`,
     );
   return parsed.data;
 }
@@ -6620,12 +7073,29 @@ function windowClip(
   return result;
 }
 
-const clipName = (clip: Clip) =>
-  clip.label ?? (clip.src === null ? clip.id : mediaName(clip.src));
+/** A split can leave the close-up on just one piece. Reuniting them must not zoom a wide
+ * shot on the other piece, including a camera that fills in when the screen has a gap. */
+function compatibleFraming(timeline: Timeline, left: Clip, right: Clip) {
+  if (left.cameraCloseUp === right.cameraCloseUp) return true;
+  const other = left.cameraCloseUp ? right : left;
+  // A trim keeps layout changes beyond either edge so the shot can be extended again.
+  if (
+    other.scene === "camera" ||
+    other.sceneSteps?.some(({ value }) => value === "camera")
+  )
+    return false;
+  const screens = mergeRanges(
+    scenePartners(timeline)(other, "camera").map((c) => [c.start, clipEnd(c)]),
+  );
+  return sceneSpans(other).every(({ from, to }) =>
+    screens.some(([start, end]) => start <= from && end >= to),
+  );
+}
 
 const joinedClip = (from: Clip, to: Clip): Clip => ({
   ...from,
   ...joinScenes(from, to),
+  ...(to.cameraCloseUp && { cameraCloseUp: true }),
   duration: from.duration + to.duration,
   fadeOut: to.fadeOut,
   transitionOut: to.transitionOut,
@@ -6647,6 +7117,7 @@ const canonical = (value: unknown): unknown =>
 /** A scene derives these fields; the scene itself is compared instead. */
 const placedBy = (clip: Clip) =>
   (clip.scene || clip.sceneSteps) && {
+    cameraCloseUp: null,
     ...(!clip.hasAudio && { enabled: null }),
     x: null,
     y: null,
@@ -6717,7 +7188,8 @@ function notThroughEdit(from: Clip, to: Clip, fps: Fps): string | null {
 }
 
 /** The cut to join and its linked partners' cuts, all through edits, or a refusal saying why. */
-function throughEdits(clips: Clip[], from: Clip, to: Clip, fps: Fps) {
+function throughEdits(timeline: Timeline, from: Clip, to: Clip) {
+  const { clips, fps } = timeline;
   if (from.track !== to.track || clipEnd(from) !== to.start)
     throw new TimelineError(
       "unsupported",
@@ -6732,7 +7204,9 @@ function throughEdits(clips: Clip[], from: Clip, to: Clip, fps: Fps) {
       `Can't join ${clipName(from)}: its linked clips are not cut at the same frame.`,
     );
   for (const [left, right] of pairs) {
-    const reason = notThroughEdit(left, right, fps);
+    const reason = compatibleFraming(timeline, left, right)
+      ? notThroughEdit(left, right, fps)
+      : "their Camera framing differs";
     const names =
       clipName(left) === clipName(right)
         ? `these pieces of ${clipName(left)}`
@@ -7322,13 +7796,14 @@ function clearRanges(
   ranges: readonly (readonly [number, number])[],
   fps: Fps,
   mint: Minting,
+  fixed?: ReadonlySet<string>,
 ): Clip[] {
   if (!ranges.length || !tracks.size) return clips;
   if (ranges.length === 1) {
     let lifted = clips;
     const [from, to] = ranges[0]!;
     for (const track of tracks)
-      lifted = clearRange(lifted, track, from, to, fps, mint);
+      lifted = clearRange(lifted, track, from, to, fps, mint, fixed);
     return lifted;
   }
   const order = new Map<string, number>();
@@ -7343,13 +7818,14 @@ function clearRanges(
     }
     group.add(id);
   };
+  const canCut = (clip: Clip) => tracks.has(clip.track) && !fixed?.has(clip.id);
   const active: Clip[] = [];
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i]!;
     order.set(clip.id, i);
     live.set(clip.id, clip);
     join(clip);
-    if (tracks.has(clip.track)) active.push(clip);
+    if (canCut(clip)) active.push(clip);
   }
   const ending = new EndHeap(active);
   for (let k = ranges.length - 1; k >= 0; k--) {
@@ -7385,7 +7861,7 @@ function clearRanges(
       const pool = [...ids]
         .map((id) => live.get(id)!)
         .sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-      const cut = clearRange(pool, track, from, to, fps, mint);
+      const cut = clearRange(pool, track, from, to, fps, mint, fixed);
       for (const clip of pool) {
         if (clip.link) linked.get(clip.link)!.delete(clip.id);
         live.delete(clip.id);
@@ -7394,7 +7870,7 @@ function clearRanges(
         if (!order.has(clip.id)) order.set(clip.id, order.size);
         live.set(clip.id, clip);
         join(clip);
-        if (tracks.has(clip.track) && clip.start < from) ending.push(clip);
+        if (canCut(clip) && clip.start < from) ending.push(clip);
       }
     }
   }
@@ -7450,7 +7926,7 @@ export function copyClips(timeline: Timeline, ids: readonly string[]): Clip[] {
     if (clip.sourceRestrictions?.copy)
       throw new TimelineError(
         "unsupported",
-        `${clip.label ?? clip.id} can't be copied. ${clip.sourceRestrictions.copy}`,
+        `${clipName(clip)} can't be copied. ${clip.sourceRestrictions.copy}`,
       );
   return clips;
 }

@@ -61,6 +61,42 @@ test("Home dates follow linked authoring sources without counting media, private
   }
 });
 
+test("Home dates follow a page at the root that only another timeline plays, past a reference that runs through a file", async () => {
+  const f = await projectFixture();
+  try {
+    const project = await f.store.create({ name: "Second timeline" });
+    const old = new Date("2020-01-01");
+    for (const [path, source] of [
+      ["index.html", '<main><script>"code.js/part.js"</script></main>'],
+      ["code.js", ""],
+      // One page is read before the timeline that plays it, the other after.
+      ["card.html", "<p>Card</p>"],
+      [
+        "short.html",
+        '<main data-composition-id="main"><div data-composition-src="card.html"></div><div data-composition-src="title.html"></div></main>',
+      ],
+      ["title.html", "<p>Title</p>"],
+      ["unused.html", "<p>Unused</p>"],
+    ] as const) {
+      await writeFile(join(project.path, path), source);
+      await utimes(join(project.path, path), old, old);
+    }
+    await utimes(join(project.path, "cutroom.json"), old, old);
+    const later = new Date("2030-01-01");
+    await utimes(join(project.path, "unused.html"), later, later);
+    for (const [year, path] of [
+      [2024, "card.html"],
+      [2025, "title.html"],
+    ] as const) {
+      const edited = new Date(`${year}-01-01`);
+      await utimes(join(project.path, path), edited, edited);
+      expect((await f.store.list())[0]?.updatedAt).toBe(edited.toISOString());
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test("Home dates follow a link added to a file that was already read", async () => {
   const f = await projectFixture();
   try {

@@ -156,8 +156,8 @@ export function rebaseSceneMediaSources(
 }
 
 interface SceneContents {
-  /** The project files it mounts directly, through `data-composition-src`. */
-  mounts: string[];
+  /** What its own `data-composition-src` attributes name, as written. */
+  sources: string[];
   /** Whether its own markup plays a video or audio file. */
   footage: boolean;
 }
@@ -175,11 +175,11 @@ async function sceneContents(
 ): Promise<SceneContents> {
   const absolute = join(projectDir, path);
   const info = await stat(absolute).catch(() => null);
-  if (!info?.isFile()) return { mounts: [], footage: false };
+  if (!info?.isFile()) return { sources: [], footage: false };
   const known = contentsByFile.get(absolute);
   if (known?.mtimeMs === info.mtimeMs && known.size === info.size) return known;
   const html = await readFile(absolute, "utf8").catch(() => "");
-  const mounts: string[] = [];
+  const sources = new Set<string>();
   let footage = false;
   if (/data-composition-src|<(?:video|audio)\b/i.test(html))
     for (const { name, attributes } of scanHtmlOpeningTags(html)) {
@@ -187,23 +187,28 @@ async function sceneContents(
       const attr = attributes.find(
         ({ name }) => name === "data-composition-src",
       );
-      if (attr?.kind !== "value") continue;
-      const selected = resolvePreviewCompositionSrc(
-        projectDir,
-        path,
-        decodeAuthoredAttribute(attr.value),
-      );
-      if (selected)
-        mounts.push(relative(projectDir, selected.file).split(sep).join("/"));
+      if (attr?.kind === "value")
+        sources.add(decodeAuthoredAttribute(attr.value));
     }
   const contents = {
     mtimeMs: info.mtimeMs,
     size: info.size,
-    mounts,
+    sources: [...sources],
     footage,
   };
   contentsByFile.set(absolute, contents);
   return contents;
+}
+
+/** The project files `path` mounts directly. Which file a source names depends on what exists now. */
+async function sceneMounts(projectDir: string, path: string) {
+  const { sources } = await sceneContents(projectDir, path);
+  return sources.flatMap((src) => {
+    const selected = resolvePreviewCompositionSrc(projectDir, path, src);
+    return selected
+      ? [relative(projectDir, selected.file).split(sep).join("/")]
+      : [];
+  });
 }
 
 /** The compositions `composition` plays, itself included, through its scenes and theirs. */
@@ -215,7 +220,7 @@ export async function playedCompositions(
   const visit = async (path: string): Promise<void> => {
     if (played.has(path)) return;
     played.add(path);
-    for (const mounted of (await sceneContents(projectDir, path)).mounts)
+    for (const mounted of await sceneMounts(projectDir, path))
       await visit(mounted);
   };
   await visit(composition);
@@ -231,7 +236,7 @@ export async function compositionHosts(
   const parents = new Map<string, string[]>();
   for (const path of pages) {
     if (path === composition) continue;
-    for (const child of (await sceneContents(projectDir, path)).mounts) {
+    for (const child of await sceneMounts(projectDir, path)) {
       pages.add(child);
       const hosts = parents.get(child) ?? [];
       hosts.push(path);
@@ -242,6 +247,46 @@ export async function compositionHosts(
   for (const child of hosts)
     for (const parent of parents.get(child) ?? []) hosts.add(parent);
   return [...hosts];
+}
+
+/** One opening tag of a scene, read only for what a selector can ask about it. */
+export interface SceneElement {
+  tag: string;
+  attrs: Record<string, string>;
+}
+
+/** The elements of each scene `owner` names by `src`, and of the scenes inside it. */
+export async function sceneElements(
+  projectDir: string,
+  owner: string,
+  sources: readonly string[],
+) {
+  const found = await Promise.all(
+    sources.map(async (src) => {
+      const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
+      if (!selected) return [src, []] as const;
+      const path = relative(projectDir, selected.file).split(sep).join("/");
+      const pages = await Promise.all(
+        [...(await playedCompositions(projectDir, path))].map((played) =>
+          readFile(join(projectDir, played), "utf8").catch(() => ""),
+        ),
+      );
+      const elements = pages.flatMap((html) =>
+        scanHtmlOpeningTags(html).map(({ name, attributes }): SceneElement => ({
+          tag: name,
+          attrs: Object.fromEntries(
+            attributes.flatMap((attr) =>
+              attr.kind === "value"
+                ? [[attr.name, decodeAuthoredAttribute(attr.value)]]
+                : [],
+            ),
+          ),
+        })),
+      );
+      return [src, elements] as const;
+    }),
+  );
+  return new Map<string, readonly SceneElement[]>(found);
 }
 
 /** Which of the scenes `owner` names by `src` play video or audio, through their own scenes too. */

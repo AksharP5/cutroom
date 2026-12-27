@@ -203,3 +203,42 @@ test("cancelling media_view stops polling an unfinished preview", async () => {
     await server.close();
   }
 });
+
+test("audio_loudness returns the mix's figures as a result, and stops the scan when cancelled", async () => {
+  const report = { lufs: -16, range: 4, truePeak: -1.2 };
+  const controller = new AbortController();
+  const polled = Promise.withResolvers<AbortSignal | null | undefined>();
+  let done = true;
+  const { server } = createMcpServer({
+    fetch: async (_url, init) => {
+      if (done) return Response.json(report);
+      polled.resolve(init?.signal);
+      await Bun.sleep(20);
+      return new Response(null, { status: 202 });
+    },
+  });
+  const client = new Client({ name: "loudness-test", version: "1" });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  await server.connect(remote);
+  await client.connect(local);
+  const measure = (signal?: AbortSignal) =>
+    client.callTool(
+      { name: "audio_loudness", arguments: { projectId: "test" } },
+      undefined,
+      { signal },
+    );
+  try {
+    expect((await measure()).structuredContent).toEqual({ result: report });
+    done = false;
+    const call = measure(controller.signal);
+    const signal = await polled.promise;
+    controller.abort();
+    await expect(call).rejects.toThrow();
+    await Bun.sleep(5);
+    expect(signal?.aborted).toBe(true);
+  } finally {
+    done = true;
+    await client.close();
+    await server.close();
+  }
+});

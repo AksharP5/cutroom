@@ -2,11 +2,14 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseAutomation } from "@hyperframes/core/audio-automation";
 import { parseAudioFxChain } from "@hyperframes/core/audio-fx";
+import { sampleAutomationLane } from "@hyperframes/core/audio-automation";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { applyAll, canonicalTimeline } from "../src/shared/timeline/apply";
 import {
   CommandSchema,
+  MAX_BATCH_COMMANDS,
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
@@ -382,6 +385,81 @@ test("a duck with more pauses than a clip has points holds through the shortest 
   expect(up.some((frame) => frame > 210 && frame < 255)).toBe(false);
 });
 
+test("a duck keeps a bed's held and curved volume away from the speech", () => {
+  const bed = parseComposition(voice(), emptyTimelineSettings(), {
+    mediaLengths,
+  }).timeline.clips[0]!;
+  const fps = { num: 30, den: 1 };
+  for (const shape of [{ ease: "hold" }, { curve: 0.8 }] as const) {
+    const lane = {
+      target: "volume",
+      points: [
+        { t: 0, v: 1, ...shape },
+        { t: 6, v: 0.2 },
+      ],
+    };
+    const points = duckPoints(
+      { ...bed, automation: JSON.stringify({ version: 1, lanes: [lane] }) },
+      fps,
+      [{ start: 8, end: 9 }],
+      { depth: -12, attack: 0.1, release: 0.1 },
+    ).map(({ frame, gain }) => ({ t: frame / 30, v: gain }));
+    for (const time of [1, 3, 5, 5.9, 7])
+      expect(
+        sampleAutomationLane({ target: "volume", points }, time),
+      ).toBeCloseTo(sampleAutomationLane(lane, time), 1.5);
+  }
+});
+
+test("Duck under voice finds a voice whose name only contains a music word", async () => {
+  const { timeline } = parseComposition(
+    page(
+      `<audio id="bed" src="bed.wav" data-start="0" data-duration="10" data-track-index="0"></audio>
+<audio id="a" src="missing.wav" data-start="0" data-duration="10" data-track-index="1"></audio>`,
+    ),
+    emptyTimelineSettings(),
+    { mediaLengths },
+  );
+  const duck = (src: string) =>
+    duckPlan(
+      { path: "/nowhere" },
+      "index.html",
+      {
+        ...timeline,
+        clips: timeline.clips.map((clip) =>
+          clip.id === "a" ? { ...clip, src } : clip,
+        ),
+      },
+      { bed: "bed", depth: -12, attack: 0.1, release: 0.1 },
+    ).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+  const none = "No voice plays over bed.wav.";
+  for (const src of ["Bedroom%20talk.mp4", "Songwriters/ada.wav"])
+    expect(await duck(src), src).not.toBe(none);
+  for (const src of ["rain%20bed.wav", "ThemeSong.mp3", "music/01.mp3"])
+    expect(await duck(src), src).toBe(none);
+});
+
+test("Normalize refuses more clips than one edit holds before measuring them", async () => {
+  const { timeline } = parseComposition(voice(), emptyTimelineSettings(), {
+    mediaLengths,
+  });
+  const clips = Array.from({ length: MAX_BATCH_COMMANDS + 1 }, (_, index) => ({
+    ...timeline.clips[0]!,
+    id: `voice-${index}`,
+  }));
+  await expect(
+    loudnessPlan(
+      { path: "/nowhere" },
+      "index.html",
+      { ...timeline, clips },
+      LoudnessRequestSchema.parse({ clipIds: clips.map(({ id }) => id) }),
+    ),
+  ).rejects.toThrow(`Select at most ${MAX_BATCH_COMMANDS} clips to normalize`);
+});
+
 test("a bed at +12 dB keeps its points within the limit with or without speech to duck under", () => {
   const fps = { num: 30, den: 1 };
   const bed = parseComposition(voice(), emptyTimelineSettings(), {
@@ -553,7 +631,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "cutroom-duck-roles-"));
     try {
-      const names = ["bed", "songwriter", "ding", "whoosh", "guest"];
+      const names = ["bed", "song", "ding", "whoosh", "guest"];
       for (const name of names)
         expect(
           Bun.spawnSync([
@@ -592,7 +670,7 @@ ${names.map((name, track) => `<audio id="${name}" src="${name}.wav" data-start="
           { type: "setTrack", index: 1, role: "dialogue" },
           { type: "setTrack", index: 2, role: "effects" },
         ]),
-      ).toEqual(["guest", "songwriter"]);
+      ).toEqual(["guest", "song"]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -675,4 +753,69 @@ test("the mix's effects ride the composition root, which HyperFrames plays as th
   const cleared = edit(output, [{ type: "setMaster", fx: [] }]);
   expect(cleared.output).not.toContain("data-fx-chain");
   expect(cleared.read.main).toBeUndefined();
+});
+
+test("a new effect starts from its own defaults, wherever it goes in the chain and whatever it replaces", () => {
+  const limited = edit(voice(), [
+    {
+      type: "setClip",
+      clipId: "voice",
+      fx: [{ type: "limiter", enabled: false, params: { limit: -9 } }],
+    },
+  ]);
+  const { id } = limited.read.clips[0]!.fx[0]!;
+
+  const replaced = edit(limited.output, [
+    { type: "setClip", clipId: "voice", fx: [{ type: "limiter" }] },
+  ]).read.clips[0]!.fx;
+  expect(replaced).toMatchObject([{ type: "limiter", enabled: true }]);
+  expect(replaced[0]!.params.limit).not.toBe(-9);
+
+  const ahead = edit(limited.output, [
+    {
+      type: "setClip",
+      clipId: "voice",
+      fx: [{ preset: "rumble-cut" }, { type: "limiter", id }],
+    },
+  ]).read.clips[0]!.fx;
+  expect(ahead.at(-1)).toMatchObject({
+    id,
+    enabled: false,
+    params: { limit: -9 },
+  });
+});
+
+test("removing an effect removes its automation, so the same effect added again plays as set", () => {
+  const chain = JSON.stringify({
+    version: 1,
+    nodes: [{ id: "n1", type: "limiter", params: { limit: -9 } }],
+  });
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "fx.n1.limit",
+        points: [
+          { t: 0, v: -20 },
+          { t: 5, v: -3 },
+        ],
+      },
+      { target: "volume", points: [{ t: 0, v: 0.5 }] },
+    ],
+  });
+  const attribute = (value: string) => value.replaceAll('"', "&quot;");
+  const { read } = edit(
+    voice(
+      ` data-fx-chain="${attribute(chain)}" data-automation="${attribute(automation)}"`,
+    ),
+    [
+      { type: "setClip", clipId: "voice", fx: [] },
+      { type: "setClip", clipId: "voice", fx: [{ type: "limiter" }] },
+    ],
+  );
+  expect(
+    parseAutomation(read.clips[0]!.automation!).lanes.map(
+      ({ target }) => target,
+    ),
+  ).toEqual(["volume"]);
 });

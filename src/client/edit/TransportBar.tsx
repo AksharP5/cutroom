@@ -27,6 +27,7 @@ import {
 import { MenuButton } from "../components/MenuButton";
 import type { MenuItem } from "../components/menu";
 import { trackDensities } from "../../shared/timeline/view";
+import { selectedSpan } from "../timeline/selection";
 import { saveViewSettings, useViewSettings } from "../timeline/viewSettings";
 import type { EditorMode } from "../../shared/editor";
 import { useWorkspace } from "../workspace";
@@ -100,6 +101,7 @@ function Timecode({
 
   useKeymap(duration ? { controlGotoTimecode: () => setDigits("") } : {});
 
+  const length = formatTimecode(duration, fps);
   const finish = (seek: boolean) => {
     const frame = seek && digits ? parseTimecode(digits, fps) : null;
     setDigits(null);
@@ -149,7 +151,15 @@ function Timecode({
         />
       )}
       <span className="edit-duration">
-        {loaded && <TimecodeText timecode={formatTimecode(duration, fps)} />}
+        {loaded && (
+          <>
+            {length.startsWith("00:") && (
+              <span className="timecode-quiet edit-no-hours">00:</span>
+            )}
+            <TimecodeText timecode={length.slice(0, -3).replace(/^00:/, "")} />
+            <span className="edit-length-frames">{length.slice(-3)}</span>
+          </>
+        )}
       </span>
       {/* After the clock, so starting a take never moves the timecode. */}
       {voiceover && <VoiceoverRecordMark session={voiceover} />}
@@ -334,6 +344,7 @@ export function TransportBar({
   const pictureRef = useRef<HTMLDivElement>(null);
   const more = (): MenuItem[] => {
     const { audioScrubbing, mixer } = useWorkspace.getState();
+    const { view, selection } = useTimeline.getState();
     // A narrow bar folds its tools and switches away; here they stay in reach.
     const folded = (element: HTMLElement | null) =>
       element !== null && element.offsetParent === null;
@@ -396,6 +407,10 @@ export function TransportBar({
         label: "Fit timeline",
         keys: keymap.viewZoomSubZoomToFit.keys[0],
         run: () => runAction("viewZoomSubZoomToFit"),
+      },
+      {
+        action: "cutroomZoomToSelection",
+        disabled: !view || !selectedSpan(view.timeline, selection),
       },
       ...trackDensities.map((value): MenuItem => ({
         label: `${value[0]!.toUpperCase()}${value.slice(1)} tracks`,

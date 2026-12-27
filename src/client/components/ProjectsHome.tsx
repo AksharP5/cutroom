@@ -135,7 +135,7 @@ function DuplicateTile({
   );
 }
 
-/** One project: its poster frame over its name, length, last edit and waiting review count. */
+/** One project: its poster frame over its name, length and last edit. */
 function ProjectTile({
   project,
   now,
@@ -281,11 +281,6 @@ function ProjectTile({
               >
                 {editedLabel(project.updatedAt, now)}
               </time>
-              {!!summary?.toReview && (
-                <span className="home-review">
-                  {summary.toReview} to review
-                </span>
-              )}
             </span>
             {showPath && (
               <span className="home-path">{homePath(project.path)}</span>
@@ -441,18 +436,24 @@ export function ProjectsHome({
         watching.current.add(job.id);
         continue;
       }
-      if (!watching.current.delete(job.id)) continue;
+      if (!watching.current.has(job.id)) continue;
       if (job.state.status === "failed") showToast(job.state.error);
-      if (job.state.status !== "done") continue;
-      select.current = job.projectId ?? null;
-      await onDuplicated();
+      if (job.state.status === "done") {
+        select.current = job.projectId ?? null;
+        await onDuplicated();
+      }
+      watching.current.delete(job.id);
     }
     setDuplicates(jobs.filter(copying));
   }, [onDuplicated]);
   useEffect(() => void poll().catch(failed), [poll]);
   useEffect(() => {
     if (!duplicates.length) return;
-    const timer = setTimeout(() => void poll().catch(failed), 200);
+    // A poll that fails is asked again: the copy goes on without this page.
+    const timer = setTimeout(
+      () => void poll().catch(() => setDuplicates((current) => [...current])),
+      200,
+    );
     return () => clearTimeout(timer);
   }, [duplicates, poll]);
   const duplicate = (project: Project) =>
@@ -463,7 +464,10 @@ export function ProjectsHome({
     )
       .then((job) => {
         watching.current.add(job.id);
-        setDuplicates((current) => [...current, job]);
+        // A poll can list the copy before this answer arrives.
+        setDuplicates((current) =>
+          current.some(({ id }) => id === job.id) ? current : [...current, job],
+        );
       })
       .catch(failed);
   const cancel = (job: DuplicateJob) =>

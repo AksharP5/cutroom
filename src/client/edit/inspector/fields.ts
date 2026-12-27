@@ -5,12 +5,15 @@ import {
   MAX_AUDIO_GAIN_DB,
 } from "@hyperframes/core/audio-gain";
 import type { Selection } from "../../timeline/selection";
-import { frameTime, toFrames } from "../../../shared/timeline/apply";
+import { clipEnd, frameTime, toFrames } from "../../../shared/timeline/apply";
+import { isAudioKind } from "../../../shared/timeline/schema";
 import type {
+  Clip,
   CommandInput,
   Fps,
   Timeline,
 } from "../../../shared/timeline/schema";
+import { clipVisible, trackMix } from "../../../shared/timeline/tracks";
 import { formatPercent } from "../../../shared/timeline/labels";
 import {
   formatTimecode,
@@ -196,6 +199,30 @@ export function stepField(value: number, delta: number, unit: FieldUnit) {
   return unit === "timecode" || unit === "frames"
     ? Math.round(value + delta)
     : value + delta * 0.01;
+}
+
+/** Several selected clips with no one subject: those the picture can show at a frame and move. */
+export function selectedGroup(
+  timeline: Timeline,
+  selection: Selection,
+  frame: number,
+): Clip[] {
+  if (selection.ids.size < 2 || inspectorSubject(timeline, selection))
+    return [];
+  const mix = trackMix(timeline);
+  const locked = new Set(
+    timeline.tracks.flatMap(({ index, locked }) => (locked ? [index] : [])),
+  );
+  return timeline.clips.filter(
+    (clip) =>
+      selection.ids.has(clip.id) &&
+      clip.start <= frame &&
+      frame < clipEnd(clip) &&
+      !isAudioKind(clip.kind) &&
+      !clip.adjustment &&
+      !locked.has(clip.track) &&
+      clipVisible(clip, mix),
+  );
 }
 
 /** A full linked group is one subject. Alt-selection can still inspect one partner alone. */

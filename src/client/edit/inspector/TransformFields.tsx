@@ -14,7 +14,7 @@ import {
   cancelTransformPreview,
   commitTransformPreview,
   previewTransform,
-  usePictureScale,
+  usePictureTransform,
 } from "../preview";
 import { FieldRow, ValueCell, ValueField } from "./ValueField";
 import type { FieldUnit } from "./fields";
@@ -48,12 +48,15 @@ export function TransformFields({
   const local = useClipFrame(clip);
   const scaleNow = valueAt(clip, "scale", local);
   const [linked, setLinked] = useState(scaleNow.x === scaleNow.y);
-  // A scale on the picture's handles shows here while it lasts.
-  const gesture = usePictureScale((state) => state.scale);
-  const shown =
-    gesture?.clipId === clip.id
-      ? { x: gesture.scaleX, y: gesture.scaleY }
-      : { x: rounded(scaleNow.x, true), y: rounded(scaleNow.y, true) };
+  // A drag on the picture's handles shows here while it lasts.
+  const gesture = usePictureTransform((state) =>
+    state.draft?.clipId === clip.id ? state.draft : null,
+  );
+  const scaleShown = gesture?.scale ?? scaleNow;
+  const shown = {
+    x: rounded(scaleShown.x, true),
+    y: rounded(scaleShown.y, true),
+  };
   const reset =
     <P extends KeyframeProperty>(
       label: string,
@@ -192,7 +195,7 @@ export function TransformFields({
       <ValueField
         {...props(
           "Rotation",
-          rounded(rotation),
+          rounded(gesture?.rotation ?? rotation),
           0,
           "degrees",
           (value) => ({ rotation: value }),

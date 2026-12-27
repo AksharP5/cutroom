@@ -1,5 +1,6 @@
 /// <reference types="@webgpu/types" />
-// Modified by Cutroom to let the render host adjust capture browser arguments.
+// Modified by Cutroom to let the render host adjust capture browser arguments and to lift the frame
+// rate limit on Linux.
 /**
  * Browser Manager
  *
@@ -1275,7 +1276,7 @@ export function usesSoftwareWebGpu(
 export const DISABLE_FRAME_RATE_LIMIT_FLAG = "--disable-frame-rate-limit";
 
 function frameRateLimitArgs(platform: NodeJS.Platform, injectsVideoFrames?: boolean): string[] {
-  return platform === "darwin" && injectsVideoFrames === false
+  return platform !== "win32" && injectsVideoFrames === false
     ? [DISABLE_FRAME_RATE_LIMIT_FLAG]
     : [];
 }

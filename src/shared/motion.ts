@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CommandBatchSchema } from "./timeline/schema";
 
 export const MotionReadSchema = z.object({
   composition: z.string().default("index.html"),
@@ -33,6 +34,7 @@ export const MotionChangeSchema = z.discriminatedUnion("kind", [
 
 const MotionVersionSchema = MotionReadSchema.extend({
   expectedVersion: z.string().min(1),
+  noteId: CommandBatchSchema.shape.noteId,
 });
 
 export const MotionUpdateSchema = MotionVersionSchema.extend({

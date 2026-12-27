@@ -122,7 +122,6 @@ test("a project summary reports the picture size and length the editor would sho
       height: 1920,
       duration: 20,
       clips: 3,
-      toReview: 0,
     });
     // No authored size or length: the size the preview renders at, and the end of the last clip.
     await writeFile(
@@ -134,52 +133,6 @@ test("a project summary reports the picture size and length the editor would sho
       height: 1080,
       duration: 3.5,
       clips: 1,
-      toReview: 0,
-    });
-    // An agent's pass waits on Home until it is accepted, counted once however many clips.
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: createMcpHttpHandler({
-        fetch: (url, init) => fixture.app.request(url, init),
-      }),
-    });
-    const client = new Client({ name: "summary-test", version: "1.0.0" });
-    try {
-      await client.connect(
-        new StreamableHTTPClientTransport(
-          new URL(`http://127.0.0.1:${server.port}/mcp`),
-        ),
-      );
-      const { revision } = z
-        .object({
-          structuredContent: z.object({
-            result: z.object({ revision: z.string() }),
-          }),
-        })
-        .parse(
-          await client.callTool({
-            name: "timeline_read",
-            arguments: { projectId: fixture.project.id },
-          }),
-        ).structuredContent.result;
-      const edited = await client.callTool({
-        name: "timeline_edit",
-        arguments: {
-          projectId: fixture.project.id,
-          expectedRevision: revision,
-          label: "Fade the card",
-          commands: [{ type: "setClip", clipId: "card", opacity: 0.5 }],
-        },
-      });
-      expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
-    } finally {
-      await client.close();
-      server.stop(true);
-    }
-    expect(await summary(fixture.project.id)).toMatchObject({
-      clips: 1,
-      toReview: 1,
     });
     await writeFile(join(fixture.project.path, "index.html"), "<p>notes</p>");
     expect(
@@ -647,9 +600,15 @@ test("an MCP agent reads and edits the timeline through the batch endpoint", asy
       (tool) => tool.name === "timeline_edit",
     );
     expect(JSON.stringify(edit?.inputSchema)).toContain("insert");
-    expect(JSON.stringify(edit?.inputSchema)).toContain("linkedAudio");
-    expect(JSON.stringify(edit?.inputSchema)).toContain("solo");
-    expect(JSON.stringify(edit?.inputSchema)).not.toContain("sourceDuration");
+    const fields = JSON.stringify(
+      await client.callTool({
+        name: "timeline_commands",
+        arguments: { commands: ["insert", "setTrack"] },
+      }),
+    );
+    expect(fields).toContain("linkedAudio");
+    expect(fields).toContain("solo");
+    expect(fields).not.toContain("sourceDuration");
     const read = result.parse(
       await client.callTool({
         name: "timeline_read",
@@ -1364,6 +1323,55 @@ test("a scene edit declares the entry layer in the same undo step", async () => 
 });
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "an agent can insert a file and a scene without measuring them first",
+  async () => {
+    const fixture = await timelineFixture();
+    const { path, id } = fixture.project;
+    const made = Bun.spawnSync([
+      "ffmpeg",
+      ...["-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=64x36:r=30:d=2"],
+      join(path, "shot.mp4"),
+    ]);
+    expect(made.exitCode).toBe(0);
+    await writeFile(
+      join(path, "card.html"),
+      `<main data-composition-id="card" data-width="1920" data-height="1080" data-duration="1.5"><p id="line" class="clip" data-start="0" data-duration="1.5" data-track-index="0">Card</p></main>`,
+    );
+    const { revision } = TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${id}/timeline`)).json(),
+    );
+    const response = await fixture.request(`/projects/${id}/commands`, "POST", {
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "insert",
+          track: 8,
+          at: 0,
+          clip: { id: "shot", kind: "video", src: "shot.mp4", mediaStart: 0.5 },
+        },
+        {
+          type: "insert",
+          track: 9,
+          at: 0,
+          clip: { id: "card", kind: "composition", src: "card.html" },
+        },
+      ],
+    });
+    expect(response.status).toBe(200);
+    const { timeline, notices } = TimelineViewSchema.parse(
+      await response.json(),
+    );
+    const length = (clipId: string) =>
+      timeline.clips.find((clip) => clip.id === clipId)?.duration;
+    expect([length("shot"), length("card")]).toEqual([45, 45]);
+    expect(notices).toEqual([
+      "shot.mp4 was given no duration and takes 45 frames, the rest of the file from mediaStart.",
+      "card.html was given no duration and takes 45 frames, its own length.",
+    ]);
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "ordinary MCP video inserts create linked audio by default, with exact readback and one undo step",
   async () => {
     const fixture = await timelineFixture();
@@ -1906,7 +1914,7 @@ for (const [name, command, expectedPicture] of [
     const client = new Client({ name: "ripple-sync", version: "1" });
     const api = `/projects/${project.id}`;
     const index = join(project.path, "index.html");
-    const html = `<main data-composition-id="main" data-duration="16" data-fps="30"><video id="shot" src="shot.mp4" muted data-start="2" data-duration="2" data-media-start="2" data-track-index="0"></video><video id="later" src="shot.mp4" muted data-start="4" data-duration="12" data-track-index="0"></video><div id="lower" class="clip" data-label="Lower third" data-start="0" data-duration="10" data-track-index="1"></div><div id="later-title" class="clip" data-start="14" data-duration="2" data-track-index="1">Later cue</div><script>gsap.to("#lower", {opacity:1});</script></main>`;
+    const html = `<main data-composition-id="main" data-duration="16" data-fps="30"><video id="shot" src="shot.mp4" muted data-start="2" data-duration="2" data-media-start="2" data-track-index="0"></video><video id="later" src="shot.mp4" muted data-start="4" data-duration="12" data-track-index="0"></video><div id="lower" class="clip" data-label="Lower third" data-start="0" data-duration="10" data-track-index="1"><video src="shot.mp4" muted></video></div><div id="later-title" class="clip" data-start="14" data-duration="2" data-track-index="1">Later cue</div><script>gsap.to("#lower", {opacity:1});</script></main>`;
     const read = async () =>
       TimelineViewSchema.parse(
         await (await fixture.request(`${api}/timeline`)).json(),
@@ -2308,13 +2316,13 @@ test("MCP clipboard snapshots survive cuts and timeline switches, paste once, an
   }
 });
 
-test("clipboard copy refuses id-styled clips and stale revisions without changing files", async () => {
+test("clipboard copy refuses clips a copy could not look like and stale revisions without changing files", async () => {
   const fixture = await timelineFixture();
   const { project } = fixture;
   try {
     await writeFile(
       join(project.path, "index.html"),
-      `<!doctype html><html><head><style>#lower{color:white}</style></head><body><main data-composition-id="main" data-duration="12"><div id="lower" data-label="Lower third" data-start="0" data-duration="12"></div></main></body></html>`,
+      `<!doctype html><html><head><style>#lower:last-child{color:white}</style></head><body><main data-composition-id="main" data-duration="12"><div id="lower" data-label="Lower third" data-start="0" data-duration="12"></div></main></body></html>`,
     );
     const api = `/projects/${project.id}`;
     const view = TimelineViewSchema.parse(
@@ -2503,6 +2511,15 @@ test("destination tracks are read and set by themselves, outside history and oth
     expect((await destinations()).body).toMatchObject({
       ...initial,
       audioEnabled: false,
+    });
+    // Choices sent at the same moment are both kept.
+    await Promise.all([
+      destinations("PUT", { videoEnabled: false }),
+      destinations("PUT", { audioEnabled: true }),
+    ]);
+    expect((await destinations()).body).toMatchObject({
+      videoEnabled: false,
+      audioEnabled: true,
     });
   } finally {
     await fixture.close();
@@ -3214,6 +3231,64 @@ test("join refuses source-only differences and boundaries rounded to the same fr
   }
 });
 
+test("a join sees the linked gain and volume points reset earlier in its batch", async () => {
+  const { request, project, files, close } = await timelineFixture();
+  const api = `/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(await (await request(`${api}/timeline`)).json());
+  const send = async (commands: CommandInput[]) =>
+    request(`${api}/commands`, "POST", {
+      expectedRevision: (await read()).revision,
+      commands,
+    });
+  try {
+    const path = join(project.path, "index.html");
+    const pieces = ["left", "right"].map((id, start) => {
+      const placement = `src="source.mp4" data-link="${id}-link" data-start="${start}" data-duration="1" data-media-start="${start}"`;
+      return {
+        video: `<video id="${id}" ${placement} muted style="position:absolute;inset:0" data-track-index="0"></video>`,
+        audio: `<audio id="mic-${id}" ${placement} data-track-index="1"></audio>`,
+      };
+    });
+    const html = `<main data-composition-id="main" data-duration="2" data-fps="30">${pieces.map(({ video }) => video).join("")}${pieces.map(({ audio }) => audio).join("")}</main>`;
+    await writeFile(path, html);
+    const change = await send([
+      {
+        type: "setClip",
+        clipId: "mic-right",
+        volume: 10 ** (3 / 20),
+        automation: {
+          volume: [
+            { frame: 0, gain: 1 },
+            { frame: 15, gain: 0.5 },
+          ],
+        },
+      },
+    ]);
+    expect(change.status, await change.text()).toBe(200);
+    const before = await files();
+    const joinCut = { type: "join", from: "left", to: "right" } as const;
+    const refused = await send([
+      { type: "setClip", clipId: "mic-right", automation: null },
+      joinCut,
+    ]);
+    expect(refused.status).toBe(422);
+    expect(await files()).toEqual(before);
+    const result = await send([
+      { type: "setClip", clipId: "mic-right", volume: null, automation: null },
+      joinCut,
+    ]);
+    expect(result.status, await result.text()).toBe(200);
+    const { timeline } = await read();
+    expect(timeline.clips).toMatchObject([
+      { id: "left", duration: 60 },
+      { id: "mic-left", duration: 60, volume: null, automation: null },
+    ]);
+  } finally {
+    await close();
+  }
+});
+
 test("joining a managed razor restores linked keyframes, gain points, and outer fades", async () => {
   const { request, store, review, app, close } = await projectFixture();
   app.route("/api/cutroom", createTimelineRoutes(store, review));
@@ -3397,6 +3472,10 @@ test("ripple cuts scenes that play footage, however deep, and shortens the rest"
             { name: "Take", src: "Footage.html" },
           ])}'`,
         ),
+        '  <div id="shape" class="clip" data-start="0" data-duration="10" data-track-index="6"></div>',
+        '  <div id="framed" class="clip" data-start="0" data-duration="10" data-track-index="7"><video src="shot.mp4" muted></video></div>',
+        '  <div id="named" class="clip" data-start="0" data-duration="10" data-track-index="8"><video src="shot.mp4" muted></video><p>Ada</p></div>',
+        '  <div id="whoosh" class="clip" data-start="0" data-duration="10" data-track-index="9"><audio src="bed.wav"></audio><p>Ada</p></div>',
       ].join("\n"),
     );
     const files = {
@@ -3462,6 +3541,16 @@ test("ripple cuts scenes that play footage, however deep, and shortens the rest"
       ]);
     for (const src of ["Graphic.html", "Missing.html"])
       expect(pieces(one, src)).toEqual([[0, 270, 0]]);
+    const onTrack = (track: number) =>
+      one.timeline.clips
+        .filter((clip) => clip.track === track)
+        .map(({ start, duration }) => [start, duration]);
+    for (const track of [6, 9]) expect(onTrack(track)).toEqual([[0, 270]]);
+    for (const track of [7, 8])
+      expect(onTrack(track)).toEqual([
+        [0, 60],
+        [60, 210],
+      ]);
 
     const two = await cut([
       {
@@ -3659,5 +3748,139 @@ test("one edit can insert a clip and change it, saving what two edits would", as
     expect(stable(together)).toBe(stable(await saved(inserts, changes)));
   } finally {
     await close();
+  }
+});
+
+test("what a clip holds moves with it: starts, ends and the part of a file that plays", async () => {
+  const fixture = await timelineFixture();
+  try {
+    const file = join(fixture.project.path, "index.html");
+    const base = `/projects/${fixture.project.id}`;
+    const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="10">
+<div class="clip" data-start="0" data-duration="8" data-track-index="0"><p data-start="4" data-duration="2"></p><p data-start="4" data-end="6"></p><p data-start="0" data-duration="0.5"></p><video src="talk.mp4" muted data-duration="8"></video><div data-composition-id="card" data-start="5"><b data-start="1" data-duration="1"></b></div></div>
+</main></body></html>`;
+    await writeFile(join(fixture.project.path, "talk.mp4"), "media");
+    await writeFile(file, html);
+    const edit = async (command: CommandInput) => {
+      const { revision } = TimelineViewSchema.parse(
+        await (await fixture.request(`${base}/timeline`)).json(),
+      );
+      const response = await fixture.request(`${base}/commands`, "POST", {
+        expectedRevision: revision,
+        commands: [command],
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return (await readFile(file, "utf8")).split('<div class="clip"').at(-1)!;
+    };
+    const second = await edit({
+      type: "removeRange",
+      from: 60,
+      to: 90,
+      ripple: true,
+    });
+    expect(second).toContain('<p data-start="3" data-duration="2">');
+    expect(second).toContain('<p data-start="3" data-end="5">');
+    expect(second).toContain(
+      '<p data-start="0" data-duration="0.5" data-hidden="">',
+    );
+    expect(second).toContain(
+      '<video src="talk.mp4" muted data-duration="7" data-start="0" data-media-start="1">',
+    );
+    expect(second).toContain(
+      '<div data-composition-id="card" data-start="4"><b data-start="1" data-duration="1">',
+    );
+    expect(
+      (await fixture.request(`${base}/history/undo`, "POST", {})).status,
+    ).toBe(200);
+    expect(await readFile(file, "utf8")).toBe(html);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a clip that holds sound is not cut in two, and a pasted copy plays it at the new time", async () => {
+  const fixture = await timelineFixture();
+  try {
+    const file = join(fixture.project.path, "index.html");
+    const base = `/projects/${fixture.project.id}`;
+    const clip = (inner: string, index: number) =>
+      `<div id="card-${index}" class="clip" data-start="0" data-duration="8" data-track-index="${index}">${inner}</div>`;
+    const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="10">
+${clip('<audio src="talk.mp4" data-start="0" data-duration="8"></audio>', 0)}
+${clip('<video src="talk.mp4" muted></video>', 1)}
+</main></body></html>`;
+    await writeFile(join(fixture.project.path, "talk.mp4"), "media");
+    await writeFile(file, html);
+    const razor = async (id: string) => {
+      const { revision } = TimelineViewSchema.parse(
+        await (await fixture.request(`${base}/timeline`)).json(),
+      );
+      return fixture.request(`${base}/commands`, "POST", {
+        expectedRevision: revision,
+        commands: [{ type: "split", clipIds: [id], at: 90 }],
+      });
+    };
+    const refused = await razor("card-0");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining("It holds sound"),
+    });
+    expect(await readFile(file, "utf8")).toBe(html);
+    const { revision } = TimelineViewSchema.parse(
+      await (await fixture.request(`${base}/timeline`)).json(),
+    );
+    const copied = ClipboardSchema.parse(
+      await (
+        await fixture.request(`${base}/timeline/copy`, "POST", {
+          expectedRevision: revision,
+          clipIds: ["card-0"],
+        })
+      ).json(),
+    );
+    const pasted = await fixture.request(`${base}/commands`, "POST", {
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "paste",
+          clipboardId: copied.id,
+          at: 300,
+          mode: "overwrite",
+        },
+      ],
+    });
+    expect(pasted.status, await pasted.clone().text()).toBe(200);
+    const sounds = (await readFile(file, "utf8")).match(/<audio[^>]*>/g);
+    expect(sounds).toEqual([
+      '<audio src="talk.mp4" data-start="0" data-duration="8">',
+      '<audio src="talk.mp4" data-start="10" data-duration="8">',
+    ]);
+    expect((await razor("card-1")).status).toBe(200);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("times inside a clip move with it on a page without a script", async () => {
+  const fixture = await timelineFixture();
+  try {
+    const file = join(fixture.project.path, "index.html");
+    const base = `/projects/${fixture.project.id}`;
+    const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="180" data-fps="30" data-duration="10">
+<div id="card" class="clip" data-start="0" data-duration="4" data-track-index="0"><p data-start="1" data-duration="2"></p></div>
+</main></body></html>`;
+    await writeFile(file, html);
+    const { revision } = TimelineViewSchema.parse(
+      await (await fixture.request(`${base}/timeline`)).json(),
+    );
+    const moved = await fixture.request(`${base}/commands`, "POST", {
+      expectedRevision: revision,
+      commands: [{ type: "move", clipIds: ["card"], by: 30 }],
+    });
+    expect(moved.status, await moved.clone().text()).toBe(200);
+    expect(await readFile(file, "utf8")).toContain(
+      '<p data-start="2" data-duration="2">',
+    );
+  } finally {
+    await fixture.close();
   }
 });

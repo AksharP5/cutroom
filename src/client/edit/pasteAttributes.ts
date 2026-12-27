@@ -6,6 +6,7 @@ import type {
   Timeline,
 } from "../../shared/timeline/schema";
 import { gradeForPaste, takesGrade } from "../../shared/timeline/grade";
+import { isTitle } from "../../shared/timeline/title";
 import { takesSpeed } from "../../shared/timeline/speed";
 import { TimelineError } from "../../shared/timeline/errors";
 
@@ -114,6 +115,16 @@ export function pasteAttributes(
         ...(newGrade && clip.grade && { grade: null }),
         ...(newEffects && clip.fx.length && { fx: [] }),
       });
+    const style = transform && {
+      ...(video.style.blend !== clip.style.blend && {
+        blend: video.style.blend ?? null,
+      }),
+      ...(!isTitle(clip) &&
+        !isTitle(video) &&
+        !same(video.style.mask, clip.style.mask) && {
+          mask: video.style.mask ?? null,
+        }),
+    };
     const changes = {
       ...changed(clip, {
         ...(transform && {
@@ -128,14 +139,7 @@ export function pasteAttributes(
         ...(region && { region: video.region }),
         ...(audio && { volume: audio.volume }),
       }),
-      ...(transform &&
-        (video.style.blend !== clip.style.blend ||
-          !same(video.style.mask, clip.style.mask)) && {
-          style: {
-            blend: video.style.blend ?? null,
-            mask: video.style.mask ?? null,
-          },
-        }),
+      ...(style && Object.keys(style).length && { style }),
       // A pasted speed retimes the keyframes already here, so equal ones still go again.
       ...(transform &&
         (retimed.has(key) || !same(video.keyframes, clip.keyframes)) && {

@@ -233,10 +233,22 @@ test("the cached outline follows ancestor CSS motion and text resizing", async (
   await preview
     .locator("#main")
     .evaluate((element) => element.classList.add("moving"));
-  await expect.poll(async () => (await outlined())?.left).toBeGreaterThan(100);
-  const moving = await drawn("lower");
-  expect(moving.left).toBeLessThan(190);
-  expect(Math.abs((await outlined())!.left - moving.left)).toBeLessThan(5);
+  await expect
+    .poll(async () => (await outlined())?.left, { intervals: [50] })
+    .toBeGreaterThan(100);
+  // The two are read a moment apart, so each comes with the time of the frame that drew it.
+  const drawnAt = (locator: Locator) =>
+    locator.evaluate((element) => ({
+      left: element.getBoundingClientRect().left,
+      time: performance.timeOrigin + Number(document.timeline.currentTime),
+    }));
+  const clip = await drawnAt(preview.locator("#lower"));
+  const line = await drawnAt(page.locator(".edit-select-outline i").nth(4));
+  const moving = clip.left + (line.time - clip.time) * (140 / 2000);
+  expect(moving).toBeLessThan(190);
+  expect(Math.abs((line.left + 1 - at(0, 0)[0]) / scale - moving)).toBeLessThan(
+    5,
+  );
   await expect.poll(async () => (await drawn("lower")).left).toBe(200);
   await waitFrames(page, 3);
   near(await outlined(), await drawn("lower"), scale);
@@ -430,6 +442,161 @@ async function pictureTimeline(request: APIRequestContext, projectId: string) {
   return { revision, x: badge.x, y: badge.y };
 }
 
+test("several selected clips move together as one undo step, snap by the box round them and nudge", async ({
+  page,
+  request,
+}) => {
+  const { at, scale, commands, drawn } = await open(page, request);
+  const members = page.locator(
+    ".edit-select-group [data-outlined]:not([hidden])",
+  );
+  const guide = page.locator('.edit-select-guides i[data-axis="x"]');
+  const lefts = async () => [
+    (await drawn("title")).left,
+    (await drawn("words")).left,
+  ];
+  await page.mouse.click(...at(100, 125));
+  await page.keyboard.down("Control");
+  await page.mouse.click(...at(350, 212));
+  await page.keyboard.up("Control");
+  await expect(members).toHaveCount(2);
+
+  // Title's left edge is the group's, so Title takes it to the frame's from three pixels short.
+  await page.mouse.move(...at(100, 125));
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(...at(43, 125), { steps: 6 });
+  await expect.poll(lefts).toEqual([0, 280]);
+  await expect(guide).toBeVisible();
+  // Each outline keeps to its own clip while both are only drafts.
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  for (const [id, left] of [
+    ["title", 0],
+    ["words", 280],
+  ] as const)
+    await expect
+      .poll(async () => {
+        const edge = page.locator(
+          `.edit-select-group [data-outlined="${id}"] i:nth-child(7)`,
+        );
+        const drawnAt = ((await edge.boundingBox())!.x + 1 - picture.x) / scale;
+        return Math.abs(drawnAt - left) <= 1 / scale;
+      })
+      .toBe(true);
+  expect(commands).toHaveLength(0);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(lefts).toEqual([60, 340]);
+  expect(commands).toHaveLength(0);
+
+  // Grabbed by its other clip, the group keeps its selection.
+  await page.mouse.move(...at(350, 212));
+  await page.mouse.down();
+  await page.keyboard.down("Control");
+  await page.mouse.move(...at(361, 219), { steps: 6 });
+  await expect.poll(lefts).toEqual([71, 351]);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await expect.poll(() => commands.length).toBe(1);
+  const saved = JSON.parse(commands[0]!).commands;
+  expect(saved).toHaveLength(2);
+  for (const clipId of ["title", "words"])
+    expect(saved).toContainEqual({ type: "setClip", clipId, x: 11, y: 7 });
+  await expect(members).toHaveCount(2);
+
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(lefts).toEqual([81, 361]);
+  await expect.poll(() => commands.length).toBe(2);
+  await historyStep(page, "Undo");
+  await expect(async () => expect(await lefts()).toEqual([71, 351])).toPass();
+  await historyStep(page, "Undo");
+  await expect(async () => expect(await lefts()).toEqual([60, 340])).toPass();
+  // Undo brings the outlines back with their clips.
+  await expect
+    .poll(async () => {
+      const edge = page.locator(
+        '.edit-select-group [data-outlined="words"] i:nth-child(7)',
+      );
+      const drawnAt = ((await edge.boundingBox())!.x + 1 - picture.x) / scale;
+      return Math.abs(drawnAt - 340) <= 1 / scale;
+    })
+    .toBe(true);
+});
+
+test("a group drag keys the clips with Position keyframes and leaves a locked clip where it is", async ({
+  page,
+  request,
+}) => {
+  const { project, at, commands, drawn } = await open(page, request);
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${base}/timeline`)).json(),
+  );
+  const keyed = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { frame: 0, value: { x: 0, y: 0 } },
+        { frame: 60, value: { x: 60, y: 0 } },
+      ].map((key) => ({
+        type: "setKeyframe",
+        clipId: "badge",
+        property: "position",
+        ...key,
+      })),
+    },
+  });
+  expect(keyed.ok()).toBe(true);
+  await seekFrame(page, 30);
+  await expect.poll(async () => (await drawn("badge")).left).toBe(230);
+  const members = page.locator(
+    ".edit-select-group [data-outlined]:not([hidden])",
+  );
+  const lefts = async () => [
+    (await drawn("title")).left,
+    (await drawn("badge")).left,
+    (await drawn("words")).left,
+  ];
+  await page.mouse.click(...at(100, 125));
+  await page.keyboard.down("Control");
+  await page.mouse.click(...at(250, 125));
+  await page.mouse.click(...at(350, 212));
+  await page.keyboard.up("Control");
+  await expect(members).toHaveCount(3);
+  await page.getByRole("button", { name: "Lock V4", exact: true }).click();
+  await expect(members).toHaveCount(2);
+  await expect.poll(() => commands.length).toBe(1);
+
+  await page.mouse.move(...at(100, 125));
+  await page.mouse.down();
+  await page.keyboard.down("Control");
+  await page.mouse.move(...at(112, 134), { steps: 6 });
+  await expect.poll(lefts).toEqual([72, 242, 340]);
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await expect.poll(() => commands.length).toBe(2);
+  const saved = JSON.parse(commands[1]!).commands;
+  expect(saved).toHaveLength(2);
+  expect(saved).toContainEqual({
+    type: "setClip",
+    clipId: "title",
+    x: 12,
+    y: 9,
+  });
+  expect(saved).toContainEqual({
+    type: "setKeyframe",
+    clipId: "badge",
+    property: "position",
+    frame: 30,
+    value: { x: 42, y: 9 },
+  });
+  await historyStep(page, "Undo");
+  await expect(async () =>
+    expect(await lefts()).toEqual([60, 230, 340]),
+  ).toPass();
+});
+
 test("a quick drag released before the pick moves the pressed clip once", async ({
   page,
   request,
@@ -586,6 +753,7 @@ test("Escape, a new press, and a new revision discard an unanswered picture drag
 
   for (const cancel of ["Escape", "new press", "new revision"] as const) {
     await test.step(cancel, async () => {
+      await page.keyboard.press("Shift+A");
       await page.locator('[data-clip="title"]').click();
       await expect(selected).toHaveText("Title");
       const release = await hold(at(240, 125), at(320, 165));
@@ -824,10 +992,24 @@ test("a fitted image inside a layer turned on its side is outlined where it show
   const outline = page.locator(".edit-select-outline");
   await expect(outline).toHaveAttribute("data-outlined", "over");
   // The 360 × 180 picture stands upright, in the middle of the frame.
-  const top = (await outline.locator("i").nth(4).boundingBox())!;
+  const sides = await outline.locator("i").evaluateAll((lines) => {
+    const boxes = lines.slice(4).map((line) => line.getBoundingClientRect());
+    return {
+      top: Math.min(...boxes.map((box) => box.top)),
+      width:
+        Math.max(...boxes.map((box) => box.right)) -
+        Math.min(...boxes.map((box) => box.left)),
+      height:
+        Math.max(...boxes.map((box) => box.bottom)) -
+        Math.min(...boxes.map((box) => box.top)),
+    };
+  });
   const pixel = 2 / scale;
-  expect(Math.abs(top.y - picture.y - 140 * scale)).toBeLessThanOrEqual(pixel);
-  expect(Math.abs(top.width - 180 * scale)).toBeLessThanOrEqual(2 * pixel);
+  expect(Math.abs(sides.top - picture.y - 140 * scale)).toBeLessThanOrEqual(
+    pixel,
+  );
+  expect(Math.abs(sides.width - 180 * scale)).toBeLessThanOrEqual(2 * pixel);
+  expect(Math.abs(sides.height - 360 * scale)).toBeLessThanOrEqual(2 * pixel);
 });
 
 test("a seek under a resting pointer drops the move cursor with the outline", async ({
@@ -1023,20 +1205,22 @@ test("arrow keys nudge the selected clip while the picture has focus", async ({
     exact: true,
   });
   const handle = page.locator(".edit-select-outline b").first();
+  const grabbed = page.locator(".edit-select[data-grabbed]");
   await page.mouse.click(...at(100, 125));
   await expect(selected).toHaveText("Title");
 
   // A click that only selects leaves the arrows with the playhead.
-  await expect(handle).toBeHidden();
+  await expect(handle).toBeVisible();
+  await expect(grabbed).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
   await expect(time).toHaveText("00:00:00:01");
   await page.keyboard.press("Home");
   await expect(time).toHaveText("00:00:00:00");
   expect(commands).toHaveLength(0);
 
-  // Grabbing the selected clip shows its handles and hands it the arrows.
+  // Grabbing the selected clip fills its handles and hands it the arrows.
   await page.mouse.click(...at(100, 125));
-  await expect(handle).toBeVisible();
+  await expect(grabbed).toHaveCount(1);
 
   // A held key is one move and one undo step.
   await page.keyboard.down("ArrowRight");
@@ -1075,9 +1259,12 @@ test("arrow keys nudge the selected clip while the picture has focus", async ({
   await page.mouse.up();
   await page.keyboard.up("Control");
   await expect.poll(async () => (await drawn("title")).left).toBe(60);
-  await expect(handle).toBeVisible();
-  await page.locator('[data-clip="title"]').click();
-  await expect(handle).toBeHidden();
+  await expect(grabbed).toHaveCount(1);
+  const title = page.locator('[data-clip="title"]');
+  await title.click();
+  await expect(grabbed).toHaveCount(0);
+  await expect(selected).toHaveCount(0);
+  await title.click();
   await page.keyboard.press("ArrowRight");
   await expect(time).toHaveText("00:00:00:01");
   await expect(x).toHaveValue("0 px");
@@ -1148,6 +1335,198 @@ test("corner handles scale the grabbed clip about its centre, live, with Shift f
   await expect
     .poll(() => drawn("title"))
     .toEqual({ left: 10, top: 100, width: 300, height: 50 });
+});
+
+test("a drag from just outside a corner turns the clip, and its outline turns with it", async ({
+  page,
+  request,
+}) => {
+  const { at, commands, selected, drawn } = await open(page, request);
+  const rotation = positionField(page, "Rotation");
+  // Title is 200 x 50 at (60, 100): its centre is (160, 125), its top right (260, 100).
+  await page.mouse.click(...at(100, 125));
+  await expect(selected).toHaveText("Title");
+  const corner = page.locator('.edit-select-outline b[data-corner="ne"]');
+  await expect(corner).toBeVisible();
+  const grip = async () => {
+    const box = (await corner.boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  };
+  const near = async (x: number, y: number) => {
+    const [left, top] = at(x, y);
+    await expect
+      .poll(async () => {
+        const grabbed = await grip();
+        return Math.hypot(grabbed[0] - left, grabbed[1] - top);
+      })
+      .toBeLessThan(3);
+  };
+  await near(260, 100);
+  const turn = async () => {
+    await page.mouse.move(...at(268, 92));
+    await page.mouse.down();
+    // A quarter turn about the centre, a little short: it holds at 90°.
+    await page.mouse.move(...at(195, 232), { steps: 6 });
+  };
+
+  await turn();
+  await expect(rotation).toHaveValue("90°");
+  await expect
+    .poll(() => drawn("title"))
+    .toEqual({ left: 135, top: 25, width: 50, height: 200 });
+  await near(185, 225);
+  expect(commands).toHaveLength(0);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect
+    .poll(() => drawn("title"))
+    .toEqual({ left: 60, top: 100, width: 200, height: 50 });
+  await expect(rotation).toHaveValue("0°");
+  expect(commands).toHaveLength(0);
+
+  await turn();
+  await page.mouse.up();
+  await expect.poll(() => commands.length).toBe(1);
+  expect(JSON.parse(commands[0]!).commands).toEqual([
+    { type: "setClip", clipId: "title", rotation: 90 },
+  ]);
+  await near(185, 225);
+  // The turned clip is picked where it is drawn, not in the upright box around it.
+  await page.mouse.click(...at(160, 200));
+  await expect(selected).toHaveText("Title");
+  await page.keyboard.press("Control+z");
+  await expect(rotation).toHaveValue("0°");
+  await near(260, 100);
+});
+
+test("Alt scales from the opposite corner in one undo step", async ({
+  page,
+  request,
+}) => {
+  const { at, commands, selected, drawn } = await open(page, request);
+  await page.mouse.click(...at(100, 125));
+  await expect(selected).toHaveText("Title");
+  await expect(
+    page.locator('.edit-select-outline b[data-corner="se"]'),
+  ).toBeVisible();
+  await page.mouse.move(...at(260, 150));
+  await page.mouse.down();
+  await page.keyboard.down("Alt");
+  await page.mouse.move(...at(560, 225), { steps: 4 });
+  await expect
+    .poll(() => drawn("title"))
+    .toEqual({ left: 60, top: 100, width: 500, height: 125 });
+  await expect(positionField(page, "Position X")).toHaveValue("150 px");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await expect.poll(() => commands.length).toBe(1);
+  expect(JSON.parse(commands[0]!).commands).toEqual([
+    { type: "setClip", clipId: "title", scale: 2.5 },
+    { type: "setClip", clipId: "title", x: 150, y: 37.5 },
+  ]);
+  await page.keyboard.press("Control+z");
+  await expect
+    .poll(() => drawn("title"))
+    .toEqual({ left: 60, top: 100, width: 200, height: 50 });
+});
+
+test("a tall clip that fills a wide frame keeps handles in view, which scale and turn it", async ({
+  page,
+  request,
+}) => {
+  const { project, at } = await open(
+    page,
+    request,
+    composition.replace(
+      "</main>",
+      '<img id="tall" src="tall.png" class="clip" data-start="0" data-duration="4" data-track-index="7" data-label="Tall" style="inset:0;width:100%;height:100%;object-fit:contain;scale:3.2"></main>',
+    ),
+  );
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=90x160"],
+    ...["-frames:v", "1", join(project.path, "tall.png")],
+  ]);
+  await page.reload();
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  await page.mouse.click(...at(320, 180));
+  const outline = page.locator(".edit-select-outline");
+  await expect(outline).toHaveAttribute("data-outlined", "tall");
+  const stage = (await page.locator(".edit-picture").boundingBox())!;
+  for (const corner of ["nw", "ne", "sw", "se"]) {
+    const box = (await outline
+      .locator(`b[data-corner="${corner}"]`)
+      .boundingBox())!;
+    expect(box.x, corner).toBeGreaterThan(stage.x - 10);
+    expect(box.y, corner).toBeGreaterThan(stage.y - 10);
+    expect(box.x, corner).toBeLessThan(stage.x + stage.width + 10);
+    expect(box.y, corner).toBeLessThan(stage.y + stage.height + 10);
+  }
+  const drag = async (outside: number, x: number, y: number) => {
+    const box = (await outline.locator('b[data-corner="se"]').boundingBox())!;
+    const from = [
+      box.x + box.width / 2 + outside,
+      box.y + box.height / 2 + outside,
+    ] as const;
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(from[0] + x, from[1] + y, { steps: 5 });
+    await page.mouse.up();
+  };
+  const clip = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips.find(({ id }) => id === "tall")!;
+  await drag(0, -40, -80);
+  await expect.poll(async () => (await clip()).scaleX).toBeLessThan(3.1);
+  await drag(9, -120, 0);
+  await expect
+    .poll(async () => (await clip()).rotation ?? 0)
+    .toBeGreaterThan(5);
+});
+
+test("a drag from below a bottom corner of a clip that fills the frame turns it, and the line under it still scrubs", async ({
+  page,
+  request,
+}) => {
+  const { commands } = await open(
+    page,
+    request,
+    composition.replace(
+      "</main>",
+      '<div id="full" class="clip" data-start="0" data-duration="4" data-track-index="7" data-label="Full" style="position:absolute;inset:0;background:navy"></div></main>',
+    ),
+  );
+  await page.locator('.tl-lanes [data-clip="full"]').click();
+  const outline = page.locator(".edit-select-outline");
+  await expect(outline).toHaveAttribute("data-outlined", "full");
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  const rotation = positionField(page, "Rotation");
+  for (const [corner, inward] of [
+    ["sw", 1],
+    ["se", -1],
+  ] as const) {
+    const box = (await outline
+      .locator(`b[data-corner="${corner}"]`)
+      .boundingBox())!;
+    const x = box.x + box.width / 2 + inward * 11;
+    const y = box.y + box.height / 2 + 5;
+    const before = await clock.textContent();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 60, { steps: 4 });
+    await expect(rotation, corner).not.toHaveValue("0°");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(rotation, corner).toHaveValue("0°");
+    await expect(clock).toHaveText(before!);
+
+    const rail = (await page.locator(".programme-rail").boundingBox())!;
+    await page.mouse.click(x, rail.y + rail.height / 2);
+    await expect(clock, corner).not.toHaveText(before!);
+  }
+  expect(commands).toHaveLength(0);
 });
 
 for (const release of ["before", "after"] as const)
@@ -1323,7 +1702,7 @@ test("the inspector edits a title's words in one undo step and refuses text with
   await expect(text).toBeDisabled();
   await expect(text).toHaveValue("Ada Park Editor");
   await expect(inspector).toContainText(
-    "This text has markup inside it. Edit it in the source.",
+    "These words are in several parts. Choose one below to edit it.",
   );
   expect(await source()).toContain("<b>Ada Park</b> <span>Editor</span>");
 });
@@ -1404,7 +1783,8 @@ test("changing tools releases the picture's arrow keys and hides the grab handle
     page.getByRole("application", { name: "Picture" }),
   ).not.toBeFocused();
   await page.keyboard.press("a");
-  await expect(handle).toBeHidden();
+  await expect(handle).toBeVisible();
+  await expect(page.locator(".edit-select[data-grabbed]")).toHaveCount(0);
   await expect(
     page.getByRole("application", { name: "Picture" }),
   ).toHaveAttribute("title", /click the selected clip again/i);
@@ -1487,9 +1867,10 @@ test("inline pre-line edits retain both lines and uncertain stylesheet whitespac
   await expect(
     page.frameLocator("iframe[data-live]").locator("#title"),
   ).toHaveText("Updated lineSecond line");
-  expect(await readFile(join(project.path, "index.html"), "utf8")).toContain(
-    "Updated line<br>Second line",
-  );
+  // The picture shows the words as they are typed, before they are saved.
+  await expect
+    .poll(() => readFile(join(project.path, "index.html"), "utf8"))
+    .toContain("Updated line<br>Second line");
   const styled = await open(
     page,
     request,
@@ -1860,4 +2241,49 @@ test("a dragged clip snaps to safe zones while they show and to other clips, and
   await page.keyboard.up("Shift");
   // The release saves where the snap put it.
   await expect(positionField(page)).toHaveValue("220 px");
+});
+
+test("clips scaled to nothing drop their outline and leave snapping to the others", async ({
+  page,
+  request,
+}) => {
+  const { at, selected, drawn } = await open(
+    page,
+    request,
+    composition
+      .replace(
+        "</main>",
+        '<div id="rule" class="clip" data-start="0" data-duration="4" data-track-index="6" data-label="Rule" style="left:60px;top:160px;width:200px;height:6px;background:#fff"></div></main>',
+      )
+      .replace(
+        ".to('#slide'",
+        ".from('#title',{scale:0,duration:1},0).from('#rule',{scaleX:0,duration:1},0).to('#slide'",
+      ),
+  );
+  const outline = page.locator(".edit-select-outline");
+  for (const [name, y] of [
+    ["Title", 125],
+    ["Rule", 163],
+  ] as const) {
+    await seekFrame(page, 45);
+    await page.mouse.click(...at(100, y));
+    await expect(selected).toHaveText(name);
+    await expect(outline).toHaveAttribute("data-outlined", name.toLowerCase());
+    await seekFrame(page, 0);
+    await expect(outline).toBeHidden();
+  }
+
+  // Badge's right edge (280) dragged to three pixels short of Words' left edge (340).
+  await page.mouse.click(...at(240, 125));
+  await expect(selected).toHaveText("Badge");
+  await page.mouse.move(...at(240, 125));
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(...at(297, 125), { steps: 8 });
+  await expect.poll(async () => (await drawn("badge")).left).toBe(260);
+  await expect(
+    page.locator('.edit-select-guides i[data-axis="x"]'),
+  ).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
 });

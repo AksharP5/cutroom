@@ -19,6 +19,7 @@ import { CaretDown } from "@phosphor-icons/react";
 import { KEYFRAME_EASES } from "../../../shared/timeline/schema";
 import type { CommandInput, NamedEase } from "../../../shared/timeline/schema";
 import { openContextMenu } from "../../components/ContextMenu";
+import { moveRadio } from "../../components/radioKeys";
 import { useTimeline, editTimeline } from "../timeline";
 import { resettable } from "../keys";
 import { TimecodeText } from "../../components/TimecodeText";
@@ -49,14 +50,14 @@ export function SourceOut({ clip, fps }: { clip: Clip; fps: Fps }) {
   );
 }
 
-const EASE_NAMES = {
+export const EASE_NAMES = {
   linear: "Linear",
   "ease-in": "Ease in",
   "ease-out": "Ease out",
   "ease-in-out": "Ease in and out",
   hold: "Hold",
 } satisfies Record<NamedEase, string>;
-const EASE_ICONS = {
+export const EASE_ICONS = {
   linear: "M2 12 12 2",
   "ease-in": "M2 12C9 12 12 7 12 2",
   "ease-out": "M2 12C2 7 5 2 12 2",
@@ -291,6 +292,7 @@ export function SpeedRows({
               className="inspector-segments"
               role="radiogroup"
               aria-label="Ease"
+              onKeyDown={moveRadio}
               title={
                 eased.ease === "custom"
                   ? "Custom shape. Choose an ease to replace it."
@@ -430,7 +432,12 @@ function SpeedGraph({
     const after = points[index + 1];
     const clamped = {
       ...next[index]!,
-      frame: clampSpeedPointFrame(frame, before?.frame, after?.frame),
+      frame: clampSpeedPointFrame(
+        // The graph shows only the clip's own length, so a point past it could not be reached.
+        Math.max(0, Math.min(clip.duration, frame)),
+        before?.frame,
+        after?.frame,
+      ),
       speed: Math.round(speed * 1e4) / 1e4,
     };
     next[index] = clamped;

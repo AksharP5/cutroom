@@ -8,7 +8,10 @@ import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { ReviewItemSchema } from "../src/shared/review";
 import { MediaListSchema } from "../src/shared/project";
-import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import {
+  CommandSchema,
+  TimelineViewSchema,
+} from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 import { addStarterClips } from "./starter-clips";
 
@@ -55,6 +58,7 @@ async function connect() {
     result,
     read,
     project,
+    app: fixture.app,
     request: fixture.request,
     async close() {
       await client.close();
@@ -1336,6 +1340,148 @@ test("a client reading only text undoes its own timeline edit by the reply's his
   }
 });
 
+test("a field no tool knows refuses the whole edit and names the one that was meant", async () => {
+  const mcp = await connect();
+  try {
+    const before = await mcp.read();
+    const clip = before.timeline.clips[0]!;
+    const refusal = async (
+      commands: Record<string, unknown>[],
+      args: Record<string, unknown> = {},
+    ) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: mcp.project.id,
+          expectedRevision: before.revision,
+          commands,
+          ...args,
+        },
+      });
+      expect(reply.isError).toBe(true);
+      return z
+        .tuple([z.object({ text: z.string() })], z.unknown())
+        .parse(reply.content)[0]
+        .text.replace(/^.* for tool timeline_edit: /, "");
+    };
+    const set = { type: "setClip", clipId: clip.id };
+    expect(
+      await refusal([
+        { ...set, opacity: 0.5 },
+        { ...set, opacity: 0.5, fadein: 10 },
+      ]),
+    ).toBe("Unknown field at commands[1].fadein. Did you mean fadeIn?");
+    expect(
+      await refusal([{ ...set, opacity: 0.5 }], { Label: "Fade the title" }),
+    ).toBe("Unknown field at Label. Did you mean label?");
+    expect(await refusal([{ ...set, keyframes: { opacty: [] } }])).toBe(
+      "Unknown field at commands[0].keyframes.opacty. Did you mean opacity?",
+    );
+    expect(
+      await refusal([{ ...set, fx: [{ type: "limiter", enabeld: false }] }]),
+    ).toBe("Unknown field at commands[0].fx[0].enabeld. Did you mean enabled?");
+    expect(
+      await refusal(Array.from({ length: 30 }, () => ({ ...set, gain: 0.5 }))),
+    ).toMatch(
+      /^Unknown field at commands\[0\]\.gain, and 29 more like it\. The fields are type, clipId, .*volume/,
+    );
+    expect(
+      await refusal(
+        Array.from({ length: 30 }, () => ({ ...set, volume: "loud" })),
+      ),
+    ).toBe(
+      "Invalid input: expected number, received string at commands[0].volume, and 29 more like it",
+    );
+    expect((await mcp.read()).revision).toBe(before.revision);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("an agent can correct a mistaken or unknown command from the refusal alone", async () => {
+  const mcp = await connect();
+  try {
+    const { revision } = await mcp.read();
+    const help = async (...commands: Record<string, unknown>[]) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: mcp.project.id,
+          expectedRevision: revision,
+          commands,
+        },
+      });
+      expect(reply.isError).toBe(true);
+      return z
+        .array(z.object({ text: z.string() }))
+        .parse(reply.content)
+        .slice(1)
+        .map(({ text }) => text);
+    };
+    const [guide, ...more] = await help(
+      { type: "setMarker", frame: 0 },
+      { type: "remove", ripple: true },
+      { type: "remove", ripple: true },
+    );
+    expect(more).toEqual([]);
+    expect(guide).toContain("\nremove // Lift or ripple delete clips");
+    expect(guide).toContain('  type: "remove"\n  clipIds: [string, ...]');
+    expect(guide).not.toContain("setMarker");
+
+    const [list, closest] = await help({ type: "removeRangs", ranges: [] });
+    expect(list).toContain("\nsplit: Razor clips and their linked partners");
+    expect(closest).toContain('  type: "removeRange"');
+    expect(closest).toContain('  type: "removeRanges"');
+    expect(await help({ type: "blade", at: 30 })).toEqual([list!]);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("timeline_commands gives every field and note of the commands it is asked for", async () => {
+  const mcp = await connect();
+  try {
+    const read = async (args: object) => {
+      const reply = await mcp.client.callTool({
+        name: "timeline_commands",
+        arguments: { ...args },
+      });
+      return z.tuple([z.object({ text: z.string() })]).parse(reply.content)[0]
+        .text;
+    };
+    const guidance = (schema: unknown): string[] => {
+      if (typeof schema !== "object" || schema === null) return [];
+      return Object.entries(schema).flatMap(([key, value]) => {
+        if (key === "description") return [String(value)];
+        if (key === "properties")
+          return Object.entries(
+            z.record(z.string(), z.unknown()).parse(value),
+          ).flatMap(([field, item]) => [field, ...guidance(item)]);
+        return guidance(value);
+      });
+    };
+    for (const option of CommandSchema.options) {
+      const name = option.shape.type.value;
+      const text = await read({ commands: [name] });
+      expect(
+        guidance(z.toJSONSchema(option, { io: "input" })).filter(
+          (piece) => !text.includes(piece),
+        ),
+        name,
+      ).toEqual([]);
+    }
+    const several = await read({ commands: ["remove", "trim"] });
+    expect(several).toContain("\nremove // ");
+    expect(several).toContain("\ntrim // ");
+    expect(several).not.toContain("\nmove // ");
+    expect((await read({})).split("\n")).toHaveLength(
+      CommandSchema.options.length,
+    );
+  } finally {
+    await mcp.close();
+  }
+});
+
 test("history_list pages back from the newest entries without changing session undo", async () => {
   const mcp = await connect();
   try {
@@ -1344,7 +1490,7 @@ test("history_list pages back from the newest entries without changing session u
       const result = z.object({ revision: z.string() }).parse(
         await mcp.result("timeline_edit", {
           expectedRevision: revision,
-          commands: [{ type: "setMarker", frame, label: `Cue ${frame}` }],
+          commands: [{ type: "setMarker", frame }],
         }),
       );
       revision = result.revision;
@@ -1713,6 +1859,93 @@ test("a slower speed lengthens the bed under it, rejoins after speeding up, undo
     expect(agent.content.at(-1)!.text).toBe(
       "Set speed to 50% for head.mp4, left a gap on V2 in 1 place",
     );
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("history_undo takes back an edit with this session's later edits in its way, never another author's", async () => {
+  const mcp = await connect();
+  try {
+    const retitle = async (clipId: string, text: string) => {
+      const { revision } = await mcp.read();
+      const answer = await mcp.client.callTool({
+        name: "timeline_edit",
+        arguments: {
+          projectId: mcp.project.id,
+          expectedRevision: revision,
+          commands: [{ type: "setClip", clipId, text }],
+        },
+      });
+      return z
+        .object({ structuredContent: z.object({ historyId: z.string() }) })
+        .parse(answer).structuredContent.historyId;
+    };
+    const refused = async (args: Record<string, unknown>) => {
+      const answer = await mcp.client.callTool({
+        name: "history_undo",
+        arguments: { projectId: mcp.project.id, ...args },
+      });
+      expect(answer.isError).toBe(true);
+      return z
+        .object({
+          structuredContent: z.object({
+            result: z.object({
+              conflict: z.object({
+                blocking: z.array(z.object({ id: z.string() })),
+                undoTogether: z
+                  .object({
+                    entryId: z.string(),
+                    withEntries: z.array(z.string()),
+                  })
+                  .optional(),
+              }),
+            }),
+          }),
+        })
+        .parse(answer).structuredContent.result.conflict;
+    };
+    const words = async () => {
+      const { clips } = (await mcp.read()).timeline;
+      return ["headline", "caption"].map(
+        (id) => clips.find((clip) => clip.id === id)?.text,
+      );
+    };
+
+    const first = await retitle("headline", "First");
+    const second = await retitle("headline", "Second");
+    await retitle("caption", "Kept");
+    const { undoTogether } = await refused({ entryId: first });
+    expect(undoTogether).toEqual({ entryId: first, withEntries: [second] });
+    await mcp.result("history_undo", undoTogether!);
+    expect(await words()).toEqual(["Replies", "Kept"]);
+
+    const mine = await retitle("headline", "Mine");
+    const response = await mcp.app.request(
+      `/api/cutroom/projects/${mcp.project.id}/commands`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expectedRevision: (await mcp.read()).revision,
+          commands: [{ type: "setClip", clipId: "headline", text: "Owner's" }],
+        }),
+      },
+    );
+    const owner = response.headers.get("x-cutroom-history-entry")!;
+    const conflict = await refused({ entryId: mine });
+    expect(conflict.undoTogether).toBeUndefined();
+    expect(conflict.blocking.map(({ id }) => id)).toEqual([owner]);
+    const forced = await mcp.client.callTool({
+      name: "history_undo",
+      arguments: {
+        projectId: mcp.project.id,
+        entryId: mine,
+        withEntries: [owner],
+      },
+    });
+    expect(forced.isError).toBe(true);
+    expect(await words()).toEqual(["Owner's", "Kept"]);
   } finally {
     await mcp.close();
   }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { showsAt } from "./notes";
-import { useTransport } from "./transport";
+import { useTransport, velocity } from "./transport";
 
 type TimedNote = { id: string; frame: number; end: number | null };
 
@@ -12,20 +12,20 @@ export class NoteVisibility {
   update(
     notes: readonly TimedNote[],
     frame: number,
-    playing: boolean,
+    /** Frames per real frame: negative in reverse, zero at rest. A loop wrap jumps the other way. */
+    speed: number,
     now: number,
   ) {
     const shown = new Map<string, "shown" | "fading">();
-    if (!playing) this.entered.clear();
+    if (!speed) this.entered.clear();
     for (const note of notes) {
       const exact = showsAt(note, frame);
+      const last = note.end ?? note.frame;
       const crossed =
-        playing &&
         this.previous !== null &&
-        ((this.previous < note.frame && frame > note.frame) ||
-          (this.previous > (note.end ?? note.frame) &&
-            frame < (note.end ?? note.frame)));
-      if (!playing) {
+        ((speed > 0 && this.previous < note.frame && frame > note.frame) ||
+          (speed < 0 && this.previous > last && frame < last));
+      if (!speed) {
         if (exact) shown.set(note.id, "shown");
         continue;
       }
@@ -56,7 +56,7 @@ export function useNoteVisibility(notes: readonly TimedNote[]) {
     const next = visibility.current.update(
       latest.current,
       frame,
-      state.kind === "playing" || state.kind === "shuttle",
+      velocity(state),
       performance.now(),
     );
     setShown((previous) =>

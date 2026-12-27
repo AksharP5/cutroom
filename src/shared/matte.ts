@@ -309,3 +309,12 @@ export function clipBackground(
     };
   return { ...base, state: "waiting" };
 }
+
+/** Why a captured frame cannot show a clip's cutout yet; null once it shows what an export does. */
+export function cutoutWait({ state, progress = 0 }: ClipBackground) {
+  if (state === "needs-model") return "background removal needs its model";
+  if (state === "running")
+    return `its background is ${Math.floor(progress * 100)}% removed`;
+  if (state === "waiting") return "its background is waiting to be removed";
+  return null;
+}

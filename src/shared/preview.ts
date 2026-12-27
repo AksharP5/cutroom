@@ -77,7 +77,7 @@ export type TrackGainPreview = z.infer<typeof TrackGainPreviewSchema>;
 export const PreviewStateSchema = z.object({
   adjustment: z.boolean().optional(),
   mixSignature: z.string().optional(),
-  rampPending: z.boolean().optional(),
+  audioPending: z.boolean().optional(),
   rampPrepared: z.boolean().optional(),
   ready: z.boolean(),
   root: z.boolean(),
@@ -99,6 +99,14 @@ export const PlaybackClockSchema = z.object({
 });
 export type PlaybackClock = z.infer<typeof PlaybackClockSchema>;
 
+/** How many frames past the requested one the preview had reached when playback stopped. */
+export const StoppedLaterSchema = z.object({
+  source: z.literal("cutroom-preview"),
+  type: z.literal("stopped-later"),
+  id: z.string(),
+  frames: z.number().int().positive(),
+});
+
 export const PreviewUnloadedSchema = z.object({
   source: z.literal("cutroom-preview"),
   type: z.literal("unloaded"),
@@ -109,19 +117,61 @@ export const RampAudioFailedSchema = z.object({
   type: z.literal("ramp-audio-failed"),
 });
 
+const FiniteSchema = z.number().finite();
+/** A clip's own box as it is turned, scaled and skewed onto the picture. */
+export const PicturePlaneSchema = z.object({
+  /** The box's centre, in composition pixels. */
+  x: FiniteSchema,
+  y: FiniteSchema,
+  /** The clip's own pixels to composition pixels, as CSS `matrix()` orders them: a, b, c, d. */
+  matrix: z.tuple([FiniteSchema, FiniteSchema, FiniteSchema, FiniteSchema]),
+  /** The box in the clip's own pixels. */
+  width: z.number().positive().finite(),
+  height: z.number().positive().finite(),
+  /** The empty bars beside a fitted picture, in the clip's own pixels: at the sides, and above and below. */
+  bars: z.tuple([z.number().nonnegative(), z.number().nonnegative()]),
+});
+export type PicturePlane = z.infer<typeof PicturePlaneSchema>;
+
 /** A clip's box in composition pixels, as the preview lays it out at the shown frame. */
 export const PictureBoxSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
   width: z.number().positive().finite(),
   height: z.number().positive().finite(),
+  /** Left out for a clip with no box of its own, or one turned out of the picture's plane. */
+  plane: PicturePlaneSchema.optional(),
+  /**
+   * The clip's Position as drawn here. Left out where a step of Position is not the same step
+   * across the picture: under a zoom, or inside a layer that is itself scaled or turned.
+   */
+  offset: z.object({ x: FiniteSchema, y: FiniteSchema }).optional(),
 });
 export type PictureBox = z.infer<typeof PictureBoxSchema>;
 
-/** A clip under a point on the picture. `painted` is false where only its empty box is. */
+/** Stands for the clip where an element of the composition is in none, as most of a scene's are. */
+export const NO_CLIP = "cutroom-composition";
+
+/** A place inside a scene: its position among the elements its file holds, and its tag to check. */
+export const ScenePlaceSchema = z.object({
+  index: z.number().int().nonnegative(),
+  tag: z.string(),
+});
+export type ScenePlace = z.infer<typeof ScenePlaceSchema>;
+
+/**
+ * A clip under a point on the picture, or `NO_CLIP` and a part outside every clip. `painted` is
+ * false where only its empty box is.
+ */
 export const PictureHitSchema = z.object({
   clipId: z.string(),
   painted: z.boolean(),
+  /** The part of the clip drawn on top there, when it is not the clip itself. */
+  part: z.object({ id: z.string(), box: PictureBoxSchema }).optional(),
+  /** A script made what is drawn on top there, so the file does not hold it. */
+  built: z.literal(true).optional(),
+  /** What is drawn on top there, for a clip that plays a scene. */
+  scene: ScenePlaceSchema.optional(),
   box: PictureBoxSchema,
 });
 export type PictureHit = z.infer<typeof PictureHitSchema>;
@@ -186,8 +236,8 @@ export const PreviewTimingSchema = z.object({
       /** The whitespace text just before the clip, which comes and goes with it. */
       space: z.string(),
       /**
-       * The captions host just before the clip's gap, when nothing else sits between them, so
-       * a clip added to an otherwise empty gap goes right after it in place.
+       * The captions or scene host just before the clip's gap, when nothing else sits between
+       * them, so a clip added to an otherwise empty gap goes right after it in place.
        */
       follows: z.string().optional(),
       /** The clip's served markup, for adding it to a loaded document. */
@@ -208,12 +258,15 @@ export const PreviewTimingSchema = z.object({
 });
 export type PreviewTiming = z.infer<typeof PreviewTimingSchema>;
 
-/** Where a sound plays, its automation and its fades, apart from its file, speed, track and effects. */
+/** Where and how loud a sound plays, apart from its file, speed, track and effects. */
 export const SOUND_ATTRIBUTES = [
   "data-start",
   "data-duration",
   "data-end",
   "data-media-start",
+  "data-volume",
+  "data-hidden",
+  "data-cutroom-track-hidden",
   "data-automation",
   "data-fade-in",
   "data-fade-out",
@@ -233,6 +286,8 @@ export const PreviewSoundsSchema = z.object({
   /** The saved source this was read from, and the mix signature of a page playing these sounds. */
   version: z.string(),
   signature: z.string(),
+  /** The mix of a page playing these sounds, when it then needs no replacement. */
+  mix: TrackGainPreviewSchema.nullable(),
   sounds: z.array(
     z.object({
       id: z.string(),
@@ -242,6 +297,30 @@ export const PreviewSoundsSchema = z.object({
     }),
   ),
 });
+/** A sound the shown timeline plays, which its page may have elsewhere or not at all. Times in seconds. */
+export interface ExpectedSound {
+  id: string;
+  /** The clip as saved, or one that sounds the same, whose place in the page this one copies. */
+  like: string | undefined;
+  start: number;
+  duration: number;
+  mediaStart: number;
+  rate: number;
+}
+/** What the shown timeline plays near the playhead, up to a time in seconds. */
+export interface ExpectedLine {
+  sounds: readonly ExpectedSound[];
+  until: number;
+}
+/** The scene layouts that take a page to a saved timeline that changed nothing else. */
+export const PreviewScenesSchema = z.object({
+  /** The saved source this was read from, and the mix signature of a page showing it. */
+  version: z.string(),
+  signature: z.string(),
+  layout: SceneLayoutUpdateSchema,
+});
+export type PreviewScenes = z.infer<typeof PreviewScenesSchema>;
+
 export type PreviewSounds = z.infer<typeof PreviewSoundsSchema>;
 export type PreviewSound = PreviewSounds["sounds"][number];
 
@@ -254,6 +333,8 @@ export const PreviewReplySchema = z.object({
   error: z.string().optional(),
   hits: z.array(PictureHitSchema).optional(),
   boxes: z.array(ShownClipSchema).optional(),
+  /** The part at a place asked for, or null when the page holds none there. */
+  part: z.object({ clipId: z.string(), id: z.string() }).nullable().optional(),
   timingRevision: z.string().optional(),
   timingScenes: z.record(z.string(), z.string()).optional(),
   mixApplied: z.boolean().optional(),
@@ -281,10 +362,21 @@ export const PreviewFootageSchema = z.object({
   pending: z.boolean(),
 });
 
+/** The computed styles of the observed clip or part, by CSS property, while the preview rests. */
+export const ClipLookSchema = z.object({
+  source: z.literal("cutroom-preview"),
+  type: z.literal("clip-look"),
+  clipId: z.string(),
+  partId: z.string().nullable(),
+  look: z.record(z.string(), z.string()),
+});
+
 export const ClipBoxSchema = z.object({
   source: z.literal("cutroom-preview"),
   type: z.literal("clip-box"),
   clipId: z.string(),
+  /** Set when the box is this part's, not the whole clip's. */
+  partId: z.string().nullable(),
   box: PictureBoxSchema.nullable(),
 });
 

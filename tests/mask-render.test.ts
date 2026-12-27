@@ -7,6 +7,7 @@ import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { BT709 } from "./export-fixture";
 import { projectFixture } from "./project-fixture";
 
 const WIDTH = 320;
@@ -85,6 +86,51 @@ const CASES = [
     },
   },
   {
+    name: "a rotated circle over video",
+    kind: "video",
+    edit: { style: { mask: circle }, scale: 0.8, rotation: 20 },
+  },
+  {
+    name: "a translucent image with rounded corners behind the mask",
+    kind: "image",
+    edit: {
+      style: {
+        mask: { ...card, box: { x: 0, y: 0, width: 1, height: 1 } },
+        borderRadius: 60,
+      },
+    },
+  },
+  {
+    name: "a mask over a blurred edge",
+    kind: "video",
+    edit: { style: { mask: card, blur: 5 }, scale: 0.75 },
+  },
+  {
+    name: "a hard rectangle on a half-pixel boundary",
+    kind: "video",
+    edit: {
+      style: {
+        mask: {
+          shape: "rectangle",
+          box: { x: 0.1, y: 0.10625, width: 0.5, height: 0.6 },
+          feather: 0,
+        },
+      },
+    },
+  },
+  {
+    name: "a shadow clipped by an ellipse",
+    kind: "video",
+    edit: {
+      style: {
+        mask: circle,
+        borderRadius: 120,
+        shadow: { x: 20, y: 12, color: "#102030", blur: 4 },
+      },
+      scale: 0.75,
+    },
+  },
+  {
     name: "under a colour adjustment",
     kind: "video",
     edit: { style: { mask: circle } },
@@ -120,20 +166,23 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       });
       const inside = (name: string) => join(project.path, name);
       const size = `${WIDTH}x${HEIGHT}`;
-      const bt709 = "scale=out_color_matrix=bt709:out_range=tv";
-      const h264 = [
-        ...["-c:v", "libx264", "-crf", "4", "-pix_fmt", "yuv420p"],
-        ...["-color_primaries", "bt709", "-color_trc", "bt709"],
-        ...["-colorspace", "bt709"],
-      ];
+      const h264 = ["-c:v", "libx264", "-crf", "4"];
       for (const [name, source, args] of [
         [
           "base.mp4",
-          `gradients=s=${size}:r=30:d=3:c0=0x203060:c1=0x60a040:speed=0.01,${bt709}`,
+          `gradients=s=${size}:r=30:d=3:c0=0x203060:c1=0x60a040:speed=0.01:seed=1234,format=rgb24,${BT709}`,
           h264,
         ],
-        ["cam.mp4", `color=0xe0c0a0:s=${size}:r=30:d=3,${bt709}`, h264],
-        ["photo.png", `color=0x4060c0:s=${size}`, ["-frames:v", "1"]],
+        [
+          "cam.mp4",
+          `color=0xe0c0a0:s=${size}:r=30:d=3,format=rgb24,${BT709}`,
+          h264,
+        ],
+        [
+          "photo.png",
+          `color=0x4060c0@0.5:s=${size},format=rgba`,
+          ["-frames:v", "1"],
+        ],
       ] as const)
         await generate(inside(name), source, [...args]);
       const box = "position:absolute;inset:0;width:100%;height:100%";

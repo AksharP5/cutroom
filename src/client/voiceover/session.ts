@@ -1,11 +1,14 @@
 import { createStore } from "zustand/vanilla";
 import { z } from "zod";
 import { frameTime } from "../../shared/timeline/apply";
-import type { Track } from "../../shared/timeline/schema";
+import type { Timeline, Track } from "../../shared/timeline/schema";
 import { newTrack, nextTrackIndex } from "../../shared/timeline/tracks";
 import { voiceoverCommands, voiceoverTrack } from "../../shared/voiceover";
+import { ApiError } from "../api";
 import {
   afterTimelineEdits,
+  compositionName,
+  editLeftTimeline,
   editTimeline,
   useTimeline,
 } from "../edit/timeline";
@@ -15,16 +18,20 @@ import { microphoneError, openMicrophone } from "./capture";
 
 type Take = {
   blob: Blob;
+  composition: string;
   start: number;
   duration: number;
   file: string | null;
   droppedMs: number;
+  notice: string;
 };
 type State =
   | { kind: "idle" }
   | { kind: "arming" | "armed" | "saving"; track: Track }
+  /** Playback was asked for; nothing is kept until the playhead moves. */
   | {
-      kind: "recording";
+      kind: "starting" | "recording";
+      composition: string;
       track: Track;
       start: number;
       loop: boolean;
@@ -43,11 +50,12 @@ const transitions = {
   },
   armed: {
     arm: ["arming"],
-    record: ["recording"],
+    start: ["starting"],
     trackRemoved: ["idle"],
     release: ["idle"],
     dispose: ["idle"],
   },
+  starting: { record: ["recording"], cancel: ["armed"], dispose: ["idle"] },
   recording: { stop: ["saving"], dispose: ["idle"] },
   saving: {
     save: ["saving"],
@@ -68,8 +76,17 @@ type Transition = {
   [Kind in keyof typeof transitions]: keyof (typeof transitions)[Kind];
 }[keyof typeof transitions];
 
+const trackName = ({ tracks }: Timeline, index: number) => {
+  const audio = tracks.filter((track) => track.kind === "audio");
+  const at = audio.findIndex((track) => track.index === index);
+  return at < 0 ? "a new audio track" : `A${at + 1}`;
+};
+
 const UploadSchema = z.object({ files: z.array(z.string()).length(1) });
 const DEVICE_KEY = "cutroom.voiceover.input";
+const NOTICED_OVERRUN_SECONDS = 0.3;
+const STILL_CHECK_MS = 500;
+const STILL_CHECKS_TO_STOP = 8;
 
 /** One project owns one armed microphone. Audio samples and meter updates stay outside React. */
 export function createVoiceoverSession(projectId: string) {
@@ -106,6 +123,7 @@ export function createVoiceoverSession(projectId: string) {
   let stopTimeline = () => {};
   let stopTransport = () => {};
   let limit: number | undefined;
+  let stillness: number | undefined;
   let peak = 0;
   const meters = new Set<(peak: number) => void>();
   let closing = new AbortController();
@@ -153,10 +171,16 @@ export function createVoiceoverSession(projectId: string) {
     stopTransport();
     stopTransport = () => {};
     clearTimeout(limit);
+    clearInterval(stillness);
+    transport.followClock(null);
   };
 
   async function arm(track: Track, device = get().device) {
-    if (["recording", "saving", "save-failed"].includes(get().state.kind))
+    if (
+      ["starting", "recording", "saving", "save-failed"].includes(
+        get().state.kind,
+      )
+    )
       return;
     releaseMicrophone();
     const attempt = generation;
@@ -171,7 +195,7 @@ export function createVoiceoverSession(projectId: string) {
       const opened = await openMicrophone(device, level, () => {
         void (async () => {
           if (disposed || attempt !== generation) return;
-          if (get().state.kind === "recording") await stop();
+          await stop();
           if (disposed || attempt !== generation) return;
           releaseMicrophone();
           if (["arming", "armed"].includes(get().state.kind))
@@ -219,13 +243,13 @@ export function createVoiceoverSession(projectId: string) {
     clearMessage();
   }
 
-  async function start() {
+  async function start(onRecording = () => {}) {
     const armed = get().state;
     if (armed.kind !== "armed" || !microphone) return;
     try {
       await afterTimelineEdits(projectId, async () => {
         if (disposed || get().state !== armed || !microphone) return;
-        const view = useTimeline.getState().view;
+        const { view, composition } = useTimeline.getState();
         const current =
           view?.timeline.tracks.find(
             (track) => track.index === armed.track.index,
@@ -233,21 +257,19 @@ export function createVoiceoverSession(projectId: string) {
         if (current.locked || current.kind !== "audio")
           throw new Error("Unlock an audio track before recording.");
         transport.dispatch({ type: "stop" });
-        const { frame, duration, fps, loop } = useTransport.getState();
+        const { frame, duration, fps, loop, blocked } = useTransport.getState();
+        if (blocked)
+          throw new Error("Fix the preview's error, then record over it.");
         if (frame >= duration - 1)
           throw new Error("Move the playhead before the end to record.");
         set({ compensation: microphone.start() });
         useTransport.setState({ loop: false });
         transport.dispatch({ type: "shuttle", dir: "forward", fast: false });
         maxLength = duration - frame;
-        transition("record", {
-          kind: "recording",
-          track: armed.track,
-          start: frame,
-          loop,
-        });
+        const take = { composition, track: armed.track, start: frame, loop };
+        transition("start", { kind: "starting", ...take });
         clearMessage();
-        let aligned = false;
+        let landing = armed.track.index;
         stopTransport = useTransport.subscribe((next, previous) => {
           if (next.state.kind !== "playing") {
             const reachedEnd =
@@ -255,14 +277,47 @@ export function createVoiceoverSession(projectId: string) {
             void stop(false, reachedEnd ? duration : previous.frame);
             return;
           }
-          if (!aligned && next.frame > frame) {
+          if (get().state.kind === "starting") {
+            if (next.frame <= frame) return;
             const clock = transport.clock();
-            if (clock && clock.time > frameTime(frame, fps)) {
-              microphone?.alignToPlayback(
-                clock.time - frameTime(frame, fps),
-                clock.at,
+            if (!clock || clock.time <= frameTime(frame, fps)) return;
+            microphone?.alignToPlayback(
+              clock.time - frameTime(frame, fps),
+              clock.at,
+            );
+            transport.followClock(clock);
+            transition("record", { kind: "recording", ...take });
+            // Counts checks, not time: a busy page runs the checks it missed as one.
+            let seen = next.frame;
+            let still = 0;
+            stillness = window.setInterval(() => {
+              const { frame } = useTransport.getState();
+              still = frame === seen ? still + 1 : 0;
+              seen = frame;
+              if (still >= STILL_CHECKS_TO_STOP)
+                void stop(
+                  false,
+                  undefined,
+                  "Playback stopped, so the recording did too. The take is saved up to there.",
+                );
+            }, STILL_CHECK_MS);
+            onRecording();
+          }
+          const { view, composition: open } = useTimeline.getState();
+          if (view && open === composition && next.frame > frame) {
+            // A clip the take has reached moves it off the track it began on.
+            const { index } = voiceoverTrack(
+              view.timeline,
+              armed.track,
+              frame,
+              next.frame - frame,
+            );
+            if (index !== landing) {
+              landing = index;
+              notify(
+                `Recording on ${trackName(view.timeline, index)}.`,
+                "info",
               );
-              aligned = true;
             }
           }
         });
@@ -276,7 +331,6 @@ export function createVoiceoverSession(projectId: string) {
 
   async function save(track: Track, take: Take) {
     transition("save", { kind: "saving", track });
-    clearMessage();
     try {
       if (!take.file) {
         const body = new FormData();
@@ -297,13 +351,35 @@ export function createVoiceoverSession(projectId: string) {
       }
       if (disposed) return;
       const src = take.file;
-      const placed = await editTimeline(
-        projectId,
-        "Record voiceover",
-        (timeline) =>
-          voiceoverCommands(timeline, track, take.start, take.duration, src),
-      );
-      if (!placed)
+      const label = "Record voiceover";
+      let landed = track.index;
+      const place = (timeline: Timeline) => {
+        landed = voiceoverTrack(
+          timeline,
+          track,
+          take.start,
+          take.duration,
+        ).index;
+        return voiceoverCommands(
+          timeline,
+          track,
+          take.start,
+          take.duration,
+          src,
+        );
+      };
+      const left = useTimeline.getState().composition !== take.composition;
+      if (left)
+        await editLeftTimeline(projectId, take.composition, label, place).catch(
+          (error: unknown) => {
+            if (!(error instanceof ApiError) || error.status !== 404)
+              throw error;
+            throw new Error(
+              `${compositionName(take.composition)} was renamed or removed, so the take could not be placed. Download it to keep it.`,
+            );
+          },
+        );
+      else if (!(await editTimeline(projectId, label, place)))
         throw new Error(
           "The take is saved, but could not be placed. Retry or download it.",
         );
@@ -312,8 +388,18 @@ export function createVoiceoverSession(projectId: string) {
         mediaRevision: state.mediaRevision + 1,
       }));
       clearMessage();
-      if (take.droppedMs)
-        notify(`${take.droppedMs} ms of microphone audio dropped`);
+      const timeline = useTimeline.getState().view?.timeline;
+      const notices = [
+        left && `Voiceover saved to ${compositionName(take.composition)}.`,
+        !left &&
+          timeline &&
+          landed !== track.index &&
+          `Voiceover saved on ${trackName(timeline, landed)}, because ${trackName(timeline, track.index)} had no room for the whole take.`,
+        take.notice,
+        take.droppedMs && `${take.droppedMs} ms of microphone audio dropped`,
+      ].filter(Boolean);
+      if (notices.length)
+        notify(notices.join(" "), take.droppedMs ? "error" : "info");
     } catch (error) {
       if (disposed) return;
       transition("failed", { kind: "save-failed", track, take });
@@ -321,34 +407,57 @@ export function createVoiceoverSession(projectId: string) {
     }
   }
 
-  async function stop(discard = false, playedThrough?: number) {
+  async function stop(discard = false, playedThrough?: number, stopped = "") {
     const recording = get().state;
-    if (recording.kind !== "recording" || !microphone) return;
+    if (
+      (recording.kind !== "starting" && recording.kind !== "recording") ||
+      !microphone
+    )
+      return;
     clearRecording();
+    if (recording.kind === "starting") {
+      transition("cancel", { kind: "armed", track: recording.track });
+      microphone.cancel();
+      transport.dispatch({ type: "stop" });
+      useTransport.setState({ loop: recording.loop });
+      notify("Stopped before playback started. Nothing was recorded.");
+      return;
+    }
     transition("stop", { kind: "saving", track: recording.track });
+    clearMessage();
     transport.dispatch({ type: "stop" });
     const { frame, fps } = useTransport.getState();
-    const duration = Math.min(
-      maxLength,
-      Math.max(1, (playedThrough ?? frame) - recording.start),
-    );
+    const played = (playedThrough ?? frame) - recording.start;
     useTransport.setState({ loop: recording.loop });
     try {
-      const captured = await microphone.finish(frameTime(duration, fps));
+      // The microphone times the take: the frame on screen can be an old one on a busy computer.
+      const heard = microphone.heard();
+      const duration = Math.min(
+        maxLength,
+        Math.max(1, played, Math.floor((heard * fps.num) / fps.den)),
+      );
+      const placed = frameTime(duration, fps);
+      const captured = await microphone.finish(Math.max(heard, placed));
       if (disposed) return;
       if (discard && (await confirmDiscard("recording"))) {
         if (disposed) return;
         settle(recording.track);
         clearMessage();
-        notify("Voiceover take discarded.");
+        notify("Voiceover take discarded.", "info");
         return;
       }
       if (disposed) return;
       await save(recording.track, {
         ...captured,
+        composition: recording.composition,
         duration,
         start: recording.start,
         file: null,
+        notice:
+          stopped ||
+          (heard - placed > NOTICED_OVERRUN_SECONDS
+            ? `The timeline ended before you did. The last ${(heard - placed).toFixed(1)} s are in the take's file, past the end of its clip.`
+            : ""),
       });
     } catch (error) {
       if (!disposed) {
@@ -369,25 +478,22 @@ export function createVoiceoverSession(projectId: string) {
       ) ?? newTrack(nextTrackIndex(timeline.tracks), "audio");
     const track = voiceoverTrack(timeline, first, frame, 1);
     await arm(track);
-    await start();
-    if (get().state.kind !== "recording") return;
-    const audio = timeline.tracks.filter((track) => track.kind === "audio");
-    const index = audio.findIndex((current) => current.index === track.index);
-    notify(
-      index < 0
-        ? "Recording on a new audio track."
-        : `Recording on A${index + 1}.`,
-      "info",
+    await start(() =>
+      notify(`Recording on ${trackName(timeline, track.index)}.`, "info"),
     );
   }
+
+  const holdsTake = () =>
+    ["recording", "saving", "save-failed"].includes(get().state.kind);
 
   return {
     store,
     arm,
     stop,
+    holdsTake,
     canLeave() {
+      if (!holdsTake()) return true;
       const kind = get().state.kind;
-      if (!["recording", "saving", "save-failed"].includes(kind)) return true;
       notify(
         kind === "saving"
           ? "Wait for the voiceover take to finish saving."
@@ -431,11 +537,11 @@ export function createVoiceoverSession(projectId: string) {
       else void arm(track);
     },
     toggleRecord() {
-      if (get().state.kind === "recording") void stop();
+      if (["starting", "recording"].includes(get().state.kind)) void stop();
       else if (get().state.kind === "idle") void recordUnarmed();
       else if (get().state.kind === "save-failed")
         notify(
-          "Save failed. Retry or download the take in the microphone panel before recording again.",
+          "Save failed. Retry or download the take from Unsaved take before recording again.",
         );
       else if (get().state.kind === "saving")
         notify("Wait for the voiceover take to finish saving.");
@@ -446,15 +552,20 @@ export function createVoiceoverSession(projectId: string) {
     answerDiscard,
     retry() {
       const state = get().state;
-      if (state.kind === "save-failed") void save(state.track, state.take);
+      if (state.kind !== "save-failed") return;
+      clearMessage();
+      void save(state.track, state.take);
     },
     async discardUnsaved() {
       const state = get().state;
       if (state.kind !== "save-failed" || get().discard) return;
       if (!(await confirmDiscard("unsaved")) || disposed) return;
+      const tracks = useTimeline.getState().view?.timeline.tracks;
+      if (!tracks?.some(({ index }) => index === state.track.index))
+        releaseMicrophone();
       settle(state.track);
       clearMessage();
-      notify("Voiceover take discarded.");
+      notify("Voiceover take discarded.", "info");
     },
     download() {
       const state = get().state;
@@ -481,7 +592,7 @@ export function createVoiceoverSession(projectId: string) {
       dismissToast();
       closing.abort();
       const state = get().state;
-      if (state.kind === "recording") {
+      if (state.kind === "starting" || state.kind === "recording") {
         clearRecording();
         transport.dispatch({ type: "stop" });
         useTransport.setState({ loop: state.loop });

@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   CUTROOM_SERVER,
   describeTool,
+  loudnessAction,
   parseTool,
   runsCommand,
 } from "../../shared/toolRow";
@@ -59,6 +60,8 @@ function approvalDetail(name: string, args: Record<string, unknown>) {
         ? plural(args.commands.length, "change")
         : undefined;
     case "transcript_edit":
+      if (args.action === "tighten")
+        return `Shorten pauses to ${Number(args.leave)} s${Array.isArray(args.wordIds) ? ` across ${plural(args.wordIds.length, "word")}` : ""}`;
       return Array.isArray(args.wordIds)
         ? `${args.action === "restore" ? "Restore" : "Cut"} ${plural(args.wordIds.length, "word")}`
         : undefined;
@@ -136,7 +139,10 @@ export async function toolApproval(
         clearTimeout(timeout);
         if (abort) signal?.removeEventListener("abort", abort);
       })) ?? (await toolSubject(tool, args));
-    const { verb, object } = describeTool({ tool, target }, "ask");
+    const { verb, object } = describeTool(
+      { tool, target, loudnessAction: loudnessAction(name, args) },
+      "ask",
+    );
     const detail = approvalDetail(name, args);
     return {
       title: `${verb} ${object}?`,

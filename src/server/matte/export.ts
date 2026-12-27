@@ -1,13 +1,16 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, rmdir } from "node:fs/promises";
 import { dirname, join, posix, relative } from "node:path";
-import { scanHtmlOpeningTags } from "@hyperframes/parsers";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
+import {
+  decodeAuthoredAttribute,
+  scanHtmlOpeningTags,
+} from "@hyperframes/parsers";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { z } from "zod";
 import { localMediaPath } from "../../shared/media.ts";
 import { chromeColourGuess } from "../../shared/videoColour.ts";
-import { MATTES_FOLDER, clipMatte } from "../../shared/matte.ts";
+import { MATTES_FOLDER, clipMatte, matteFrameAt } from "../../shared/matte.ts";
 import type { MatteEntry, MatteStatus } from "../../shared/matte.ts";
 import {
   BACKGROUND_ATTRIBUTE,
@@ -20,11 +23,36 @@ import {
   compositionWindows,
 } from "../timeline/composition.ts";
 import { localMediaInputOptions } from "../media/input.ts";
-import { projectPath } from "../projects/path.ts";
+import { processExited } from "../hyperframes/ownedDirectories.ts";
+import {
+  projectPath,
+  projectStatePath,
+  unavailableProjectFile,
+} from "../projects/path.ts";
+import { tied } from "../tied.ts";
 import type { MatteService } from "./service.ts";
 
 /** Where an export's cutouts are written: inside the project, so the render can read them, hidden. */
 export const EXPORT_FOLDER = `${MATTES_FOLDER}/.export`;
+
+/**
+ * Clears the cutouts of exports a closed server never finished. Another server, with its own data
+ * folder, can have the same project open and be exporting it now.
+ */
+export async function sweepCutouts(project: { path: string }) {
+  const parent = await projectStatePath(project, EXPORT_FOLDER).catch(
+    (error: unknown) => {
+      if (!unavailableProjectFile(error)) throw error;
+    },
+  );
+  if (!parent) return;
+  for (const name of await readdir(parent)) {
+    const owner = /^export-(\d+)-/.exec(name);
+    if (!owner || processExited(Number(owner[1])))
+      await rm(join(parent, name), { recursive: true, force: true });
+  }
+  if (!(await readdir(parent)).length) await rmdir(parent);
+}
 
 interface MattedVideo {
   src: string;
@@ -72,7 +100,9 @@ export function mattedVideos(
       )
         return [];
     }
-    const automation = value("data-automation")?.value ?? null;
+    const automation = decodeAuthoredAttribute(
+      value("data-automation")?.value ?? "",
+    );
     if (!(rate > 0) || parseRateLane(automation) !== null)
       throw new Error(
         `${value("id")?.value ?? src.value} has a speed ramp and its background removed, which cannot be exported yet. Set a constant speed, or keep its background.`,
@@ -216,7 +246,7 @@ async function renderCutout(options: {
     await projectPath(options.project, stored.file),
   );
   const child = Bun.spawn(
-    [
+    tied([
       ...[ffmpeg, "-v", "error", "-nostdin", "-y", ...localMediaInputOptions],
       ...[
         "-ss",
@@ -242,7 +272,7 @@ async function renderCutout(options: {
       ...["-map", "[o]", "-frames:v", String(frames), "-r", String(rate)],
       ...["-c:v", "prores_ks", "-profile:v", "4444", "-vendor", "apl0"],
       ...["-pix_fmt", "yuva444p10le", ...colour, "-an", options.output],
-    ],
+    ]),
     { stdin: "pipe", stderr: "pipe", signal: options.signal },
   );
   const errors = new Response(child.stderr).text();
@@ -283,7 +313,7 @@ async function renderCutout(options: {
         throw new Error(`FFmpeg could not read the matte ${entry.file}.`);
     } catch (error) {
       decode.kill("SIGKILL");
-      child.kill("SIGKILL");
+      child.kill();
       throw error;
     }
   }
@@ -292,6 +322,62 @@ async function renderCutout(options: {
     throw new Error(
       `The cutout could not be made. ${(await errors).slice(-1500)}`,
     );
+}
+
+/** One source picture as an export cuts it out, from a matte that is ready. */
+export async function cutOutPicture(
+  picture: Buffer,
+  options: {
+    project: { path: string };
+    status: MatteStatus;
+    src: string;
+    /** The picture's media time. */
+    at: number;
+    background: Background;
+    signal: AbortSignal;
+  },
+) {
+  const { project, status, src, at } = options;
+  const entry = status.mattes.find((entry) => {
+    const frame = matteFrameAt(entry, at) - entry.first;
+    return entry.src === src && frame >= 0 && frame < entry.frames;
+  });
+  if (!entry) throw new Error(`${src} has no matte at ${at.toFixed(3)} s.`);
+  const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
+  if (!ffmpeg) throw new Error("FFmpeg is not installed.");
+  const frame = matteFrameAt(entry, at) - entry.first;
+  // The PNG header holds the picture's size.
+  const [width, height] = [picture.readUInt32BE(16), picture.readUInt32BE(20)];
+  const child = Bun.spawn(
+    [
+      ...[ffmpeg, "-v", "error", "-nostdin"],
+      ...["-f", "image2pipe", "-c:v", "png", "-i", "pipe:0"],
+      ...(entry.subject
+        ? [
+            ...localMediaInputOptions,
+            ...["-ss", Math.max(0, (frame - 0.5) / entry.rate).toFixed(6)],
+            ...["-i", await projectPath(project, entry.file)],
+            "-filter_complex",
+            `[1:v]setpts=0,extractplanes=y,${refineFilter(options.background, width, height)}[m];[0:v]setpts=0,format=rgba[c];[c][m]alphamerge`,
+          ]
+        : ["-vf", "format=rgba,colorchannelmixer=aa=0"]),
+      ...["-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"],
+    ],
+    {
+      stdin: new Uint8Array(picture),
+      stdout: "pipe",
+      stderr: "pipe",
+      signal: options.signal,
+    },
+  );
+  const [bytes, error, code] = await Promise.all([
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0 || !bytes.byteLength)
+    throw new Error(`The cutout could not be made. ${error.slice(-1500)}`);
+  return Buffer.from(bytes);
 }
 
 /**
@@ -404,10 +490,9 @@ export async function prepareMatteExport(options: {
     await Bun.sleep(250);
   }
   const parent = await projectPath(options.project, EXPORT_FOLDER, true);
-  await mkdir(parent, { recursive: true });
+  await mkdirWithinProjectAsync(options.project.path, parent);
   // A folder only this export made: nothing already there, a link included, is written through.
-  const absolute = join(parent, randomUUID());
-  await mkdir(absolute);
+  const absolute = await mkdtemp(join(parent, `export-${process.pid}-`));
   const cleanup = () => rm(absolute, { recursive: true, force: true });
   try {
     const edits: { start: number; end: number; text: string }[] = [];

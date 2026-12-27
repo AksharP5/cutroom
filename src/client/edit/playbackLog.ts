@@ -3,6 +3,7 @@ import type { PlaybackSample } from "../../shared/playbackLog";
 import { usePipeline } from "../pipeline/setting";
 import { exportActive, useExport } from "./export";
 import { createPlaybackCount } from "./playbackCount";
+import { audioLevels } from "./levels";
 import { useTimeline } from "./timeline";
 import { transport, velocity } from "./transport";
 
@@ -20,9 +21,16 @@ const opening = (
 ): Interval => ({ start, path, reason, rate, hidden: false, exporting: false });
 
 let count: ReturnType<typeof createPlaybackCount> | null = null;
+let lastDrawn: number | null = null;
+let stalled: string | undefined;
+
+export function pictureStalled(reason: string) {
+  if (count) stalled = reason;
+}
 
 /** The footage pipeline drew timeline frame `frame` on the viewer. */
 export function pictureDrawn(frame: number) {
+  lastDrawn = frame;
   count?.drawn(frame, performance.now());
 }
 
@@ -34,6 +42,11 @@ export function recordPlayback(project: string) {
   let interval: Interval = opening(0, "html", null, 0);
   let longTasks = 0;
   let longestTaskMs = 0;
+  let lastTick = 0;
+  let audioPlaying: boolean | undefined;
+  const stopLevels = audioLevels.subscribe(({ playing }) => {
+    audioPlaying = playing;
+  });
   const countTasks = (entries: PerformanceEntryList) => {
     for (const { duration } of entries) {
       longTasks++;
@@ -59,7 +72,14 @@ export function recordPlayback(project: string) {
       longestTaskMs: Math.round(longestTaskMs),
       hidden: interval.hidden,
       exporting: interval.exporting,
+      playhead: transport.use.getState().frame,
+      drawn: interval.path === "gpu" ? lastDrawn : null,
+      muted: transport.use.getState().muted,
+      audioPlaying,
+      ...transport.playbackStatus(),
+      stall: stalled,
     };
+    stalled = undefined;
     longTasks = 0;
     longestTaskMs = 0;
     if (!sample.due) return;
@@ -80,7 +100,14 @@ export function recordPlayback(project: string) {
       );
   };
 
-  transport.observe((now) => {
+  transport.observe((now, recovery) => {
+    if (document.hidden) return;
+    if (count && now - lastTick > INTERVAL_MS) {
+      interval.hidden = true;
+      end(lastTick);
+    }
+    lastTick = now;
+    if (recovery) stalled = recovery;
     const { state, frame, fps } = transport.use.getState();
     const rate = velocity(state);
     const { enabled, active, stopped } = usePipeline.getState();
@@ -103,9 +130,9 @@ export function recordPlayback(project: string) {
     count.tick(now, frame, (rate * fps.num) / fps.den / 1000, path === "gpu");
   });
 
-  const end = () => {
+  const end = (now = performance.now()) => {
     if (!count) return;
-    flush(performance.now());
+    flush(now);
     count = null;
     tasks.disconnect();
   };
@@ -116,13 +143,15 @@ export function recordPlayback(project: string) {
   const hide = () => {
     if (!document.hidden || !count) return;
     interval.hidden = true;
-    count.pause();
+    end(lastTick);
   };
   document.addEventListener("visibilitychange", hide);
   return () => {
     end();
     transport.observe(null);
     stopWatching();
+    stopLevels();
+    lastDrawn = null;
     document.removeEventListener("visibilitychange", hide);
   };
 }

@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
@@ -1403,10 +1404,11 @@ test("the ordinary paused picture is pixel-identical and exhausted paint retries
   const capture = await capturePicture(page);
   try {
     capture.reset();
+    await hurryDeadlines(page);
     await page.keyboard.press("e");
     await expect(page.locator(".editor-error")).toContainText(
       "did not draw the frame in time",
-      { timeout: 40_000 },
+      { timeout: 20_000 },
     );
     await expect(page.locator("iframe[data-live]")).toHaveAttribute(
       "src",
@@ -1621,11 +1623,13 @@ for (const withheld of [false, true]) {
           ).toHaveAttribute("data-timeline-label", `Picture ${batch}-49`, {
             timeout: 20000,
           });
+          const restoreDeadlines = await hurryDeadlines(page);
           await expect(page.locator(".edit-stage")).toHaveAttribute(
             "data-handoff",
             "showing",
-            { timeout: 55_000 },
+            { timeout: 35_000 },
           );
+          await restoreDeadlines();
         }
         await expect(page.locator(".edit-frame")).toHaveCount(1, {
           timeout: 20000,
@@ -1762,11 +1766,12 @@ test("a navigation that never loads exhausts two retries and keeps the confirmed
   const capture = await capturePicture(page);
   capture.reset();
   try {
+    await hurryDeadlines(page);
     await page.keyboard.press("e");
     await expect(page.locator(".edit-frame")).toHaveCount(2);
     await expect(page.locator(".editor-error")).toContainText(
       "did not finish loading",
-      { timeout: 55_000 },
+      { timeout: 25_000 },
     );
     expect(attempts.size).toBe(3);
     await expect(page.locator(".edit-frame")).toHaveCount(1);

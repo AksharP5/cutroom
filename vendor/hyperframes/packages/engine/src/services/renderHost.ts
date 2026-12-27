@@ -77,6 +77,7 @@ interface SpanAudioPlan {
   composition: { audios: AudioElement[]; masterFxChain?: string };
   totalFrames: number;
   workDir: string;
+  abortSignal?: AbortSignal;
 }
 
 interface SpanAudioStage {
@@ -204,6 +205,8 @@ export interface RenderHost {
   extractionCacheSource?: (videoPath: string) => string;
   /** Rewrites an authored document before compiling it. */
   transformSource?: (path: string, read: () => string) => string;
+  /** Rewrites a mounted file for the one host that mounts it. */
+  transformMount?: (html: string, host: Element) => string;
   /** Rewrites the merged document before the producer localizes its media. */
   transformCompiledHtml?: (
     html: string,

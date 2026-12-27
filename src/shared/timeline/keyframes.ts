@@ -1,5 +1,10 @@
 import type { z } from "zod";
-import { KEYFRAME_PROPERTIES, KeyframeValueSchemas } from "./schema";
+import { withoutFlatHolds } from "./mix";
+import {
+  KEYFRAME_PROPERTIES,
+  KeyframeValueSchemas,
+  MAX_KEYFRAMES,
+} from "./schema";
 import type {
   Clip,
   KeyframeEase,
@@ -7,7 +12,8 @@ import type {
   Keyframes,
   NamedEase,
 } from "./schema";
-import { transformStyle } from "./transform";
+import { styleDeclarations } from "./elementStyle";
+import { cropFilter, transformStyle } from "./transform";
 
 export type KeyframeValues = {
   [P in KeyframeProperty]: z.output<(typeof KeyframeValueSchemas)[P]>;
@@ -101,7 +107,7 @@ const CLEARED = {
 } satisfies Record<KeyframeProperty, Partial<Clip>>;
 
 /** CSS easing for each named ease, applied from a keyframe to the next. */
-const EASE_CURVES = {
+export const EASE_CURVES = {
   linear: [0, 0, 1, 1],
   "ease-in": [0.42, 0, 1, 1],
   "ease-out": [0, 0, 0.58, 1],
@@ -189,6 +195,15 @@ export function trackValueAt<P extends KeyframeProperty>(
   );
 }
 
+/** The ease of a keyframe put in at `frame`, so a held value stays held to the next one. */
+const easeInto = (
+  track: readonly { frame: number; ease: KeyframeEase }[],
+  frame: number,
+): KeyframeEase =>
+  track.findLast((keyframe) => keyframe.frame <= frame)?.ease === "hold"
+    ? "hold"
+    : "linear";
+
 /**
  * Keyframes with `by` frames opened at clip-local `frame`: keyframes from there move later, and
  * where keyframes lie on both sides, the value at `frame` holds through the opened time.
@@ -211,7 +226,7 @@ export function openKeyframes(
           { frame, value, ease: "linear" },
           ...(after[0]!.frame === frame
             ? []
-            : [{ frame: frame + by, value, ease: "linear" as const }]),
+            : [{ frame: frame + by, value, ease: easeInto(track, frame) }]),
         ]
       : [];
     return {
@@ -268,12 +283,35 @@ export function closeKeyframes(
 }
 
 /**
+ * Whether a cut at `end` left both pieces inside one move between the same two keyframes. Speed
+ * changes round each piece's keyframes to whole frames, so their values at the cut can differ.
+ */
+function sameMove<P extends KeyframeProperty>(
+  head: Keyframe<P>[],
+  end: number,
+  tail: Keyframe<P>[],
+) {
+  const move = (track: Keyframe<P>[], frame: number) => {
+    const next = track.findIndex((keyframe) => keyframe.frame > frame);
+    const from = track[next - 1];
+    return from && JSON.stringify([from.value, from.ease, track[next]!.value]);
+  };
+  const across = move(head, end);
+  return (
+    across !== undefined &&
+    across === move(tail, 0) &&
+    head.every((keyframe) => keyframe.frame !== end)
+  );
+}
+
+/**
  * One clip's keyframes from two pieces': the first's before its `end`, holding its values there,
- * then the second's from `at`, both in frames into the first.
+ * then the second's from `at`, both in frames into the first. Where their values differ, or only
+ * one has keyframes, each piece keeps its own value up to the join.
  */
 export function joinKeyframes(
   first: Clip,
-  second: Pick<Clip, "keyframes">,
+  second: Clip,
   end: number,
   at: number,
 ): Keyframes | null {
@@ -282,23 +320,40 @@ export function joinKeyframes(
     const head = tracksOf(first)[property];
     const tail = tracksOf(second)[property];
     if (!head && !tail) return {};
+    const opening = valueAt(second, property, 0);
+    const carries = head && tail && sameMove(head, end, tail);
+    const meets =
+      carries ||
+      JSON.stringify(valueAt(first, property, end)) === JSON.stringify(opening);
+    const holdFrom = meets || at > end ? end : end - 1;
+    const held: Keyframe<P>[] =
+      meets && at === end
+        ? []
+        : [
+            {
+              frame: holdFrom,
+              value: valueAt(first, property, holdFrom),
+              ease: meets ? easeInto(head ?? [], end) : "hold",
+            },
+          ];
+    const moved = (tail ?? [])
+      .filter((keyframe) => keyframe.frame >= 0)
+      .map((keyframe) => ({ ...keyframe, frame: keyframe.frame + at }));
+    const opens: Keyframe<P>[] =
+      moved[0]?.frame === at || carries
+        ? []
+        : [{ frame: at, value: opening, ease: easeInto(tail ?? [], 0) }];
     return {
-      [property]: [
-        ...(head?.filter((keyframe) => keyframe.frame < end) ?? []),
-        ...(head && at > end
-          ? [
-              {
-                frame: end,
-                value: valueAt(first, property, end),
-                ease: "linear" as const,
-              },
-            ]
-          : []),
-        ...(tail
-          ?.filter((keyframe) => keyframe.frame >= 0)
-          .map((keyframe) => ({ ...keyframe, frame: keyframe.frame + at })) ??
-          []),
-      ],
+      [property]: withoutFlatHolds(
+        [
+          ...(head ?? []).filter((keyframe) => keyframe.frame < holdFrom),
+          ...held,
+          ...opens,
+          ...moved,
+        ],
+        [...held, ...opens],
+        ({ value }) => JSON.stringify(value),
+      ),
     };
   };
   return KEYFRAME_PROPERTIES.reduce<Tracks>(
@@ -394,6 +449,65 @@ export function setKeyframe<P extends KeyframeProperty>(
   );
 }
 
+export type PathPoint = Point & { frame: number };
+
+/** Points of a path whose straight moves pass within `tolerance` of all the others. */
+function thinPath(points: readonly PathPoint[], tolerance: number) {
+  const kept = new Set([0, points.length - 1]);
+  const spans: [number, number][] = [[0, points.length - 1]];
+  for (let span = spans.pop(); span; span = spans.pop()) {
+    const [first, last] = span;
+    const from = points[first]!;
+    const to = points[last]!;
+    let far = { index: 0, by: tolerance };
+    for (let index = first + 1; index < last; index++) {
+      const { frame, x, y } = points[index]!;
+      const at = lerpPoint(
+        from,
+        to,
+        (frame - from.frame) / (to.frame - from.frame),
+      );
+      const by = Math.hypot(x - at.x, y - at.y);
+      if (by > far.by) far = { index, by };
+    }
+    if (!far.index) continue;
+    kept.add(far.index);
+    spans.push([first, far.index], [far.index, last]);
+  }
+  return points.filter((_, index) => kept.has(index));
+}
+
+/** Position keyframes along `points`, in place of the ones between the first point and the last. */
+export function recordMove(
+  clip: Clip,
+  points: readonly PathPoint[],
+  tolerance: number,
+): Clip {
+  const track = tracksOf(clip).position ?? [];
+  const start = points[0]!.frame;
+  const end = points.at(-1)!.frame;
+  const others = track.filter(({ frame }) => frame < start || frame > end);
+  let path = thinPath(points, tolerance);
+  for (
+    let reach = tolerance || 0.5;
+    path.length + others.length > MAX_KEYFRAMES && path.length > 2;
+    reach *= 2
+  )
+    path = thinPath(points, reach);
+  return withTrack(
+    clip,
+    "position",
+    [
+      ...others,
+      ...path.map(({ frame, x, y }) => ({
+        frame,
+        value: { x, y },
+        ease: frame === end ? easeInto(track, end) : ("linear" as const),
+      })),
+    ].sort((a, b) => a.frame - b.frame),
+  );
+}
+
 /** Removes the keyframe at `frame`; the last one leaves its value as the static value. */
 export function removeKeyframe<P extends KeyframeProperty>(
   clip: Clip,
@@ -430,6 +544,30 @@ export function moveKeyframe<P extends KeyframeProperty>(
   );
 }
 
+/** The clip with one ease on the keyframes `picked` answers true for. */
+export function easeKeyframes(
+  clip: Clip,
+  picked: (property: KeyframeProperty, frame: number) => boolean,
+  ease: KeyframeEase,
+): Clip {
+  const tracks = tracksOf(clip);
+  const eased = <P extends KeyframeProperty>(property: P): Tracks =>
+    tracks[property]
+      ? {
+          [property]: tracks[property].map((keyframe) =>
+            picked(property, keyframe.frame) ? { ...keyframe, ease } : keyframe,
+          ),
+        }
+      : {};
+  return {
+    ...clip,
+    keyframes: KEYFRAME_PROPERTIES.reduce<Tracks>(
+      (all, property) => ({ ...all, ...eased(property) }),
+      {},
+    ),
+  };
+}
+
 /** Keyframes on a clip whose first frame moves `by` frames later in its content. */
 export function shiftKeyframes(
   keyframes: Keyframes | null,
@@ -453,7 +591,7 @@ export function shiftKeyframes(
 }
 
 /**
- * Keyframes for the same media at another constant speed: each moves to the nearest whole frame.
+ * Keyframes for the same media at another speed: each moves to the nearest whole frame.
  * Keyframes that would share a frame stay one frame apart, in order.
  */
 export function retimeKeyframes(
@@ -480,7 +618,10 @@ export function retimeKeyframes(
 }
 
 const CSS: {
-  [P in KeyframeProperty]: (value: KeyframeValues[P]) => [string, string];
+  [P in KeyframeProperty]: (
+    value: KeyframeValues[P],
+    filter?: string,
+  ) => [string, string];
 } = {
   position: ({ x, y }) => ["translate", `${x}px ${y}px`],
   scale: ({ x, y }) => [
@@ -488,19 +629,29 @@ const CSS: {
     transformStyle({ scaleX: x, scaleY: y, rotation: null, crop: null }).scale!,
   ],
   rotation: (degrees) => ["rotate", `${degrees}deg`],
-  crop: (crop) => [
-    "clip-path",
-    transformStyle({ scaleX: null, scaleY: null, rotation: null, crop })[
-      "clip-path"
-    ]!,
-  ],
+  crop: (crop, filter) =>
+    filter
+      ? ["filter", `${cropFilter(crop)} ${filter}`]
+      : [
+          "clip-path",
+          transformStyle({ scaleX: null, scaleY: null, rotation: null, crop })[
+            "clip-path"
+          ]!,
+        ],
   opacity: (opacity) => ["opacity", String(opacity)],
 };
-/** The CSS longhand and value that draw a property's value, for the stylesheet and drafts. */
+/**
+ * The CSS longhand and value that draw a property's value, for the stylesheet and drafts. A crop
+ * goes ahead of the clip's shadow when `filter` has one.
+ */
 export const keyframeCss = <P extends KeyframeProperty>(
   property: P,
   value: KeyframeValues[P],
-) => CSS[property](value);
+  filter?: string,
+) => CSS[property](value, filter);
+/** The shadow and blur of a clip with a shadow, which its keyframed crop is drawn ahead of. */
+export const shadowFilter = ({ style }: Pick<Clip, "style">) =>
+  (style.shadow && styleDeclarations(style).filter) ?? undefined;
 
 /**
  * A clip's length in seconds. The runtime takes `data-duration` off a nested composition as it

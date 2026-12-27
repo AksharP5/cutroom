@@ -1,4 +1,4 @@
-// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, and to take over animations a selector starts after discovery.
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, to take over animations a selector starts after discovery, and to hold every animation until the first seek, however long the page takes to open.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { isHtmlElement, isSvgGraphicsElement } from "../domRealm";
@@ -7,6 +7,20 @@ import { holdAnimationAt } from "./_holdAnimationAt";
 // "" is the element itself.
 const PSEUDO_ELEMENTS = ["", "::before", "::after"] as const;
 type PseudoElement = (typeof PSEUDO_ELEMENTS)[number];
+
+const HOLD_ATTR = "data-hf-animation-hold";
+
+/**
+ * Holds the page's CSS animations at their start until the adapter first seeks them. They run on the
+ * page's own clock, and one that ends while a slow page opens leaves getAnimations(), where no seek
+ * can reach it. Call it before the body is parsed.
+ */
+export function holdCssAnimationsUntilFirstSeek(): void {
+  const style = document.createElement("style");
+  style.setAttribute(HOLD_ATTR, "");
+  style.textContent = "*,::before,::after{animation-play-state:paused!important}";
+  (document.head ?? document.documentElement).append(style);
+}
 
 export function createCssAdapter(params?: {
   resolveStartSeconds?: (element: Element) => number;
@@ -24,6 +38,7 @@ export function createCssAdapter(params?: {
     handles?: Animation[];
   }> = [];
   let entriesByElement = new Map<Element, typeof entries>();
+  let held = true;
 
   const safeGetAnimations = (
     source: Document | Element,
@@ -267,7 +282,8 @@ export function createCssAdapter(params?: {
         if (entry.handles?.length) {
           const handlesToUpdate: Array<{ animation: Animation; paused: boolean }> = [];
           for (const animation of entry.handles) {
-            const paused = animation.playState === "paused" && !animation.pending;
+            // The hold pauses from CSS; only a pause from script lasts once it is gone.
+            const paused = !held && animation.playState === "paused" && !animation.pending;
             const current = Number(animation.currentTime);
             if (!paused || current !== localTimeMs) {
               handlesToUpdate.push({ animation, paused });
@@ -310,6 +326,10 @@ export function createCssAdapter(params?: {
         if (entry.el.style.animationDelay !== nextDelay) {
           entry.el.style.animationDelay = nextDelay;
         }
+      }
+      if (held) {
+        held = false;
+        document.querySelectorAll(`style[${HOLD_ATTR}]`).forEach((style) => style.remove());
       }
     },
     pause: (ctx) => {

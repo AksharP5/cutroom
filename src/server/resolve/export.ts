@@ -8,13 +8,16 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { audioClockFilter } from "@hyperframes/parsers/media-streams";
 import { HttpError } from "../../shared/errors";
-import { localMediaPath, mediaKind } from "../../shared/media";
+import { localMediaPath, mediaKind, mediaName } from "../../shared/media";
 import type { ResolveExport } from "../../shared/export";
 import type { Project } from "../../shared/project";
 import { isAudioKind } from "../../shared/timeline/schema";
@@ -24,6 +27,7 @@ import { documentRampRuns, runId } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import { speedPoints, withRateLane } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
+import { readProjectLut } from "../grade/luts";
 import { sliceRun } from "../hyperframes/rampAudio";
 import { prepareLocalRun } from "../hyperframes/rampSource";
 import { localMediaInputOptions } from "../media/input";
@@ -42,6 +46,13 @@ import { probeMedia } from "./probe";
 import type { MediaFacts } from "./probe";
 import { oneLine, wellFormed } from "./text";
 import { storedTimeline } from "../timeline/composition";
+import { tied } from "../tied";
+import {
+  RANDOM_NAME,
+  ownerMark,
+  sweepUnfinished,
+  unfinishedName,
+} from "../unfinished";
 
 /** A name Cutroom writes inside the export folder: one path segment, no hidden or control characters. */
 export const safeName = (name: string, fallback: string) =>
@@ -52,6 +63,17 @@ export const safeName = (name: string, fallback: string) =>
       .trim()
       .slice(0, 120),
   ) || fallback;
+
+const staging = unfinishedName("\\.cutroom-render-", RANDOM_NAME);
+
+/** Removes a package an earlier export never finished, and answers whether there was one. */
+export async function sweepPackage(folder: string) {
+  if (!(await sweepUnfinished(folder, staging))) return false;
+  return rmdir(folder).then(
+    () => true,
+    () => false,
+  );
+}
 
 /** Claims a new folder in `directory`, adding a number when the name is taken. */
 async function claimFolder(directory: string, name: string) {
@@ -67,6 +89,7 @@ async function claimFolder(directory: string, name: string) {
         error.code === "EEXIST"
       ))
         throw error;
+      if (await sweepPackage(path).catch(() => false)) number--;
     }
   }
 }
@@ -130,6 +153,15 @@ async function clipMedia(source: ResolveSource) {
   return { media, offline: [...offline].sort(), unreachable };
 }
 
+/** Takes a name no other file in the folder has. Mac and Windows disks ignore capitals in names. */
+function freeName(taken: Set<string>, stem: string, extension: string) {
+  let name = `${stem}${extension}`;
+  for (let number = 2; taken.has(name.toLowerCase()); number++)
+    name = `${stem} ${number}${extension}`;
+  taken.add(name.toLowerCase());
+  return name;
+}
+
 /**
  * Copies each file once into `folder`, keeping its name unless another file took it. Clips in
  * `rendered` play from a render or WAV in the package, so their originals stay where they are.
@@ -147,11 +179,7 @@ async function copyMedia(
     if (copied) return copied;
     const extension = extname(path);
     const stem = safeName(basename(path, extension), "Media");
-    let name = `${stem}${extension}`;
-    for (let number = 2; taken.has(name); number++)
-      name = `${stem} ${number}${extension}`;
-    taken.add(name);
-    const target = join(folder, name);
+    const target = join(folder, freeName(taken, stem, extension));
     copied = copyFile(
       path,
       target,
@@ -205,32 +233,36 @@ async function prepareSound(
   folder: string,
   media: Map<string, ClipMedia>,
   files: ReadonlyMap<string, NonNullable<MediaFacts["audio"]>>,
+  onStage?: (stage: string) => void,
 ) {
   if (!files.size) return [];
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg) throw new Error("FFmpeg is needed to read media.");
-  await mkdir(folder, { recursive: true });
-  const taken = new Set<string>(await readdir(folder));
+  await mkdirWithinProjectAsync(dirname(folder), folder);
+  const taken = new Set(
+    (await readdir(folder)).map((name) => name.toLowerCase()),
+  );
   const decoded = new Map<string, MediaFacts>();
   for (const [path, audio] of files) {
+    onStage?.(
+      files.size > 1
+        ? `Converting sound ${decoded.size + 1} of ${files.size}`
+        : "Converting sound",
+    );
     // Resolve swaps a WAV named like its video (a.wav, a.mp4) back to the video's silent sound.
     const stem = `${safeName(basename(path, extname(path)), "Media")} sound`;
-    let name = `${stem}.wav`;
-    for (let number = 2; taken.has(name); number++)
-      name = `${stem} ${number}.wav`;
-    taken.add(name);
-    const target = join(folder, name);
+    const target = join(folder, freeName(taken, stem, ".wav"));
     // Cutroom's MP4 plays mono at full level on both sides. Resolve's mono pan reduces each side by 3 dB.
-    const filters = ["aresample=async=1:first_pts=0"];
+    const filters: string[] = [audioClockFilter(audio.codec)];
     if (audio.channels === 1) filters.push("pan=stereo|FL=c0|FR=c0");
     const child = Bun.spawn(
-      [
+      tied([
         ffmpeg,
         ...["-nostdin", "-v", "error", ...localMediaInputOptions, "-i", path],
         ...["-map", "0:a:0", "-af", filters.join(",")],
         ...["-c:a", "pcm_s24le", "-ar", String(audio.sampleRate)],
         ...["-f", "wav", "-n", target],
-      ],
+      ]),
       { stdout: "ignore", stderr: "pipe" },
     );
     const [error, code] = await Promise.all([
@@ -267,7 +299,8 @@ export async function exportResolve(
     folder?: string;
     copyMedia: boolean;
     signal?: AbortSignal;
-    onAssemble?: () => void;
+    /** Hears what the export is doing, in words for the person waiting. */
+    onStage?: (stage: string) => void;
     indexOutput?: (path: string, staged: string) => Promise<void>;
     /**
      * Renders one layer as a ProRes 4444 MOV in `directory`, answering its path. Only the scenes in
@@ -277,7 +310,7 @@ export async function exportResolve(
       layer: LayerTrack,
       output: { directory: string; filename: string },
       index: number,
-      total: number,
+      layers: readonly LayerTrack[],
       scenesHeard: ReadonlySet<string>,
     ) => Promise<string>;
     /**
@@ -359,9 +392,22 @@ export async function exportResolve(
       `Resolve timeline export cannot preserve the timing of "${oneLine(label(variable))}" because its source uses a variable frame rate. Export MP4 or MOV to keep Cutroom’s timing, or use a constant-frame-rate source for an editable Resolve timeline.`,
     );
 
+  // A LUT that can't be read stops the export here, before hours of layers.
+  const luts = new Set(
+    clips.flatMap(({ id, kind, grade }) =>
+      grade?.lut &&
+      (baked.has(id) || (!isAudioKind(kind) && found.media.has(id)))
+        ? [grade.lut.src]
+        : [],
+    ),
+  );
+  for (const src of luts)
+    await readProjectLut(source.project, source.composition, src);
+  options.signal?.throwIfAborted();
+
   if (requested === own) {
     directory = await projectStatePath(source.project, renders, true);
-    await mkdir(directory, { recursive: true });
+    await mkdirWithinProjectAsync(source.project.path, directory);
   }
   const stem = safeName(source.name, "Cut");
   const folder = await claimFolder(
@@ -369,7 +415,9 @@ export async function exportResolve(
     options.folder ?? `${stem} Resolve`,
   );
   try {
-    const staged = await mkdtemp(join(folder, ".cutroom-render-"));
+    const staged = await mkdtemp(
+      join(folder, `.cutroom-render-${ownerMark()}-`),
+    );
     const result = await writePackage(
       source,
       options,
@@ -433,19 +481,15 @@ async function rampSound(
       ]),
     ),
   });
-  await mkdir(folder, { recursive: true });
+  await mkdirWithinProjectAsync(dirname(folder), folder);
   const scratch = join(folder, ".ramp-runs");
   const runs = new Map<string, Promise<string>>();
   const taken = new Set<string>();
   const files = new Map<string, string>();
   for (const { clip } of sounds) {
-    const extension = extname(clip.src!);
-    const stem = `${safeName(basename(clip.src!, extension), "Media")} ramp`;
-    let name = `${stem}.wav`;
-    for (let number = 2; taken.has(name); number++)
-      name = `${stem} ${number}.wav`;
-    taken.add(name);
-    files.set(clip.id, join(folder, name));
+    const name = mediaName(clip.src!);
+    const stem = `${safeName(basename(name, extname(name)), "Media")} ramp`;
+    files.set(clip.id, join(folder, freeName(taken, stem, ".wav")));
   }
   const runFile = (
     { clip, path }: (typeof sounds)[number],
@@ -461,7 +505,7 @@ async function rampSound(
         relative &&
         (await options.rampRun?.(relative, slice.run, slice.frames));
       if (shared) return shared;
-      await mkdir(scratch, { recursive: true });
+      await mkdirWithinProjectAsync(folder, scratch);
       const made = await prepareLocalRun(
         path,
         target,
@@ -578,9 +622,15 @@ async function writePackage(
   sound: ReadonlyMap<string, NonNullable<MediaFacts["audio"]>>,
   ramped: ReadonlySet<string>,
 ): Promise<ResolveExport> {
-  const decoded = await prepareSound(join(folder, "Sound"), media, sound);
+  const decoded = await prepareSound(
+    join(folder, "Sound"),
+    media,
+    sound,
+    options.onStage,
+  );
   options.signal?.throwIfAborted();
-  if (options.copyMedia)
+  if (options.copyMedia) {
+    options.onStage?.("Copying media");
     await copyMedia(
       join(folder, "Media"),
       media,
@@ -589,6 +639,7 @@ async function writePackage(
         ...layers.flatMap(({ clips }) => clips.map(({ id }) => id)),
       ]),
     );
+  }
   options.signal?.throwIfAborted();
   const { fps } = source.timeline;
   const replaced = new Map<string, Clip>();
@@ -658,7 +709,7 @@ async function writePackage(
         layer,
         { directory: join(folder, "Layers"), filename },
         index,
-        layers.length,
+        layers,
         new Set(heard.map(({ id }) => id)),
       );
     // A scene whose sound can't be mixed still has a picture to deliver.
@@ -718,7 +769,7 @@ async function writePackage(
         files: [filename],
       });
   }
-  await prepareSound(join(folder, "Sound"), media, layerSound);
+  await prepareSound(join(folder, "Sound"), media, layerSound, options.onStage);
   const layerNotes = [...layerFiles.values()].map(
     ({ track, flatten, files }) => {
       const where =
@@ -733,7 +784,7 @@ async function writePackage(
     },
   );
   options.signal?.throwIfAborted();
-  options.onAssemble?.();
+  options.onStage?.("Writing Resolve package");
   const timelineIn = replaced.size
     ? {
         ...source.timeline,

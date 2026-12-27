@@ -9,6 +9,7 @@ import {
   copyClips,
   randomClipId,
 } from "../../shared/timeline/apply";
+import { putUnderCaptions } from "../../shared/timeline/tracks";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { isTimelineErrorCode } from "../../shared/timeline/errors";
 import {
@@ -18,7 +19,6 @@ import {
   TAB_ORIGIN_HEADER,
   TIMELINE_SAVE_ECHO_HEADER,
   CommandSchema,
-  CutMarkSchema,
   ClipboardSchema,
   TimelineViewSchema,
 } from "../../shared/timeline/schema";
@@ -39,12 +39,22 @@ import {
 } from "../api";
 import { agentSpans, clipName, trackRows } from "../timeline/math";
 import type { FrameRange } from "../timeline/math";
-import { emptySelection, pruneSelection } from "../timeline/selection";
-import type { Selection } from "../timeline/selection";
+import { keyframeTarget, pickKeyframes } from "../timeline/keyframeGroup";
+import {
+  emptySelection,
+  keyframeKey,
+  pruneSelection,
+} from "../timeline/selection";
+import type { KeyframeKey, Selection } from "../timeline/selection";
 import { reportEditorError, showToast, useWorkspace } from "../workspace";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { pasteAttributes } from "./pasteAttributes";
-import { anchorsChanged, editAnchors, undoOver } from "./anchors";
+import {
+  anchorsChanged,
+  editAnchors,
+  keepUnchanged,
+  undoOver,
+} from "./anchors";
 import {
   outsideChanges,
   outsideMessage,
@@ -72,7 +82,11 @@ import {
   heldKeyEpoch,
   showHudRefusal,
 } from "./hud";
-import { transport } from "./transport";
+import { closingTime } from "./talk";
+import { transport, useTransport } from "./transport";
+import { keepCaptionLines } from "./nearbyCaptions";
+import { NearbyCaptionsSchema } from "../../shared/captionLines";
+import { frameTime } from "../../shared/timeline/time";
 import {
   dismissAnimationFeedback,
   showAnimationFeedback,
@@ -98,7 +112,8 @@ export const compositionName = (path: string) =>
     : (path.split("/").at(-1) ?? path).replace(/\.html?$/i, "");
 
 const clipboards = new Map<string, readonly Clip[]>();
-const clipboardIds = new Map<string, string>();
+type Clipboard = string | ReturnType<typeof pickKeyframes>;
+const clipboardByProject = new Map<string, Clipboard>();
 const clipboardSources = new Map<
   string,
   { id: string; fps: Timeline["fps"] }
@@ -157,14 +172,7 @@ const historyControls = (projectId: string) =>
     : confirmedHistory;
 const TimelineEditsSchema = TimelineViewSchema.pick({ clipEdits: true }).extend(
   {
-    humanCuts: z
-      .array(
-        z.object({
-          clipIds: z.array(z.string()),
-          marks: z.array(CutMarkSchema),
-        }),
-      )
-      .optional(),
+    humanShifts: z.array(z.tuple([z.string(), z.number()])).optional(),
   },
 );
 export function readReviewEntries(
@@ -196,6 +204,7 @@ const HistoryReplaySchema = z.object({
     })
     .nullable(),
   view: TimelineViewSchema.nullish(),
+  nearbyCaptions: NearbyCaptionsSchema.optional(),
   history: HistorySchema.optional(),
   message: z.string().optional(),
   skipped: z.object({ id: z.string(), label: z.string() }).optional(),
@@ -223,7 +232,7 @@ const HistoryConflictSchema = z.object({
 });
 const historyPictures = new Map<
   string,
-  { from: TimelineView; to: TimelineView }
+  { from: TimelineView; to: TimelineView; replay?: boolean }
 >();
 
 /** The commands of each keyboard edit, by history entry, so its Undo and Redo mark the same lanes. */
@@ -321,6 +330,8 @@ interface QueuedStep {
   step: "undo" | "redo";
   known: boolean;
   target?: string;
+  /** The edit it was pressed on while that saved, whose entry it takes. */
+  takes?: Edit;
 }
 let queuedSteps: QueuedStep[] = [];
 
@@ -340,18 +351,37 @@ function predictStep(projectId: string, step: "undo" | "redo") {
     )
   )
     return null;
-  const taken = new Set(ahead.map(({ target }) => target));
+  const taken = new Set(
+    ahead.map(({ target, takes }) => target ?? takes?.historyId),
+  );
   const { entries } = confirmedHistory;
   const own =
     unobservedTimelineHistory?.projectId === projectId
       ? unobservedTimelineHistory.entryId
       : undefined;
   // History read before this tab's newest edit misses it and may miss others saved just before
-  // it, so only that edit can be predicted.
-  if (own && !entries.some(({ id }) => id === own))
-    return step === "undo" && !taken.has(own) && historyPictures.has(own)
-      ? own
-      : null;
+  // it. Each of those starts from the revision the one before it saved.
+  // Walking only towards older edits ends even when an edit put back an earlier revision.
+  if (own && !entries.some(({ id }) => id === own)) {
+    if (step !== "undo") return null;
+    let later: TimelineView | undefined;
+    let listed = false;
+    for (const [id, { from, to, replay }] of [...historyPictures].reverse()) {
+      if (
+        later
+          ? replay ||
+            from.composition !== later.composition ||
+            from.revision !== later.revision
+          : id !== own
+      )
+        continue;
+      listed = entries.some((entry) => entry.id === id);
+      if (listed) break;
+      if (!taken.has(id)) return id;
+      later = to;
+    }
+    if (!listed) return null;
+  }
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   for (const entry of entries.toReversed()) {
     if (taken.has(entry.id) || entry.skipped) continue;
@@ -376,8 +406,9 @@ function rememberHistoryPicture(
   id: string,
   from: TimelineView,
   to: TimelineView,
+  replay = false,
 ) {
-  historyPictures.set(id, { from, to });
+  historyPictures.set(id, { from, to, replay });
   if (historyPictures.size > 50)
     historyPictures.delete(historyPictures.keys().next().value!);
 }
@@ -484,7 +515,25 @@ export function isNavigatingComposition(projectId: string) {
 let confirmed: { projectId: string; view: TimelineView } | null = null;
 export function savedView() {
   const { view } = useTimeline.getState();
-  return view && confirmed?.view.timeline === view.timeline ? view : null;
+  return view &&
+    confirmed?.view.timeline === view.timeline &&
+    confirmed.view.revision === view.revision
+    ? view
+    : null;
+}
+/** Tracks a notice named for having their sound cut, by composition, while the project is open. */
+const toldTracks = new Map<string, Set<number>>();
+export const tracksTold = (composition: string): ReadonlySet<number> =>
+  toldTracks.get(composition) ?? new Set();
+
+/** Says what an accepted edit left out or cut, and remembers the tracks it names. */
+export function showEditNote(
+  composition: string,
+  notice: string,
+  tracks: readonly number[] = [],
+) {
+  toldTracks.set(composition, new Set([...tracksTold(composition), ...tracks]));
+  showToast(notice, null, { tone: "info", transient: true });
 }
 /** Only this tab's uninterrupted In/Out saves may carry a first-drop offer forward. */
 let rangeEdits: { from: string; to: string } | undefined;
@@ -885,6 +934,7 @@ export function openTimeline(
   confirmed = null;
   rangeEdits = undefined;
   answers.clear();
+  toldTracks.clear();
   historyPictures.clear();
   stepsShown = [];
   pending = [];
@@ -1219,10 +1269,26 @@ function shown(projectId: string): TimelineView | null {
   return timeline === view.timeline ? view : { ...view, timeline };
 }
 
+/** An answer that keeps the clips it did not change as the timeline on screen holds them. */
+function answered(projectId: string, view: TimelineView): TimelineView {
+  const { view: seen, projectId: open } = useTimeline.getState();
+  if (open !== projectId || seen?.composition !== view.composition) return view;
+  return { ...view, timeline: keepUnchanged(seen.timeline, view.timeline) };
+}
+
 /** Whether the editor shows this project and composition, so an answer for them may be shown. */
 function isOpen(projectId: string, composition: string) {
   const state = useTimeline.getState();
   return state.projectId === projectId && state.composition === composition;
+}
+
+/** Whether the timeline that slow work began on is still open. If not, says why it wasn't applied. */
+export function stillOpen(composition: string, outcome = "Nothing changed") {
+  if (useTimeline.getState().composition === composition) return true;
+  showToast(
+    `${outcome} because ${compositionName(composition)} is no longer open. Open it and try again.`,
+  );
+  return false;
 }
 
 const readHistory = (projectId: string, signal?: AbortSignal) =>
@@ -1286,7 +1352,7 @@ async function read(
   } = {},
 ) {
   const historyRead = readHistory(projectId, signal);
-  const [view, history] = await Promise.all([
+  const [answer, history] = await Promise.all([
     api(
       `${project(projectId)}/timeline${
         composition === ROOT_COMPOSITION
@@ -1317,6 +1383,7 @@ async function read(
     }),
     historyRead,
   ]);
+  const view = answered(projectId, answer);
   if (signal?.aborted || useTimeline.getState().projectId !== projectId)
     return view;
   answers.set(view.composition, view);
@@ -1511,11 +1578,14 @@ export function refreshTimeline(
           await refreshOpenTimeline(projectId, signal, true, next.onRead);
         })());
       const earlier = dueRead;
-      dueRead = async () => {
+      const due = async () => {
         await earlier?.();
         await read();
       };
-      await serialize(read);
+      dueRead = due;
+      await serialize(read).finally(() => {
+        if (dueRead === due) dueRead = null;
+      });
     }),
   };
   refresh = next;
@@ -1563,7 +1633,7 @@ async function send(edit: Edit) {
         new TextEncoder().encode(request.body).length <= 64 * 1024
       )
         request.keepalive = true;
-      const result = await api(
+      const saved = await api(
         `${project(edit.projectId)}/commands`,
         TimelineViewSchema,
         {
@@ -1581,6 +1651,7 @@ async function send(edit: Edit) {
           historyId = headers.get(EDIT_HISTORY_HEADER) ?? undefined;
         },
       );
+      const result = answered(edit.projectId, saved);
       if (useTimeline.getState().projectId === edit.projectId) {
         answers.set(result.composition, result);
         if (historyId) {
@@ -1660,7 +1731,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * The engine's reason in the editor's terms: tracks as V1 and A1, frames as timecode, and clips by
  * the names the timeline shows. MCP clients keep the engine's own text.
  */
-function humanReason(message: string, timeline: Timeline) {
+export function humanReason(message: string, timeline: Timeline) {
   const text = message.replace(/^Command \d+ \(\w+\): /, "");
   const rows = trackRows(timeline.tracks, noSizes).rows;
   const tracksByName = new Map<string, Set<number>>();
@@ -1680,34 +1751,41 @@ function humanReason(message: string, timeline: Timeline) {
     }),
   );
   const ids = [...names.keys()].sort((a, b) => b.length - a.length);
+  // One pass, so nothing inside a name is read as an id, a track or a frame.
   const pattern = new RegExp(
-    `(?<![\\w.-])(${ids.map(escaped).join("|")})(?![\\w-]|\\.[\\w.-])( on track \\d+)?`,
+    `${
+      ids.length
+        ? `(?<![\\w.-])(?<id>${ids.map(escaped).join("|")})(?![\\w-]|\\.[\\w.-])(?: on track (?<on>\\d+))?|`
+        : ""
+    }\\b[Tt]rack (?<track>\\d+)\\b|\\bframe (?<frame>\\d+)\\b`,
     "g",
   );
-  // Quoted text is a file name as written: shown without its quotes, never searched for ids.
-  const withNames = text
+  const trackId = (index: string) =>
+    rows.find((row) => row.track.index === Number(index))?.id;
+  // Quoted text is a file name as written: shown without its quotes, never searched.
+  return text
     .split(/("[^"]*")/)
     .map((part) =>
       part.startsWith('"')
         ? part.slice(1, -1)
-        : ids.length
-          ? part.replace(pattern, (_, id: string, onTrack?: string) => {
+        : part.replace(pattern, (whole, ...match) => {
+            const { id, on, track, frame }: Record<string, string | undefined> =
+              match.at(-1);
+            if (id) {
               const { name, place } = names.get(id)!;
-              return name + (onTrack ?? place);
-            })
-          : part,
+              return (
+                name + (on ? ` on ${trackId(on) ?? `track ${on}`}` : place)
+              );
+            }
+            if (track) return trackId(track) ?? whole;
+            return frame ? formatTimecode(Number(frame), timeline.fps) : whole;
+          }),
     )
     .join("");
-  return withNames
-    .replace(
-      /\btrack (\d+)\b/gi,
-      (whole, index: string) =>
-        rows.find((row) => row.track.index === Number(index))?.id ?? whole,
-    )
-    .replace(/\bframe (\d+)\b/g, (_, frame: string) =>
-      formatTimecode(Number(frame), timeline.fps),
-    );
 }
+
+/** What a notice offers to put right in place of Undo. */
+type NoticeFix = Pick<TimelineView, "audioTail" | "coversCaptions">;
 
 /**
  * Says what a burst's saves removed beyond their targets, once its last save lands, after any
@@ -1719,7 +1797,7 @@ function tellBurst(
   projectId: string,
   report = "",
   followed = "",
-  audioTail?: TimelineView["audioTail"],
+  { audioTail, coversCaptions }: NoticeFix = {},
 ) {
   const queued = queuedNotice;
   queuedNotice = null;
@@ -1762,7 +1840,11 @@ function tellBurst(
     message,
     undoable
       ? {
-          label: audioTail ? "Trim to picture" : "Undo",
+          label: audioTail
+            ? "Trim to picture"
+            : coversCaptions
+              ? "Put under captions"
+              : "Undo",
           run: () => {
             dismissRipple();
             if (
@@ -1771,6 +1853,19 @@ function tellBurst(
               pending.length
             )
               return;
+            if (coversCaptions && !audioTail)
+              return void editTimeline(
+                projectId,
+                { name: "Put under captions" },
+                (timeline) => {
+                  const clip = timeline.clips.find(
+                    ({ id }) => id === coversCaptions.clipId,
+                  );
+                  return clip
+                    ? putUnderCaptions(timeline, clip, coversCaptions.track)
+                    : [];
+                },
+              );
             if (!audioTail)
               return void stepHistory(projectId, "undo", id).catch(
                 (error: unknown) =>
@@ -1977,7 +2072,8 @@ export async function editTimeline(
       );
     onApply?.(timeline, commands, named.origins);
     let report = "";
-    let audioTail: TimelineView["audioTail"];
+    let noticed = false;
+    let fix: NoticeFix = {};
     let revision: string | undefined;
     let historyId: string | undefined;
     const commit = async () => {
@@ -1987,7 +2083,10 @@ export async function editTimeline(
         if (draft?.invalidated)
           throw new TimelineError("unsupported", heldEditRefusal);
         const result = await send(made);
-        audioTail = result?.audioTail;
+        fix = {
+          audioTail: result?.audioTail,
+          coversCaptions: result?.coversCaptions,
+        };
         revision = result?.revision;
         historyId = result?.historyId;
         if (result?.skippedClips?.length) {
@@ -2012,8 +2111,10 @@ export async function editTimeline(
           );
           report = `${count ? `${verb} ${count} clip${count === 1 ? "" : "s"}. ` : ""}${names.join(", ")} left whole.`;
         }
-        if (result?.notices?.length)
+        if (result?.notices?.length) {
+          noticed = true;
           report = [report, ...result.notices].filter(Boolean).join(" ");
+        }
         accepted = true;
       } catch (error) {
         made.failure = humanReason(
@@ -2083,7 +2184,7 @@ export async function editTimeline(
     await save;
     if (made.dropped || useTimeline.getState().projectId !== projectId)
       return accepted;
-    if (removed.size || feedback || audioTail) {
+    if (removed.size || feedback || noticed) {
       queuedNotice ??= { removed: new Map(), extras: [], edits: new Map() };
       for (const [track, { name, count }] of removed)
         queuedNotice.removed.set(track, {
@@ -2095,7 +2196,7 @@ export async function editTimeline(
     }
     // A burst speaks once, when its last save lands.
     if (pending.length && !report) return accepted;
-    tellBurst(projectId, report, followed, audioTail);
+    tellBurst(projectId, report, followed, fix);
     return accepted;
   } catch (error) {
     if (edit) pending = pending.filter((item) => item !== edit);
@@ -2139,6 +2240,34 @@ export async function editTimeline(
   }
 }
 
+/** Edits a timeline the editor has left, as one undo step. Throws when the edit is refused. */
+export function editLeftTimeline(
+  projectId: string,
+  composition: string,
+  label: string,
+  build: (timeline: Timeline) => CommandInput[],
+) {
+  return enqueue(async () => {
+    const { timeline, revision } = await read(
+      projectId,
+      undefined,
+      true,
+      composition,
+    );
+    const commands = z.array(CommandSchema).parse(build(timeline));
+    await api(`${project(projectId)}/commands`, TimelineViewSchema, {
+      ...json("POST", {
+        composition,
+        expectedRevision: revision,
+        label: editLabel(commands, timeline, label, "history"),
+        commands,
+      }),
+      headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
+    });
+    await refreshOpenTimeline(projectId, undefined, false);
+  });
+}
+
 /** Resolves true once the step lands; a refusal shows its toast and resolves otherwise. */
 export function stepHistory(
   projectId: string,
@@ -2146,12 +2275,15 @@ export function stepHistory(
   expectedHistoryId?: string,
   withEntries?: string[],
   skip?: true,
-) {
+): Promise<boolean | undefined> {
   if (
     useTimeline.getState().projectId === projectId &&
     confirmedHistory.historyUnavailable
   )
     return Promise.resolve(false);
+  // A cut or paste still waiting for its copy has made no edit yet, and this press follows it.
+  if (clipboardEditing?.projectId === projectId && !expectedHistoryId)
+    return clipboardEditing.made.then(() => stepHistory(projectId, step));
 
   const nextId = (history: typeof emptyHistory) =>
     (step === "undo" ? history.nextUndo : history.nextRedo)?.id ?? null;
@@ -2212,6 +2344,7 @@ export function stepHistory(
     step,
     known: !!takes || early !== null,
     ...(early && { target: early }),
+    ...(takes && { takes }),
   };
   queuedSteps = [...queuedSteps, press];
   let painted = early ? showStep(projectId, early, pressed) : null;
@@ -2287,7 +2420,9 @@ export function stepHistory(
 
         let replay: z.output<typeof HistoryReplaySchema>;
         try {
+          const { fps, frame } = useTransport.getState();
           const request = json("POST", {
+            captionTimes: here ? [frameTime(frame, fps)] : undefined,
             entryId: expectedHistoryId,
             expectedEntryId:
               expectedHistoryId === undefined ? target : undefined,
@@ -2382,7 +2517,8 @@ export function stepHistory(
           );
           return;
         }
-        const { entry, view, history } = replay;
+        const { entry, history } = replay;
+        const view = replay.view && answered(projectId, replay.view);
         // The answer replaces the step it showed.
         if (painted) dropStep(painted);
         if (replay.skipped) {
@@ -2421,6 +2557,8 @@ export function stepHistory(
         if (view && history && isOpen(projectId, view.composition)) {
           const before = useTimeline.getState().view;
           answers.set(view.composition, view);
+          if (replay.nearbyCaptions)
+            keepCaptionLines(view.revision, replay.nearbyCaptions);
           confirmed = { projectId, view };
           if (painted && standing) {
             const before = replay.markersOnly
@@ -2432,7 +2570,7 @@ export function stepHistory(
                   },
                 }
               : standing;
-            rememberHistoryPicture(entry.id, view, before);
+            rememberHistoryPicture(entry.id, view, before, true);
           }
           settle(projectId, view, history);
           if (!painted)
@@ -2532,8 +2670,27 @@ export function stepHistory(
   return run;
 }
 
-/** Whether clips have been copied in this project, so a paste has something to place. */
-export const hasClipboard = (projectId: string) => clipboardIds.has(projectId);
+export function clipboardKind(projectId: string) {
+  const item = clipboardByProject.get(projectId);
+  return typeof item === "string" ? "clips" : item ? "keyframes" : false;
+}
+
+/** Copy in press order, even if an earlier clip copy is still waiting on the server. */
+export function copyKeyframes(
+  projectId: string,
+  clip: Clip,
+  keys: ReadonlySet<KeyframeKey>,
+) {
+  const picked = pickKeyframes(clip, keys);
+  const first = Math.min(...picked.map(({ frame }) => frame));
+  const copied = picked.map((key) => ({ ...key, frame: key.frame - first }));
+  clipboardTask = clipboardTask.then(() => {
+    clipboardByProject.set(projectId, copied);
+  });
+}
+
+/** The last cut or paste, from its press until its edit is on screen or refused. */
+let clipboardEditing: { projectId: string; made: Promise<void> } | null = null;
 
 /** Clipboard keys serialize copy/cut/paste, including a paste pressed before copy has answered. */
 export function clipboardEdit(
@@ -2542,11 +2699,24 @@ export function clipboardEdit(
   at: number,
   onCopied?: (count: number) => void,
 ) {
-  const { selection, view } = useTimeline.getState();
+  const { selection, view, composition } = useTimeline.getState();
   const epoch = currentRefusalEpoch();
-  const composition = view?.composition;
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
+  const afterEnd = !!seen?.duration && at === seen.duration;
+  const made = Promise.withResolvers<void>();
+  if (action !== "copy") {
+    const editing = { projectId, made: made.promise };
+    clipboardEditing = editing;
+    void made.promise.then(() => {
+      if (clipboardEditing === editing) clipboardEditing = null;
+    });
+  }
+  const edit: typeof editTimeline = (...args) => {
+    const saved = editTimeline(...args);
+    made.resolve();
+    return saved;
+  };
   clipboardTask = clipboardTask
     .then(async () => {
       if (action === "copy" || action === "cut" || action === "rippleCut") {
@@ -2562,13 +2732,14 @@ export function clipboardEdit(
           return;
         }
         const targets = copyClips(seen, clipIds);
-        const remove = {
-          type: "remove",
-          clipIds,
-          ripple: action === "rippleCut",
-        } as const;
-        const cut = () =>
-          editTimeline(
+        const { ripple, notice, tracks } =
+          action === "rippleCut"
+            ? closingTime(seen, clipIds, tracksTold(composition))
+            : { ripple: false };
+        const remove = { type: "remove", clipIds, ripple } as const;
+        const cut = async () =>
+          stillOpen(composition) &&
+          edit(
             projectId,
             action === "cut" ? "Cut clips" : "Ripple cut clips",
             () => [remove],
@@ -2588,7 +2759,7 @@ export function clipboardEdit(
           }
         }
         const copied = await enqueue(async () => {
-          const view = await read(projectId);
+          const view = await read(projectId, undefined, true, composition);
           if (
             anchorsChanged({ clips: targets, destinations: [] }, view.timeline)
           )
@@ -2612,7 +2783,7 @@ export function clipboardEdit(
         });
         const keep = () => {
           clipboards.set(copied.id, copied.clips);
-          clipboardIds.set(projectId, copied.id);
+          clipboardByProject.set(projectId, copied.id);
           clipboardSources.set(copied.id, {
             id:
               selection.anchor && selection.ids.has(selection.anchor)
@@ -2628,25 +2799,94 @@ export function clipboardEdit(
           return;
         }
         // A cut the server refuses, say after an agent's edit, keeps the earlier clipboard too.
-        if (await cut()) keep();
+        if (!(await cut())) return;
+        keep();
+        if (notice && isOpen(projectId, composition))
+          showEditNote(composition, notice, tracks);
         return;
       }
-      const clipboardId = clipboardIds.get(projectId);
-      if (!clipboardId) {
+      const item = clipboardByProject.get(projectId);
+      if (!item) {
         showKeyRefusal(projectId, composition, "Copy clips before pasting.", {
           epoch,
         });
         return;
       }
-      if (action === "attributes") {
-        if (view?.composition !== useTimeline.getState().view?.composition)
+      if (!stillOpen(composition)) return;
+      if (typeof item !== "string") {
+        if (action !== "overwrite") {
+          showKeyRefusal(
+            projectId,
+            composition,
+            action === "insert"
+              ? "Copy clips before inserting."
+              : "Copy a clip before pasting attributes.",
+            { epoch },
+          );
           return;
+        }
+        // Clip paste appends from the last frame. Keyframes belong on that frame itself.
+        const frame = afterEnd ? at - 1 : at;
+        const clip =
+          seen &&
+          keyframeTarget(
+            seen.clips.filter((clip) => selection.ids.has(clip.id)),
+            frame,
+            selection.keyframes?.clip ?? selection.anchor,
+          );
+        if (!clip) {
+          showKeyRefusal(
+            projectId,
+            composition,
+            "Select a picture clip at the playhead to paste keyframes.",
+            { epoch },
+          );
+          return;
+        }
+        const pasted = item.map((key) => ({
+          ...key,
+          frame: key.frame + frame - clip.start,
+        }));
+        const keys = new Set(
+          pasted.map(({ property, frame }) => keyframeKey(property, frame)),
+        );
+        await edit(
+          projectId,
+          {
+            name:
+              keys.size === 1
+                ? "Paste keyframe"
+                : `Paste ${keys.size} keyframes`,
+          },
+          () =>
+            pasted.map((key) => ({
+              type: "setKeyframe",
+              clipId: clip.id,
+              ...key,
+            })),
+          seen,
+          () =>
+            useTimeline.setState({
+              keyframeRows: clip.id,
+              selection: {
+                ids: selection.ids,
+                anchor: clip.id,
+                keyframes: { clip: clip.id, keys },
+              },
+            }),
+          undefined,
+          { epoch, target: { clipIds: [clip.id] } },
+        );
+        return;
+      }
+      const clipboardId = item;
+      if (action === "attributes") {
         const copied = clipboards.get(clipboardId);
         const source = clipboardSources.get(clipboardId);
         if (!copied || !source) return;
         let skippedSpeed = 0;
         let noChanges = false;
-        const accepted = await editTimeline(
+        const accepted = await edit(
           projectId,
           "Paste attributes",
           (timeline) => {
@@ -2685,12 +2925,15 @@ export function clipboardEdit(
           );
         return;
       }
-      await editTimeline(
+      let saved = () => {};
+      await edit(
         projectId,
         "Pasted clips",
         () => [{ type: "paste", clipboardId, at, mode: action }],
         undefined,
-        (_timeline, _commands, origins) => {
+        (timeline, _commands, origins) => {
+          // The playhead stays at the end, so another paste goes after this one.
+          if (afterEnd) saved = transport.follow(timeline.duration);
           // Destination heads and tails are new pieces too; select only the clipboard copies.
           const ids = new Set(
             [...origins].flatMap(([id, origin]) =>
@@ -2703,7 +2946,7 @@ export function clipboardEdit(
         },
         undefined,
         { epoch, target: { frame: at } },
-      );
+      ).finally(() => saved());
     })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
@@ -2731,7 +2974,8 @@ export function clipboardEdit(
         return;
       }
       showToast(message);
-    });
+    })
+    .finally(made.resolve);
 }
 
 /** Only this tab's edits may show feedback through the live project event. */

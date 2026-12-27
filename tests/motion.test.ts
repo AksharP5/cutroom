@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gsap } from "gsap";
 import { z } from "zod";
 import { createMotionRoutes } from "../src/server/projects/motion";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
@@ -417,6 +418,59 @@ window.__timelines["scene"] = tl;
       html("const tl = gsap.timeline(); window.__timelines = { main: tl };"),
     );
     expect((await read("index.html")).animations).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("parts placed one after another begin when GSAP plays them, after staggers, repeats and delays", async () => {
+  const f = await fixture();
+  try {
+    const composition = "compositions/scene.html";
+    await mkdir(join(f.project.path, "compositions"));
+    await writeFile(
+      join(f.project.path, composition),
+      `<template><div data-composition-id="scene" data-duration="12">
+<p class="word">One</p><p class="word">Two</p><p class="word">Three</p>
+<p id="a">A</p><p id="b">B</p><p id="c">C</p><p id="d">D</p><p id="e">E</p>
+<script>(function () {
+const tl = gsap.timeline({ paused: true });
+tl.from(".word", { y: 20, duration: 0.5, stagger: 0.25 });
+tl.to("#a", { x: 1, duration: 1, delay: 0.5 });
+tl.to("#b", { x: 1, duration: 1, repeat: 1, repeatDelay: 0.5 });
+tl.to("#c", { x: 1, duration: 1 });
+tl.to("#d", { x: 1, duration: 0.5 }, 1);
+tl.to("#e", { x: 1, duration: 1 }, ">");
+window.__timelines["scene"] = tl;
+})();</script></div></template>`,
+    );
+    const { animations } = MotionSnapshotSchema.parse(
+      await (
+        await f.request(
+          `${f.base}/motion?${new URLSearchParams({ composition })}`,
+        )
+      ).json(),
+    );
+    const tl = gsap.timeline({ paused: true });
+    tl.from([{ y: 0 }, { y: 0 }, { y: 0 }], {
+      y: 20,
+      duration: 0.5,
+      stagger: 0.25,
+    });
+    const placed = [
+      [{ duration: 1, delay: 0.5 }],
+      [{ duration: 1, repeat: 1, repeatDelay: 0.5 }],
+      [{ duration: 1 }],
+      [{ duration: 0.5 }, 1],
+      [{ duration: 1 }, ">"],
+    ] as const;
+    const begins = placed.map(([vars, position]) => {
+      const tween = gsap.to({ x: 0 }, { x: 1, ...vars });
+      tl.add(tween, position);
+      return tween.startTime();
+    });
+    expect(begins).toEqual([1.5, 2.5, 5, 1, 1.5]);
+    expect(animations.map(({ startsAt }) => startsAt)).toEqual([0, ...begins]);
   } finally {
     await f.close();
   }

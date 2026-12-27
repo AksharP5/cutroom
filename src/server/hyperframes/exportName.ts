@@ -1,5 +1,6 @@
-import { readdir } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { extname } from "node:path";
+import { HttpError } from "../../shared/errors";
 import type { ExportOptions } from "../../shared/export";
 import { loudnessStems } from "../../shared/timeline/loudness";
 
@@ -16,6 +17,22 @@ export function sidecarNames(filename: string, options: Sidecars) {
   };
 }
 
+/** The real path of a folder someone chose to export to. */
+export async function exportFolder(directory: string) {
+  const folder = await realpath(directory).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    )
+      throw new HttpError(400, `This folder does not exist: ${directory}`);
+    throw error;
+  });
+  if (!(await stat(folder)).isDirectory())
+    throw new HttpError(400, `This is not a folder: ${directory}`);
+  return folder;
+}
+
 /** Suggest only. Publishing still refuses a name taken after this directory read. */
 export async function nextExportName(
   directory: string,
@@ -27,14 +44,17 @@ export async function nextExportName(
       return [];
     throw error;
   });
-  const taken = new Set(entries);
+  // macOS and Windows treat names that differ only in case or accent form as one file.
+  const same = (name: string) => name.normalize("NFC").toLowerCase();
+  const names = new Set(entries.map(same));
+  const taken = (name: string) => names.has(same(name));
   const available = (name: string) => {
     const { chapters, captions, stems } = sidecarNames(name, options);
     return (
-      !taken.has(name) &&
-      !(chapters && taken.has(chapters)) &&
-      !(captions && taken.has(captions)) &&
-      !stems.some(({ filename }) => taken.has(filename))
+      !taken(name) &&
+      !(chapters && taken(chapters)) &&
+      !(captions && taken(captions)) &&
+      !stems.some(({ filename }) => taken(filename))
     );
   };
   if (available(filename)) return filename;

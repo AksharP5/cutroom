@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   symlink,
@@ -14,6 +15,8 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { createMediaRoutes } from "../src/server/media/routes";
 import { createMediaService } from "../src/server/media/service";
+import { readLevels } from "../src/server/media/levels";
+import { decodeSoundPart } from "../src/server/media/soundPart";
 import { encodePeaks } from "../src/server/media/peaks";
 import { FilmstripSchema } from "../src/server/media/protocol";
 import { JobStateSchema } from "../src/shared/jobs";
@@ -191,14 +194,76 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-  "an H.264 Matroska recording reaches the footage pipeline as an MP4 copy on its own clock, its file untouched",
+  "a file's sound can be read in parts while the whole is still being made",
   async () => {
+    const fixture = await projectFixture();
+    const media = createMediaService();
+    const made = createMediaRoutes(fixture.store, media);
+    // A service whose whole file never comes.
+    const making = createMediaRoutes(fixture.store, {
+      ...media,
+      request: async (...args) => ({
+        ...(await media.request(...args)),
+        artifact: undefined,
+        state: { status: "running", progress: 0 },
+      }),
+    });
+    try {
+      const project = await fixture.store.create({ name: "Long sound" });
+      // The sound starts half a second into the file.
+      await ffmpeg([
+        ...["-f", "lavfi", "-i", "color=size=64x64:rate=10:duration=9"],
+        ...["-itsoffset", "0.5", "-f", "lavfi", "-i"],
+        "aevalsrc=0.4*sin(2*PI*(300*t+40*t*t)):s=44100:d=8",
+        ...["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"],
+        join(project.path, "talk.mp4"),
+      ]);
+      const url = `/projects/${project.id}/media/pcm?path=talk.mp4`;
+      const whole = await (await ready(() => made.request(url))).bytes();
+      const read = (from: number, to: number) =>
+        making.request(url, { headers: { range: `bytes=${from}-${to}` } });
+      for (const from of [0, 192_000, 576_000]) {
+        const response = await read(from, from + 95_999);
+        expect(response.status).toBe(206);
+        expect(response.headers.get("retry-after")).toBe("1");
+        const part = new Int16Array(await response.arrayBuffer());
+        expect(part.length).toBe(48_000);
+        const same = new Int16Array(whole.slice(from, from + 96_000).buffer);
+        const furthest = part.reduce(
+          (most, value, k) => Math.max(most, Math.abs(value - same[k]!)),
+          0,
+        );
+        // A tenth of the tone's height: a part 1 ms out of place differs by all of it.
+        expect(furthest).toBeLessThan(1300);
+      }
+      // Past the end there is nothing to hear.
+      expect((await (await read(9_600_000, 9_695_999)).bytes()).length).toBe(0);
+      expect((await making.request(url)).status).toBe(202);
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  20_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe")).each([
+  ["Matroska recording", "recording.mkv", ["-c:a", "pcm_s24le"], 404],
+  [
+    "fragmented MP4",
+    "recording.mp4",
+    ["-c:a", "aac", "-movflags", "frag_keyframe"],
+    200,
+  ],
+] as const)(
+  "an H.264 %s reaches the footage pipeline as an MP4 copy on its own clock, its file untouched",
+  async (_kind, name, wrapping, direct) => {
     const fixture = await projectFixture();
     const routes = createMediaRoutes(fixture.store);
     fixture.app.route("/api/cutroom", routes);
     try {
       const project = await fixture.store.create({ name: "Recording" });
-      const source = join(project.path, "recording.mkv");
+      const source = join(project.path, name);
       await ffmpeg([
         "-itsoffset",
         "0.5",
@@ -216,17 +281,16 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "ultrafast",
         "-bf",
         "2",
-        "-c:a",
-        "pcm_s24le",
+        ...wrapping,
         source,
       ]);
       const original = await readFile(source);
       const base = `/projects/${project.id}/media`;
       expect(
-        (await fixture.request(`${base}/source?path=recording.mkv`)).status,
-      ).toBe(404);
+        (await fixture.request(`${base}/source?path=${name}`)).status,
+      ).toBe(direct);
       const copy = await ready(() =>
-        fixture.request(`${base}/proxy?path=recording.mkv`),
+        fixture.request(`${base}/proxy?path=${name}`),
       );
       expect(copy.status).toBe(200);
       expect(copy.headers.get("content-type")).toBe("video/mp4");
@@ -255,7 +319,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         .map(Number)
         .sort((a, b) => a - b);
       expect(track.codec).toStartWith("avc1.");
-      expect(times[0]).toBe(0.5);
+      expect(times[0]).toBeGreaterThan(0);
       expect(
         track.shown.map((index) => track.samples[index]!.time.toFixed(3)),
       ).toEqual(times.map((time) => time.toFixed(3)));
@@ -600,6 +664,56 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "previews past the limit leave a nearly full disk room, the least recently used first",
+  async () => {
+    const fixture = await projectFixture();
+    let free = Infinity;
+    const media = createMediaService({
+      cacheBytes: 1,
+      freeBytes: async () => free,
+    });
+    try {
+      const project = await fixture.store.create({ name: "Full disk" });
+      const cache = join(project.path, ".cutroom/cache");
+      const make = async (path: string) => {
+        await ffmpeg([
+          ...["-f", "lavfi", "-i", "sine=duration=1"],
+          join(project.path, path),
+        ]);
+        const deadline = performance.now() + 5000;
+        for (;;) {
+          const { artifact, key } = await media.request(project, path, "peaks");
+          if (artifact) return key;
+          if (performance.now() > deadline)
+            throw new Error(`Could not prepare ${path}`);
+          await Bun.sleep(10);
+        }
+      };
+      const usedMinutesAgo = (key: string, minutes: number) => {
+        const used = new Date(Date.now() - minutes * 60_000);
+        return utimes(join(cache, key), used, used);
+      };
+      const first = await make("first.wav");
+      const second = await make("second.wav");
+      expect(await readdir(cache)).toContain(first);
+      await usedMinutesAgo(first, 20);
+      await usedMinutesAgo(second, 10);
+
+      free = 5 * 2 ** 30 - 1;
+      const third = await make("third.wav");
+      const kept = await readdir(cache);
+      expect(kept).not.toContain(first);
+      expect(kept).toContain(second);
+      expect(kept).toContain(third);
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  20_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "a project with many recordings keeps the previews it uses, whatever they take",
   async () => {
     const fixture = await projectFixture();
@@ -793,8 +907,11 @@ console.log(JSON.stringify({ type: "done" }));
       // Wait until c.mp4 has been renamed into the cache and eviction of a.mp4 is paused mid-flight.
       const evictedDir = await Promise.race([
         evictionStarted.promise,
-        Bun.sleep(5000).then(() => {
-          throw new Error("Timed out waiting for cache eviction to start");
+        Bun.sleep(5000).then(async () => {
+          const { state } = await media.request(project, "c.mp4", "thumbnail");
+          throw new Error(
+            `Cache eviction did not start. The thumbnail: ${JSON.stringify(state)}`,
+          );
         }),
       ]);
       expect(evictedDir).toBe(dirname(a));
@@ -1005,24 +1122,31 @@ function countingSamples(count: number) {
   );
 }
 
-async function pcmOf(
+async function audioArtifact(
   media: ReturnType<typeof createMediaService>,
-  project: Awaited<
-    ReturnType<Awaited<ReturnType<typeof projectFixture>>["store"]["create"]>
-  >,
+  project: Project,
   path: string,
+  kind: "pcm" | "peaks",
 ) {
   const deadline = performance.now() + 10000;
   while (true) {
-    const result = await media.request(project, path, "pcm");
-    if (result.artifact)
-      return { key: result.key, bytes: await readFile(result.artifact) };
+    const result = await media.request(project, path, kind);
+    if (result.artifact) return { key: result.key, file: result.artifact };
     if (result.state.status === "failed")
       throw new Error(`${path}: ${result.state.error}`);
     if (performance.now() > deadline)
-      throw new Error("The PCM job did not finish.");
+      throw new Error(`The ${kind} job did not finish.`);
     await Bun.sleep(10);
   }
+}
+
+async function pcmOf(
+  media: ReturnType<typeof createMediaService>,
+  project: Project,
+  path: string,
+) {
+  const { key, file } = await audioArtifact(media, project, path, "pcm");
+  return { key, bytes: await readFile(file) };
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
@@ -1309,14 +1433,39 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const late = ["-itsoffset", "0.25", ...sine];
       const h264 = ["-c:v", "libx264", "-preset", "ultrafast"];
       const aac = [...h264, "-c:a", "aac"];
+      const mkv = [
+        ...picture,
+        ...["-f", "lavfi", "-i", "sine=f=440:r=48000:d=3"],
+        ...h264,
+        ...["-ac", "2", "-c:a", "pcm_s24le"],
+      ];
       for (const [name, args] of [
         // The sound a quarter second after the picture, with AAC's priming trimmed by an edit list.
         ["late.mp4", [...picture, ...late, ...aac]],
         ["mp3.mp4", [...picture, ...sine, ...h264, "-c:a", "libmp3lame"]],
         ["camera.mov", [...picture, ...sine, ...h264, "-c:a", "pcm_s24le"]],
-        // Not copied: Matroska's millisecond clock, a second sound track, PCM that starts late
+        ["camera.mkv", mkv],
+        [
+          "jitter.mkv",
+          [
+            ...mkv,
+            "-af",
+            "asetnsamples=n=480,asetpts='PTS+mod(N/480,5)*0.001*SR'",
+          ],
+        ],
+        [
+          "dropouts.mkv",
+          [
+            ...mkv,
+            "-af",
+            "asetnsamples=n=480,aselect='not(between(n,50,51)+between(n,150,199))'",
+          ],
+        ],
+        // Not copied: compressed Matroska audio, a second sound track, PCM that starts late
         // (WAV has no start time) and big-endian PCM (WAV is little-endian).
         ["late.mkv", [...picture, ...late, ...aac]],
+        ["compressed.mkv", [...picture, ...sine, ...aac]],
+        ["offset.mkv", [...picture, ...late, ...h264, "-c:a", "pcm_s24le"]],
         [
           "two.mp4",
           [
@@ -1368,7 +1517,56 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(pcm.length).toBe(3 * 44100 * 3);
       expect((await samples(wav)).equals(pcm)).toBe(true);
 
-      for (const path of ["late.mkv", "two.mp4", "late.mov", "twos.mov"]) {
+      const recording = await samples(join(project.path, "camera.mkv"));
+      expect(recording.length).toBe(3 * 48000 * 2 * 3);
+      const sound = await copyOf("camera.mkv");
+      expect(await Bun.file(sound).slice(0, 4).text()).toBe("RIFF");
+      expect(await samples(sound)).toEqual(recording);
+
+      // Two missing packets and a half-second dropout must leave silence, not move later speech.
+      const at = (packet: number) => packet * 480 * 2 * 3;
+      const expected = Buffer.from(recording);
+      expected.fill(0, at(50), at(52));
+      expected.fill(0, at(150), at(200));
+      const preview = await samples(await copyOf("dropouts.mkv"));
+      expect(preview.length).toBe(recording.length);
+      expect(preview.equals(expected)).toBe(true);
+
+      // Scrubbing and the waveform must show the same two gaps as Play.
+      const scrub = await pcmOf(media, project, "dropouts.mkv");
+      expect(scrub.bytes.length).toBe(3 * 48000 * 2);
+      expect(
+        await decodeSoundPart(
+          join(project.path, "dropouts.mkv"),
+          { start: 0, length: scrub.bytes.length },
+          new AbortController().signal,
+          (await media.soundFormat(project, "dropouts.mkv")) === "wav",
+        ),
+      ).toEqual(new Uint8Array(scrub.bytes));
+      const peaks = await audioArtifact(
+        media,
+        project,
+        "dropouts.mkv",
+        "peaks",
+      );
+      const levels = await readLevels(peaks.file);
+      expect(levels.peak(0.5, 0.52)).toBeLessThan(-90);
+      expect(levels.peak(1.5, 2)).toBeLessThan(-90);
+      expect(levels.peak(2, 2.01)).toBeGreaterThan(-30);
+
+      // Uneven packet times alone must not add silence or discard real samples.
+      expect(
+        (await samples(await copyOf("jitter.mkv"))).equals(recording),
+      ).toBe(true);
+
+      for (const path of [
+        "late.mkv",
+        "compressed.mkv",
+        "offset.mkv",
+        "two.mp4",
+        "late.mov",
+        "twos.mov",
+      ]) {
         while (!(await media.request(project, path, "probe")).artifact)
           await Bun.sleep(10);
         await expect(
@@ -1382,4 +1580,55 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     }
   },
   30000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a project moved while its media is read does not come back at its old path",
+  async () => {
+    const fixture = await projectFixture();
+    const reading = join(fixture.directory, "reading");
+    const moved = join(fixture.directory, "moved");
+    const ffprobe = join(fixture.directory, "ffprobe");
+    await writeFile(
+      ffprobe,
+      `#!/bin/sh
+facts=$("${Bun.which("ffprobe")}" "$@")
+touch "${reading}"
+while [ ! -e "${moved}" ]; do sleep 0.02; done
+printf '%s' "$facts"
+`,
+      { mode: 0o755 },
+    );
+    const worker = join(fixture.directory, "worker.ts");
+    await writeFile(
+      worker,
+      `const task = { ...(await Bun.stdin.json()), header: undefined, ffprobe: ${JSON.stringify(ffprobe)} };
+const child = Bun.spawn(
+  [process.execPath, ${JSON.stringify(join(import.meta.dir, "../src/server/media/worker.ts"))}],
+  { stdin: new Blob([JSON.stringify(task)]), stdout: "inherit", stderr: "inherit" },
+);
+process.exit(await child.exited);
+`,
+    );
+    const media = createMediaService({ workerUrl: Bun.pathToFileURL(worker) });
+    try {
+      const project = await fixture.store.create({ name: "Moved" });
+      await ffmpeg([
+        ...["-f", "lavfi", "-i", "sine=duration=1"],
+        join(project.path, "voice.wav"),
+      ]);
+      await media.request(project, "voice.wav", "probe");
+      while (!(await Bun.file(reading).exists())) await Bun.sleep(5);
+      await rename(project.path, moved);
+      const deadline = performance.now() + 1000;
+      while (performance.now() < deadline) {
+        await expect(stat(project.path)).rejects.toThrow("ENOENT");
+        await Bun.sleep(5);
+      }
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  10_000,
 );

@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { timelineWorkload } from "../scripts/timeline-performance";
 import { test, expect } from "./fixtures";
 import {
@@ -7,14 +7,24 @@ import {
   waitForTimelineBodies,
 } from "./timeline-picks";
 
+/** Park the playhead inside the clip we follow as the timeline spreads out. */
+async function openAtMiddleClip(page: Page, request: APIRequestContext) {
+  const project = await timelineWorkload(request, 1000);
+  const clip = await timelineClip(request, project.id, "talk-245");
+  await page.goto(`/#project/${project.id}`);
+  await waitForTimelineBodies(page);
+  const { x } = await timelinePick(page, clip);
+  const ruler = (await page.locator(".tl-ruler").boundingBox())!;
+  await page.mouse.click(x, ruler.y + 12);
+  return clip;
+}
+
 test(
-  "wheel steps out of Fit keep dense clips on the canvas until the cursor zoom settles",
+  "wheel steps out of Fit keep dense clips on the canvas until zoom settles",
   { tag: "@performance" },
   async ({ page, request }) => {
     test.setTimeout(120_000);
-    const project = await timelineWorkload(request, 1000);
-    await page.goto(`/#project/${project.id}`);
-    await waitForTimelineBodies(page);
+    await openAtMiddleClip(page, request);
     const body = page.locator('[data-clip="talk-245"]');
     const canvas = page.locator('[data-clip-description="talk-245"]');
     await expect(canvas).toHaveCount(1);
@@ -56,9 +66,7 @@ test(
   { tag: "@performance" },
   async ({ page, request }) => {
     test.setTimeout(120_000);
-    const project = await timelineWorkload(request, 1000);
-    await page.goto(`/#project/${project.id}`);
-    await waitForTimelineBodies(page);
+    await openAtMiddleClip(page, request);
     const body = page.locator('[data-clip="talk-245"]');
     const canvas = page.locator('[data-clip-description="talk-245"]');
     const fit = await page.evaluate(zoomShown, "talk-245");
@@ -239,10 +247,7 @@ test(
   { tag: "@performance" },
   async ({ page, request }) => {
     test.setTimeout(120_000);
-    const project = await timelineWorkload(request, 1000);
-    const clip = await timelineClip(request, project.id, "talk-245");
-    await page.goto(`/#project/${project.id}`);
-    await waitForTimelineBodies(page);
+    const clip = await openAtMiddleClip(page, request);
 
     /**
      * One pinch step at the pointer and, a frame later, the fingers still moving a little. Then

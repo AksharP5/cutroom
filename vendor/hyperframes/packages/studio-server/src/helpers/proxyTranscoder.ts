@@ -1,4 +1,5 @@
-// Modified by Cutroom to release handoff protection once serveWhileOpen tracks the open stream.
+// Modified by Cutroom to release handoff protection once serveWhileOpen tracks the open stream and
+// name the AAC search method.
 import { terminalText } from "@hyperframes/core/terminal-text";
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -20,6 +21,7 @@ import { hdrToSdrToneMapFilter, type PreviewProxyBox } from "@hyperframes/core";
 import { previewToken } from "@hyperframes/core/preview-proof";
 import { renameWithRetryAsync } from "@hyperframes/core/rename-retry";
 import {
+  AAC_ENCODER,
   concatListInputArgs,
   concatListText,
   findFfBinary,
@@ -1001,7 +1003,7 @@ const H264_ARGS = [
   "-fps_mode",
   "passthrough",
   "-c:a",
-  "aac",
+  ...AAC_ENCODER,
   "-movflags",
   "+faststart",
 ];
@@ -1392,7 +1394,7 @@ async function addSoundFromSource(
           ...mediaInputArgs(inputPath),
           ...["-i", inputPath, ...soundMap],
           ...lengthArgs(limitSeconds),
-          ...(keepsAlpha ? ["-ac", "2", "-c:a", "libopus"] : ["-c:a", "aac"]),
+          ...(keepsAlpha ? ["-ac", "2", "-c:a", "libopus"] : ["-c:a", ...AAC_ENCODER]),
           soundPath,
         ],
         TRANSCODE_STALL_MS,

@@ -12,7 +12,7 @@ import type {
 import { parseGsapScriptAcornForWrite } from "@hyperframes/parsers/gsap-parser-acorn";
 
 type Argument = Expression | SpreadElement;
-type Path = readonly AnyNode[];
+export type Path = readonly AnyNode[];
 type Binding = {
   name: string;
   scope: AnyNode;
@@ -44,7 +44,7 @@ export type MotionTween = {
   path: Path;
   /** The timeline it is on, "gsap" for a standalone call, or null when that can't be told. */
   timeline: MotionTimeline | "gsap" | null;
-  /** Seconds on its timeline, when the script's labels and constants say. */
+  /** When it begins, in seconds on its timeline, when the script's labels and constants say. */
   start: number | null;
   reason: string | null;
 };
@@ -99,7 +99,7 @@ const STEADY_GSAP = new Set([
   "to",
   "utils",
 ]);
-const ITERATORS = new Set([
+export const ITERATORS = new Set([
   "each",
   "every",
   "filter",
@@ -193,14 +193,14 @@ const steadyOptions = (args: readonly Argument[]) =>
   );
 
 /** The name in `object.name`. */
-const memberName = (node: AnyNode | null | undefined) =>
+export const memberName = (node: AnyNode | null | undefined) =>
   node?.type === "MemberExpression" &&
   !node.computed &&
   node.property.type === "Identifier"
     ? node.property.name
     : null;
 
-const isFunction = (node: AnyNode) =>
+export const isFunction = (node: AnyNode) =>
   node.type === "FunctionDeclaration" ||
   node.type === "FunctionExpression" ||
   node.type === "ArrowFunctionExpression";
@@ -365,8 +365,12 @@ function readBindings(ast: Program) {
  * Read one inline script's GSAP calls. Each is judged by itself: it must run exactly once, on a
  * timeline and target held in names that are never set again.
  */
-export function readMotionScript(code: string, start: number) {
-  const parsed = parseGsapScriptAcornForWrite(code);
+export function readMotionScript(
+  code: string,
+  start: number,
+  targetCount: (selector: string) => number,
+) {
+  const parsed = parseGsapScriptAcornForWrite(code, targetCount);
   if (!parsed) return null;
   const ast: Program = parsed.ast;
   const bindings = readBindings(ast);
@@ -463,7 +467,7 @@ export function readMotionScript(code: string, start: number) {
     }
   };
 
-  const starts = new Map<number, number | undefined>(
+  const placed = new Map<number, number | undefined>(
     parsed.located.map(({ call, animation }) => [
       call.node.callee.property.start,
       animation.resolvedStart,
@@ -541,15 +545,17 @@ export function readMotionScript(code: string, start: number) {
     if (!timeline && node.arguments[1]?.type !== "ObjectExpression") return;
     const path = [...ancestors];
     const id = node.callee.property.start;
+    const [vars, position] = node.arguments.slice(method === "fromTo" ? 2 : 1);
+    const place = placed.get(id) ?? numberValue(position);
+    const held = fields(vars)?.get("delay");
+    const delay = held ? parsed.resolve(held) : 0;
     tweens.push({
       id,
       method,
       args: node.arguments,
       path,
       timeline,
-      start:
-        starts.get(id) ??
-        numberValue(node.arguments[method === "fromTo" ? 3 : 2]),
+      start: place === null || typeof delay !== "number" ? null : place + delay,
       reason: tweenReason(timeline, method, path),
     });
   });
@@ -694,6 +700,8 @@ export function readMotionScript(code: string, start: number) {
   };
 
   return {
+    ast,
+    bindings,
     code,
     start,
     timelines: [...timelines.values()],

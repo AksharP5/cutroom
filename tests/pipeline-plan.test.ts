@@ -14,6 +14,8 @@ import { planPreviewPipeline } from "../src/server/hyperframes/pipelinePlan";
 import {
   appearances,
   frameLayersAt,
+  handBacks,
+  playingLayersAt,
   shownAt,
   visibleAt,
 } from "../src/client/pipeline/layers";
@@ -158,6 +160,10 @@ test("a native video only forces other footage back to HyperFrames while the lay
     [
       video("framed", 5, "muted", "position:absolute;left:10px;width:50%"),
       "framed is not placed in a box filling the frame",
+    ],
+    [
+      video("rounded", 5, "muted", `${fill};border-radius: 24px`),
+      "rounded is not placed in a box filling the frame",
     ],
     // A video between frames is one the pipeline would draw a frame early or late.
     [
@@ -312,6 +318,22 @@ test("frames show the right media time, stacking and transition opacity", () => 
   expect(shownAt(other, plan, 120)).toBeNull();
 });
 
+test("a restored shot with opacity keyframes waits for its own plan", () => {
+  const original = page();
+  const restored = edit(original, [
+    { type: "split", at: 120, clipIds: ["b"], ids: { b: ["tail"] } },
+    {
+      type: "setKeyframe",
+      clipId: "tail",
+      property: "opacity",
+      frame: 0,
+      value: 0.15,
+    },
+  ]);
+  const { timeline } = parseComposition(restored, emptyTimelineSettings());
+  expect(shownAt(timeline, drawable(original), 150)).toBeNull();
+});
+
 test("the adjustment is drawn after the lower footage and only across its interval", () => {
   const html = page(
     '<div id="look" class="clip" data-start="1" data-duration="1.5" data-track-index="2" data-cutroom-adjustment data-color-grading=\'{"adjust":{"saturation":-1}}\'></div>',
@@ -332,6 +354,23 @@ test("the adjustment is drawn after the lower footage and only across its interv
   expect(frameLayersAt(timeline, plan, 75, true)?.adjustments).toBeUndefined();
 });
 
+test("a cutout above a title is prepared ahead of a grade that starts later", () => {
+  const html = page(
+    '<video id="cutout" src="talk.mp4" muted data-start="1" data-duration="1" data-media-start="4" data-track-index="4" data-cutroom-matte="shrink:1;soften:1" style="' +
+      fill +
+      '"></video>' +
+      '<div id="look" class="clip" data-start="3" data-duration="1" data-track-index="5" data-cutroom-adjustment data-color-grading=\'{"adjust":{"saturation":-1}}\'></div>',
+  );
+  const plan = drawable(html);
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  const comesIn = (to: number) =>
+    appearances(timeline, plan, 0, to, true)
+      .filter(({ layer }) => layer.clip.id === "cutout")
+      .map(({ frame }) => frame);
+  expect(comesIn(60)).toEqual([30]);
+  expect(comesIn(120)).toEqual([30]);
+});
+
 test("only the frames under an authored grain layer need the native compositor", () => {
   const html = page(
     `<div id="grain" class="clip" data-start="1" data-duration="1.5" data-track-index="3" data-cutroom-adjustment data-color-grading='{"details":{"grain":0.7}}'></div>`,
@@ -341,6 +380,17 @@ test("only the frames under an authored grain layer need the native compositor",
   expect(frameLayersAt(timeline, plan, 29, true)).not.toBeNull();
   expect(frameLayersAt(timeline, plan, 30, true)).toBeNull();
   expect(frameLayersAt(timeline, plan, 75, true)).not.toBeNull();
+});
+
+test("playback knows the next frame it hands back to the preview", () => {
+  const html = page(
+    `<div id="blur" class="clip" data-start="1" data-duration="0.5" data-track-index="3" data-cutroom-adjustment data-color-grading='{"details":{"grain":0.7}}'></div>` +
+      `<div id="again" class="clip" data-start="2.5" data-duration="0.5" data-track-index="3" data-cutroom-adjustment data-color-grading='{"details":{"grain":0.7}}'></div>`,
+  );
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  const plan = drawable(html);
+  expect(handBacks(timeline, plan, 0, 100, true)).toEqual([30, 75]);
+  expect(handBacks(timeline, plan, 35, 70, true)).toEqual([]);
 });
 
 test("playback prepares clips that come back into view, not only clips that start", () => {
@@ -436,6 +486,60 @@ test("lookahead prepares the pipeline’s return after an unclassified clip", ()
   expect(
     appearances(changed, plan, 45, 100, true).map(({ frame }) => frame),
   ).toEqual([55, 60, 90]);
+});
+
+test("the pipeline draws a clip at its constant speed or along its ramp", () => {
+  const drawn = (attributes: string) => {
+    const html = page().replace(
+      '<video id="broll"',
+      `<video id="broll" ${attributes}`,
+    );
+    const { timeline } = parseComposition(html, emptyTimelineSettings());
+    return [30, 45, 59].map((frame) =>
+      shownAt(timeline, drawable(html), frame)
+        ?.find(({ clip }) => clip.id === "broll")
+        ?.time.toFixed(2),
+    );
+  };
+  expect(drawn('data-playback-rate="2"')).toEqual(["2.00", "3.00", "3.93"]);
+  // Speed rises by equal ratios from 1x to 3x: (3^t - 1) / ln 3 seconds have played after t.
+  expect(
+    drawn(
+      `data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":1},{"t":1,"v":3}]}]}'`,
+    ),
+  ).toEqual(["2.00", "2.67", "3.72"]);
+});
+
+test("during Play the canvas already holds the next cut when a HyperFrames video ends over it", () => {
+  const drawn = (html: string, frame: number) => {
+    const plan = drawable(html);
+    const { timeline } = parseComposition(html, emptyTimelineSettings());
+    return playingLayersAt(timeline, plan, frame, (at) =>
+      frameLayersAt(timeline, plan, at, true),
+    )?.pictures.map(({ clip, time }) => [clip.id, time.toFixed(2)]);
+  };
+  const cut = page()
+    .replace(/<video id="broll".*<\/video>/, "")
+    .replace('id="a" src="talk.mp4" muted', 'id="a" src="talk.mp4"');
+  // The page draws a to 90, where b starts ten seconds into its file.
+  expect([87, 88, 89, 90].map((frame) => drawn(cut, frame))).toEqual([
+    [],
+    [["b", "10.00"]],
+    [["b", "10.00"]],
+    [["b", "10.00"]],
+  ]);
+  // A smaller picture over nothing leaves the next cut out of view until it ends.
+  expect(
+    drawn(cut.replace(`style="${fill}"`, `style="${fill};scale:0.5"`), 89),
+  ).toEqual([]);
+  const over = page().replace('src="broll.mp4" muted', 'src="broll.mp4"');
+  expect(drawn(over, 59)).toEqual([["a", "2.00"]]);
+  // Around a smaller picture the canvas is in view, so it keeps its own time.
+  const inset = over.replace(
+    `data-track-index="1" style="${fill}`,
+    `data-track-index="1" style="${fill};scale:0.5`,
+  );
+  expect(drawn(inset, 59)).toEqual([["a", "1.97"]]);
 });
 
 test("a frame showing one of HyperFrames' videos still draws the pipeline's beneath it", () => {

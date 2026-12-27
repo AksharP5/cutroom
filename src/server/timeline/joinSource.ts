@@ -8,6 +8,7 @@ import {
 import { toSeconds } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { elementClip } from "../../shared/timeline/element";
+import { styleDeclarations } from "../../shared/timeline/elementStyle";
 import {
   REGION_STYLE_ATTRIBUTE,
   regionStyle,
@@ -15,6 +16,7 @@ import {
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import {
+  clipKeyframeStyle,
   compositionSize,
   SCENE_ATTRIBUTE,
   storedTimeline,
@@ -23,11 +25,7 @@ import {
   trackStackingStyle,
 } from "./composition";
 import type { ParsedComposition } from "./composition";
-import {
-  KEYFRAMES_ATTRIBUTE,
-  keyframesAttribute,
-  keyframeStyle,
-} from "./keyframes";
+import { KEYFRAMES_ATTRIBUTE, keyframesAttribute } from "./keyframes";
 import { declaredFonts, titleStyle } from "./titles";
 import { transitionStyle } from "./transitions";
 import { VERSIONS_ATTRIBUTE } from "./versions";
@@ -57,7 +55,12 @@ function withoutScenePlacement(
         !placed.includes(name) && (clip.hasAudio || name !== "data-hidden"),
     ),
   );
-  const style = writeClipStyle(attrs.style, { scale: null, "clip-path": null });
+  const { filter } = styleDeclarations(clip.style);
+  const style = writeClipStyle(attrs.style, {
+    scale: null,
+    "clip-path": null,
+    ...(clip.style.shadow && { filter }),
+  });
   return style === null ? rest : { ...rest, style };
 }
 
@@ -110,6 +113,7 @@ export const staticPaintProperties: ReadonlySet<string> = new Set([
   "outline-color",
   "outline-width",
   "outline-style",
+  "outline-offset",
   "border",
   "border-color",
   "border-style",
@@ -145,16 +149,11 @@ export function generatedTimelineStyles(parsed: ParsedComposition) {
     titleStyle(
       clips.flatMap((clip) => clip.title?.font ?? []),
       declaredFonts(parsed.html),
+      clips.flatMap(({ title }) => title ?? []),
     ),
     transitionStyle(),
-    keyframeStyle(
-      storedTimeline(
-        parsed.timeline,
-        compositionSize(parsed.root),
-      ).clips.flatMap(
-        (clip) =>
-          keyframesAttribute(elementClip(clip, fps).keyframes, fps) ?? [],
-      ),
+    clipKeyframeStyle(
+      storedTimeline(parsed.timeline, compositionSize(parsed.root)).clips,
       fps,
     ),
   ]);
@@ -459,12 +458,19 @@ export function joinSourceCheck(
         return refuse(
           "the source must be adjacent, plain media elements in the same composition",
         );
-      const attrsOf = (element: SourceElement, clip: Clip) =>
-        Object.fromEntries(
+      const attrsOf = (element: SourceElement, clip: Clip) => {
+        const attrs = Object.fromEntries(
           Object.entries(withoutScenePlacement(element.attrs, clip)).filter(
             ([name]) => !joinWindow.has(name),
           ),
         );
+        // Compare the gain a preceding setClip will write. Keep untouched source attributes exact.
+        if (saved.get(clip.id)?.volume !== clip.volume) {
+          if (clip.volume === null) delete attrs["data-volume"];
+          else attrs["data-volume"] = String(clip.volume);
+        }
+        return attrs;
+      };
       if (!Bun.deepEquals(attrsOf(a, from), attrsOf(b, to)))
         return refuse(
           "the source elements have different classes, styles, or other attributes",

@@ -13,6 +13,8 @@ import { mediaName } from "../media";
 import { TimelineError } from "./errors";
 import { isAudioKind } from "./schema";
 import type { Clip, CommandInput, Fps, Timeline } from "./schema";
+import { groupClips } from "./tailShift";
+import { mixSilences, trackMix } from "./tracks";
 
 type Line = SourceMap & { curve: Curve };
 
@@ -23,7 +25,7 @@ const sameCurve = (a: Curve, b: Curve) =>
 
 /**
  * Clips are immutable snapshots, so an edit decodes only the clips it changed, and a drift is
- * worked out again only when the clip or its partner changed.
+ * worked out again only when either source map changes, including its take offset.
  */
 type Entry = {
   fps: Fps;
@@ -31,7 +33,7 @@ type Entry = {
   shift: number;
   line: Line;
   piece?: Piece;
-  drift?: { partner: Clip; offset: number };
+  drift?: { partner: Line; offset: number };
 };
 const lines = new WeakMap<Clip, Entry>();
 
@@ -98,24 +100,26 @@ export function syncOffsets({
         isAudioKind(other.kind) !== isAudioKind(clip.kind);
       const take = takeOf(clip);
       const camera = take && cameras.get(take.id);
-      const partner =
-        (camera &&
-          camera !== clip.src &&
-          typeof lineOf(clip).curve !== "object" &&
-          group.find(
-            (other) =>
-              opposite(other) &&
-              other.src === camera &&
-              takeOf(other)?.id === take.id &&
-              sameCurve(lineOf(other).curve, lineOf(clip).curve),
-          )) ||
-        group.find(
-          (other) =>
-            opposite(other) &&
-            other.src === clip.src &&
-            (sameStoredRate(other) ||
-              sameCurve(lineOf(other).curve, lineOf(clip).curve)),
-        );
+      let partner: Clip | undefined;
+      if (camera && camera !== clip.src) {
+        const { curve } = lineOf(clip);
+        if (typeof curve !== "object") {
+          // Prefer the opposite kind as for a linked picture and sound, but a
+          // camera with no separate sound clip still anchors the screen.
+          const matches = (other: Clip) =>
+            other.src === camera && sameCurve(lineOf(other).curve, curve);
+          partner =
+            group.find((other) => opposite(other) && matches(other)) ??
+            group.find(matches);
+        }
+      }
+      partner ??= group.find(
+        (other) =>
+          opposite(other) &&
+          other.src === clip.src &&
+          (sameStoredRate(other) ||
+            sameCurve(lineOf(other).curve, lineOf(clip).curve)),
+      );
       if (
         !partner ||
         // Linked cuts of one file with the same timeline and source in-points have no drift to decode.
@@ -126,15 +130,17 @@ export function syncOffsets({
       )
         continue;
       const entry = entryOf(clip);
-      if (entry.drift?.partner !== partner)
-        entry.drift = { partner, offset: drift(clip, partner) };
+      const other = lineOf(partner);
+      if (entry.drift?.partner !== other)
+        entry.drift = {
+          partner: other,
+          offset: drift(clip, partner, entry.line, other),
+        };
       if (entry.drift.offset) offsets.set(clip.id, entry.drift.offset);
     }
   return offsets;
 
-  function drift(clip: Clip, partner: Clip) {
-    const own = lineOf(clip);
-    const other = lineOf(partner);
+  function drift(clip: Clip, partner: Clip, own: Line, other: Line) {
     // Two maps on one curve are one line shifted in time when their zeros agree, and at a
     // constant speed always: the shift is the distance between their curve zeros plus the
     // zeros' difference at that speed. A ramp whose zero moved is compared where this clip
@@ -195,7 +201,9 @@ export function syncFiles(
     );
   const rate = timeline.fps.num / timeline.fps.den;
   const angles = [...files].map(([src, clips]) => {
-    if (clips.some((clip) => clip.playbackRate !== 1 || clip.automation))
+    if (
+      clips.some((clip) => clip.playbackRate !== 1 || readClipSource(clip).lane)
+    )
       throw new TimelineError(
         "unsupported",
         `${mediaName(src)} is retimed. Sync it at normal speed.`,
@@ -360,27 +368,41 @@ export function syncCommands(
     const spanning = all.find((clip) => startOf(clip) < at && at < endOf(clip));
     if (spanning) commands.push({ type: "split", at, clipIds: [spanning.id] });
   }
-  const earliest = Math.min(0, ...offsets);
   const taken = new Set(
     Object.values(timeline.sources ?? {}).flatMap(({ take }) =>
       take ? [take.id] : [],
     ),
   );
-  let id = timeline.sources?.[camera.src]?.take?.id;
+  const current = timeline.sources?.[camera.src]?.take;
+  let id = current?.id;
   for (let count = taken.size + 1; !id; count++)
     if (!taken.has(`take${count}`)) id = `take${count}`;
-  [camera, ...others].forEach(({ src, clips }, index) => {
-    const offset = (index ? offsets[index - 1]! : 0) - earliest;
+  const synced = [camera, ...others].map(({ src, clips }, index) => ({
+    src,
+    offset: (current?.offset ?? 0) + (index ? offsets[index - 1]! : 0),
+    role:
+      !timeline.sources?.[src]?.role && pictures(clips).length
+        ? index
+          ? ("screen" as const)
+          : ("camera" as const)
+        : undefined,
+  }));
+  // The take's other files keep their place against the camera when the take's start moves.
+  const rest = Object.entries(timeline.sources ?? {}).flatMap(
+    ([src, { take }]) =>
+      take?.id === id && !synced.some((file) => file.src === src)
+        ? [{ src, offset: take.offset, role: undefined }]
+        : [],
+  );
+  const take = [...synced, ...rest];
+  const earliest = Math.min(...take.map(({ offset }) => offset));
+  for (const { src, offset, role } of earliest ? take : synced)
     commands.push({
       type: "setSource",
       src,
-      take: { id, offset: Math.round(offset * 1e6) / 1e6 },
-      ...(!timeline.sources?.[src]?.role &&
-        pictures(clips).length && {
-          role: index ? "screen" : "camera",
-        }),
+      take: { id, offset: Math.round((offset - earliest) * 1e6) / 1e6 },
+      ...(role && { role }),
     });
-  });
   return commands;
 }
 
@@ -398,7 +420,30 @@ export function silenceUnderRecording(
   const pictured = new Set(
     take.flatMap(({ kind, src }) => (isAudioKind(kind) ? [] : [src])),
   );
-  const recording = take.filter(({ src }) => !pictured.has(src));
+  const mix = trackMix(timeline);
+  const recordings = groupClips(
+    take.filter((clip) => {
+      if (
+        pictured.has(clip.src) ||
+        !clip.link ||
+        !clip.enabled ||
+        !clip.hasAudio ||
+        clip.volume === 0 ||
+        mixSilences(mix, clip)
+      )
+        return false;
+      if (clip.authoredAudioGroupId) {
+        const bus = timeline.authoredAudioGroups?.find(
+          ({ id }) => id === clip.authoredAudioGroupId,
+        );
+        return !bus?.muted && bus?.volume !== 0;
+      }
+      return (
+        timeline.tracks.find(({ index }) => index === clip.track)?.volume !== 0
+      );
+    }),
+    (clip) => clip.link,
+  );
   return take
     .filter(
       (clip) =>
@@ -406,11 +451,15 @@ export function silenceUnderRecording(
         clip.hasAudio &&
         clip.enabled &&
         !clip.audioMuted &&
-        recording.some(
-          (other) =>
-            other.start < clip.start + clip.duration &&
-            clip.start < other.start + other.duration,
-        ),
+        // Sync splits at file edges. If a later edit trimmed or unlinked the
+        // recording, muting a whole piece could leave a gap in the sound.
+        recordings
+          .get(clip.link)
+          ?.some(
+            (other) =>
+              other.start <= clip.start &&
+              other.start + other.duration >= clip.start + clip.duration,
+          ),
     )
     .map((clip) => ({
       type: "setClip",

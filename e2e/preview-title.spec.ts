@@ -7,7 +7,8 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { interviewWorkload } from "../scripts/interview-performance";
-import { afterPaint, seekFrame } from "./position-helpers";
+import { afterPaint, scrubHandle, seekFrame } from "./position-helpers";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { historyStep } from "./menus";
 
@@ -120,13 +121,12 @@ async function parity(
   await ready(fresh);
   await fresh.locator('[data-clip="lower"]').click();
   for (const frame of frames) {
-    await page.locator('[data-clip="lower"]').click();
     await seekFrame(page, frame);
     await paint(page);
     await seekFrame(fresh, frame);
     await paint(fresh);
-    const patched = await page.locator("iframe[data-live]").screenshot();
-    const loaded = await fresh.locator("iframe[data-live]").screenshot();
+    const patched = await capture(page.locator("iframe[data-live]"));
+    const loaded = await capture(fresh.locator("iframe[data-live]"));
     if (!patched.equals(loaded)) {
       const rendered = (tab: Page) =>
         tab
@@ -201,6 +201,83 @@ async function parity(
   await fresh.goto("about:blank");
 }
 
+test("a title shows its words on the picture as they are typed, and Escape puts the saved ones back", async ({
+  page,
+  request,
+}) => {
+  const { read } = await fixture(request, page);
+  const { revision } = await read();
+  const field = page
+    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("textbox", { name: "Text", exact: true });
+  const shown = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#lower");
+  const words = () => shown.innerText();
+  await field.fill("Grace Hopper\nRear admiral");
+  await expect.poll(words).toBe("Grace Hopper\nRear admiral");
+  expect((await read()).revision).toBe(revision);
+  await field.press("Escape");
+  await expect.poll(words).toBe("Ada Lovelace\nFounder");
+  expect((await read()).revision).toBe(revision);
+
+  await field.fill("Grace Hopper");
+  await afterPaint(page, () => field.press("Enter"));
+  expect(await words()).toBe("Grace Hopper");
+  await field.fill("");
+  await expect.poll(words).toBe("");
+  await field.press("Escape");
+  await expect.poll(words).toBe("Grace Hopper");
+  await afterPaint(page, () => historyStep(page, "Undo"));
+  await expect.poll(words).toBe("Ada Lovelace\nFounder");
+});
+
+test("a title's plate corner shows as it is dragged, saves once on release, and Auto brings its own radius back", async ({
+  page,
+  request,
+}) => {
+  const { read, edit } = await fixture(request, page);
+  await afterPaint(page, () =>
+    edit([{ type: "setClip", clipId: "lower", title: { plate: "#442266ff" } }]),
+  );
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const shown = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("#lower");
+  const { revision } = await read();
+  const radius = inspector.getByRole("textbox", { name: "Radius" });
+  // A tenth of the 32 px font.
+  await expect(radius).toHaveValue("3.2 px");
+  await expect(radius).toHaveAccessibleDescription("Not set here");
+  await inspector.getByRole("button", { name: "Link corners" }).click();
+  const box = (await (
+    await scrubHandle(page, "Top right radius")
+  ).boundingBox())!;
+  const drag = async () => {
+    await page.mouse.move(box.x + 6, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 26, box.y + box.height / 2, { steps: 4 });
+    await expect(shown).toHaveCSS("border-top-right-radius", /^2[\d.]+px$/);
+    expect((await read()).revision).toBe(revision);
+  };
+  await drag();
+  await page.keyboard.press("Escape");
+  await expect(shown).toHaveCSS("border-top-right-radius", "3.2px");
+  await page.mouse.up();
+  expect((await read()).revision).toBe(revision);
+  await drag();
+  await afterPaint(page, () => page.mouse.up());
+  const corners = async () =>
+    (await read()).timeline.clips.find(({ id }) => id === "lower")!.title!
+      .radius;
+  expect(await corners()).toEqual([3.2, expect.any(Number), 3.2, 3.2]);
+  await afterPaint(page, () => historyStep(page, "Undo"));
+  expect(await corners()).toBeNull();
+  await expect(shown).toHaveCSS("border-top-right-radius", "3.2px");
+});
+
 test("inspector title controls and supported motion retain the paused document and match fresh PNGs", async ({
   page,
   request,
@@ -240,6 +317,8 @@ test("inspector title controls and supported motion retain the paused document a
         inspector.getByLabel("Plate colour", { exact: true }).fill("#442266"),
     ],
     ["plate opacity", () => type("Plate opacity", "45")],
+    ["plate corners", () => type("Radius", "16")],
+    ["italic", () => inspector.getByRole("button", { name: "Italic" }).click()],
     [
       "shadow",
       () => inspector.getByRole("checkbox", { name: "Shadow" }).check(),
@@ -382,6 +461,7 @@ test("MCP title edits and history update both tabs through the same revisioned l
   await second.goto(`/#project/${project.id}`);
   await ready(second);
   await eligible(second);
+  await second.locator('[data-clip="lower"]').click();
   await seekFrame(second, 90);
   const originals = await Promise.all([live(page), live(second)]);
   const client = new Client({ name: "live-title-test", version: "1" });
@@ -581,7 +661,7 @@ for (const failure of [
       const path = join(project.path, "index.html");
       await afterPaint(page, () =>
         readFile(path, "utf8").then((html) =>
-          writeFile(path, html.replace("line-height:1.15", "line-height:2")),
+          writeFile(path, html.replace("background:#111}", "background:#222}")),
         ),
       );
     }
@@ -606,6 +686,84 @@ for (const failure of [
       page.locator("iframe[data-live]").contentFrame().locator("#lower"),
     ).toHaveText("Saved words");
   });
+
+test("a title added after a scene that is last in the page joins the paused document, and undo takes it out", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Title after scene",
+          width: 640,
+          height: 360,
+          duration: 60,
+        },
+      })
+    ).json(),
+  );
+  await mkdir(join(project.path, "compositions"), { recursive: true });
+  await writeFile(
+    join(project.path, "compositions", "card.html"),
+    `<template><div data-composition-id="card" data-width="640" data-height="360" data-duration="10"><p id="card-words" style="color:#fff">Card</p></div></template>`,
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="60">
+<div id="background" class="clip" data-start="0" data-duration="60" data-track-index="0" style="position:absolute;inset:0;background:#335"></div>
+</main></body></html>`,
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  // An earlier title, so the new one needs no stylesheet of its own.
+  const inserted = await request.post(`${path}/commands`, {
+    data: {
+      composition: "index.html",
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "insert",
+          track: 1,
+          at: 0,
+          clip: { kind: "title", id: "intro", text: "Intro", duration: 30 },
+        },
+      ],
+    },
+  });
+  expect(inserted.ok(), await inserted.text()).toBe(true);
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</main>",
+      `<div id="card" class="clip" data-composition-id="card" data-composition-src="compositions/card.html" data-start="0" data-duration="10" data-track-index="0" data-width="640" data-height="360"></div>\n</main>`,
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await ready(page);
+  await eligible(page);
+  await seekFrame(page, 900);
+  // Reopened past the scene, so its host is already empty when the page is read for edits.
+  await page.reload();
+  await ready(page);
+  await eligible(page);
+  const original = await live(page);
+  const preview = page.locator("iframe[data-live]").contentFrame();
+  const title = preview.locator("[data-cutroom-title]:not(#intro)");
+  await expect(preview.locator("#card-words")).toHaveCount(0);
+
+  await page.keyboard.press("Alt+Shift+T");
+  await expect(title).toHaveText("Title");
+  await page.keyboard.press("Escape");
+  await historyStep(page, "Undo");
+  await expect(title).toHaveCount(0);
+  expect(await live(page)).toBe(original);
+  await seekFrame(page, 90);
+  await expect(preview.locator("#card-words")).toHaveText("Card");
+});
 
 test("a title added after generated captions joins the paused document, types in place and matches a fresh one", async ({
   page,
@@ -780,12 +938,12 @@ test("a title that needs a new track joins the paused document above the others,
   await writeFile(
     index,
     (await readFile(index, "utf8")).replace(
-      "</main>",
-      `<div id="subs" class="clip" data-composition-id="subs" data-composition-src="compositions/subs.html" data-start="0" data-duration="10" data-track-index="2" data-width="640" data-height="360" data-track-kind="captions"></div>\n</main>`,
+      '<div id="background"',
+      `<div id="subs" class="clip" data-composition-id="subs" data-composition-src="compositions/subs.html" data-start="0" data-duration="10" data-track-index="2" data-width="640" data-height="360"></div>\n<div id="background"`,
     ),
   );
   await edit([
-    { type: "setTrack", index: 2, name: "Captions", autoSelect: false },
+    { type: "setTrack", index: 2, name: "Scene", autoSelect: false },
   ]);
   await page.goto(`/#project/${project.id}`);
   await ready(page);
@@ -838,4 +996,102 @@ test("a title that needs a new track joins the paused document above the others,
   await historyStep(page, "Redo");
   await expect(title).toHaveText("Title");
   expect(await live(page)).toBe(original);
+});
+
+test("a project's first title joins the paused document, fades as in a fresh one, and undo and delete take it out in place", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "First title", width: 640, height: 360, duration: 10 },
+      })
+    ).json(),
+  );
+  const index = join(project.path, "index.html");
+  await writeFile(
+    index,
+    (await readFile(index, "utf8")).replace(
+      "</main>",
+      `<div id="background" class="clip" data-start="0" data-duration="10" data-track-index="5" style="position:absolute;inset:0;background:#335"></div>\n</main>`,
+    ),
+  );
+  // The first edit writes the track rules, as adding footage does.
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const saved = await request.post(`${path}/commands`, {
+    data: {
+      composition: "index.html",
+      expectedRevision: revision,
+      commands: [{ type: "trim", clipId: "background", edge: "end", to: 290 }],
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await ready(page);
+  await eligible(page);
+  await seekFrame(page, 60);
+  const original = await live(page);
+  const title = page
+    .locator("iframe[data-live]")
+    .contentFrame()
+    .locator("[data-cutroom-title]");
+  const matchesFresh = async () => {
+    const fresh = await page.context().newPage();
+    try {
+      await fresh.goto(`/#project/${project.id}`);
+      await ready(fresh);
+      // Before the title, inside it, and twice while it fades out.
+      for (const frame of [30, 90, 204, 207]) {
+        await seekFrame(page, frame);
+        await seekFrame(fresh, frame);
+        await paint(page);
+        await paint(fresh);
+        expect(
+          (await page.locator("iframe[data-live]").screenshot()).equals(
+            await fresh.locator("iframe[data-live]").screenshot(),
+          ),
+          `frame ${frame}`,
+        ).toBe(true);
+      }
+    } finally {
+      await fresh.close();
+    }
+  };
+
+  await page.keyboard.press("Alt+Shift+T");
+  await expect(title).toHaveText("Title");
+  await page.keyboard.type("Chapter one");
+  await page.keyboard.press("Enter");
+  await expect(title).toHaveText("Chapter one");
+  await page.keyboard.press("Escape");
+  expect(await live(page)).toBe(original);
+  await matchesFresh();
+
+  await historyStep(page, "Undo");
+  await expect(title).toHaveText("Title");
+  await historyStep(page, "Undo");
+  await expect(title).toHaveCount(0);
+  expect(await live(page)).toBe(original);
+  await matchesFresh();
+  await historyStep(page, "Redo");
+  await expect(title).toHaveText("Title");
+  expect(await live(page)).toBe(original);
+  await matchesFresh();
+
+  // Deleting the only title leaves its stylesheet in the file.
+  await page.locator("[data-clip^=title-]").click();
+  await page.keyboard.press("Delete");
+  await expect(title).toHaveCount(0);
+  expect(await live(page)).toBe(original);
+  await page.keyboard.press("Alt+Shift+T");
+  await expect(title).toHaveText("Title");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  expect(await live(page)).toBe(original);
+  await matchesFresh();
 });

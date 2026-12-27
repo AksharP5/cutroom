@@ -131,11 +131,11 @@ const opacityAt = async (
         opacity = await preview
           .locator(`#${id}`)
           .evaluate((title) => Number(getComputedStyle(title).opacity));
-        return settled(opacity);
+        return settled(opacity) ? "settled" : `opacity ${opacity}`;
       },
-      { message: `${id} at frame ${frame}: opacity ${opacity}` },
+      { message: `${id} at frame ${frame}` },
     )
-    .toBe(true);
+    .toBe("settled");
   return opacity;
 };
 const hidden = (opacity: number) => opacity === 0;
@@ -398,7 +398,7 @@ const tint = async (
       "-i",
       path,
       "-vf",
-      `select=${frames.map((frame) => `eq(n\\,${frame})`).join("+")},${area},scale=1:1:flags=area,format=rgb24`,
+      `select=${frames.map((frame) => `eq(n\\,${frame})`).join("+")},${area},format=rgb24,scale=1:1:flags=area`,
       "-fps_mode",
       "passthrough",
       "-f",

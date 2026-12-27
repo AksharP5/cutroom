@@ -236,6 +236,14 @@ test("the volume also sets how loud a scrub sounds", async ({
   request,
 }) => {
   await page.setViewportSize({ width: 1720, height: 1050 });
+  // Scrubbing is silent until it is turned on.
+  await page.addInitScript(() => {
+    if (
+      window === window.top &&
+      localStorage.getItem("cutroom.audioScrubbing") === null
+    )
+      localStorage.setItem("cutroom.audioScrubbing", "true");
+  });
   await openTone(page, request, "Scrub volume");
   await seekFrame(page, 200);
   await page.getByRole("region", { name: "Viewer" }).click();
@@ -255,6 +263,36 @@ test("the volume also sets how loud a scrub sounds", async ({
   expect(await steps()).toBeGreaterThan(0.02);
 });
 
+test.describe("in a narrow bar", () => {
+  test.use({ leftLayout: "focus" });
+
+  test("the length keeps its minutes and the view switch stays clear of Play", async ({
+    page,
+    request,
+  }) => {
+    await openTone(page, request, "Narrow bar");
+    const { bar } = controls(page);
+    for (const width of [1120, 980, 870, 800]) {
+      await page.setViewportSize({ width, height: 700 });
+      await expect
+        .poll(() => bar.locator(".edit-duration").innerText())
+        .toMatch(/^(00:20:00|00:20)$/);
+      const overlap = await bar.evaluate((toolbar) => {
+        const buttons = [
+          ...toolbar.querySelectorAll(".shell-transport .edit-icon"),
+        ]
+          .map((button) => button.getBoundingClientRect())
+          .filter((box) => box.width > 0);
+        return (
+          toolbar.querySelector(".shell-views")!.getBoundingClientRect().right -
+          Math.min(...buttons.map((box) => box.left))
+        );
+      });
+      expect(overlap, `${width} px wide`).toBeLessThanOrEqual(0);
+    }
+  });
+});
+
 for (const width of [1280, 1366, 1512, 1720])
   test(`at ${width} px with both side panels open the bar shows the length, the edit buttons, the volume and Add title`, async ({
     page,
@@ -269,6 +307,10 @@ for (const width of [1280, 1366, 1512, 1720])
     const { bar, slider, clock } = controls(page);
     await expect(bar.locator(".edit-duration")).toBeVisible();
     await expect(bar.locator(".edit-duration")).toHaveText("00:00:20:00");
+    // Only the hours give way to a narrow bar, so 20 seconds never reads as 20 minutes.
+    expect(await bar.locator(".edit-duration").innerText()).toMatch(
+      /^(00:)?00:20:00$/,
+    );
     for (const name of ["Previous edit", "Next edit", "Add title", "More"])
       await expect(
         bar.getByRole("button", { name, exact: true }),

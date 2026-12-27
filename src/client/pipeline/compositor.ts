@@ -7,6 +7,7 @@ import type { BlendMode } from "../../shared/timeline/elementStyle";
 import { maskPixels } from "../../shared/timeline/mask";
 import type { Mask } from "../../shared/timeline/mask";
 import { PIXEL_DECIMALS, SCALE_DECIMALS } from "../../shared/timeline/scene";
+import type { PicturePlane } from "../../shared/preview";
 
 /** One picture as Cutroom places it: the clip's box fills the composition, then CSS moves it. */
 export interface Layer {
@@ -237,41 +238,57 @@ function meetingEdges(
 }
 
 /**
- * The linked layer has no rotation or effects. Its handles surround the picture inside its box,
- * without the bars of another shape, and ignore its inset.
+ * Its handles surround the picture inside its box, without the bars of another shape, and ignore
+ * its inset.
  */
 export function pictureLayer(
   clipId: string,
   layer: Geometry,
-  width: number,
-  height: number,
+  viewWidth: number,
+  viewHeight: number,
 ) {
-  const placed = placement(layer, width, height);
-  const [sx, , , , sy, , x, y] = placed.matrix;
+  const placed = placement(layer, viewWidth, viewHeight);
+  const { width, height } = placed;
+  const [a, b, , c, d, , e, f] = placed.matrix;
   const [left, top, right, bottom] = placed.inset;
-  const [cx, cy, w, h] = placed.fit;
-  const l = Math.max(0, cx),
-    t = Math.max(0, cy),
-    r = Math.min(placed.width, cx + w),
-    b = Math.min(placed.height, cy + h);
+  const bars: [number, number] = [
+    Math.max(0, placed.fit[0]),
+    Math.max(0, placed.fit[1]),
+  ];
+  const wide = width - 2 * bars[0];
+  const tall = height - 2 * bars[1];
+  const across = Math.abs(a) * wide + Math.abs(c) * tall;
+  const down = Math.abs(b) * wide + Math.abs(d) * tall;
+  const x = e + (a * width + c * height) / 2;
+  const y = f + (b * width + d * height) / 2;
   const box = {
-    x: x + l * sx,
-    y: y + t * sy,
-    width: (r - l) * sx,
-    height: (b - t) * sy,
+    x: x - across / 2,
+    y: y - down / 2,
+    width: across,
+    height: down,
+    plane: {
+      x,
+      y,
+      matrix: [a, b, c, d] satisfies PicturePlane["matrix"],
+      width,
+      height,
+      bars,
+    },
+    ...(!layer.zoom && { offset: { x: layer.x, y: layer.y } }),
   };
   return {
     clipId,
     box,
     placed,
     hit(px: number, py: number) {
-      const u = (px - x) / sx,
-        v = (py - y) / sy;
+      const size = a * d - b * c;
+      const u = (d * (px - e) - c * (py - f)) / size;
+      const v = (a * (py - f) - b * (px - e)) / size;
       if (
-        u < Math.max(left, l) ||
-        v < Math.max(top, t) ||
-        u >= Math.min(right, r) ||
-        v >= Math.min(bottom, b)
+        u < Math.max(left, bars[0]) ||
+        v < Math.max(top, bars[1]) ||
+        u >= Math.min(right, width - bars[0]) ||
+        v >= Math.min(bottom, height - bars[1])
       )
         return null;
       return { clipId, box, painted: true };
@@ -280,7 +297,7 @@ export function pictureLayer(
 }
 
 const VERTEX = `#version 300 es
-in vec2 local;
+layout(location = 0) in vec2 local;
 uniform mat3 place;
 uniform vec2 view;
 uniform vec2 pixel;
@@ -340,7 +357,6 @@ vec4 blended(vec4 below, vec4 above) {
 }`;
 
 const VIGNETTE = `
-uniform vec4 vignette;
 vec3 darkenEdges(vec3 rgb, vec2 point, vec2 size) {
   if (vignette.x == 0.0) return rgb;
   vec2 xy = abs(2.0 * point - size) / min(size.x, size.y);
@@ -348,13 +364,36 @@ vec3 darkenEdges(vec3 rgb, vec2 point, vec2 size) {
   return rgb * (1.0 - vignette.x * smoothstep(vignette.y, vignette.y + vignette.w, distance));
 }`;
 
+const FEATURES = `
+uniform vec4 vignette;
+uniform vec2 pixel;
+uniform vec4 meetsX;
+uniform vec4 meetsY;
+uniform bool matted;
+uniform bool showMatte;
+uniform vec4 maskBox;
+uniform vec3 maskFade;
+uniform int blend;`;
+/** The same names for a picture with none of these, so the compiler drops their code. */
+const NO_FEATURES = `
+const vec4 vignette = vec4(0.0);
+const vec2 pixel = vec2(0.0);
+const vec4 meetsX = vec4(1.0, 0.0, 1.0, 0.0);
+const vec4 meetsY = vec4(1.0, 0.0, 1.0, 0.0);
+const bool matted = false;
+const bool showMatte = false;
+const vec4 maskBox = vec4(0.0);
+const vec3 maskFade = vec3(0.0);
+const int blend = 0;`;
+
 // Without `planes` it draws an RGBA picture. With them it converts the Y, U and V planes at
 // the picture's own size, each chroma sample covering its 2x2 block of luma, and then filters
 // the RGB to the screen, as the browser draws a <video>.
-const FRAGMENT = `#version 300 es
+const fragment = (features: string) => `#version 300 es
 precision highp float;
 in vec2 at;
 uniform vec2 view;
+${features}
 ${VIGNETTE}
 uniform sampler2D luma;
 uniform sampler2D cb;
@@ -365,21 +404,13 @@ uniform vec3 offset;
 uniform vec4 content;
 uniform mat3 orient;
 uniform vec4 shown;
-uniform vec2 pixel;
-uniform vec4 meetsX;
-uniform vec4 meetsY;
 uniform vec4 meetAt;
 uniform float opacity;
 uniform float brightness;
 uniform highp sampler3D grade;
 uniform vec2 gradeGrid;
 uniform sampler2D matte;
-uniform bool matted;
-uniform bool showMatte;
-uniform int blend;
 uniform sampler2D backdrop;
-uniform vec4 maskBox;
-uniform vec3 maskFade;
 out vec4 colour;
 ${BLEND}
 vec3 rgbAt(ivec2 texel) {
@@ -399,8 +430,10 @@ float maskAlpha() {
     float edge = 1.0 - length((at - maskBox.xy - radius) / radius);
     return clamp(edge / maskFade.y, 0.0, 1.0);
   }
+  if (maskFade.y == 0.0)
+    return all(greaterThanEqual(at, maskBox.xy)) && all(lessThan(at, maskBox.zw)) ? 1.0 : 0.0;
   vec2 inside = min(at - maskBox.xy, maskBox.zw - at);
-  vec2 ramp = clamp(inside / max(maskFade.yz, 0.00001), 0.0, 1.0);
+  vec2 ramp = clamp(inside / maskFade.yz, 0.0, 1.0);
   return ramp.x * ramp.y;
 }
 float boxCoverage(vec2 lo, vec2 hi) {
@@ -527,6 +560,7 @@ uniform sampler2D backdrop;
 uniform sampler3D grade;
 uniform vec2 gradeGrid;
 uniform vec4 pageColour;
+uniform vec4 vignette;
 ${VIGNETTE}
 out vec4 colour;
 void main() {
@@ -627,31 +661,55 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       throw new Error(gl.getProgramInfoLog(program) ?? "The program failed.");
     return program;
   };
-  const program = link(VERTEX, FRAGMENT);
-  gl.useProgram(program);
-  const uniform = (name: string) => gl.getUniformLocation(program, name);
-  const place = uniform("place");
-  const view = uniform("view");
-  const content = uniform("content");
-  const orient = uniform("orient");
-  const shown = uniform("shown");
-  const pixel = uniform("pixel");
-  const meetsX = uniform("meetsX");
-  const meetsY = uniform("meetsY");
-  const meetAt = uniform("meetAt");
-  const reach = uniform("reach");
-  const opacity = uniform("opacity");
-  const brightness = uniform("brightness");
-  const planes = uniform("planes");
-  const toRgb = uniform("toRgb");
-  const offset = uniform("offset");
+  const makePass = (features: string) => {
+    const program = link(VERTEX, fragment(features));
+    const uniform = (name: string) => gl.getUniformLocation(program, name);
+    gl.useProgram(program);
+    for (const [unit, name] of [
+      "luma",
+      "cb",
+      "cr",
+      "grade",
+      "matte",
+      "backdrop",
+    ].entries())
+      gl.uniform1i(uniform(name), unit);
+    return {
+      program,
+      place: uniform("place"),
+      view: uniform("view"),
+      content: uniform("content"),
+      orient: uniform("orient"),
+      shown: uniform("shown"),
+      pixel: uniform("pixel"),
+      meetsX: uniform("meetsX"),
+      meetsY: uniform("meetsY"),
+      meetAt: uniform("meetAt"),
+      reach: uniform("reach"),
+      opacity: uniform("opacity"),
+      brightness: uniform("brightness"),
+      planes: uniform("planes"),
+      toRgb: uniform("toRgb"),
+      offset: uniform("offset"),
+      gradeGrid: uniform("gradeGrid"),
+      vignette: uniform("vignette"),
+      blend: uniform("blend"),
+      maskBox: uniform("maskBox"),
+      maskFade: uniform("maskFade"),
+      matted: uniform("matted"),
+      showMatte: uniform("showMatte"),
+    };
+  };
+  // Without a GPU a picture costs every line of its shader, used or not, so ordinary pictures
+  // have a shader of their own.
+  const plain = makePass(NO_FEATURES);
+  const full = makePass(FEATURES);
   const corners = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, corners);
-  const local = gl.getAttribLocation(program, "local");
-  gl.enableVertexAttribArray(local);
-  gl.vertexAttribPointer(local, 2, gl.FLOAT, false, 0, 0);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   // One texture per plane; an RGBA picture uses the first.
-  const textures = ["luma", "cb", "cr"].map((name, unit) => {
+  const textures = [0, 1, 2].map((unit) => {
     const texture = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -659,24 +717,13 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.uniform1i(uniform(name), unit);
     return { texture, unit, shape: "" };
   });
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   const gradeUnit = gl.TEXTURE0 + textures.length;
-  gl.uniform1i(uniform("grade"), textures.length);
-  const gradeGrid = uniform("gradeGrid");
-  const vignette = uniform("vignette");
   const off = [0, 0, 0, 0] as const;
   const matteUnit = textures.length + 1;
-  gl.uniform1i(uniform("matte"), matteUnit);
   const backdropUnit = matteUnit + 1;
-  gl.uniform1i(uniform("backdrop"), backdropUnit);
-  const blend = uniform("blend");
-  const maskBox = uniform("maskBox");
-  const maskFade = uniform("maskFade");
-  const matted = uniform("matted");
-  const showMatte = uniform("showMatte");
   const grades = new Map<number, WebGLTexture>();
   const ungraded = gl.createTexture();
   gl.activeTexture(gradeUnit);
@@ -716,20 +763,21 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     }
     grades.set(lut.key, texture);
   };
-  let boundGrade: number | null | undefined = null;
-  const bindGrade = (lut: GradeTexture | null, grid = gradeGrid) => {
+  let boundGrade: number | null = null;
+  const bindGrade = (
+    lut: GradeTexture | null,
+    grid: WebGLUniformLocation | null,
+  ) => {
     const key = lut?.key ?? null;
-    if (grid === gradeGrid && key === boundGrade) return;
-    boundGrade = grid === gradeGrid ? key : undefined;
-    gl.activeTexture(gradeUnit);
-    if (!lut) {
-      gl.bindTexture(gl.TEXTURE_3D, ungraded);
-      gl.uniform2f(grid, 0, 0);
-      return;
+    if (key !== boundGrade) {
+      boundGrade = key;
+      gl.activeTexture(gradeUnit);
+      if (lut) bindCube(lut);
+      else gl.bindTexture(gl.TEXTURE_3D, ungraded);
     }
-    bindCube(lut);
     // The cube's first and last values live at the centres of the edge texels.
-    gl.uniform2f(grid, (lut.size - 1) / lut.size, 0.5 / lut.size);
+    if (lut) gl.uniform2f(grid, (lut.size - 1) / lut.size, 0.5 / lut.size);
+    else gl.uniform2f(grid, 0, 0);
   };
 
   const makeBackdrop = () => {
@@ -763,7 +811,6 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     gl.useProgram(stage);
     gl.uniform1i(gl.getUniformLocation(stage, "grade"), textures.length);
     gl.uniform1i(gl.getUniformLocation(stage, "backdrop"), backdropUnit);
-    gl.useProgram(program);
     return {
       grade({ cube: lut, vignette }: DrawGrade) {
         // The lower tracks stay on the GPU. Their premultiplied alpha survives the LUT.
@@ -774,7 +821,6 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         gl.disable(gl.BLEND);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         gl.enable(gl.BLEND);
-        gl.useProgram(program);
       },
       background(r: number, g: number, b: number) {
         // Page colour is beneath the tracks and outside the grade.
@@ -784,7 +830,6 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.uniform4f(page, 0, 0, 0, 0);
-        gl.useProgram(program);
       },
       dispose() {
         gl.deleteProgram(stage);
@@ -804,7 +849,6 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     const size = at("size");
     gl.useProgram(stage);
     gl.uniform1i(at("source"), matteUnit);
-    gl.useProgram(program);
     const texture = (filter: number) => {
       const made = gl.createTexture()!;
       gl.activeTexture(gl.TEXTURE0 + matteUnit);
@@ -906,7 +950,6 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         gl.bindTexture(gl.TEXTURE_2D, input);
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.enable(gl.BLEND);
-        gl.useProgram(program);
       },
       dispose() {
         gl.deleteTexture(mask);
@@ -924,6 +967,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   /** Each layer's plane bytes, reused from draw to draw. */
   const buffers: Uint8Array[] = [];
+  let pixels: ImageData | undefined;
+  let rgbaSupported = true;
   let disposed = false;
   const isAvailable = () => !disposed && !gl.isContextLost();
   // The canvas is hidden before its first draw. Track its parent so playback can size the
@@ -1042,70 +1087,94 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     meets: readonly (Meet | null)[],
   ) => {
     if (layer.opacity <= 0) return;
-    if (layer.matte && plane) {
+    const matte = plane ? layer.matte : null;
+    if (matte && plane)
       (refiner ??= makeRefiner()).run(
-        layer.matte,
+        matte,
         plane,
         layer.intrinsic.width,
         layer.intrinsic.height,
       );
-      gl.uniform1i(matted, 1);
-      gl.uniform1i(showMatte, layer.matte.show ? 1 : 0);
-    } else {
-      gl.uniform1i(matted, 0);
-      gl.uniform1i(showMatte, 0);
-    }
     const { fit, inset, matrix } = placement(layer, width, height);
-    gl.uniform4f(content, ...fit);
-    gl.uniformMatrix3fv(orient, false, ORIENT[layer.turn]);
-    gl.uniform4f(shown, ...inset);
-    gl.uniformMatrix3fv(place, false, matrix);
+    const vignette = layer.grade?.vignette;
+    // A crop through part of a pixel covers that pixel partly, as the browser draws it.
+    const cutsPixels =
+      layer.rotation === 0 &&
+      !Object.values(layer.crop).every(Number.isInteger);
+    const pass =
+      matte ||
+      vignette ||
+      layer.blend ||
+      layer.mask ||
+      layer.boxWidth ||
+      cutsPixels ||
+      meets.some(Boolean)
+        ? full
+        : plain;
+    gl.useProgram(pass.program);
+    gl.uniform2f(pass.view, width, height);
+    gl.uniform1i(pass.matted, matte ? 1 : 0);
+    gl.uniform1i(pass.showMatte, matte?.show ? 1 : 0);
+    gl.uniform4f(pass.content, ...fit);
+    gl.uniformMatrix3fv(pass.orient, false, ORIENT[layer.turn]);
+    gl.uniform4f(pass.shown, ...inset);
+    gl.uniformMatrix3fv(pass.place, false, matrix);
     if (layer.boxWidth)
       gl.uniform2f(
-        pixel,
+        pass.pixel,
         width / (canvas.width * layer.scaleX),
         height / (canvas.height * layer.scaleY),
       );
-    // A crop through part of a pixel covers that pixel partly, as the browser draws it.
-    else if (
-      layer.rotation === 0 &&
-      !Object.values(layer.crop).every(Number.isInteger)
-    )
+    else if (cutsPixels)
       gl.uniform2f(
-        pixel,
+        pass.pixel,
         width / (canvas.width * matrix[0]),
         height / (canvas.height * matrix[4]),
       );
-    else gl.uniform2f(pixel, 0, 0);
+    else gl.uniform2f(pass.pixel, 0, 0);
     const [left, top, right, bottom] = meets;
     const range = (meet: Meet | null | undefined): Range =>
       meet ? [meet.from, meet.to] : [1, 0];
-    gl.uniform4f(meetsX, ...range(left), ...range(right));
-    gl.uniform4f(meetsY, ...range(top), ...range(bottom));
+    gl.uniform4f(pass.meetsX, ...range(left), ...range(right));
+    gl.uniform4f(pass.meetsY, ...range(top), ...range(bottom));
     gl.uniform2f(
-      reach,
+      pass.reach,
       Math.max(left?.reach ?? 0, right?.reach ?? 0),
       Math.max(top?.reach ?? 0, bottom?.reach ?? 0),
     );
     gl.uniform4f(
-      meetAt,
+      pass.meetAt,
       left?.at ?? 0,
       top?.at ?? 0,
       right?.at ?? 0,
       bottom?.at ?? 0,
     );
-    const mask = layer.mask && maskPixels(layer.mask, { width, height });
-    if (mask)
-      gl.uniform4f(maskBox, mask.left, mask.top, mask.right, mask.bottom);
-    if (!mask) gl.uniform3f(maskFade, 0, 0, 0);
-    else if (mask.shape === "ellipse") gl.uniform3f(maskFade, 2, mask.fade, 0);
-    else gl.uniform3f(maskFade, 1, mask.across, mask.down);
-    gl.uniform1f(opacity, layer.opacity);
-    gl.uniform1f(brightness, layer.brightness);
+    if (pass === full) {
+      const mask =
+        layer.mask &&
+        maskPixels(layer.mask, {
+          width: layer.boxWidth ?? width,
+          height,
+        });
+      if (mask)
+        gl.uniform4f(
+          pass.maskBox,
+          mask.left,
+          mask.top,
+          mask.right,
+          mask.bottom,
+        );
+      if (!mask) gl.uniform3f(pass.maskFade, 0, 0, 0);
+      else if (mask.shape === "ellipse")
+        gl.uniform3f(pass.maskFade, 2, mask.fade, 0);
+      else gl.uniform3f(pass.maskFade, 1, mask.across, mask.down);
+    }
+    gl.uniform1f(pass.opacity, layer.opacity);
+    gl.uniform1f(pass.brightness, layer.brightness);
     if (copied) {
-      gl.uniform1i(planes, 1);
-      gl.uniformMatrix3fv(toRgb, false, copied.convert.matrix);
-      gl.uniform3fv(offset, copied.convert.offset);
+      gl.uniform1i(pass.planes, 1);
+      gl.uniformMatrix3fv(pass.toRgb, false, copied.convert.matrix);
+      gl.uniform3fv(pass.offset, copied.convert.offset);
       for (const [at, plane] of copied.planes.entries())
         upload(
           textures[at]!,
@@ -1117,13 +1186,13 @@ export function createCompositor(canvas: HTMLCanvasElement) {
           plane.stride,
         );
     } else {
-      gl.uniform1i(planes, 0);
+      gl.uniform1i(pass.planes, 0);
       const { displayWidth: fw, displayHeight: fh } = layer.frame;
       upload(textures[0]!, fw, fh, gl.RGBA, gl.RGBA, layer.frame);
     }
-    bindGrade(layer.grade?.cube ?? null);
-    gl.uniform4f(vignette, ...(layer.grade?.vignette ?? off));
-    gl.uniform1i(blend, blendIndex(layer.blend));
+    bindGrade(layer.grade?.cube ?? null, pass.gradeGrid);
+    gl.uniform4f(pass.vignette, ...(vignette ?? off));
+    gl.uniform1i(pass.blend, blendIndex(layer.blend));
     if (!layer.blend) {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       return;
@@ -1136,6 +1205,70 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   };
 
   return {
+    /**
+     * A software WebGL canvas makes Chromium wait for a pixel readback on every
+     * display frame. An unaltered opaque video can go straight to the screen.
+     */
+    async drawDirect(
+      target: HTMLCanvasElement,
+      layer: Layer,
+      width: number,
+      height: number,
+      canPaint: () => boolean,
+    ) {
+      if (
+        !rgbaSupported ||
+        layer.frame.format !== "I420" ||
+        layer.turn ||
+        layer.rotation ||
+        layer.x ||
+        layer.y ||
+        layer.scaleX !== 1 ||
+        layer.scaleY !== 1 ||
+        layer.opacity !== 1 ||
+        layer.brightness !== 1 ||
+        layer.zoom ||
+        layer.grade ||
+        layer.blend ||
+        layer.mask ||
+        layer.matte ||
+        (layer.boxWidth !== undefined && layer.boxWidth !== width) ||
+        Object.values(layer.crop).some(Boolean)
+      )
+        return false;
+      const [x, y, w, h] = placement(layer, width, height).fit;
+      if (x !== 0 || y !== 0 || w !== width || h !== height) return false;
+      const context = target.getContext("2d", {
+        alpha: false,
+        willReadFrequently: true,
+      });
+      if (!context || context.isContextLost()) return false;
+      // drawImage(VideoFrame) lets Chromium cache hundreds of megabytes of
+      // converted pictures. Keep one conversion buffer and let CSS scale it.
+      const { width: columns, height: rows } = layer.frame.visibleRect!;
+      if (!pixels || pixels.width !== columns || pixels.height !== rows)
+        pixels = new ImageData(columns, rows);
+      // Older browsers can reject the format or ignore it and return I420.
+      try {
+        const planes = await layer.frame.copyTo(pixels.data, {
+          format: "RGBA",
+        });
+        rgbaSupported = planes.length === 1;
+      } catch (error) {
+        if (!(
+          error instanceof TypeError ||
+          (error instanceof DOMException && error.name === "NotSupportedError")
+        ))
+          throw error;
+        rgbaSupported = false;
+      }
+      if (!rgbaSupported || !canPaint() || context.isContextLost())
+        return false;
+      if (target.width !== columns || target.height !== rows)
+        [target.width, target.height] = [columns, rows];
+      context.putImageData(pixels, 0, 0);
+      return true;
+    },
     /**
      * Draws the layers bottom first over the page colour, or over nothing when it is null, in a
      * `width` x `height` composition. The frames stay open until the draw settles. A `picture`
@@ -1184,7 +1317,6 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       if (adjustments?.length) gl.clearColor(0, 0, 0, 0);
       else gl.clearColor(r!, g!, b!, background ? 1 : 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.uniform2f(view, width, height);
       gl.bufferData(
         gl.ARRAY_BUFFER,
         new Float32Array([0, 0, width, 0, 0, height, width, height]),
@@ -1244,8 +1376,10 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       backdrop?.dispose();
       refiner?.dispose();
       gl.deleteBuffer(corners);
-      gl.deleteProgram(program);
+      gl.deleteProgram(plain.program);
+      gl.deleteProgram(full.program);
       buffers.length = 0;
+      pixels = undefined;
     },
   };
 }

@@ -465,7 +465,7 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
               )}
               {glyphs &&
                 ((!group && item.glyph) || <span aria-hidden="true" />)}
-              <span>{label}</span>
+              <span className="context-menu-label">{label}</span>
               {group ? (
                 <span className="context-menu-group">
                   {item.value}

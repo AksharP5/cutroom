@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { describeWork } from "../shared/activeWork";
 import type { ActiveWork } from "../shared/activeWork";
+import { ROOT_HEADER } from "../local/server";
 import type { StopRefusal } from "../local/server";
 
 /** Marks an answer from a server that is starting or closing, so nothing the request asked for ran. */
@@ -26,6 +27,8 @@ export function createLifetime(options: {
   connected: () => boolean;
   /** Undefined keeps the server up until someone stops it. */
   quietMs: () => number | undefined;
+  /** This version's folder, while it is the one to use. */
+  root?: () => string | undefined;
   /** Called with the environment of a window that connects. */
   adopt?: (environment: Record<string, string>) => void;
   close: () => void;
@@ -91,6 +94,7 @@ export function createLifetime(options: {
 
   function connect(window: boolean) {
     const client = {};
+    const root = options.root?.();
     return new Response(
       new ReadableStream<Uint8Array>({
         start(controller) {
@@ -104,6 +108,7 @@ export function createLifetime(options: {
           tick();
         },
       }),
+      { headers: root ? { [ROOT_HEADER]: encodeURIComponent(root) } : {} },
     );
   }
 

@@ -3253,6 +3253,62 @@ describe("the history's copy of a file", () => {
   );
 });
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "records edits beside a file it may not read, whether found on opening or later",
+  async () => {
+    const projectDir = tempDir("hf-history-project-");
+    const historyRoot = tempDir("hf-history-root-");
+    const at = (path: string) => join(projectDir, path);
+    const lock = (path: string) => {
+      writeFileSync(at(path), "private");
+      chmodSync(at(path), 0o000);
+    };
+    writeFileSync(at("index.html"), "A");
+    lock("first.txt");
+    const history = await open(projectDir, historyRoot);
+    lock("second.txt");
+    const window = await history.beginWindow(you, "Edit");
+    writeFileSync(at("index.html"), "B");
+    const entry = await window.close();
+    expect(entry?.files.map(({ path }) => path)).toEqual(["index.html"]);
+    expect(await history.undo(entry!.id, { who: you })).toMatchObject({
+      ok: true,
+    });
+    expect(inside(projectDir, "index.html")).toBe("A");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "takes back a record the disk had no room for, so the next one still reads",
+  () => {
+    const file = join(tempDir("hf-history-full-"), "log.jsonl");
+    const source = join(import.meta.dir, "../../src/server/history/historyLog");
+    // A file size limit stops a write part way, as a full disk does.
+    const { stdout, stderr } = spawnSync(
+      "bash",
+      [
+        "-c",
+        `trap '' XFSZ; ulimit -f 4; exec "$0" -e "$1"`,
+        process.execPath,
+        `import { readFileSync } from "node:fs";
+        import { saveRecord, writeLog } from ${JSON.stringify(source)};
+        const file = ${JSON.stringify(file)};
+        const log = { baseline: new Map(), entries: [], pins: new Set() };
+        writeLog(file, log);
+        const save = (id) => {
+          try { saveRecord(file, log, { type: "pin", id, pinned: true }); return "saved"; }
+          catch { return "refused"; }
+        };
+        const results = [save("x".repeat(8000)), save("next")];
+        const lines = readFileSync(file, "utf8").trim().split("\\n");
+        console.log(results.join(), lines.map((line) => JSON.parse(line).type).join());`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(stdout.trim() || stderr).toBe("refused,saved baseline,pin");
+  },
+);
+
 describe("restore refuses to empty a project", () => {
   it.each(["restore", "back-to-before"])(
     "refuses %s from an empty start without changing files",

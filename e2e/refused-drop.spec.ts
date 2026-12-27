@@ -93,7 +93,7 @@ test("refused drop shows danger outline and not-allowed cursor, then returns smo
   expect(dropDx).toBeGreaterThan(40);
   expect(dropDy).toBeGreaterThan(20);
 
-  // Sample every animation frame after release until the slide finishes.
+  // Sample every animation frame from here until the slide after release finishes.
   await page.evaluate(() => {
     const samples: { sliding: boolean; dx: number; dy: number }[] = [];
     const lanesEl = document.querySelector(".tl-lanes")!;
@@ -105,13 +105,13 @@ test("refused drop shows danger outline and not-allowed cursor, then returns smo
       const parts = value.split(/\s+/).map((part) => parseFloat(part) || 0);
       return { dx: parts[0] ?? 0, dy: parts[1] ?? 0 };
     };
-    const start = performance.now();
+    let slid = false;
     const tick = () => {
       const sliding = lanesEl.hasAttribute("data-sliding");
       const { dx, dy } = parseTranslate(clipEl.style.translate);
       samples.push({ sliding, dx, dy });
-      if (sliding || performance.now() - start < 50)
-        requestAnimationFrame(tick);
+      slid ||= sliding;
+      if (sliding || !slid) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   });
@@ -336,7 +336,11 @@ test("DOM linked clip mid-return grab preserves vertical position and trim edge 
   await lockTrack(request, project.id, 1);
   await expect(timeline.locator('[data-clip="title"]')).toHaveClass(/locked/);
   await page.addStyleTag({
-    content: ".tl-lanes { --duration-settle: 2500ms; }",
+    // Quick at first, then slow enough for the pointer to reach the clip before it moves away.
+    content: `.tl-lanes {
+      --duration-settle: 2500ms;
+      --spring-settle: linear(0, 0.3 3%, 0.35 80%, 1);
+    }`,
   });
 
   const clip = timeline.locator('[data-clip="shot-4"]');

@@ -218,6 +218,20 @@ export function layerHtml(
     : `${clear}${html}`;
 }
 
+/** How far a whole export is, from 0 to 95, when each layer counts by the frames it draws. */
+export function layerProgress(
+  drawn: readonly number[],
+  index: number,
+  percent: number,
+) {
+  const sum = (frames: readonly number[]) =>
+    frames.reduce((total, count) => total + count, 0);
+  return (
+    (95 * (sum(drawn.slice(0, index)) + (drawn[index]! * percent) / 100)) /
+    sum(drawn)
+  );
+}
+
 /** A CSS string; `<` is escaped too, so the value can never close the style element. */
 const cssString = (value: string) =>
   `"${value.replace(/[\0-\x1f\x7f"\\<]/g, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;

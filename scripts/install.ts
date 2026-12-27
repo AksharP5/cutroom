@@ -152,7 +152,7 @@ function launcherScript(installRoot: string) {
     "unset ELECTRON_RUN_AS_NODE",
     `app_dir=${quotedRoot}`,
     'case "${1-}" in',
-    "  mcp|server|tools|call|status|stop|help)",
+    "  mcp|server|tools|call|status|stop|help|-h|--help|-v|--version)",
     '    exec "$app_dir/current/resources/runtime/bin/bun" --no-env-file "$app_dir/current/resources/app/src/server/cli.ts" "$@" ;;',
     "esac",
     `if [ ! -f "$app_dir/${TRIAL_MARKER}" ]; then`,
@@ -268,8 +268,7 @@ export async function activateInstallVersion(options: {
 
   const dataHome = resolve(
     options.dataHome ??
-      process.env.XDG_DATA_HOME ??
-      join(homedir(), ".local/share"),
+      (process.env.XDG_DATA_HOME || join(homedir(), ".local/share")),
   );
   const binHome = resolve(options.binHome ?? defaultBinHome());
   const current = join(installRoot, "current");
@@ -396,8 +395,7 @@ export async function installDesktop(options: {
 }) {
   const dataHome = resolve(
     options.dataHome ??
-      process.env.XDG_DATA_HOME ??
-      join(homedir(), ".local/share"),
+      (process.env.XDG_DATA_HOME || join(homedir(), ".local/share")),
   );
   const binHome = resolve(options.binHome ?? defaultBinHome());
   const installRoot = join(dataHome, "cutroom/app");

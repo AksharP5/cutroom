@@ -104,6 +104,12 @@ function clipPiece(clip: Clip, fps: Timeline["fps"]) {
   return piece;
 }
 
+/** The frame a clip's element ends at, which runs on through its transition out. */
+const clipEnd = (clip: Clip) =>
+  clip.start +
+  clip.duration +
+  (clip.transitionOut ? framesAfter(clip.transitionOut) : 0);
+
 type FrameLayers = {
   pictures: Shown[];
   /**
@@ -135,7 +141,8 @@ export function clipOwner(timeline: Timeline, plan: Plan) {
     if (owner === "hyperframes") return owner;
     if (clip.sourceRestrictions?.grade) return null;
     if (owner) return owner;
-    if (order.has(clip.id)) return null;
+    // A neighbour's fit says nothing about this piece's keyframes.
+    if (order.has(clip.id) || clip.keyframes) return null;
     // A piece an edit just made, such as the razor's, draws as the clip it came from until the
     // next plan names it: its neighbour on the track, or else any clip of the file, if they agree.
     const known = timeline.clips.filter(
@@ -196,11 +203,7 @@ function layerQuery(
       clip.start -
       (clip.transitionIn ? framesBefore(clip.transitionIn) : 0) -
       pad;
-    const end =
-      clip.start +
-      clip.duration +
-      (clip.transitionOut ? framesAfter(clip.transitionOut) : 0) +
-      pad;
+    const end = clipEnd(clip) + pad;
     if (end <= from || first > to) continue;
     if (clip.adjustment) {
       if (clip.grade || clip.id === draftClip) {
@@ -365,12 +368,12 @@ function layerQuery(
     const pictures = sorted(lower);
     const above = upper.length ? sorted(upper) : undefined;
     if (!adjustmentCandidates) return { pictures, above };
-    if (above) return null;
 
     let graded: ShownAdjustment[] | undefined;
     let htmlUngraded: string[] | undefined;
     for (const { clip, first, end } of adjustmentCandidates) {
       if (frame < first || frame >= end) continue;
+      if (above) return null;
       if (clip.region || fractional.has(clip.id)) return null;
       // An HTML layer beneath the adjustment needs the native compositor where it can grade
       // HTML. Elsewhere a title or image shows ungraded above the graded footage, but a video
@@ -392,7 +395,7 @@ function layerQuery(
       (graded ??= []).push({ clip, after });
     }
     graded?.sort((a, b) => a.clip.track - b.clip.track);
-    return { pictures, adjustments: graded, htmlUngraded };
+    return { pictures, above, adjustments: graded, htmlUngraded };
   };
 }
 
@@ -402,8 +405,13 @@ export function shownAt(timeline: Timeline, plan: Plan, frame: number) {
   );
 }
 
-/** An opaque, unblended, unmasked picture with no exposed edges or removed background covers everything beneath it. */
-export function coversFrame({ clip, fit, opacity, brightness }: Shown) {
+/** An opaque, unblended picture with no exposed edges or removed background covers everything beneath it. */
+export function coversFrame({
+  clip,
+  fit,
+  opacity,
+  brightness,
+}: Pick<Shown, "clip" | "opacity" | "brightness"> & { fit?: Fit }) {
   return (
     opacity === 1 &&
     brightness === 1 &&
@@ -487,10 +495,69 @@ export function frameLayersAt(
   );
 }
 
+/** The frames in a range from which the preview draws the footage again, after the pipeline did. */
+export function handBacks(
+  timeline: Timeline,
+  plan: Plan,
+  from: number,
+  to: number,
+  drawsHtml: boolean,
+): number[] {
+  const at = layerQuery(timeline, plan, from, to, drawsHtml);
+  const found: number[] = [];
+  let drawn = at(from) !== null;
+  for (let frame = from + 1; frame <= to; frame++) {
+    const draws = at(frame) !== null;
+    if (drawn && !draws) found.push(frame);
+    drawn = draws;
+  }
+  return found;
+}
+
+/** The page takes its video off up to this many frames before the canvas draws the next picture. */
+const HANDOVER = 2;
+
+/**
+ * What the canvas draws at a frame during Play. The page and the canvas reach the screen on their
+ * own, so beneath a HyperFrames video about to end, the picture that follows it is drawn already.
+ */
+export function playingLayersAt(
+  timeline: Timeline,
+  plan: Plan,
+  frame: number,
+  layersAt: (frame: number) => FrameLayers | null,
+) {
+  const shown = layersAt(frame);
+  if (!shown || shown.above) return shown;
+  const ending = timeline.clips.filter((clip) => {
+    if (clip.kind !== "video" || !clip.enabled || frame < clip.start)
+      return false;
+    const left = clipEnd(clip) - frame;
+    return left > 0 && left <= HANDOVER;
+  });
+  if (!ending.length) return shown;
+  const ownerOf = clipOwner(timeline, plan);
+  const last = ending.find(
+    (clip) =>
+      ownerOf(clip) === "hyperframes" &&
+      timeline.tracks.some(
+        ({ index, enabled }) => index === clip.track && enabled,
+      ) &&
+      !clip.keyframes &&
+      !clip.transitionOut &&
+      coversFrame({ clip, opacity: clip.opacity ?? 1, brightness: 1 }),
+  );
+  if (!last) return shown;
+  const next = layersAt(clipEnd(last));
+  return next && !next.above ? next : shown;
+}
+
 /** A clip that comes into view at `frame`: it starts there, or what covered it ends. */
 export interface Appearance {
   frame: number;
   layer: Shown;
+  /** The clip of the same file it takes over from, at that clip's last frame. */
+  after: Shown | null;
 }
 
 /**
@@ -508,21 +575,26 @@ export function appearances(
   const at = layerQuery(timeline, plan, from, to, drawsHtml);
   const found: Appearance[] = [];
   const start = visible(at(from));
-  let before = new Set(
-    [...(start?.pictures ?? []), ...(start?.above ?? [])].map(
-      ({ clip }) => clip.id,
-    ),
-  );
+  let before = [...(start?.pictures ?? []), ...(start?.above ?? [])];
   for (let frame = from + 1; frame <= to; frame++) {
     const shown = visible(at(frame));
     const layers = shown && [...shown.pictures, ...(shown.above ?? [])];
     if (!layers) {
-      before.clear();
+      before = [];
       continue;
     }
-    for (const layer of layers)
-      if (!before.has(layer.clip.id)) found.push({ frame, layer });
-    before = new Set(layers.map(({ clip }) => clip.id));
+    const isIn = (list: Shown[], { clip }: Shown) =>
+      list.some((other) => other.clip.id === clip.id);
+    for (const layer of layers) {
+      if (isIn(before, layer)) continue;
+      const sameFile = (other: Shown) => other.clip.src === layer.clip.src;
+      const after = before.find(
+        (other) => sameFile(other) && !isIn(layers, other),
+      );
+      const alone = layers.filter(sameFile).length === 1;
+      found.push({ frame, layer, after: (alone && after) || null });
+    }
+    before = layers;
   }
   return found;
 }

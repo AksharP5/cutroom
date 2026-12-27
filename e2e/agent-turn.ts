@@ -1,5 +1,6 @@
-import type { Page } from "@playwright/test";
+import type { Page, WebSocketRoute } from "@playwright/test";
 import type { AgentMessage, AgentSession } from "../src/shared/agent";
+import { snapshotEvent } from "./event-stream";
 
 const cutroom = (name: string) => `mcp__cutroom_studio__${name}`;
 const note = "“Speed up the lower third's slide-in and hold it…”";
@@ -102,30 +103,23 @@ export async function playSession(page: Page, stages: AgentSession[]) {
   await page.route("**/api/cutroom/agents/sessions?**", (route) =>
     route.fulfill({ json: { sessions: [first] } }),
   );
-  let connection = 0;
-  const waiting: Array<() => void> = [];
-  await page.route(
+  let stage = 0;
+  const chat = Promise.withResolvers<WebSocketRoute>();
+  const show = (socket: WebSocketRoute) =>
+    socket.send(snapshotEvent(stages[stage], stage));
+  await page.routeWebSocket(
     `**/api/cutroom/agents/sessions/${first.id}/events`,
-    async (route) => {
-      const index = connection++;
-      if (index > 0)
-        await new Promise<void>((resolve) => waiting.push(resolve));
-      const session = stages[Math.min(index, stages.length - 1)];
-      const last = index >= stages.length - 1;
-      await route
-        .fulfill({
-          contentType: "text/event-stream",
-          body: `retry: ${last ? 600_000 : 20}\ndata: ${JSON.stringify({ seq: index, event: { type: "snapshot", session } })}\n\n`,
-        })
-        .catch(() => {});
+    (socket) => {
+      show(socket);
+      chat.resolve(socket);
     },
   );
   return {
-    /** Delivers the next stage once the page has reconnected for it. */
+    /** Delivers the next stage to the page's open chat. */
     async advance() {
-      while (!waiting.length)
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      waiting.shift()?.();
+      const socket = await chat.promise;
+      stage = Math.min(stage + 1, stages.length - 1);
+      show(socket);
     },
   };
 }

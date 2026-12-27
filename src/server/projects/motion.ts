@@ -154,6 +154,13 @@ function inspect(
   if (element && (!element.attrs.id || selected.length !== 1))
     snapshot.reason =
       "Motion needs a unique authored element id in this composition. Use Source for this clip.";
+  const targetCount = (selector: string) => {
+    try {
+      return queryRoot.querySelectorAll(selector).length;
+    } catch {
+      return 0;
+    }
+  };
   const scripts: MotionScript[] = [];
   for (const script of all.filter((node) => node.tag === "script")) {
     if (script.attrs.src) {
@@ -171,7 +178,7 @@ function inspect(
     if (end === undefined || end < script.openEnd) continue;
     const code = content.slice(script.openEnd, end);
     if (!code.trim()) continue;
-    const parsed = readMotionScript(code, script.openEnd);
+    const parsed = readMotionScript(code, script.openEnd, targetCount);
     if (!parsed) {
       snapshot.notices.push(
         "An inline script could not be inspected. Its motion stays in Source.",
@@ -639,6 +646,7 @@ export function createMotionRoutes(
           historyWho(reviews, c, project),
           { relabel: () => label },
         ),
+      input.noteId,
     );
     return c.json(result);
   });

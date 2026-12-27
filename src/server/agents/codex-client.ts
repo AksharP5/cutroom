@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { environmentVersion } from "./environment";
+import { AgentError } from "./runtime";
 
 const rpcMessageSchema = z.object({
   id: z.union([z.string(), z.number()]).optional(),
@@ -88,8 +89,9 @@ export class CodexClient {
     this.process.on("exit", (code, signal) => {
       lines.close();
       this.fail(
-        new Error(
-          `Codex process exited${signal ? ` (${signal})` : ` (${code})`}.${this.stderr ? ` ${this.stderr.trim()}` : ""}`,
+        new AgentError(
+          "Codex stopped unexpectedly. Try again.",
+          `Codex process exited (${signal ?? code}).\n${this.stderr}`.trim(),
         ),
       );
     });
@@ -143,11 +145,15 @@ export class CodexClient {
     return this.request(method, params);
   }
 
+  /** Codex can exit while a request waits for its answer, which then has nowhere to go. */
+  private answer(message: Record<string, unknown>) {
+    if (this.writable) this.write(message);
+  }
   respond(id: string | number, result: unknown) {
-    this.write({ id, result });
+    this.answer({ id, result });
   }
   reject(id: string | number, message: string) {
-    this.write({ id, error: { code: -32601, message } });
+    this.answer({ id, error: { code: -32601, message } });
   }
   notify(method: string, params: Record<string, unknown>) {
     this.write({ method, params });
@@ -171,9 +177,12 @@ export class CodexClient {
     });
   }
 
+  private get writable() {
+    return !this.closed && this.process.stdin.writable;
+  }
+
   private write(message: Record<string, unknown>) {
-    if (this.closed || !this.process.stdin.writable)
-      throw new Error("The Codex connection is closed.");
+    if (!this.writable) throw new Error("The Codex connection is closed.");
     this.process.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
@@ -188,7 +197,7 @@ export class CodexClient {
     for (const listener of this.listeners)
       listener({
         method: "cutroom/disconnected",
-        params: { message: error.message },
+        params: { error },
       });
     this.listeners.clear();
     this.process.kill();

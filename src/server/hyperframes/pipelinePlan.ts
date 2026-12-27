@@ -54,6 +54,12 @@ const EMPTY_TIMELINE =
   /^(?:window\.__timelines\s*=\s*window\.__timelines\s*\|\|\s*\{\s*\}\s*;\s*)?window\.__timelines\.([\w$]+)\s*=\s*gsap\.timeline\(\s*\{\s*paused\s*:\s*true\s*\}\s*\)\s*;?$/;
 const TRANSITION_ATTRIBUTE =
   /^data-transition-(in|out)(-duration|-align|-under)?$/;
+/** Speed, which the pipeline reads from the timeline, and automation, which holds speed or sound. */
+const SPEED_ATTRIBUTES = new Set([
+  "data-playback-rate",
+  "data-automation",
+  "data-cutroom-speed-span",
+]);
 /**
  * Effects that blend with whatever lies beneath. Beneath a HyperFrames layer is the pipeline's
  * canvas, which the preview document cannot see, so these must keep their initial values.
@@ -344,6 +350,7 @@ export function planPreviewPipeline(
               (entry) =>
                 !(boxes?.[id] && entry.name === "data-hidden") &&
                 !TRANSITION_ATTRIBUTE.test(entry.name) &&
+                !SPEED_ATTRIBUTES.has(entry.name) &&
                 // The pipeline draws the cutout and the zoom itself.
                 entry.name !== BACKGROUND_ATTRIBUTE &&
                 !(regions && entry.name === REGION_ATTRIBUTE) &&

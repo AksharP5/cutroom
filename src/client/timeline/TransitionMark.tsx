@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { MouseEvent, PointerEvent } from "react";
 import type {
   Clip,
@@ -103,6 +103,10 @@ export function TransitionMark({
       return;
     draw(transition.duration);
   };
+  // An edit can take the transition away while its end is held.
+  const latestEnd = useRef(end);
+  latestEnd.current = end;
+  useEffect(() => () => latestEnd.current(false), []);
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {
     if (event.button !== 0) return;

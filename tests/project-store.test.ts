@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { lintProject } from "@hyperframes/core/lint";
 import {
+  mkdir,
   readFile,
+  readdir,
   rm,
   symlink,
   unlink,
@@ -15,11 +17,25 @@ import {
   ProjectSchema,
   SourceSchema,
 } from "../src/shared/project";
+import { writeFileAtomically } from "../src/server/atomicWrite";
 import { projectPath } from "../src/server/projects/path";
 import { declaredFonts } from "../src/server/timeline/titles";
 import { parseComposition } from "../src/server/timeline/composition";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
+
+test("a save that fails leaves the old file and nothing beside it", async () => {
+  const fixture = await projectFixture();
+  try {
+    const folder = join(fixture.directory, "saves");
+    const path = join(folder, "view.json");
+    await mkdir(path, { recursive: true });
+    await expect(writeFileAtomically(path, "new")).rejects.toThrow();
+    expect(await readdir(folder)).toEqual(["view.json"]);
+  } finally {
+    await fixture.close();
+  }
+});
 
 test("a removed project folder refuses paths that allow missing files", async () => {
   const fixture = await projectFixture();

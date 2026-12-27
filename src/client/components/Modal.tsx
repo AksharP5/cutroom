@@ -56,6 +56,17 @@ export function Modal({
         event.preventDefault();
         onClose();
       }}
+      // Files dragged over a dialog are its own: the app behind it neither opens Media nor imports them.
+      onDragEnter={(event) => event.stopPropagation()}
+      onDragOver={(event) => {
+        if (
+          event.defaultPrevented ||
+          !event.dataTransfer.types.includes("Files")
+        )
+          return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "none";
+      }}
       onKeyDown={(event) => {
         if (
           event.key !== "Tab" ||

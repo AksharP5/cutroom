@@ -96,6 +96,10 @@ export async function openMicrophone(
         contextTime + (at - performance.timeOrigin - performanceTime) / 1000
       );
     };
+    const release = () => {
+      recording = false;
+      blocks = blocks.slice(-8);
+    };
     return {
       deviceId: settings.deviceId ?? deviceId,
       inputLatency,
@@ -123,6 +127,11 @@ export async function openMicrophone(
             context.sampleRate,
         );
       },
+      /** Seconds the microphone has heard since the take's first frame. */
+      heard: () =>
+        sampleTimeAt(performance.timeOrigin + performance.now()) +
+        compensation -
+        start / context.sampleRate,
       async finish(seconds: number) {
         const length = Math.ceil(seconds * context.sampleRate);
         const last = start + length;
@@ -157,10 +166,11 @@ export async function openMicrophone(
               : 0,
           };
         } finally {
-          recording = false;
-          blocks = blocks.slice(-8);
+          release();
         }
       },
+      /** Drops what was heard since `start`. */
+      cancel: release,
       close() {
         if (end) {
           clearTimeout(end.timer);

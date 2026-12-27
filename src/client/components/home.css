@@ -156,23 +156,6 @@
   color: var(--text-tertiary);
   white-space: nowrap;
 }
-/* Agent work waiting: the agent's hatched square and its count, at the row's end. */
-.home-review {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  color: var(--agent);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-}
-.home-review::before {
-  content: "";
-  width: var(--size-chat-mark);
-  height: var(--size-chat-mark);
-  background: var(--agent-hatch);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--agent);
-}
 .home-path,
 .home-unreadable {
   min-width: 0;

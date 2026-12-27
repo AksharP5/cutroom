@@ -3,8 +3,9 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { hurryDeadlines } from "./deadlines";
 import { expect, test } from "./fixtures";
-import type { Request } from "@playwright/test";
+import { z } from "zod";
 import { ProjectDocumentSchema, ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { parseTimecode } from "../src/shared/timeline/timecode";
@@ -113,6 +114,7 @@ test("queued preview state cannot undo a seek before playback commands arrive", 
           source: "cutroom-preview",
           id: document.documentElement.dataset.firstHeldPlayback,
           probe: "stale-playback",
+          error: "The preview did not draw the frame in time.",
           state: {
             ready: true,
             root: true,
@@ -130,6 +132,7 @@ test("queued preview state cannot undo a seek before playback commands arrive", 
     const shown = await received.evaluate(({ received }) => received);
     await received.dispose();
     expect(shown).toEqual(["00:00:03:15", "00:00:03:15"]);
+    await expect(page.locator(".editor-error")).toHaveCount(0);
   } finally {
     await frame.evaluate(() =>
       window.dispatchEvent(new Event("test-release-playback")),
@@ -145,7 +148,7 @@ test("queued preview state cannot undo a seek before playback commands arrive", 
   await page.getByRole("button", { name: "Play", exact: true }).click();
 });
 
-test("three editor tabs share project and preview events without exhausting HTTP connections", async ({
+test("four editor tabs with a chat share project and preview events without exhausting HTTP connections", async ({
   context,
   page,
   request,
@@ -157,14 +160,22 @@ test("three editor tabs share project and preview events without exhausting HTTP
       })
     ).json(),
   );
-  const tabs = [page, await context.newPage(), await context.newPage()];
+  const chat = z.object({ id: z.string() }).parse(
+    await (
+      await request.post("/api/cutroom/agents/sessions", {
+        data: { projectId: project.id, provider: "codex" },
+      })
+    ).json(),
+  );
+  const tabs = [page];
+  while (tabs.length < 4) tabs.push(await context.newPage());
   const streams = tabs.map((tab) => {
-    const active = new Set<Request>();
-    tab.on("request", (request) => {
-      if (request.resourceType() === "eventsource") active.add(request);
+    const active = new Set<string>();
+    tab.on("websocket", (socket) => {
+      const { pathname } = new URL(socket.url());
+      active.add(pathname);
+      socket.on("close", () => active.delete(pathname));
     });
-    tab.on("requestfailed", (request) => active.delete(request));
-    tab.on("requestfinished", (request) => active.delete(request));
     return active;
   });
   try {
@@ -175,12 +186,13 @@ test("three editor tabs share project and preview events without exhausting HTTP
       ).toHaveText("Three tabs");
     }
     await expect
-      .poll(() =>
-        streams.map((active) =>
-          [...active].map((request) => new URL(request.url()).pathname),
-        ),
-      )
-      .toEqual(tabs.map(() => [`/api/cutroom/projects/${project.id}/events`]));
+      .poll(() => streams.map((active) => [...active].sort()))
+      .toEqual(
+        tabs.map(() => [
+          `/api/cutroom/agents/sessions/${chat.id}/events`,
+          `/api/cutroom/projects/${project.id}/events`,
+        ]),
+      );
     // These fetches use Chromium's shared HTTP/1.1 pool, unlike APIRequestContext.
     for (const tab of tabs) {
       expect(
@@ -717,6 +729,7 @@ test("playback keeps its sound and its place when a pending preview is replaced 
   await writeFile(index, source("Held first"));
   await expect(candidate.locator("#title")).toHaveText("Held first");
   await expect(live.locator("#title")).toHaveText("Before");
+  await hurryDeadlines(page);
   await writeFile(index, source("Held second"));
   await expect(candidate.locator("#title")).toHaveText("Held second");
   await expect(live.locator("#title")).toHaveText("Before");
@@ -724,7 +737,7 @@ test("playback keeps its sound and its place when a pending preview is replaced 
     page
       .getByRole("alert")
       .filter({ hasText: /^The preview did not .* in time\./ }),
-  ).toBeVisible({ timeout: 60_000 });
+  ).toBeVisible({ timeout: 25_000 });
   await expect(page.locator("iframe")).toHaveCount(1);
   await expect(live.locator("#title")).toHaveText("Before");
   await page.waitForTimeout(500);

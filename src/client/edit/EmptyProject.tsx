@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { DragEvent } from "react";
 import { FilmStrip } from "@phosphor-icons/react";
+import { hasFiles } from "../timeline/mediaDrag";
 import { useWorkspace } from "../workspace";
 import { useSource } from "./source";
 import { useTimeline } from "./timeline";
@@ -11,9 +11,6 @@ const showMedia = () =>
       ? { left: true, leftPanel: "media" }
       : { left: true },
   );
-
-const hasFiles = (event: DragEvent) =>
-  event.dataTransfer.types.includes("Files");
 
 /**
  * The first step of a project with nothing on its timeline, inside the frame its picture will fill.
@@ -40,7 +37,7 @@ export function EmptyProject({
       aria-label="Start"
       data-dropping={dropping || undefined}
       onDragOver={(event) => {
-        if (!importMedia || !hasFiles(event)) return;
+        if (!importMedia || !hasFiles(event.dataTransfer)) return;
         event.preventDefault();
         setDropping(true);
       }}
@@ -50,7 +47,7 @@ export function EmptyProject({
           setDropping(false);
       }}
       onDrop={(event) => {
-        if (!importMedia || !hasFiles(event)) return;
+        if (!importMedia || !hasFiles(event.dataTransfer)) return;
         event.preventDefault();
         setDropping(false);
         showMedia();

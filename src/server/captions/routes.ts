@@ -5,6 +5,7 @@ import { HttpError } from "../../shared/errors";
 import {
   CAPTION_WORD_TRANSFORM_DEFAULTS,
   CaptionsEditSchema,
+  CaptionsRangeSchema,
   SubtitleFormatSchema,
   SubtitleImportSchema,
   handEditsText,
@@ -16,6 +17,7 @@ import type {
   Captions,
   CaptionsEdit,
   CaptionsFiles,
+  CaptionsRange,
   CaptionsView,
 } from "../../shared/captions";
 import { TranscriptImportSchema } from "../../shared/project";
@@ -41,14 +43,15 @@ import { captionLayout, renderCaptions } from "./captions";
 import {
   CAPTIONS_TRACK_KIND,
   captionEdits,
-  captionsView,
   captionsChange,
-  compositionFrame,
+  captionsFrame,
   followTranscript,
   layoutCaptions,
+  lineStarts,
   placedCaptions,
   createCaptionsFile,
   endOfCaptions,
+  transcriptCaptions,
   transcriptCues,
 } from "./project";
 import type { PlacedCaptions } from "./project";
@@ -81,19 +84,22 @@ function changedLayout(
   if (input.lines === null) lines = undefined;
   else if (input.lines) {
     const chosen = new Set(lines?.flat());
-    const current = new Map(
-      captions.groups.map(({ words }) => [
-        words[0]!.id,
-        words.map(({ id }) => id),
-      ]),
+    const current = new Set(
+      captions.groups.map(({ words }) => words.map(({ id }) => id).join("\n")),
     );
+    const changed = new Set(
+      input.lines.filter((ids) => !current.has(ids.join("\n"))),
+    );
+    const moved = new Set([...changed].flat());
     const retained = new Set(input.lines.flat());
     const hidden =
       lines?.filter((ids) => ids.every((id) => !retained.has(id))) ?? [];
+    // Words that play twice, as a quote the video opens on does, break where they last changed.
     lines = input.lines
       .filter(
         (ids) =>
-          chosen.has(ids[0]!) || !Bun.deepEquals(current.get(ids[0]!), ids),
+          changed.has(ids) ||
+          (chosen.has(ids[0]!) && !ids.some((id) => moved.has(id))),
       )
       .concat(hidden);
   }
@@ -106,6 +112,83 @@ function changedLayout(
     highlightColor: highlightColor ?? undefined,
     wordsPerLine: wordsPerLine ?? undefined,
   };
+}
+
+/** The captions' whole list of lines, with `sent` in place of the lines its words were on. */
+function withLines(current: string[][], sent: string[][]) {
+  const words = sent.flat();
+  const all = current.flat();
+  const from = all.indexOf(words[0]!);
+  const to = from + words.length;
+  if (from < 0 || !Bun.deepEquals(all.slice(from, to), words))
+    throw new HttpError(
+      422,
+      "Keep every caption word in its original order: lines must hold each word ID between the first and the last you send, as captions_list gives them.",
+    );
+  const index = new Map(all.map((id, at) => [id, at]));
+  const keep = (kept: (at: number) => boolean) =>
+    current
+      .map((line) => line.filter((id) => kept(index.get(id)!)))
+      .filter((line) => line.length);
+  return [...keep((at) => at < from), ...sent, ...keep((at) => at >= to)];
+}
+
+function requireWords(transcript: Transcript, wordIds: readonly string[]) {
+  const known = new Set(transcript.words.map(({ id }) => id));
+  const unknown = wordIds.find((id) => !known.has(id));
+  if (unknown !== undefined)
+    throw new HttpError(404, `No transcript word has ID ${unknown}.`);
+}
+
+/** The new caption text of each word an edit corrects, by word id. */
+function correctedTexts(
+  input: Extract<CaptionsEdit, { action: "word" | "words" }>,
+  captions: Captions,
+  transcript: Transcript,
+) {
+  const shown = captionEdits(captions, transcript);
+  if (input.action === "word") {
+    if (
+      shown.get(input.wordId) !== "" &&
+      !captions.groups.some(({ words }) =>
+        words.some((word) => word.id === input.wordId),
+      )
+    )
+      throw new HttpError(
+        404,
+        "That word is not in the captions. It may be cut.",
+      );
+    return new Map([[input.wordId, input.text]]);
+  }
+  requireWords(transcript, input.wordIds.flat());
+  const spoken = new Map(
+    transcript.words.map(({ id, text }, index) => [id, { text, index }]),
+  );
+  return new Map(
+    input.wordIds.flatMap((entry) => {
+      const ids = [entry].flat();
+      const first = spoken.get(ids[0]!)!.index;
+      if (ids.some((id, at) => spoken.get(id)!.index !== first + at))
+        throw new HttpError(
+          422,
+          `The words in [${ids.join(", ")}] must be one run of neighbouring transcript words, in order.`,
+        );
+      const phrase = captionText(
+        ids.map((id) => shown.get(id) ?? spoken.get(id)!.text).join(" "),
+      );
+      const words = replaceBareWord(phrase, input.text).split(" ");
+      return ids.map(
+        (id, index) =>
+          [
+            id,
+            (index < ids.length - 1
+              ? words.slice(index, index + 1)
+              : words.slice(index)
+            ).join(" "),
+          ] as const,
+      );
+    }),
+  );
 }
 
 export function createCaptionRoutes(
@@ -136,21 +219,17 @@ export function createCaptionRoutes(
       )
     ).parsed;
 
-  /** A transcript's captions as placed in its composition, or null when it has none. */
-  const viewOf = async (project: Project, transcript: Transcript) => {
+  const viewOf = async (
+    project: Project,
+    transcript: Transcript,
+    range?: CaptionsRange,
+  ) => {
     const { content } = await readSource(project, transcript.sourceFile);
-    const parsed = await played(project, transcript.sourceFile, content);
-    const [placed, ...pieces] = (
-      await placedCaptions(project, transcript.sourceFile, parsed, false, [
-        transcript,
-      ])
-    ).filter((item) => item.captions.transcriptId === transcript.id);
-    if (!placed) return null;
-    return captionsView(
-      [placed, ...pieces],
-      await playedTranscript(project, transcript, parsed.timeline.clips),
-      transcript.sourceFile,
-      parsed,
+    return transcriptCaptions(
+      project,
+      transcript,
+      await played(project, transcript.sourceFile, content),
+      range,
     );
   };
 
@@ -163,9 +242,12 @@ export function createCaptionRoutes(
     agent: boolean,
   ) => {
     const { sourceFile } = transcript;
-    const composition = compositionFrame(html);
     const parsed = await played(project, sourceFile, html);
     const { timeline } = parsed;
+    const composition = {
+      fps: timeline.fps,
+      ...captionsFrame(parsed, timeline),
+    };
     const captioned = await placedCaptions(project, sourceFile, parsed);
     const layout = layoutCaptions(
       transcriptView(
@@ -212,17 +294,26 @@ export function createCaptionRoutes(
               label: "Captions",
             },
           }) as const;
-        const span = { start: placement.startFrame, duration };
+        const span = { start: placement.startFrame, duration, mediaStart: 0 };
+        const starts = lineStarts(span, layout.captions, timeline.fps);
         const others = captioned.flatMap((item) => {
           const clip = timeline.clips.find(({ id }) => id === item.clipId);
           return clip
-            ? [{ clip, end: endOfCaptions(clip, item, [span], timeline.fps) }]
+            ? [
+                {
+                  clip,
+                  item,
+                  end: endOfCaptions(clip, item, starts, timeline.fps),
+                },
+              ]
             : [];
         });
         const end = endOfCaptions(
           span,
           layout,
-          others.map(({ clip }) => clip),
+          others.flatMap(({ clip, item }) =>
+            lineStarts(clip, item.captions, timeline.fps),
+          ),
           timeline.fps,
         );
         const open = timeline.tracks.filter(
@@ -301,12 +392,12 @@ export function createCaptionRoutes(
     ]);
   };
 
-  /** What one edit does to a captions file's captions, checked against the first piece. */
+  /** What one edit does to a captions file's captions, with any `corrections` to its words. */
   const changeOf = async (
     project: Project,
     transcript: Transcript,
     input: Exclude<CaptionsEdit, { action: "generate" }>,
-    placed: PlacedCaptions,
+    corrections: ReadonlyMap<string, string>,
     page: string,
   ): Promise<(captions: Captions) => Captions> => {
     if (input.action === "layout")
@@ -328,49 +419,8 @@ export function createCaptionRoutes(
       }
       return (captions) => ({ ...captions, font: input.font });
     }
-    if (input.action === "words" || input.action === "transform") {
-      const known = new Set(transcript.words.map(({ id }) => id));
-      const unknown = input.wordIds.find((id) => !known.has(id));
-      if (unknown !== undefined)
-        throw new HttpError(404, `No transcript word has ID ${unknown}.`);
-    }
-    if (input.action === "words") {
-      const wordIds = new Set(input.wordIds);
-      return (captions) => {
-        const shown = captionEdits(captions, transcript);
-        const texts = new Map(
-          transcript.words.flatMap(({ id, text }) =>
-            wordIds.has(id)
-              ? [
-                  [
-                    id,
-                    replaceBareWord(
-                      shown.get(id) ?? captionText(text),
-                      input.text,
-                    ),
-                  ] as const,
-                ]
-              : [],
-          ),
-        );
-        const changed = {
-          ...captions,
-          edits: { ...captions.edits, ...Object.fromEntries(texts) },
-          groups: captions.groups.map((group) => ({
-            ...group,
-            words: group.words.map((word) => ({
-              ...word,
-              text: texts.get(word.id) ?? word.text,
-            })),
-          })),
-        };
-        return {
-          ...changed,
-          edits: Object.fromEntries(captionEdits(changed, transcript)),
-        };
-      };
-    }
     if (input.action === "transform") {
+      requireWords(transcript, input.wordIds);
       return (captions) => {
         const transforms = new Map(Object.entries(captions.wordTransforms));
         for (const id of input.wordIds) {
@@ -389,23 +439,18 @@ export function createCaptionRoutes(
         return { ...captions, wordTransforms: Object.fromEntries(transforms) };
       };
     }
-    if (
-      !placed.captions.groups.some((group) =>
-        group.words.some((word) => word.id === input.wordId),
-      )
-    )
-      throw new HttpError(
-        404,
-        "That word is not in the captions. It may be cut.",
-      );
     return (captions) => {
-      const groups = captions.groups.map((group) => ({
-        ...group,
-        words: group.words.map((word) =>
-          word.id === input.wordId ? { ...word, text: input.text } : word,
-        ),
-      }));
-      const changed = { ...captions, groups };
+      const changed = {
+        ...captions,
+        edits: { ...captions.edits, ...Object.fromEntries(corrections) },
+        groups: captions.groups.map((group) => ({
+          ...group,
+          words: group.words.map((word) => ({
+            ...word,
+            text: corrections.get(word.id) || word.text,
+          })),
+        })),
+      };
       return {
         ...changed,
         edits: Object.fromEntries(captionEdits(changed, transcript)),
@@ -442,35 +487,45 @@ export function createCaptionRoutes(
         404,
         "This transcript has no captions. Add captions first.",
       );
+    // A word that gains or loses a place of its own in the captions moves the lines around it.
+    const corrections =
+      input.action === "word" || input.action === "words"
+        ? correctedTexts(input, placed.captions, transcript)
+        : new Map<string, string>();
+    const shown = captionEdits(placed.captions, transcript);
+    const moves = [...corrections].some(
+      ([id, text]) => (text === "") !== (shown.get(id) === ""),
+    );
     let files: FileMutationInput[];
     if (
+      moves ||
       input.action === "generate" ||
       (input.action === "layout" &&
         (input.lines !== undefined ||
           input.hold !== undefined ||
           input.wordsPerLine !== undefined))
     ) {
-      if (
-        input.action === "layout" &&
-        input.lines &&
-        !Bun.deepEquals(
-          input.lines.flat(),
-          captionLayout(placed.captions, placed.frame).lines.flat(),
-        )
-      )
-        throw new HttpError(
-          422,
-          "Keep every caption word in its original order.",
-        );
+      const relaid =
+        input.action === "layout" && input.lines
+          ? {
+              ...input,
+              lines: withLines(
+                captionLayout(placed.captions, placed.frame).lines,
+                input.lines,
+              ),
+            }
+          : input;
       const followed = await followTranscript(
         project,
         transcript,
         sourceFile,
         source.content,
         await trackSettings(project, sourceFile),
-        input.action === "generate"
-          ? { style: input.style }
-          : { layout: changedLayout(placed.captions, input) },
+        relaid.action === "generate"
+          ? { style: relaid.style }
+          : relaid.action === "layout"
+            ? { layout: changedLayout(placed.captions, relaid) }
+            : { corrections },
       );
       if (
         followed!.handEdits.length &&
@@ -495,7 +550,7 @@ export function createCaptionRoutes(
         project,
         transcript,
         input,
-        placed,
+        corrections,
         source.content,
       );
       // A duplicated timeline gives each piece of split captions its own file.
@@ -525,17 +580,24 @@ export function createCaptionRoutes(
   api.use("/projects/:id/*", projectMutationGuard(reviews));
   api.get("/projects/:id/captions", async (c) => {
     const project = await store.get(c.req.param("id"));
+    const { transcriptId, ...range } = parseInput(
+      CaptionsRangeSchema,
+      c.req.query(),
+    );
     const views: CaptionsView[] = [];
     for (const transcript of (await store.document(project)).transcripts) {
-      const view = await viewOf(project, transcript).catch((error: unknown) => {
-        // A composition that is gone or unreadable has no captions to show.
-        if (
-          isMissing(error) ||
-          (error instanceof HttpError && error.status < 500)
-        )
-          return null;
-        throw error;
-      });
+      if (transcriptId && transcript.id !== transcriptId) continue;
+      const view = await viewOf(project, transcript, range).catch(
+        (error: unknown) => {
+          // A composition that is gone or unreadable has no captions to show.
+          if (
+            isMissing(error) ||
+            (error instanceof HttpError && error.status < 500)
+          )
+            return null;
+          throw error;
+        },
+      );
       if (view) views.push(view);
     }
     return c.json({ captions: views });

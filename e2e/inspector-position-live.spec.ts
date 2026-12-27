@@ -39,7 +39,10 @@ test("500 clips: position scrubs paint live, cancel cleanly and commit one undo 
   const serverRequests: string[] = [];
   let measuring = false;
   page.on("request", (r) => {
-    if (measuring && r.url().includes("/api/")) serverRequests.push(r.url());
+    // Any drag tells the background encode to wait, about once a second.
+    const encodeWaits = r.url().endsWith("/api/cutroom/media/viewer-active");
+    if (measuring && r.url().includes("/api/") && !encodeWaits)
+      serverRequests.push(r.url());
     if (r.method() === "POST" && r.url().endsWith("/commands"))
       commands.push(r.postData()!);
   });

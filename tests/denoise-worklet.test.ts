@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
+import { windowPrerollSeconds } from "@hyperframes/engine";
 import { ensureAudioFxWorklets } from "../vendor/hyperframes/packages/core/src/audio/audioFxWorklets";
 
 type Processor = {
@@ -82,12 +83,16 @@ test("a channel that drops out comes back silent instead of replaying what it he
   expect(Math.max(...right!.map(Math.abs))).toBe(0);
 });
 
-test("a render that starts on a whole second matches one that starts at zero", () => {
+const hiss = () => {
   let seed = 1;
-  const noise = () => {
+  return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 2 ** 32 - 0.5;
   };
+};
+
+test("a render that starts on a whole second matches one that starts at zero", () => {
+  const noise = hiss();
   const speech = Float32Array.from({ length: 16 * RATE }, (_, i) => {
     const t = i / RATE;
     const word = t % 0.9 < 0.5 ? 0.05 * (1 + Math.sin(t * 1.7)) : 0;
@@ -99,3 +104,39 @@ test("a render that starts on a whole second matches one that starts at zero", (
   const from = 13 * RATE;
   expect(late!.subarray(from - start)).toEqual(full!.subarray(from));
 });
+
+/** Room hiss that plays except between the two times, where the track has no clip. */
+const gapped = (seconds: number, from: number, to: number) => {
+  const noise = hiss();
+  return Float32Array.from({ length: seconds * RATE }, (_, i) =>
+    i >= from * RATE && i < to * RATE ? 0 : 0.02 * noise(),
+  );
+};
+
+test.each([2, 20])(
+  "a clip after a %i second gap starts as quiet as the last one ended",
+  (gap) => {
+    const [out] = run(denoise(), [gapped(gap + 6, 4, gap + 4)]);
+    const level = (second: number, length: number) => {
+      const from = second * RATE + LATENCY;
+      return 10 * Math.log10(energy(out!, from, from + length * RATE) / length);
+    };
+    expect(Math.abs(level(gap + 4.1, 0.6) - level(3, 1))).toBeLessThan(1);
+  },
+);
+
+test("a range that starts in a gap matches the whole render", () => {
+  const track = gapped(77, 16, 74);
+  const range = 75;
+  const { seconds } = windowPrerollSeconds(
+    { version: 1, nodes: [{ id: "n1", type: "denoise" }] },
+    10,
+    300,
+  );
+  const start = range - seconds;
+  const [full] = run(denoise(), [track]);
+  const [late] = run(denoise(), [track.subarray(start * RATE)]);
+  expect(late!.subarray((range - start) * RATE)).toEqual(
+    full!.subarray(range * RATE),
+  );
+}, 20_000);

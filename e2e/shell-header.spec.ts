@@ -56,6 +56,63 @@ test("a notice stays readable beside the open code panel and covers no control o
   expect(layout.onPicture).toBe(false);
 });
 
+test("a long project name uses the header's free room, and a notice stays clear of it", async ({
+  page,
+  request,
+}) => {
+  const name = "Space Q&A with the whole night crew, second cut for the client";
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", { data: { name } })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(
+    page.getByRole("button", { name: "Export", exact: true }),
+  ).toBeVisible();
+  const switcher = page.locator(".project-switcher");
+  const notice = page.locator(".shell-notice .toast");
+  for (const [width, shown] of [
+    [1720, 1],
+    [1366, 1],
+    [1024, 0.7],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const panel of ["open", "closed"]) {
+      await expect
+        .poll(
+          () =>
+            switcher
+              .locator("span")
+              .evaluate((text) => text.clientWidth / text.scrollWidth),
+          `${width}px, side panel ${panel}`,
+        )
+        .toBeGreaterThanOrEqual(shown);
+      await page.keyboard.press("F9");
+      await expect(notice).toContainText("Open a file from Media to place it.");
+      const gaps = await notice.evaluate((toast) => {
+        const box = toast.getBoundingClientRect();
+        const text = toast.querySelector("span")!;
+        const last = [
+          ...document.querySelectorAll(".shell-head-left button"),
+        ].at(-1)!;
+        const end = document.querySelector(".shell-head-end")!;
+        return {
+          before: box.left - last.getBoundingClientRect().right,
+          after: end.getBoundingClientRect().left - box.right,
+          cut: text.scrollHeight > text.clientHeight,
+        };
+      });
+      expect(gaps.before, `${width}px, ${panel}`).toBeGreaterThan(0);
+      expect(gaps.after, `${width}px, ${panel}`).toBeGreaterThan(0);
+      expect(gaps.cut, `${width}px, ${panel}`).toBe(false);
+      await page
+        .getByRole("button", { name: "Left panel", exact: true })
+        .click();
+    }
+  }
+});
+
 test("leaving fullscreen from the viewer's bar returns focus to the Fullscreen button", async ({
   page,
   request,

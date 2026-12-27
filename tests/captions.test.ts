@@ -1,14 +1,20 @@
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { z } from "zod";
 import { CaptionsViewSchema } from "../src/shared/captions";
 import {
+  TranscriptEditSchema,
   TranscriptImportedSchema,
+  TranscriptListSchema,
   TranscriptSchema,
   TranscriptViewSchema,
 } from "../src/shared/project";
+import { LintReportSchema } from "../src/shared/lint";
+import { AGENT_HEADER } from "../src/shared/review";
+import { ReviewChangesSchema } from "../src/shared/timeline/reviewChanges";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import {
   groupWords,
@@ -16,9 +22,15 @@ import {
   renderCaptions,
 } from "../src/server/captions/captions";
 import { createCaptionRoutes } from "../src/server/captions/routes";
+import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createLinter } from "../src/server/hyperframes/lint";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
+import { NearbyCaptionsSchema } from "../src/shared/captionLines";
+import type { NearbyCaptions } from "../src/shared/captionLines";
+import { nearbyCaptions } from "../src/server/captions/nearby";
+import { captionLinesAt } from "../src/client/edit/nearbyCaptions";
+import { createProjectRoutes } from "../src/server/projects/routes";
 import { projectFixture } from "./project-fixture";
 
 const source = `<!doctype html><html><head></head><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="12"><video id="talk" class="clip" src="talk.mp4" data-start="0" data-duration="12" data-track-index="0"></video></main></body></html>`;
@@ -105,6 +117,37 @@ test("captions placed after another clip use its exact end in the SRT", async ()
   }
 });
 
+test("captions go in a scene whose content is inside a template", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    await writeFile(
+      join(project.path, "scene.html"),
+      `<template>${source.slice(source.indexOf("<main"), source.indexOf("</body>")).replace('data-width="1920" data-height="1080"', 'data-width="1080" data-height="1920" data-fps="24"')}</template>`,
+    );
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        sourceFile: "scene.html",
+        words,
+      }),
+    );
+    const { file, cues, stale } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", { action: "generate", transcriptId }),
+    );
+    expect(cues.map(({ text }) => text)).toEqual([
+      "Make room now.",
+      "Cut this",
+      "Keep going",
+    ]);
+    expect(stale).toBe(false);
+    expect(await readFile(join(project.path, file), "utf8")).toContain(
+      'data-width="1080"',
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("adding captions is named for the step in Changes, not as a composition edit", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
@@ -131,7 +174,117 @@ test("adding captions is named for the step in Changes, not as a composition edi
   }
 });
 
-test("captions keep short words, at double speed too, and leave out what a cut left of one", async () => {
+test("an agent's caption words, line breaks, markers and track settings wait in Review until accepted or undone", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const agent = async (path: string, body: unknown) => {
+    const response = await fixture.app.request(
+      `/api/cutroom/projects/${project.id}${path}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [AGENT_HEADER]: "external",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    expect(response.ok, await response.clone().text()).toBe(true);
+  };
+  const waiting = async () =>
+    ReviewChangesSchema.parse(
+      await json("/timeline/changes?composition=index.html", "POST", {
+        view: "review",
+      }),
+    ).changes;
+  const revision = async () =>
+    TimelineViewSchema.parse(await json("/timeline")).revision;
+  try {
+    const { id } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    await json("/captions", "POST", {
+      action: "word",
+      transcriptId: id,
+      wordId: "w2",
+      text: "Rooms",
+    });
+    expect(await waiting()).toEqual([]);
+
+    const captions = TimelineViewSchema.parse(
+      await json("/timeline"),
+    ).timeline.clips.find(({ captions }) => captions)!.id;
+
+    const word = {
+      action: "word",
+      transcriptId: id,
+      wordId: "w1",
+      text: "Made",
+    };
+    const layout = {
+      action: "layout",
+      transcriptId: id,
+      lines: [["w1"], ["w2", "w3"], ["w4", "w5"], ["w6", "w7"]],
+    };
+    for (const [path, body, label] of [
+      ["/captions", word, "Edit a caption word"],
+      ["/captions", layout, "Change caption layout"],
+    ] as const) {
+      await agent(path, body);
+      const changes = await waiting();
+      expect(changes).toMatchObject([{ label, clipIds: [captions] }]);
+      await json("/review/changes/accept", "POST");
+      expect(await waiting()).toEqual([]);
+    }
+
+    for (const [command, label] of [
+      [
+        { type: "setMarker", id: "hook", frame: 45, name: "Hook" },
+        "Set marker at 00:00:01:15",
+      ],
+      [{ type: "setTrack", index: 0, name: "Camera" }, "Camera"],
+    ] as const) {
+      await agent("/commands", {
+        expectedRevision: await revision(),
+        commands: [command],
+      });
+      const [change, ...rest] = await waiting();
+      expect(rest).toEqual([]);
+      expect(change!.label).toContain(label);
+      await json("/history/undo", "POST", { entryId: change!.historyId });
+      expect(await waiting()).toEqual([]);
+    }
+
+    // Put back by hand, a change leaves Review whatever else the owner has changed since.
+    const own = async (command: unknown) =>
+      json("/commands", "POST", {
+        expectedRevision: await revision(),
+        commands: [command],
+      });
+    await agent("/commands", {
+      expectedRevision: await revision(),
+      commands: [{ type: "setMarker", id: "beat", frame: 60, name: "Beat" }],
+    });
+    await agent("/captions", { ...word, wordId: "w4", text: "Then" });
+    expect(await waiting()).toHaveLength(2);
+    await own({ type: "setRange", in: 10, out: 60 });
+    await own({ type: "removeMarker", id: "beat" });
+    await json("/captions", "POST", { ...word, wordId: "w5", text: "Mine" });
+    await json("/captions", "POST", {
+      ...word,
+      wordId: "w4",
+      text: words[3]!.text,
+    });
+    expect(await waiting()).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("captions keep short words, sped up too, and leave out what a cut left of one", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
     const transcript = TranscriptSchema.parse(
@@ -165,6 +318,14 @@ test("captions keep short words, at double speed too, and leave out what a cut l
     expect(await generate()).toEqual(["It costs a lot.", "Gone."]);
     await writeFile(
       path,
+      (await readFile(path, "utf8")).replace(
+        'data-start="0" data-duration="6" data-playback-rate="2"',
+        'data-start="0" data-duration="2" data-playback-rate="6"',
+      ),
+    );
+    expect((await generate()).join(" ")).toBe("It costs a lot. Gone.");
+    await writeFile(
+      path,
       source
         .replace(
           'data-duration="12" data-track',
@@ -176,7 +337,129 @@ test("captions keep short words, at double speed too, and leave out what a cut l
         ),
     );
     expect(await generate()).toEqual(["It costs a lot."]);
+    // A video that opens on a frame of "Gone." captions it only in the talk.
+    await writeFile(
+      path,
+      source.replace(
+        /<video.*<\/video>/,
+        '<video id="scrap" class="clip" src="talk.mp4" data-start="0" data-duration="0.033333" data-media-start="4.283333" data-track-index="0"></video><video id="talk" class="clip" src="talk.mp4" data-start="0.033333" data-duration="11.966667" data-track-index="0"></video>',
+      ),
+    );
+    expect(await generate()).toEqual(["It costs a lot.", "Gone."]);
   } finally {
+    await fixture.close();
+  }
+});
+
+test("captions written before short words were kept still follow a script cut, and gain those words", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const path = join(project.path, "index.html");
+    await writeFile(
+      path,
+      (await readFile(path, "utf8")).replace(
+        'data-start="0" data-duration="12"',
+        'data-start="0" data-duration="6" data-playback-rate="2"',
+      ),
+    );
+    const spoken = [
+      { id: "w1", text: "It", start: 1, end: 1.4 },
+      { id: "w2", text: "costs", start: 1.4, end: 1.9 },
+      { id: "w4", text: "lot.", start: 1.96, end: 2.5 },
+      { id: "w5", text: "Really.", start: 4, end: 4.6 },
+    ];
+    const { id } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: spoken,
+      }),
+    );
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    // The earlier file never had the short word, which its transcript holds.
+    const metadata = join(project.path, "cutroom.json");
+    const saved = JSON.parse(await readFile(metadata, "utf8"));
+    saved.transcripts[0].words.splice(2, 0, {
+      id: "w3",
+      text: "a",
+      start: 1.9,
+      end: 1.96,
+    });
+    await writeFile(metadata, JSON.stringify(saved));
+    const read = async () =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json("/captions")).captions[0]!;
+    expect((await read()).handEdits).toEqual([]);
+    await json(`/transcripts/${id}/cuts`, "POST", {
+      action: "cut",
+      wordIds: ["w5"],
+    });
+    const { cues, stale } = await read();
+    expect(cues.map(({ text }) => text)).toEqual(["It costs a lot."]);
+    expect(stale).toBe(false);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("lint names captions that miss a word the timeline plays, until they are updated or their track is locked", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const editor = createHyperframesApi(fixture.store, fixture.review);
+  fixture.app.route("/api", editor);
+  try {
+    const { id } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: words.filter((word) => word.id !== "w2"),
+      }),
+    );
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    const found = async (scope = "") => {
+      const response = await fixture.app.request(
+        `/api/projects/${project.id}/lint${scope}`,
+      );
+      return LintReportSchema.parse(await response.json()).findings.filter(
+        ({ code }) => code === "captions_out_of_date",
+      );
+    };
+    expect(await found()).toEqual([]);
+    const metadata = join(project.path, "cutroom.json");
+    const saved = JSON.parse(await readFile(metadata, "utf8"));
+    saved.transcripts[0].words.splice(1, 0, words[1]);
+    await writeFile(metadata, JSON.stringify(saved));
+    const missing = [
+      expect.objectContaining({
+        severity: "warning",
+        file: "index.html",
+        message:
+          "The captions for talk.mp4 don't match the words the timeline plays or its picture size.",
+        fixHint: expect.stringContaining(`transcriptId ${id}.`),
+      }),
+    ];
+    expect(await found()).toEqual(missing);
+    expect(await found("?composition=index.html")).toEqual(missing);
+
+    const lock = async (locked: boolean) => {
+      const { revision, timeline } = TimelineViewSchema.parse(
+        await json("/timeline"),
+      );
+      const { track } = timeline.clips.find(
+        ({ kind }) => kind === "composition",
+      )!;
+      await json("/commands", "POST", {
+        expectedRevision: revision,
+        commands: [{ type: "setTrack", index: track, locked }],
+      });
+    };
+    await lock(true);
+    expect(await found()).toEqual([]);
+    await lock(false);
+    expect(await found()).toEqual(missing);
+
+    await json("/captions", "POST", { action: "generate", transcriptId: id });
+    expect(await found()).toEqual([]);
+  } finally {
+    await editor.dispose();
     await fixture.close();
   }
 });
@@ -263,6 +546,219 @@ test("captions follow script cuts in the same undo step, and keep a corrected wo
     expect(
       await Bun.file(join(project.path, "compositions/captions.html")).exists(),
     ).toBe(false);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a Script cut and its Undo answer with the caption line to show at the playhead", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  fixture.app.route(
+    "/history",
+    createProjectRoutes(
+      fixture.store,
+      fixture.review,
+      undefined,
+      undefined,
+      createTimelineRoutes(fixture.store, fixture.review).timelineSnapshot,
+    ),
+  );
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const cutWords = (ids: string[], captionTimes: number[]) =>
+      json(`/transcripts/${transcript.id}/cuts`, "POST", {
+        wordIds: ids,
+        action: "cut",
+        captionTimes,
+      });
+    const undo = async (captionTimes: number[]) => {
+      const response = await fixture.app.request(
+        `/history/projects/${project.id}/history/undo`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ composition: "index.html", captionTimes }),
+        },
+      );
+      return z
+        .object({ nearbyCaptions: NearbyCaptionsSchema })
+        .parse(await response.json()).nearbyCaptions;
+    };
+    const at = async (captions: NearbyCaptions, seconds: number) => {
+      const view = TimelineViewSchema.parse(await json("/timeline"));
+      return captionLinesAt(captions, view, seconds * 30)?.map(
+        ({ html, at }) => [
+          html && parseSourceDocument(html).document.body.textContent,
+          Number(at.toFixed(3)),
+        ],
+      );
+    };
+
+    const { nearbyCaptions } = TranscriptEditSchema.parse(
+      await cutWords(["w1", "w2", "w3", "w4", "w5"], [5]),
+    );
+    const { cues } = CaptionsViewSchema.parse(
+      ((await json("/captions")) as { captions: unknown[] }).captions[0],
+    );
+    expect(cues).toMatchObject([{ start: 3, text: "Keep going" }]);
+    expect(await at(nearbyCaptions!, 4)).toEqual([["Keep going", 1]]);
+
+    const back = await undo([4]);
+    expect(await at(back, 4.5)).toEqual([["Cut this", 0.5]]);
+    // Between two lines there is no caption, and the next words are there to go on to.
+    expect(await at(back, 3.5)).toEqual([[null, 0]]);
+    expect(await at(back, 7.5)).toEqual([["Keep going", 0.5]]);
+
+    // Razored in two, each clip shows its own part of the file.
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", clipIds: [clipId], at: 150 }],
+    });
+    const split = TranscriptEditSchema.parse(await cutWords(["w6"], [4]));
+    expect(await at(split.nearbyCaptions!, 4.5)).toEqual([["Cut this", 0.5]]);
+    expect(await at(split.nearbyCaptions!, 5.5)).toEqual([["Cut this", 1.5]]);
+    expect(await at(split.nearbyCaptions!, 7.5)).toEqual([["going", 0.4]]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a quote the video opens on has captions there and in the talk, corrected together", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const clip = (id: string, start: number, length: number, from: number) =>
+      `<video id="${id}" class="clip" src="talk.mp4" data-start="${start}" data-duration="${length}" data-media-start="${from}" data-track-index="0"></video>`;
+    await writeFile(
+      join(project.path, "index.html"),
+      source.replace(
+        /<video.*<\/video>/,
+        clip("quote", 0, 1.5, 6.9) + clip("talk", 1.5, 10.5, 0),
+      ),
+    );
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const edit = async (body: object) => {
+      const view = CaptionsViewSchema.parse(
+        await json("/captions", "POST", { transcriptId, ...body }),
+      );
+      expect(view.stale).toBe(false);
+      return view.cues.map(({ start, text }) => [start, text]);
+    };
+    expect(await edit({ action: "generate" })).toEqual([
+      [0.1, "Keep going"],
+      [2.5, "Make room now."],
+      [5.5, "Cut this"],
+      [8.5, "Keep going"],
+    ]);
+    const corrected = await edit({
+      action: "word",
+      wordId: "w6",
+      text: "Keeps",
+    });
+    expect(corrected.map(([, text]) => text)).toEqual([
+      "Keeps going",
+      "Make room now.",
+      "Cut this",
+      "Keeps going",
+    ]);
+    // A line split or joined in one place changes in both.
+    const rest = [
+      ["w1", "w2", "w3"],
+      ["w4", "w5"],
+    ];
+    const split = await edit({
+      action: "layout",
+      lines: [["w6"], ["w7"], ...rest, ["w6", "w7"]],
+    });
+    expect(split.filter(([, text]) => text === "going")).toHaveLength(2);
+    const joined = await edit({
+      action: "layout",
+      lines: [["w6", "w7"], ...rest, ["w6"], ["w7"]],
+    });
+    expect(joined).toEqual(corrected);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a name heard as two words is corrected in the talk and in a quote that plays all or half of it", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const heard = [
+      ["Now", 1, 1.4],
+      ["and", 2, 2.4],
+      ["later.", 2.5, 3],
+      ["Cut", 7, 7.3],
+      ["room", 7.4, 7.8],
+      ["works.", 7.9, 8.3],
+    ] as const;
+    const clip = (id: string, start: number, length: number, from: number) =>
+      `<video id="${id}" class="clip" src="talk.mp4" data-start="${start}" data-duration="${length}" data-media-start="${from}" data-track-index="0"></video>`;
+    const page = join(project.path, "index.html");
+    await writeFile(
+      page,
+      source.replace(
+        /<video.*<\/video>/,
+        clip("quote", 0, 1.5, 6.9) + clip("talk", 1.5, 10.5, 0),
+      ),
+    );
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: heard.map(([text, start, end], index) => ({
+          id: `w${index + 1}`,
+          text,
+          start,
+          end,
+        })),
+      }),
+    );
+    const edit = async (body: object) => {
+      const view = CaptionsViewSchema.parse(
+        await json("/captions", "POST", { transcriptId, ...body }),
+      );
+      expect(view).toMatchObject({ stale: false, handEdits: [] });
+      return view.cues.map(({ text }) => text);
+    };
+    const correct = (text: string) =>
+      edit({ action: "words", wordIds: [["w4", "w5"]], text });
+    await edit({ action: "generate" });
+    expect(await correct("Cutroom")).toEqual([
+      "Cutroom works.",
+      "Now",
+      "and later.",
+      "Cutroom works.",
+    ]);
+
+    // The quote now opens on "room", so nothing there says "Cutroom".
+    await writeFile(
+      page,
+      (await readFile(page, "utf8")).replace(
+        'data-media-start="6.9"',
+        'data-media-start="7.35"',
+      ),
+    );
+    const half = ["room works.", "Now", "and later.", "Cutroom works."];
+    expect(await edit({ action: "generate" })).toEqual(half);
+    expect(await correct("CutRoom")).toEqual(
+      half.map((line) => line.replace("Cutroom", "CutRoom")),
+    );
   } finally {
     await fixture.close();
   }
@@ -576,7 +1072,136 @@ test("a split captions clip exports every piece, one cue where its pieces meet a
         "4\n00:00:05,500 --> 00:00:07,000\nKeep the ending\n",
       ].join("\n"),
     );
+    // An agent listing the captions reads the same lines.
+    const { captions } = z
+      .object({ captions: z.array(CaptionsViewSchema) })
+      .parse(await json("/captions"));
+    expect(captions[0]!.cues.map(({ text }) => text)).toEqual([
+      "Make room",
+      "Cut these words",
+      "Cut these words",
+      "Keep the ending",
+    ]);
   } finally {
+    await fixture.close();
+  }
+});
+
+test("captions read for a stretch give its lines across a split clip, and sending some lines back leaves the others", async () => {
+  const { fixture, json, project } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/subtitles", "POST", {
+        mediaPath: "talk.mp4",
+        format: "srt",
+        text: "1\n00:00:00,500 --> 00:00:02,000\nMake room\n\n2\n00:00:02,500 --> 00:00:04,000\nCut these words\n\n3\n00:00:04,500 --> 00:00:06,000\nKeep the ending\n",
+      }),
+    );
+    const { clipId } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const read = async (query = "") =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json(`/captions${query}`)).captions[0]!;
+    const texts = async (query?: string) =>
+      (await read(query)).cues.map(({ text }) => text);
+    const layout = (lines: string[][]) => ({
+      action: "layout",
+      transcriptId: transcript.id,
+      lines,
+    });
+    const whole = await read();
+    const { lines } = whole.layout;
+
+    await json("/captions", "POST", layout([lines[1]!.slice(0, 1)]));
+    expect(await texts()).toEqual([
+      "Make room",
+      "Cut",
+      "these words",
+      "Keep the ending",
+    ]);
+    await json("/captions", "POST", layout([lines[1]!]));
+    expect((await read()).layout).toEqual(whole.layout);
+    const skipped = await fixture.request(
+      `/projects/${project.id}/captions`,
+      "POST",
+      layout([lines[0]!, lines[2]!]),
+    );
+    expect(skipped.status).toBe(422);
+
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", at: 90, clipIds: [clipId] }],
+    });
+    expect(await texts()).toEqual(whole.cues.map(({ text }) => text));
+    const ending = await read("?from=4.6&to=6");
+    expect(ending.cues.map(({ text }) => text)).toEqual(["Keep the ending"]);
+    expect(ending.layout.lines).toEqual([lines[2]!]);
+    expect((await read("?from=2.2&to=2.4")).layout.lines).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("the preview gives each piece of razored captions only the lines it shows", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const editor = createHyperframesApi(fixture.store, fixture.review);
+  fixture.app.route("/editor", editor);
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { clipId, file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", {
+        action: "generate",
+        transcriptId: transcript.id,
+      }),
+    );
+    const pieces = async () => {
+      const response = await fixture.app.request(
+        `/editor/projects/${project.id}/preview`,
+      );
+      const { document } = parseSourceDocument(await response.text());
+      return [...document.querySelectorAll(".caption-stage")].map((stage) =>
+        [...stage.querySelectorAll(".caption-group")].map(
+          (line) => line.textContent,
+        ),
+      );
+    };
+    const all = ["Make room now.", "Cut this", "Keep going"];
+    expect(await pieces()).toEqual([all]);
+
+    // The razor lands inside the second line, which both of its pieces show.
+    await json("/commands", "POST", {
+      expectedRevision: TimelineViewSchema.parse(await json("/timeline"))
+        .revision,
+      commands: [{ type: "split", clipIds: [clipId], at: 135 }],
+    });
+    expect(await pieces()).toEqual([
+      ["Make room now.", "Cut this"],
+      ["Cut this", "Keep going"],
+    ]);
+
+    // A stylesheet that counts the lines needs them all.
+    const path = join(project.path, file);
+    await writeFile(
+      path,
+      (await readFile(path, "utf8")).replace(
+        "</style>",
+        ".caption-group:nth-child(2){color:red}</style>",
+      ),
+    );
+    expect(await pieces()).toEqual([all, all]);
+  } finally {
+    await editor.dispose();
     await fixture.close();
   }
 });
@@ -696,6 +1321,141 @@ test("a name misheard throughout is corrected in one undo step, cut words and pu
           .status,
       ).toBe(200);
     expect(await shown()).toBe("Meet cutrum. Cutrum cuts now");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a name heard as two words is corrected everywhere at once, and follows cuts as one word", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const heard = [
+      ["Open", 1, 1.4],
+      ["“Cut", 1.5, 1.8],
+      ["Room”.", 1.9, 2.6],
+      ["Cutroom", 4, 4.5],
+      ["and", 4.6, 5],
+      ["cut", 5.1, 5.4],
+      ["room", 5.5, 6],
+    ] as const;
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words: heard.map(([text, start, end], index) => ({
+          id: `w${index + 1}`,
+          text,
+          start,
+          end,
+        })),
+      }),
+    );
+    const ids = transcript.words.map(({ id }) => id);
+    const captions = async () =>
+      CaptionsViewSchema.parse(
+        ((await json("/captions")) as { captions: unknown[] }).captions[0],
+      );
+    const shown = async () => (await captions()).cues.map(({ text }) => text);
+    const correct = (text: string) =>
+      json("/captions", "POST", {
+        action: "words",
+        transcriptId: transcript.id,
+        wordIds: [[ids[1], ids[2]], ids[3], [ids[5], ids[6]]],
+        text,
+      });
+    const cut = (action: "cut" | "restore", ...at: number[]) =>
+      json(`/transcripts/${transcript.id}/cuts`, "POST", {
+        action,
+        wordIds: at.map((index) => ids[index]),
+      });
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    const before = await captions();
+
+    for (const wordIds of [[[ids[1], ids[3]]], [[ids[2], ids[1]]]]) {
+      const refused = await fixture.request(
+        `/projects/${project.id}/captions`,
+        "POST",
+        {
+          action: "words",
+          transcriptId: transcript.id,
+          wordIds,
+          text: "Kutroom",
+        },
+      );
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain(
+        "must be one run of neighbouring transcript words, in order",
+      );
+    }
+    expect(await captions()).toEqual(before);
+
+    await correct("Kutroom");
+    const after = await captions();
+    expect(after.cues).toEqual([
+      { ...before.cues[0]!, text: "Open “Kutroom”." },
+      { ...before.cues[1]!, text: "Kutroom and Kutroom" },
+    ]);
+    expect(after).toMatchObject({ stale: false, handEdits: [] });
+
+    await cut("cut", 0);
+    expect(await shown()).toEqual(["“Kutroom”.", "Kutroom and Kutroom"]);
+    await cut("cut", 5, 6);
+    expect(await shown()).toEqual(["“Kutroom”.", "Kutroom and"]);
+    // A half left playing shows what was said, since the word that spoke for it is gone.
+    await cut("restore", 5, 6);
+    await cut("cut", 1, 5);
+    const halves = await captions();
+    expect(halves.cues.map(({ text }) => text)).toEqual([
+      "Room”.",
+      "Kutroom and room",
+    ]);
+    expect(halves).toMatchObject({
+      stale: false,
+      handEdits: [],
+      edits: { [ids[2]!]: "" },
+    });
+    await cut("restore", 0, 1, 5);
+    expect(await captions()).toMatchObject({
+      cues: after.cues,
+      stale: false,
+      handEdits: [],
+    });
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    expect((await captions()).cues).toEqual(after.cues);
+
+    const view = async () => TimelineViewSchema.parse(await json("/timeline"));
+    const { timeline } = await view();
+    const { track } = timeline.clips.find(({ id }) => id === before.clipId)!;
+    for (const command of [
+      { type: "setTrack", index: track, locked: true },
+      { type: "removeRange", from: 90, to: 110, ripple: true },
+    ])
+      await json("/commands", "POST", {
+        expectedRevision: (await view()).revision,
+        commands: [command],
+      });
+    await json("/captions", "POST", {
+      action: "word",
+      transcriptId: transcript.id,
+      wordId: ids[0],
+      text: "Start",
+    });
+    expect(await captions()).toMatchObject({ stale: true, handEdits: [] });
+    for (let step = 0; step < 3; step++)
+      await fixture.request(`/projects/${project.id}/history/undo`, "POST");
+
+    await correct("Cut Room");
+    expect(await shown()).toEqual([
+      "Open “Cut Room”.",
+      "Cut Room and Cut Room",
+    ]);
+    await fixture.request(`/projects/${project.id}/history/undo`, "POST");
+    expect((await captions()).cues).toEqual(after.cues);
   } finally {
     await fixture.close();
   }
@@ -1072,6 +1832,80 @@ test("caption word transforms merge by property and follow words through Cut, Re
   }
 });
 
+test("an agent's caption word is undone on its own after other words changed, but not after the same one did", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  try {
+    const { id: transcriptId } = TranscriptSchema.parse(
+      await json("/transcripts/import", "POST", {
+        mediaPath: "talk.mp4",
+        words,
+      }),
+    );
+    const { file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", { action: "generate", transcriptId }),
+    );
+    const saved = () => readFile(join(project.path, file), "utf8");
+    const own = (change: object) =>
+      json("/captions", "POST", { transcriptId, ...change });
+    const agent = async (change: object) => {
+      const response = await fixture.app.request(
+        `/api/cutroom/projects/${project.id}/captions`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            [AGENT_HEADER]: "external",
+          },
+          body: JSON.stringify({ transcriptId, ...change }),
+        },
+      );
+      expect(response.ok, await response.clone().text()).toBe(true);
+      return (await fixture.store.history(project)).list().at(-1)!.id;
+    };
+    const undo = async (entryId: string) =>
+      (
+        await fixture.request(`/projects/${project.id}/history/undo`, "POST", {
+          entryId,
+        })
+      ).status;
+    const text = (wordId: string, text: string) => ({
+      action: "word",
+      wordId,
+      text,
+    });
+    const place = (wordId: string, x: number) => ({
+      action: "transform",
+      wordIds: [wordId],
+      transform: { x },
+    });
+    const mine = [text("w2", "a <b> &"), text("w4", "Trim"), place("w1", 12)];
+
+    for (const change of mine) await own(change);
+    const without = await saved();
+    await json("/history/undo", "POST");
+    await json("/history/undo", "POST");
+    await json("/history/undo", "POST");
+
+    const word = await agent(text("w1", "Made"));
+    const placement = await agent(place("w5", 30));
+    for (const change of mine) await own(change);
+    const both = await saved();
+    expect(await undo(placement)).toBe(200);
+    expect(await undo(word)).toBe(200);
+    expect(await saved()).toBe(without);
+    await json("/history/redo", "POST");
+    await json("/history/redo", "POST");
+    expect(readCaptions(await saved())).toEqual(readCaptions(both));
+
+    await own(text("w1", "Built"));
+    const standing = await saved();
+    expect(await undo(word)).toBe(409);
+    expect(await saved()).toBe(standing);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("captions follow a ripple delete on the timeline in the same undo step, unless their track is locked", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {
@@ -1127,6 +1961,134 @@ test("captions follow a ripple delete on the timeline in the same undo step, unl
     });
   } finally {
     await fixture.close();
+  }
+});
+
+/** One take of a camera, a screen and a separate microphone, linked, in three pieces of 4 s. */
+async function recordedTake(mediaPath: "cam.mp4" | "mic.wav") {
+  const { fixture, project, json } = await captionsFixture();
+  const sources = ["color=gray:s=64x36:r=30:d=12", "sine=frequency=440:d=12"];
+  execFileSync("ffmpeg", [
+    ...["-v", "error"],
+    ...sources.flatMap((source) => ["-f", "lavfi", "-i", source]),
+    join(project.path, "cam.mp4"),
+    ...["-map", "1:a", join(project.path, "mic.wav")],
+  ]);
+  await Bun.write(
+    join(project.path, "scr.mp4"),
+    Bun.file(join(project.path, "cam.mp4")),
+  );
+  const timing = 'data-start="0" data-duration="12" data-link="take"';
+  await writeFile(
+    join(project.path, "index.html"),
+    source.replace(
+      /<video.*<\/video>/,
+      `<video id="scr" src="scr.mp4" muted ${timing} data-track-index="0"></video><video id="cam" src="cam.mp4" muted ${timing} data-track-index="1"></video><audio id="cam-sound" src="cam.mp4" ${timing} data-track-index="2"></audio><audio id="mic" src="mic.wav" ${timing} data-track-index="3"></audio>`,
+    ),
+  );
+  const { id: transcriptId } = TranscriptSchema.parse(
+    await json("/transcripts/import", "POST", { mediaPath, words }),
+  );
+  const timeline = async () =>
+    TimelineViewSchema.parse(await json("/timeline"));
+  const edit = async (...commands: unknown[]) =>
+    json("/commands", "POST", {
+      expectedRevision: (await timeline()).revision,
+      commands,
+    });
+  const on = async (track: number) =>
+    (await timeline()).timeline.clips
+      .filter((clip) => clip.track === track)
+      .toSorted((a, b) => a.start - b.start);
+  const enable = async (track: number, ...enabled: boolean[]) =>
+    edit(
+      ...(await on(track)).map(({ id }, at) => ({
+        type: "setClip",
+        clipId: id,
+        enabled: enabled[at],
+      })),
+    );
+  await edit(
+    { type: "setSource", src: "cam.mp4", role: "camera" },
+    { type: "setSource", src: "scr.mp4", role: "screen" },
+    { type: "split", at: 100 },
+    { type: "split", at: 190 },
+  );
+  await json("/captions", "POST", { action: "generate", transcriptId });
+  const heard = async () => {
+    const { transcripts } = TranscriptListSchema.parse(
+      await json("/transcripts"),
+    );
+    const { captions } = z
+      .object({ captions: z.array(CaptionsViewSchema) })
+      .parse(await json("/captions"));
+    const { text } = z
+      .object({ text: z.string() })
+      .parse(await json(`/captions/${transcriptId}/export?format=srt`));
+    const words = transcripts[0]!.words.filter(({ cut }) => !cut);
+    const lines = captions[0]?.cues.map((cue) => cue.text) ?? [];
+    expect(captions[0]?.stale ?? false).toBe(false);
+    expect(lines.join(" ")).toBe(words.map(({ text }) => text).join(" "));
+    expect(text.split("\n").filter((line) => /^[A-Z]/.test(line))).toEqual(
+      lines,
+    );
+    return lines;
+  };
+  const cut = (action: "cut" | "restore", ...wordIds: string[]) =>
+    json(`/transcripts/${transcriptId}/cuts`, "POST", { action, wordIds });
+  return { fixture, edit, enable, on, heard, cut };
+}
+
+const ALL = ["Make room now.", "Cut this", "Keep going"];
+
+test("a separate microphone keeps the camera's words heard, whichever picture a scene shows", async () => {
+  const take = await recordedTake("cam.mp4");
+  const { edit, enable, heard } = take;
+  try {
+    expect(await heard()).toEqual(ALL);
+    for (const soundOff of [
+      () => enable(2, false, false, false),
+      () => edit({ type: "setTrack", index: 2, muted: true }),
+    ]) {
+      await soundOff();
+      await edit({ type: "setScene", from: 100, to: 190, scene: "screen" });
+      expect((await take.on(1)).map(({ enabled }) => enabled)).toEqual([
+        true,
+        false,
+        true,
+      ]);
+      expect(await heard()).toEqual(ALL);
+      await enable(2, true, true, true);
+      await edit({ type: "setTrack", index: 2, muted: false });
+      await edit({ type: "setScene", from: 100, to: 190, scene: "camera" });
+    }
+
+    // Each piece is judged alone: one camera sound left on, then its microphone off too.
+    await edit({ type: "setScene", from: 100, to: 190, scene: "screen" });
+    await enable(2, true, false, false);
+    expect(await heard()).toEqual(ALL);
+    await enable(3, true, false, true);
+    expect(await heard()).toEqual(["Make room now.", "Keep going"]);
+    await enable(3, true, true, true);
+    expect(await heard()).toEqual(ALL);
+
+    // Script cuts words under the hidden picture from every recording, and gives them back.
+    const end = (await take.on(3)).at(-1);
+    await take.cut("cut", "w4", "w5");
+    expect(await heard()).toEqual(["Make room now.", "Keep going"]);
+    const spans = async (track: number) =>
+      (await take.on(track)).map(({ start, duration }) => [start, duration]);
+    expect(await spans(3)).toEqual(await spans(1));
+    await take.cut("restore", "w4", "w5");
+    expect(await heard()).toEqual(ALL);
+    expect((await take.on(3)).at(-1)).toEqual(end);
+
+    // With no sound left anywhere, a scene still takes no words.
+    await enable(2, false, false, false);
+    await edit({ type: "setTrack", index: 3, muted: true });
+    expect(await heard()).toEqual(ALL);
+  } finally {
+    await take.fixture.close();
   }
 });
 
@@ -1949,6 +2911,24 @@ test("lines broken by hand keep their breaks in a new format", async () => {
   }
 });
 
+test("captions opened again are not taken for hand edits after a word was moved up, then sideways", async () => {
+  const f = await handEditedCaptions((html) => {
+    const { captions, frame, fileDuration } = readCaptions(html)!;
+    return renderCaptions(
+      { ...captions, wordTransforms: { w1: { y: -8, x: 10 } } },
+      frame,
+      fileDuration,
+      "",
+    );
+  });
+  try {
+    expect(f.edited).toContain("{&quot;y&quot;:-8,&quot;x&quot;:10}");
+    expect((await f.read()).handEdits).toEqual([]);
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 test("a style, font, word or move changes captions edited by hand without losing the edits, or is refused", async () => {
   const f = await handEditedCaptions((html) => raised(wordPerLine(html)));
   const caption = (edit: object) =>
@@ -2152,6 +3132,28 @@ test("a second take's captions join the first's track, one line on screen at the
   }
 });
 
+test("a caption line sent with an edit stops where its take's captions end and the next take's begin", async () => {
+  const { fixture, project, view } = await twoTakes(8);
+  try {
+    const cut = await view();
+    const sent = await nearbyCaptions(
+      project,
+      cut.composition,
+      cut.timeline,
+      [8],
+    );
+    const shown = (frame: number) =>
+      captionLinesAt(sent, cut, frame)?.map(
+        ({ html }) =>
+          html && parseSourceDocument(html).document.body.textContent,
+      );
+    expect(shown(245)).toEqual([expect.any(String), null]);
+    expect(shown(246)).toEqual([null, expect.any(String)]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("captions added again after they were removed go back on the track they left", async () => {
   const { fixture, project, edit, view } = await twoTakes(8);
   try {
@@ -2196,6 +3198,56 @@ test("captions sharing a track move apart when an edit plays one take on both si
     ]);
   } finally {
     await fixture.close();
+  }
+});
+
+test("a line ends where another take cuts in, and the captions still follow later edits", async () => {
+  for (const { at, hold } of [
+    { at: 156, hold: false },
+    { at: 204, hold: true },
+  ]) {
+    const { fixture, project, view, edit, captions } = await twoTakes(8);
+    try {
+      const [first] = await captions();
+      if (hold)
+        await fixture.request(`/projects/${project.id}/captions`, "POST", {
+          action: "layout",
+          transcriptId: first!.transcriptId,
+          hold,
+        });
+      await edit({ type: "split", at, clipIds: ["talk"] });
+      const tail = (await view()).timeline.clips.find(
+        (clip) => clip.track === 0 && clip.start === at,
+      )!;
+      await edit(
+        { type: "move", clipIds: [tail.id], by: 400 },
+        { type: "move", clipIds: ["next"], by: at - 240 },
+        { type: "trim", clipId: "next", edge: "end", to: at + 123 },
+        { type: "move", clipIds: [tail.id], by: 123 - 400 },
+      );
+      const overlaps = async () =>
+        (await captions())
+          .flatMap(({ cues }) => cues)
+          .toSorted((a, b) => a.start - b.start)
+          .filter(
+            (cue, index, all) => cue.end > (all[index + 1]?.start ?? Infinity),
+          );
+      expect((await captions())[0]!.cues[1]!.end).toBe(at / 30);
+      expect(await overlaps()).toEqual([]);
+      await edit({ type: "removeRange", from: 60, to: 75, ripple: true });
+      expect(await overlaps()).toEqual([]);
+      expect(
+        (await captions()).map(({ stale, handEdits }) => ({
+          stale,
+          handEdits,
+        })),
+      ).toEqual([
+        { stale: false, handEdits: [] },
+        { stale: false, handEdits: [] },
+      ]);
+    } finally {
+      await fixture.close();
+    }
   }
 });
 

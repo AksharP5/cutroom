@@ -6,6 +6,7 @@ import {
 } from "@hyperframes/core/color-grading";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
+import { moveRadio } from "../../components/radioKeys";
 
 export type CurvePoint = [number, number];
 export const CURVE_CHANNELS = ["master", "red", "green", "blue"] as const;
@@ -54,6 +55,7 @@ export function CurveEditor({
         className="inspector-curve-channels"
         role="radiogroup"
         aria-label="Curve"
+        onKeyDown={moveRadio}
       >
         {CURVE_CHANNELS.map((each) => (
           <button
@@ -61,6 +63,7 @@ export function CurveEditor({
             type="button"
             role="radio"
             aria-checked={each === channel}
+            tabIndex={each === channel ? 0 : -1}
             disabled={plot.disabled}
             onClick={() => onChannel(each)}
           >
@@ -69,6 +72,7 @@ export function CurveEditor({
         ))}
       </div>
       <GradeCurvePlot
+        key={channel}
         label={CHANNEL_LABELS[channel]}
         {...plot}
         points={

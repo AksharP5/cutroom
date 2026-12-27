@@ -3,6 +3,7 @@ import {
   defaultExportRange,
   exportRange,
   ExportOptionsSchema,
+  exportSize,
 } from "../src/shared/export";
 
 test("both marks default to In to Out, with an exclusive engine Out", () => {
@@ -60,4 +61,21 @@ test("export names cannot direct writes to other files", () => {
         range: null,
       }).success,
     ).toBe(false);
+});
+
+test("a composition exports at 1080p or 4K in its own shape, larger or smaller", () => {
+  const sizes = (width: number, height: number) =>
+    (["1080p", "4k"] as const).map((choice) => {
+      const size = exportSize(choice, { width, height });
+      return "problem" in size ? null : [size.width, size.height];
+    });
+  expect(sizes(1280, 720)).toEqual([
+    [1920, 1080],
+    [3840, 2160],
+  ]);
+  expect(sizes(1440, 2560)).toEqual([
+    [1080, 1920],
+    [2160, 3840],
+  ]);
+  expect(sizes(1920, 800)).toEqual([null, null]);
 });

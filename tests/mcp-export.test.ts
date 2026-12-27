@@ -1,10 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { ExportJobSchema } from "../src/shared/export";
+import { ExportJobSchema, RendersSchema } from "../src/shared/export";
 import { AGENT_HEADER } from "../src/shared/review";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import { newTrack } from "../src/shared/timeline/tracks";
@@ -392,6 +392,124 @@ test.skipIf(!Bun.which("ffmpeg"))(
   60_000,
 );
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a saved export can still be measured after its job has expired",
+  async () => {
+    const f = await fixture();
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({ name: "Sound", duration: 2 });
+      const voice = join(project.path, "voice.wav");
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=duration=2 ${voice}`;
+      await writeFile(
+        join(project.path, "index.html"),
+        '<main data-composition-id="main" data-fps="30" data-duration="2"><audio id="vo" src="voice.wav" data-track-index="0" data-start="0" data-duration="2"></audio></main>',
+      );
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({
+          name,
+          arguments: { projectId: project.id, ...args },
+        });
+      const { jobId } = result(
+        Started,
+        await call("export_start", { format: "wav" }),
+      );
+      const status = async () =>
+        result(ExportJobSchema, await call("export_status", { jobId }));
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(50);
+        job = await status();
+      }
+      expect(job.status, job.error ?? "").toBe("complete");
+      const Levels = z.object({ lufs: z.number(), truePeak: z.number() });
+      const fresh = result(Levels, await call("audio_loudness", { jobId }));
+
+      setSystemTime(Date.now() + 6 * 60_000);
+      for (const tool of ["export_status", "audio_loudness"]) {
+        const expired = await call(tool, { jobId });
+        expect(expired.isError).toBe(true);
+        expect(JSON.stringify(expired.content)).toContain("export_list");
+      }
+      const [saved] = result(
+        RendersSchema,
+        await call("export_list", {}),
+      ).renders;
+      expect(
+        result(Levels, await call("audio_loudness", { path: saved!.path })),
+      ).toEqual(fresh);
+
+      for (const refused of [
+        { path: voice },
+        { path: saved!.path, clipIds: ["vo"] },
+      ])
+        expect((await call("audio_loudness", refused)).isError).toBe(true);
+    } finally {
+      setSystemTime();
+      await f.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a full disk during a WAV export and a missing folder tell an agent what to do, without FFmpeg's log",
+  async () => {
+    const f = await fixture();
+    const ffmpeg = process.env.HYPERFRAMES_FFMPEG_PATH;
+    try {
+      f.app.route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+      const project = await f.store.create({ name: "Sound", duration: 1 });
+      await Bun.$`ffmpeg -v error -f lavfi -i sine=duration=1 ${join(project.path, "voice.wav")}`;
+      await writeFile(
+        join(project.path, "index.html"),
+        '<main data-composition-id="main" data-fps="30" data-duration="1"><audio id="vo" src="voice.wav" data-track-index="0" data-start="0" data-duration="1"></audio></main>',
+      );
+      const full = join(f.directory, "full-disk-ffmpeg");
+      await writeFile(
+        full,
+        "#!/bin/sh\necho 'Press [q] to stop, [?] for help' >&2\necho 'Error writing trailer: No space left on device' >&2\nexit 228\n",
+        { mode: 0o755 },
+      );
+      process.env.HYPERFRAMES_FFMPEG_PATH = full;
+      const call = (name: string, args: Record<string, unknown>) =>
+        f.client.callTool({ name, arguments: args });
+      const { jobId } = result(
+        Started,
+        await call("export_start", { projectId: project.id, format: "wav" }),
+      );
+      const status = async () =>
+        result(ExportJobSchema, await call("export_status", { jobId }));
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(50);
+        job = await status();
+      }
+      expect(job.error).toBe(
+        "Mixing audio failed. Free space on the export and Cutroom data drives, then try again.",
+      );
+
+      const directory = join(f.directory, "missing");
+      for (const format of ["wav", "mp4"]) {
+        const refused = await call("export_start", {
+          projectId: project.id,
+          format,
+          directory,
+        });
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).toContain(
+          `This folder does not exist: ${directory}`,
+        );
+      }
+    } finally {
+      if (ffmpeg === undefined) delete process.env.HYPERFRAMES_FFMPEG_PATH;
+      else process.env.HYPERFRAMES_FFMPEG_PATH = ffmpeg;
+      await f.close();
+    }
+  },
+  30_000,
+);
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a marked WAV mixes only around its range, and its mix and stems match the full export there",
   async () => {
@@ -665,6 +783,82 @@ test.skipIf(!Bun.which("ffmpeg"))(
       const image =
         await Bun.$`ffmpeg -v error -ss 0.5 -i ${job.outputPath} -frames:v 1 -pix_fmt gray -f rawvideo -`.quiet();
       expect(image.stdout.some((value) => value > 180)).toBe(true);
+    } finally {
+      await f.close();
+    }
+  },
+  90_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a caption line split in two is one cue in the SRT beside the video",
+  async () => {
+    const f = await fixture();
+    try {
+      const project = await f.store.create({
+        name: "Split line",
+        duration: 1,
+        width: 320,
+        height: 240,
+      });
+      const piece = (id: string, start: number, duration: number) =>
+        `<div id="${id}" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-track-kind="captions" data-start="${start}" data-duration="${duration}" data-playback-start="${start}" data-track-index="0"></div>`;
+      const html = `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="1">${piece("first", 0, 0.5)}${piece("second", 0.5, 0.5)}</main></body></html>`;
+      await writeFile(join(project.path, "index.html"), html);
+      await writeFile(
+        join(project.path, "captions.html"),
+        renderCaptions(
+          {
+            style: "plain",
+            font: null,
+            transcriptId: "talk",
+            edits: {},
+            wordTransforms: {},
+            groups: [
+              {
+                start: 0,
+                end: 0.8,
+                words: [
+                  { id: "one", start: 0, text: "Cut" },
+                  { id: "two", start: 0.6, text: "here" },
+                ],
+              },
+              {
+                start: 0.8,
+                end: 1,
+                words: [{ id: "three", start: 0.8, text: "Next" }],
+              },
+            ],
+          },
+          { id: "captions", width: 320, height: 240 },
+          1,
+          html,
+        ),
+      );
+      const { jobId } = result(
+        Started,
+        await f.client.callTool({
+          name: "export_start",
+          arguments: { projectId: project.id, captions: "srt" },
+        }),
+      );
+      const status = async () =>
+        result(
+          ExportJobSchema,
+          await f.client.callTool({
+            name: "export_status",
+            arguments: { jobId },
+          }),
+        );
+      let job = await status();
+      while (job.status === "rendering") {
+        await Bun.sleep(100);
+        job = await status();
+      }
+      expect(job.status, job.error ?? "").toBe("complete");
+      expect(await readFile(job.files![1]!, "utf8")).toBe(
+        "1\n00:00:00,000 --> 00:00:00,800\nCut here\n\n2\n00:00:00,800 --> 00:00:01,000\nNext\n",
+      );
     } finally {
       await f.close();
     }

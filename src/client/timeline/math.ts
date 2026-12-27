@@ -247,6 +247,24 @@ export const sliderToZoom = (position: number, fit: number) =>
 export const frameAt = (x: number, scroll: number, ppf: number) =>
   Math.max(0, Math.round((x + scroll) / ppf));
 
+/** How far inside each edge of the lanes a ruler drag starts to scroll, in pixels. */
+const DRAG_EDGE = 32;
+
+/**
+ * How fast a ruler drag at `x` scrolls the lanes, in pixels a second: one view a second at the
+ * edge itself and faster past it, up to four. Only a drag that moved toward an edge from where it
+ * was pressed, `from`, scrolls that way.
+ */
+export function dragScrollSpeed(x: number, from: number, width: number) {
+  const out =
+    x < from
+      ? Math.min(0, x - DRAG_EDGE)
+      : x > from
+        ? Math.max(0, x - (width - DRAG_EDGE))
+        : 0;
+  return width * Math.max(-4, Math.min(4, out / DRAG_EDGE));
+}
+
 /** The scroll offset that keeps `frame` (fractional) under pixel `x` at a zoom. */
 export const scrollForAnchor = (frame: number, x: number, ppf: number) =>
   Math.max(0, frame * ppf - x);
@@ -702,7 +720,7 @@ export function changedFrames(
   return { from, to };
 }
 
-/** Frames on the ruler where agent work waits for review, and the clips it changed there. */
+/** An agent edit on the ruler, covering changed clips or a cut. */
 export interface AgentSpan {
   from: number;
   to: number;
@@ -712,7 +730,7 @@ export interface AgentSpan {
 }
 
 /**
- * Agent work awaiting review as stretches of the ruler: one per run of changed clips that meet or
+ * Agent edits on the ruler: one per run of changed clips that meet or
  * overlap, on any track. A span never crosses time where no changed clip plays, so it never
  * claims footage the agent left alone.
  */

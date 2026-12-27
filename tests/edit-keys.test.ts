@@ -475,6 +475,13 @@ test("Alt+\\ joins the cut at the playhead, a selected cut, or the cut between s
   ).toEqual(join);
   expect(press("editM2JoinClip", cut, 0, ["a", "a-2"])).toEqual(join);
   expect(apply(cut, join).clips).toEqual(timeline.clips);
+  // A single press rejoins a whole selection, including both sound cuts.
+  const thirds = apply(cut, press("editBladeRazor", cut, 70));
+  const selected = thirds.clips
+    .filter(({ src }) => src === "talk.mp4")
+    .map(({ id }) => id);
+  const all = press("editM2JoinClip", thirds, 0, selected);
+  expect(apply(thirds, all).clips).toEqual(timeline.clips);
   // One piece selected names no cut, and the playhead off a cut finds none.
   expect(() => press("editM2JoinClip", cut, 0, ["a-2"])).toThrow(
     "Nothing to join.",

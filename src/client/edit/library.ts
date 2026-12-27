@@ -36,10 +36,10 @@ export const useLibrary = create(() => ({
 
 /** Reads the list unless it is loaded; `retry` asks again after it could not be reached. */
 export function loadLibrary(retry = false) {
-  const { status } = useLibrary.getState();
-  if (status === "loading" || (status !== "idle" && !retry)) return;
+  const { status, catalog } = useLibrary.getState();
+  if (status === "loading" || (status === "unreachable" && !retry)) return;
   // A saved list read while offline is read again, in case the network is back.
-  if (status === "ready" && !useLibrary.getState().catalog?.offline) return;
+  if (status === "ready" && !catalog?.offline) return;
   useLibrary.setState({ status: "loading" });
   void api("/library", LibraryCatalogSchema).then(
     (catalog) => useLibrary.setState({ status: "ready", catalog }),
@@ -136,15 +136,16 @@ export async function addFromLibrary(
         return added;
       },
     );
-    useLibrary.setState(({ used }) => ({
-      used: {
-        projectId,
-        names: new Set([
-          ...(used.projectId === projectId ? used.names : []),
-          item.name,
-        ]),
-      },
-    }));
+    if (useTimeline.getState().projectId === projectId)
+      useLibrary.setState(({ used }) => ({
+        used: {
+          projectId,
+          names: new Set([
+            ...(used.projectId === projectId ? used.names : []),
+            item.name,
+          ]),
+        },
+      }));
     if (acted()) return "placed";
     useTimeline.setState({
       selection: { ids: new Set([clipId]), anchor: clipId },

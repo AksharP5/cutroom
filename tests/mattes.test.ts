@@ -17,11 +17,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { frameGrid } from "../src/server/media/frames";
+import { projectFixture } from "./project-fixture";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { createMatteRoutes } from "../src/server/matte/routes";
 import { createMatteService } from "../src/server/matte/service";
 import type { MatteRequest, MatteService } from "../src/server/matte/service";
 import { mattedVideos, prepareMatteExport } from "../src/server/matte/export";
 import type { MatteJob, MatteStatus } from "../src/shared/matte";
-import { MatteManifestSchema } from "../src/shared/matte";
+import { clipMatte, MatteManifestSchema } from "../src/shared/matte";
 
 const tools = !!Bun.which("ffmpeg") && !!Bun.which("ffprobe");
 const segmenter = new URL("./fixtures/stub-segmenter.ts", import.meta.url);
@@ -467,6 +470,7 @@ test.skipIf(!tools)(
     }
     // A file left on disk that is not the model counts as missing, so Download comes back.
     await writeFile(model.weights, new Uint8Array(4096).fill(9));
+    await utimes(model.weights, new Date(0), new Date(0));
     expect(
       (
         await createMatteService({ model, segmenter, modelFile }).status(
@@ -486,6 +490,31 @@ test.skipIf(!tools)(
     await service.downloadModel();
     expect(await readFile(model.weights)).toEqual(Buffer.from(body));
     expect((await finished).model).toEqual({ status: "ready" });
+  },
+);
+
+test.skipIf(!existsSync("/dev/full"))(
+  "a download that fills the disk fails, leaves no partial file and works when tried again",
+  async () => {
+    const { project, model, modelFile } = await setup({ weights: false });
+    const server = Bun.serve({ port: 0, fetch: () => new Response("weights") });
+    cleanup.push(async () => server.stop(true));
+    const service = createMatteService({
+      model,
+      segmenter,
+      modelFile: { ...modelFile, url: server.url.href },
+    });
+    cleanup.push(() => service.close());
+    // Every write to this device answers that the disk is full.
+    await symlink("/dev/full", `${model.weights}.${process.pid}.part`);
+    await service.downloadModel();
+    expect((await service.status(project)).model).toEqual({
+      status: "failed",
+      error: "The disk is full. Free some space, then try again.",
+    });
+    expect(await readdir(join(model.weights, ".."))).toEqual(["runtime"]);
+    await service.downloadModel();
+    expect((await service.status(project)).model).toEqual({ status: "ready" });
   },
 );
 
@@ -877,18 +906,22 @@ test.skipIf(!tools)(
       segmenter: new URL("./fixtures/failing-segmenter.ts", import.meta.url),
     });
     cleanup.push(() => failing.close());
+    const request = {
+      src: "talk.mp4",
+      from: 0,
+      to: 1,
+      composition: "index.html",
+    };
     expect(
-      (
-        await requestSettled(failing, project, {
-          src: "talk.mp4",
-          from: 0,
-          to: 1,
-        })
-      ).jobs,
+      (await requestSettled(failing, project, request)).jobs,
     ).toMatchObject([{ status: "failed", memory: true }]);
     expect(
       existsSync(join(project.path, "mattes/talk 00-00-00 to 00-00-01.mp4")),
     ).toBe(false);
+    await failing.release(project, request.composition, []);
+    expect((await failing.request(project, request)).jobs).toMatchObject([
+      { status: "waiting" },
+    ]);
   },
 );
 
@@ -940,6 +973,24 @@ test.skipIf(!tools)(
     ).rejects.toThrow("speed ramp");
   },
 );
+
+test("an export refuses a speed ramp Cutroom saved on a clip with its background removed", () => {
+  const ramp = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        points: [
+          { t: 0, v: 0.5 },
+          { t: 1, v: 2 },
+        ],
+      },
+    ],
+  }).replaceAll('"', "&quot;");
+  expect(() =>
+    mattedVideos(exportHtml("talk.mp4", ` data-automation="${ramp}"`)),
+  ).toThrow("v has a speed ramp and its background removed");
+});
 
 test.skipIf(!tools)(
   "a clip whose removal failed exports as shot, as the viewer shows it",
@@ -1004,3 +1055,106 @@ test.skipIf(!tools)(
     expect((await manifest(project)).mattes).toHaveLength(1);
   },
 );
+
+test.skipIf(!tools)(
+  "a job two timelines need runs until both let it go",
+  async () => {
+    const { project, model, modelFile } = await setup();
+    await alternating(join(project.path, "talk.mp4"));
+    process.env.STUB_SEGMENTER_DELAY_MS = "40";
+    cleanup.push(async () => delete process.env.STUB_SEGMENTER_DELAY_MS);
+    const service = createMatteService({ model, segmenter, modelFile });
+    cleanup.push(() => service.close());
+    const talk = { src: "talk.mp4", from: 0, to: 3 };
+    const running = settled(service, project, ({ jobs }) => jobs[0]!.done > 2);
+    await service.request(project, { ...talk, composition: "index.html" });
+    await service.request(project, { ...talk, composition: "promo.html" });
+    await running;
+    await service.release(project, "index.html", []);
+    const later = await settled(
+      service,
+      project,
+      ({ jobs }) => jobs[0]!.done > 12 || jobs[0]!.status === "stopped",
+    );
+    expect(later.jobs).toMatchObject([{ status: "running" }]);
+    // The first timeline asks again while the second timeline's worker is stopping.
+    const again = { ...talk, composition: "index.html" };
+    const [job] = (await service.status(project)).jobs;
+    service.stop(project.id, job!.id);
+    await service.release(project, again.composition, [again]);
+    const [kept] = (await service.status(project)).jobs;
+    expect(kept!.done).toBeGreaterThan(2);
+    expect((await service.request(project, again)).jobs).toMatchObject([
+      { first: kept!.done, frames: 90 - kept!.done, status: "waiting" },
+    ]);
+    // The last timeline can let go after the replacement has started.
+    await settled(service, project, ({ jobs }) =>
+      jobs.some((job) => job.first === kept!.done && job.done > 2),
+    );
+    await service.release(project, again.composition, []);
+    const released = await service.status(project);
+    expect(released.jobs).toMatchObject([{ status: "stopped" }]);
+    const saved = released.mattes.reduce((sum, entry) => sum + entry.frames, 0);
+    expect(saved).toBeGreaterThan(kept!.done);
+    await service.release(project, again.composition, [again]);
+    expect((await service.request(project, again)).jobs).toMatchObject([
+      { first: saved, frames: 90 - saved, status: "waiting" },
+    ]);
+  },
+);
+
+test.skipIf(!tools)(
+  "an older Remove cannot queue work after a newer Keep",
+  async () => {
+    const fixture = await projectFixture();
+    cleanup.push(() => fixture.close());
+    const project = await fixture.store.create({ name: "Quick edits" });
+    const { model, modelFile } = await setup({ weights: false });
+    const service = createMatteService({ model, segmenter, modelFile });
+    cleanup.push(() => service.close());
+    await alternating(join(project.path, "talk.mp4"));
+    const { timelineSnapshot } = createTimelineRoutes(
+      fixture.store,
+      fixture.review,
+    );
+    const path = "index.html";
+    const html = exportHtml("talk.mp4");
+    await writeFile(join(project.path, path), html);
+    const remove = await timelineSnapshot(project, path);
+    await writeFile(
+      join(project.path, path),
+      html.replace(/ data-cutroom-matte="[^"]*"/, ""),
+    );
+    const keep = await timelineSnapshot(project, path);
+    const views = [keep, remove, keep];
+    const { syncMattes } = createMatteRoutes(
+      fixture.store,
+      async () => views.shift()!,
+      service,
+    );
+    const sync = () => syncMattes(project, path);
+    const [, requested, released] = await Promise.all([sync(), sync(), sync()]);
+    expect(requested.jobs).toHaveLength(1);
+    expect(released.jobs).toEqual([]);
+    expect((await service.status(project)).jobs).toEqual([]);
+  },
+);
+
+test("a source that cannot be read says why until it can", async () => {
+  const { project, model, modelFile } = await setup();
+  const service = createMatteService({ model, segmenter, modelFile });
+  cleanup.push(() => service.close());
+  const talk = { src: "talk.jpg", from: 0, to: 1 };
+  const shown = async () =>
+    clipMatte(await service.status(project), talk.src, talk.from, talk.to);
+  for (let tries = 0; tries < 2; tries++)
+    await expect(service.request(project, talk)).rejects.toThrow("not found");
+  expect((await service.status(project)).jobs).toHaveLength(1);
+  expect(await shown()).toMatchObject({
+    state: "failed",
+    error: "Project file not found.",
+  });
+  await writeFile(join(project.path, talk.src), "picture");
+  await service.request(project, talk);
+  expect((await shown()).state).not.toBe("failed");
+});

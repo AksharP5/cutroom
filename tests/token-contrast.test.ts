@@ -124,6 +124,8 @@ const pairs: Pair[] = [
 
   ...on("--human", TEXT, ["well", "panel", "float"]),
   ...on("--agent", TEXT, plain),
+  ["--agent-ruler", ["--range-band", "--surface-ground"], MARK],
+  ["--agent-cut", ["--agent-ruler"], MARK],
   ...on("--playhead", MARK, ["well", "panel", "float"]),
   ...on("--danger", TEXT, plain),
   ["--on-human", ["--human"], TEXT],

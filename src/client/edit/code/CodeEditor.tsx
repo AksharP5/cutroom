@@ -8,7 +8,12 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { ChangeSet, EditorState, Transaction } from "@codemirror/state";
+import {
+  ChangeSet,
+  Compartment,
+  EditorState,
+  Transaction,
+} from "@codemirror/state";
 import type { Extension, Text } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import {
@@ -146,6 +151,9 @@ const highlight = HighlightStyle.define([
   { tag: tags.invalid, color: "var(--danger)" },
 ]);
 
+const label = new Compartment();
+const labelOf = (path: string) =>
+  EditorView.contentAttributes.of({ "aria-label": `Source of ${path}` });
 const extensions = (path: string, separator: string): Extension[] => [
   lineNumbers(),
   foldGutter(),
@@ -172,7 +180,7 @@ const extensions = (path: string, separator: string): Extension[] => [
   language(path),
   theme,
   syntaxHighlighting(highlight),
-  EditorView.contentAttributes.of({ "aria-label": `Source of ${path}` }),
+  label.of(labelOf(path)),
   EditorView.updateListener.of((update) => {
     if (update.docChanged) track();
   }),
@@ -214,7 +222,7 @@ function take(file: CodeFile | null) {
     view.setState(EditorState.create());
   } else if (
     !base ||
-    base.file.path !== file.path ||
+    (base.file.path !== file.path && base.file.load !== file.load) ||
     view.state.lineBreak !== separator
   ) {
     view.setState(
@@ -223,6 +231,9 @@ function take(file: CodeFile | null) {
         extensions: extensions(file.path, separator),
       }),
     );
+  } else if (base.file.path !== file.path) {
+    // A renamed file keeps the buffer, with its unsaved edits and undo.
+    view.dispatch({ effects: label.reconfigure(labelOf(file.path)) });
   } else if (base.file.load !== file.load) {
     // A file reloaded under the same name keeps the cursor and scroll outside what changed.
     // Lines count as one position each, so compare the documents with single breaks. Undo in

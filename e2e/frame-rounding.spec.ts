@@ -6,6 +6,7 @@ import type { Page } from "@playwright/test";
 import { z } from "zod";
 import { StillSchema } from "../src/shared/export";
 import { ProjectSchema } from "../src/shared/project";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 
 test.use({ trace: "off" });
@@ -32,9 +33,7 @@ const numberIn = (rgba: Uint8Array) => {
 
 /** The number the viewer's picture carries. */
 async function shownFrame(page: Page) {
-  const png = (await page.locator(".edit-picture").screenshot()).toString(
-    "base64",
-  );
+  const png = (await capture(page.locator(".edit-picture"))).toString("base64");
   return page.evaluate(async (png) => {
     const bitmap = await createImageBitmap(
       new Blob([Uint8Array.from(atob(png), (char) => char.charCodeAt(0))], {

@@ -1,10 +1,13 @@
+import { api } from "../api";
 import { fetchPictureSource, mediaAssetUrl } from "../mediaAsset";
-import {
-  FOOTAGE_PIXEL_LIMIT,
-  PipelineResponseSchema,
-} from "../../shared/pipeline";
+import { PipelineResponseSchema } from "../../shared/pipeline";
 import type { FootageColour, PipelinePlan } from "../../shared/pipeline";
-import type { Clip, TimelineView, Version } from "../../shared/timeline/schema";
+import type {
+  Clip,
+  Fps,
+  TimelineView,
+  Version,
+} from "../../shared/timeline/schema";
 import {
   activeVersion,
   auditionNeighbours,
@@ -13,11 +16,16 @@ import {
 import { framesBefore } from "../../shared/timeline/transition";
 import { angleOf, SCENE_LAYOUT, sceneSpans } from "../../shared/timeline/scene";
 import { startReadyAudition, useVersions } from "../edit/versions";
-import { localMediaPath } from "../../shared/media";
+import {
+  FOOTAGE_PIXEL_LIMIT,
+  footageSourceType,
+  localMediaPath,
+} from "../../shared/media";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   useGradeBypass,
   usePreviewGrade,
+  usePreviewLook,
   usePreviewPlacement,
   usePreviewRegion,
 } from "../edit/preview";
@@ -32,18 +40,25 @@ import {
   type TrackGainPreview,
 } from "../../shared/preview";
 import { useTransport } from "../edit/transport";
-import { pictureDrawn } from "../edit/playbackLog";
+import { pictureDrawn, pictureStalled } from "../edit/playbackLog";
 import { scopesShown, tapScopes, useScopes } from "../edit/scopes/scopes";
 import { createCompositor, pictureLayer } from "./compositor";
 import type { FootagePicture } from "../edit/preview";
 import type { DrawGrade, Layer } from "./compositor";
 import { SourceDecoder, nextDraw } from "./decoder";
-import { openRanges, readVideoTrack } from "./mp4";
+import {
+  FragmentedVideoError,
+  MediaRouteError,
+  openRanges,
+  readVideoTrack,
+} from "./mp4";
 import {
   appearances,
+  handBacks,
   clipOwner,
   coversFrame,
   frameLayersAt,
+  playingLayersAt,
   scenePlacements,
   waitingForAngle,
 } from "./layers";
@@ -73,6 +88,12 @@ interface Source {
   /** The all-intra scrub proxy, whose frame N is the source's frame N, once it exists. */
   proxy: SourceDecoder | null;
   askProxy: () => Promise<void> | null;
+  /** The file itself, while a still picture of its smaller editing proxy is shown enlarged. */
+  original: SourceDecoder | null;
+  /** Draws a frame again from the file itself, once the playhead has rested on it. */
+  sharpen: (index: number) => void;
+  /** Stops that, and frees the pictures it holds. */
+  soften: () => void;
   intrinsic: { width: number; height: number };
   /** The file's pictures as export selects them, or null to show them at their own times. */
   pictures: PictureSource | null;
@@ -102,6 +123,45 @@ const laneFor = (source: Source, index: number) => {
 /** Playing, frames of lookahead before a clip comes into view, and its opening frames. */
 const LOOKAHEAD = 45;
 const OPENING = 12;
+/**
+ * Playing, how far ahead one more clip may be prepared. An opening far past its keyframe takes
+ * longer to decode, so it starts a frame earlier for each frame before it.
+ */
+const EARLIEST = 180;
+/** Frames decoded ahead when the playing decoder goes on across a cut, to cover the skipped ones. */
+const RUN_UP = 24;
+
+/**
+ * Seconds of a file a cut can skip that its playing decoder always goes on across. Two decoders at
+ * work slow each other down on a weak machine, more than their speed so far tells.
+ */
+const SHORT = 0.75;
+
+/**
+ * The cut from one part of a file to a later one, when its playing decoder should go on across it
+ * rather than hand over to the other. Going on decodes each frame once. Handing over has both
+ * decode the whole way, so it is only for a long cut that would hold the picture otherwise.
+ */
+const cutAcross = (
+  found: Source,
+  { layer, after }: Appearance,
+  framesLeft: number,
+  fps: Fps,
+) => {
+  if (!after) return null;
+  const last = indexAt(found, after.time, after.source());
+  const next = indexAt(found, layer.time, layer.source());
+  if (next < last) return null;
+  const spare = found.lanes.find((lane) => lane !== found.playing)!;
+  const held = found.playing.holdAcross(
+    { last, next },
+    found.playing.room(RUN_UP),
+  );
+  const other = spare.secondsTo(next) - (framesLeft * fps.den) / fps.num;
+  return layer.time - after.time <= SHORT || held <= Math.max(0, other)
+    ? { last, next }
+    : null;
+};
 /** At rest, how far ahead the next clip to come into view is prepared: an edit often shows it. */
 const NEXT = 300;
 const PREPARED = 3;
@@ -138,17 +198,17 @@ async function openSource(
   signal: AbortSignal,
   {
     colour,
-    scrubProxy = false,
+    anySize = false,
     allowInitialDelay = false,
   }: {
     colour?: FootageColour;
-    scrubProxy?: boolean;
+    anySize?: boolean;
     allowInitialDelay?: boolean;
   } = {},
 ) {
   const { read, size } = await openRanges(url, signal);
   const track = await readVideoTrack(read, size, { allowInitialDelay });
-  if (!scrubProxy && track.width * track.height > FOOTAGE_PIXEL_LIMIT)
+  if (!anySize && track.width * track.height > FOOTAGE_PIXEL_LIMIT)
     throw new Error(
       `The playing file is ${track.width} × ${track.height}, above the pipeline's 1080p limit.`,
     );
@@ -176,6 +236,7 @@ export function attachPipeline(
   canvas: HTMLCanvasElement,
   /** Over the preview: cutouts above HyperFrames' layers, made on first use. */
   aboveCanvas: HTMLCanvasElement,
+  directCanvas: HTMLCanvasElement,
 ) {
   const closing = new AbortController();
   let compositor = createCompositor(canvas);
@@ -186,13 +247,16 @@ export function attachPipeline(
   /** The draw waiting for a drag to rest. */
   let resting: number | undefined;
   const grades = acquireGrades(projectId);
+  /** LUT files the viewer has drawn with. */
+  const looks = new Set<string>();
   // A GPU under memory pressure can drop the context; HyperFrames draws until it comes back.
+  const contextLost = "the GPU dropped its drawing context";
   canvas.addEventListener(
     "webglcontextlost",
     (event) => {
       event.preventDefault();
       compositor.dispose();
-      stop("the GPU dropped its drawing context");
+      stop(contextLost);
     },
     { signal: closing.signal },
   );
@@ -211,8 +275,8 @@ export function attachPipeline(
       aboveContextLost = true;
       aboveCompositor?.dispose();
       aboveCompositor = null;
+      if (!aboveCanvas.hidden) stop(contextLost);
       aboveDrawn = false;
-      aboveCanvas.hidden = true;
     },
     { signal: closing.signal },
   );
@@ -306,6 +370,7 @@ export function attachPipeline(
           ? [
               clip.scene,
               clip.sceneSteps,
+              clip.cameraCloseUp,
               clip.enabled,
               clip.crop,
               clip.x,
@@ -313,7 +378,7 @@ export function attachPipeline(
               clip.scaleX,
               clip.scaleY,
             ]
-          : [clip.scene, clip.sceneSteps],
+          : [clip.scene, clip.sceneSteps, clip.cameraCloseUp],
       );
     const before = new Map(
       planned.view.timeline.clips.map((clip) => [clip.id, layout(clip)]),
@@ -357,7 +422,9 @@ export function attachPipeline(
         (clip) =>
           (clip.scene || clip.sceneSteps) &&
           layout(clip) !== before.get(clip.id) &&
-          (loaded ||
+          // Only an existing angle can move on the loaded page. A restored piece
+          // can inherit its file's placement when the canvas draws both angles.
+          ((loaded && before.has(clip.id)) ||
             !placedAt(clip, clip.start) ||
             view.timeline.clips.some(
               (other) =>
@@ -419,6 +486,12 @@ export function attachPipeline(
     return lifetime;
   };
 
+  const forgetMatteFailures = () =>
+    [...lifetimes.values()].filter(({ mattes }) => mattes.forgetFailures())
+      .length > 0;
+
+  const proxyUrl = (path: string) =>
+    `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/proxy?path=${encodeURIComponent(path)}`;
   /** Files whose editing proxy is being made, each asked after again until it exists. */
   const preparing = new Set<AbortSignal>();
   const proxyReady = async (url: string, signal: AbortSignal) => {
@@ -434,9 +507,6 @@ export function attachPipeline(
         await new Promise((done) => setTimeout(done, 2000));
       }
       signal.throwIfAborted();
-      media.forgetFailures();
-      sources.forgetFailures();
-      void draw();
     } finally {
       preparing.delete(signal);
     }
@@ -453,26 +523,39 @@ export function attachPipeline(
     const pictures = pictureSources.get(path);
     // A file this browser cannot decode or read, such as HEVC, ProRes or Matroska, plays from
     // its editing proxy: the same frames at the same times. HyperFrames draws until it exists.
-    const opened = await openSource(mediaUrl(projectId, path), signal, {
-      colour: sourceColours.get(path),
-    }).catch(async (error: unknown) => {
+    const direct = footageSourceType(path);
+    let fromProxy = false;
+    const openProxy = async (originalError?: unknown) => {
       signal.throwIfAborted();
-      const url = `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/proxy?path=${encodeURIComponent(path)}`;
-      const response = await fetch(url, {
-        headers: { range: "bytes=0-0" },
-        signal,
-      });
-      await response.body?.cancel();
-      if (response.status === 202) {
+      const url = proxyUrl(path);
+      fromProxy = true;
+      try {
+        return await openSource(url, signal, {
+          // A rewrapped copy starts when its source does.
+          allowInitialDelay:
+            /\.mkv$/i.test(path) ||
+            originalError instanceof FragmentedVideoError,
+        });
+      } catch (error) {
+        if (!(error instanceof MediaRouteError)) throw error;
+        if (error.status !== 202) throw originalError ?? error;
         if (!preparing.has(signal))
-          void proxyReady(url, signal).catch(() => {});
+          void proxyReady(url, signal).then(
+            () => {
+              media.forgetFailures();
+              sources.forgetFailures();
+              void draw();
+            },
+            () => {},
+          );
         throw new Error("a video is being prepared for editing");
       }
-      if (!response.ok) throw error;
-      return openSource(url, signal, {
-        allowInitialDelay: /\.mkv$/i.test(path),
-      });
-    });
+    };
+    const opened = direct
+      ? await openSource(mediaUrl(projectId, path), signal, {
+          colour: sourceColours.get(path),
+        }).catch(openProxy)
+      : await openProxy();
     // A long recording's first scan takes seconds. Draw its frames at their own times until
     // the index comes.
     const ready = await Promise.race([
@@ -480,27 +563,59 @@ export function attachPipeline(
       new Promise<undefined>((resolve) => setTimeout(resolve, 400)),
     ]);
     signal.throwIfAborted();
-    return { ...opened, pictures: ready ?? null, indexed: pictures };
+    return {
+      ...opened,
+      canSharpen: fromProxy && !!direct,
+      pictures: ready ?? null,
+      indexed: pictures,
+    };
   });
   const scrubs = sourceCache((path) =>
     openSource(
       `/api/cutroom/projects/${encodeURIComponent(projectId)}/media/scrub?path=${encodeURIComponent(path)}`,
       footage(path).controller.signal,
-      { scrubProxy: true },
+      { anySize: true },
     ),
+  );
+  const originals = sourceCache((path) =>
+    openSource(mediaUrl(projectId, path), footage(path).controller.signal, {
+      colour: sourceColours.get(path),
+      anySize: true,
+    }),
   );
   const sources = sourceCache(async (path): Promise<Source> => {
     const signal = footage(path).controller.signal;
-    const { createDecoder, intrinsic, pictures, indexed } =
+    const { createDecoder, intrinsic, canSharpen, pictures, indexed } =
       await media.get(path);
     signal.throwIfAborted();
     let askedAt = -Infinity;
     let asking: Promise<void> | null = null;
     const decoder = createDecoder();
+    let sharpening: number | undefined;
     const found: Source = {
       lanes: [decoder, createDecoder()],
       playing: decoder,
       proxy: null,
+      original: null,
+      sharpen(index) {
+        if (!canSharpen || found.original?.has(index)) return;
+        found.soften();
+        const waiting = window.setTimeout(async () => {
+          const file = await originals.get(path).catch(() => null);
+          if (!file || sharpening !== waiting) return;
+          const original = (found.original ??= file.createDecoder("scrub"));
+          const frame = await original.frame(index).catch(() => null);
+          frame?.close();
+          if (frame && found.original === original) void draw();
+        }, REST_MS);
+        sharpening = waiting;
+      },
+      soften() {
+        clearTimeout(sharpening);
+        sharpening = undefined;
+        found.original?.close();
+        found.original = null;
+      },
       intrinsic,
       pictures,
       // A proxy still being made answers 202. Moving seeks use the source until it exists, and
@@ -525,6 +640,7 @@ export function attachPipeline(
         return asking;
       },
     };
+    opened.set(path, found);
     if (!pictures)
       void indexed.then((late) => {
         if (!late || signal.aborted) return;
@@ -534,15 +650,20 @@ export function attachPipeline(
     return found;
   });
   const source = (src: string) => sources.get(pathOf(src));
+  /** The sources that are ready to draw. */
+  const opened = new Map<string, Source>();
 
-  const closeSource = ({ lanes, proxy }: Source) => {
+  const closeSource = ({ lanes, proxy, soften }: Source) => {
     for (const lane of lanes) lane.close();
     proxy?.close();
+    soften();
   };
   const evictFootage = (path: string) => {
     pictureSources.remove(path);
     media.remove(path);
     scrubs.remove(path);
+    originals.remove(path);
+    opened.delete(path);
     void sources.remove(path)?.then(closeSource, () => {});
   };
   const discardFootage = (path: string) => {
@@ -862,6 +983,30 @@ export function attachPipeline(
   let interruptTake: (() => void) | undefined;
   let drawing = false;
   let wanted = false;
+  // An unresolved upload owns the canvas buffers until it returns. Hand the picture
+  // back to the preview while it waits, and never publish that late frame.
+  let blocked: (() => { stage: string; path?: string }) | undefined;
+  let drawTimeout: number | undefined;
+  // A paused seek has no next playback tick. Watch the draw itself, only while visible.
+  const watchDraw = () => {
+    clearTimeout(drawTimeout);
+    if (!blocked || document.hidden || !usePipeline.getState().active) return;
+    const since = performance.now();
+    drawTimeout = window.setTimeout(() => {
+      if (!blocked || document.hidden || !usePipeline.getState().active) return;
+      const { stage, path } = blocked();
+      const elapsed = Math.round(performance.now() - since);
+      const reason = `Waiting for ${stage} for ${elapsed} ms (last drawn ${canvas.dataset.frame}, playhead ${useTransport.getState().frame})`;
+      pictureStalled(reason);
+      if (path) retireFootage(path);
+      else footageGeneration++;
+      wanted = true;
+      stop(reason);
+    }, 1500);
+  };
+  document.addEventListener("visibilitychange", watchDraw, {
+    signal: closing.signal,
+  });
   /** Draws the playhead's frame; a newer request while drawing replaces the one waiting. */
   const draw = async () => {
     wanted = true;
@@ -895,6 +1040,9 @@ export function attachPipeline(
             continue;
           }
           stop(error instanceof Error ? error.message : String(error));
+        } finally {
+          blocked = undefined;
+          clearTimeout(drawTimeout);
         }
       }
     } finally {
@@ -961,40 +1109,54 @@ export function attachPipeline(
     const alternate = prepareAudition(view, frame, state.kind === "playing");
     const { draft } = usePreviewGrade.getState();
     const { bypass } = useGradeBypass.getState();
-    const placing = Object.values(usePreviewPlacement.getState()).filter(
+    const { position, transform } = usePreviewPlacement.getState();
+    const placing = [...position, ...(transform ? [transform] : [])].filter(
       (item) =>
-        item &&
         // A held picture predates the saved edit, which Undo may have since taken back.
-        (!item.settled ||
-          current?.timeline.clips.some(
-            (clip) =>
-              clip.id === item.clipId &&
-              sameValue({ ...clip, ...item.fields }, clip),
-          )),
+        !item.settled ||
+        current?.timeline.clips.some(
+          (clip) =>
+            clip.id === item.clipId &&
+            sameValue({ ...clip, ...item.fields }, clip),
+        ),
     );
-    const shown = frameLayersAt(
-      view.timeline,
-      drawingPlan,
-      frame,
-      drawsHtml,
-      draft?.clipId,
-      placing.length
-        ? (clip) =>
-            placing.reduce(
-              (placed, item) =>
-                item?.clipId === clip.id
-                  ? { ...placed, ...item.fields }
-                  : placed,
-              clip,
-            )
-        : undefined,
-    );
+    const layersAt = (at: number) =>
+      frameLayersAt(
+        view.timeline,
+        drawingPlan,
+        at,
+        drawsHtml,
+        draft?.clipId,
+        placing.length
+          ? (clip) =>
+              placing.reduce(
+                (placed, item) =>
+                  item.clipId === clip.id
+                    ? { ...placed, ...item.fields }
+                    : placed,
+                clip,
+              )
+          : undefined,
+      );
+    const shown =
+      state.kind === "playing"
+        ? playingLayersAt(view.timeline, drawingPlan, frame, layersAt)
+        : layersAt(frame);
     // Cutouts over HyperFrames' layers go on the canvas above the preview; the rest below it.
     const layers = shown && [...shown.pictures, ...(shown.above ?? [])];
     const lowerCount = shown?.pictures.length ?? 0;
     if (!shown) {
       stop("the layers at the playhead need to be composited together");
       if (state.kind === "playing") prepare(view, frame, LOOKAHEAD, OPENING);
+      return;
+    }
+    const looking = usePreviewLook.getState();
+    if (
+      looking.clipId &&
+      (!looking.settled || saved?.view.timeline !== current?.timeline) &&
+      layers!.some(({ clip }) => clip.id === looking.clipId)
+    ) {
+      stop("a look is being dragged");
       return;
     }
     if (
@@ -1028,6 +1190,7 @@ export function attachPipeline(
       });
     const moving = state.kind === "scrubbing" || state.kind === "shuttle";
     const playing = state.kind === "playing";
+    if (moving || playing) for (const { soften } of opened.values()) soften();
     const { fileChanges } = useWorkspace.getState();
     const textureOf = ({ clip }: Pick<Shown, "clip">) => {
       const editing = draft?.clipId === clip.id;
@@ -1041,6 +1204,7 @@ export function attachPipeline(
           ? vignetteParameters(grade.details)
           : undefined;
       if (!key) return vignette ? { cube: null, vignette } : null;
+      if (key.lutPath) looks.add(key.lutPath);
       return grades.get(key).then((cube) => ({ cube, vignette }));
     };
     const textures = Promise.all(layers!.map(textureOf)).catch(
@@ -1097,11 +1261,13 @@ export function attachPipeline(
         );
         const lane = laneFor(found, index);
         // Moving seeks draw the proxy, whose frame N is the source's frame N.
-        const decoder = (moving ? found.proxy : null) ?? lane;
+        const sharp = found.original?.has(index) ? found.original : null;
+        const decoder = (moving ? found.proxy : sharp) ?? lane;
         return { intrinsic: found.intrinsic, index, lane, decoder, found };
       };
       let original:
         (Awaited<ReturnType<typeof prepare>> & { cached: boolean }) | undefined;
+      let ready = false;
       const requested = prepare().then((picture) => {
         if (interrupted) throw new Error("The audition frame was superseded.");
         const { decoder, index } = picture;
@@ -1114,13 +1280,11 @@ export function attachPipeline(
           request: decoder.frame(index),
         };
       });
-      const exact = requested.then(
-        async ({ request, decoder, ...picture }) => ({
-          ...picture,
-          rotation: decoder.rotation,
-          frame: await request,
-        }),
-      );
+      const exact = requested.then(async ({ request, decoder, ...picture }) => {
+        const frame = await request;
+        ready = true;
+        return { ...picture, decoder, rotation: decoder.rotation, frame };
+      });
       const path =
         selected?.decoder || selected?.changed
           ? localMediaPath(view.composition, src)
@@ -1173,22 +1337,49 @@ export function attachPipeline(
         const picture = await exact;
         return { ...picture, frame: picture.frame.clone() };
       };
-      return { exact, standIn };
+      return {
+        exact,
+        standIn,
+        waiting: () =>
+          ready
+            ? null
+            : {
+                stage: original
+                  ? `decoder (source frame ${original.index}, queue ${original.decoder.queueSize})`
+                  : "source",
+                path: localMediaPath(view.composition, src) ?? undefined,
+              },
+      };
     });
+    const waitingForPicture = () => {
+      for (const picture of pictures) {
+        const wait = picture.waiting();
+        if (wait) return wait;
+      }
+      return { stage: "picture" };
+    };
+    blocked = waitingForPicture;
+    watchDraw();
     const paint = async (
       frames: Picture[],
       standIn: boolean,
-      decoded?: readonly { lane: object; index: number }[],
+      decoded?: readonly {
+        decoder: object;
+        found: Source | null;
+        index: number;
+      }[],
     ) => {
       const target = compositor;
       const canPaint = () =>
         !interrupted && isCurrent() && target.isAvailable();
       if (!canPaint()) return;
+      blocked = () => ({ stage: "grade" });
       const baked = await textures;
       const effects = adjustments ? await adjustments : undefined;
       if (!canPaint()) return;
       if ("error" in baked) throw baked.error;
       if (effects && "error" in effects) throw effects.error;
+      blocked = () => ({ stage: "matte" });
       const matteFrame = await matteFrames;
       if (!canPaint()) return;
       const currentAudition = useVersions.getState();
@@ -1260,10 +1451,10 @@ export function attachPipeline(
                   ]),
               drawn.map((layer, at) => {
                 if (!layer) return null;
-                const { lane, index } = decoded[at]!;
+                const { decoder, index } = decoded[at]!;
                 return {
                   ...layer,
-                  frame: [identity(lane), index],
+                  frame: [identity(decoder), index],
                   grade: [layer.grade?.cube?.key, layer.grade?.vignette],
                   matte: layer.matte && {
                     ...layer.matte,
@@ -1273,19 +1464,38 @@ export function attachPipeline(
               }),
             ])
           : undefined;
-      await target.draw(
-        keep(drawn.slice(0, lowerCount)),
-        drawingPlan.background ?? "#ffffff",
-        drawingPlan.width,
-        drawingPlan.height,
-        fused ? undefined : effects,
-        picture,
-      );
+      blocked = () => ({ stage: "GPU upload" });
+      const direct =
+        playing &&
+        target.software &&
+        lowerCount === 1 &&
+        drawn.length === 1 &&
+        !effects?.length &&
+        drawn[0] &&
+        (await target.drawDirect(
+          directCanvas,
+          drawn[0],
+          drawingPlan.width,
+          drawingPlan.height,
+          canPaint,
+        ));
+      if (!direct && canPaint())
+        await target.draw(
+          keep(drawn.slice(0, lowerCount)),
+          drawingPlan.background ?? "#ffffff",
+          drawingPlan.width,
+          drawingPlan.height,
+          fused ? undefined : effects,
+          picture,
+        );
+      // A lost or retired lower canvas must not start an upload above the preview.
+      if (!canPaint()) return;
       const upper = keep(drawn.slice(lowerCount));
-      if (!aboveContextLost && (upper.length || aboveDrawn)) {
-        aboveCompositor ??= createCompositor(aboveCanvas);
-        if (aboveCompositor.isAvailable()) {
-          await aboveCompositor.draw(
+      if (upper.length || aboveDrawn) {
+        if (aboveContextLost) return stop(contextLost);
+        const overlay = (aboveCompositor ??= createCompositor(aboveCanvas));
+        if (overlay.isAvailable())
+          await overlay.draw(
             upper,
             null,
             drawingPlan.width,
@@ -1293,18 +1503,25 @@ export function attachPipeline(
             undefined,
             picture,
           );
-          if (!aboveContextLost) {
-            aboveDrawn = upper.length > 0;
-            aboveCanvas.hidden = !aboveDrawn;
-          }
-        }
+        if (!canPaint()) return;
+        if (!overlay.isAvailable()) return stop(contextLost);
+        aboveDrawn = upper.length > 0;
+        aboveCanvas.hidden = !aboveDrawn;
       }
-      // HyperFrames keeps the picture if this upload lost its drawing context.
-      if (!canPaint()) return;
+      directCanvas.toggleAttribute("hidden", !direct);
       still =
         state.kind === "stopped" && !standIn
           ? { revision: view.revision, frame }
           : null;
+      if (decoded && state.kind === "stopped" && !wanted)
+        for (const [at, layer] of drawn.entries()) {
+          if (!layer) continue;
+          const { found, index } = decoded[at]!;
+          const { width, height } = drawingPlan;
+          const { box } = pictureLayer("", layer, width, height);
+          if ((box.width / width) * canvas.width > layer.intrinsic.width)
+            found?.sharpen(index);
+        }
       if (loaded && drawingPlan.boxes) {
         const reserved = drawingPlan.boxes;
         loaded.publish({
@@ -1332,8 +1549,9 @@ export function attachPipeline(
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
       if (holding?.taking && plan === drawingPlan) holding.taking.commit();
+      const pictureCanvas = direct ? directCanvas : canvas;
       tapScopes(
-        aboveDrawn ? [canvas, aboveCanvas] : [canvas],
+        aboveDrawn ? [pictureCanvas, aboveCanvas] : [pictureCanvas],
         playing || state.kind === "shuttle",
       );
       // Which saved source this picture shows, when its plan describes the timeline drawn.
@@ -1410,6 +1628,12 @@ export function attachPipeline(
             ) {
               provisional = paint(ready, true).catch(() => {});
               await provisional;
+              // A stand-in can take over from the native preview. Its upload is
+              // finished, but the source decoder can still stall at this frame.
+              if (!arrived && !interrupted && isCurrent()) {
+                blocked = waitingForPicture;
+                watchDraw();
+              }
             }
           } finally {
             for (const { frame } of ready) frame.close();
@@ -1447,14 +1671,34 @@ export function attachPipeline(
       closeMattes();
     }
     if (!isCurrent()) return;
-    for (const { found, lane, index } of frames) {
+    for (const [at, { found, lane, index }] of frames.entries()) {
       if (moving) continue;
       if (found) found.playing = lane;
+      const ending =
+        playing &&
+        found &&
+        appearing(view, frame, EARLIEST).find(
+          ({ after }) => after?.clip.id === layers![at]!.clip.id,
+        );
+      const cut = ending
+        ? cutAcross(found, ending, ending.frame - frame, view.timeline.fps)
+        : null;
+      lane.playAcross(cut);
       // Decode on from the frame shown, so Play and repeated keyboard trims start from frames in
       // hand, not from the keyframe.
-      lane.prefetch(index + 1, index + lane.room(8));
+      lane.prefetch(index + 1, index + lane.room(cut ? RUN_UP : 8));
     }
-    if (playing) prepare(view, frame, LOOKAHEAD, OPENING);
+    if (playing)
+      prepare(
+        view,
+        frame,
+        LOOKAHEAD,
+        OPENING,
+        new Set(frames.map(({ lane }) => lane)),
+        // One file on screen leaves its other decoder room. Several share what the machine has.
+        new Set(frames.map(({ found }) => found)).size < 2 ||
+          frames.every(({ lane }) => lane.keepsUp),
+      );
     else if (!moving) prepare(view, frame, NEXT, PREPARED);
   };
 
@@ -1464,38 +1708,59 @@ export function attachPipeline(
     from: number;
     to: number;
     list: Appearance[];
+    handBacks: number[];
   } | null = null;
-  /**
-   * Decodes the openings of clips that come into view within `span` frames, whether they start
-   * or what covered them ends, on the lane the playhead is not on.
-   */
-  const prepare = (
-    view: TimelineView,
-    frame: number,
-    span: number,
-    count: number,
-  ) => {
-    if (!plan) return;
+  const appearing = (view: TimelineView, frame: number, reach: number) => {
+    if (!plan) return [];
     if (
       upcoming?.view !== view ||
       upcoming.plan !== plan ||
       frame < upcoming.from ||
-      frame + span > upcoming.to
+      frame + reach > upcoming.to
     ) {
-      const to = frame + Math.max(span, NEXT);
+      const to = frame + NEXT;
       upcoming = {
         view,
         plan,
         from: frame,
         to,
         list: appearances(view.timeline, plan, frame, to, drawsHtml),
+        handBacks: handBacks(view.timeline, plan, frame, to, drawsHtml),
       };
     }
+    return upcoming.list.filter(
+      ({ frame: at }) => at > frame && at <= frame + reach,
+    );
+  };
+  /**
+   * Decodes the openings of clips that come into view within `span` frames, whether they start
+   * or what covered them ends, on the lane the playhead is not on. `drawn` lanes are on screen.
+   */
+  const prepare = (
+    view: TimelineView,
+    frame: number,
+    span: number,
+    count: number,
+    drawn: ReadonlySet<SourceDecoder> = new Set(),
+    keepsUp = true,
+  ) => {
+    if (!plan) return;
+    const reach = count === OPENING ? EARLIEST : span;
+    const openings = appearing(view, frame, reach);
+    const handsBackAt =
+      upcoming?.handBacks.find((at) => at > frame && at <= frame + LOOKAHEAD) ??
+      null;
+    if (handsBackAt !== usePipeline.getState().handsBackAt)
+      usePipeline.setState({ handsBackAt });
     const sources = new Set<string>();
+    const unneeded = new Map<string, SourceDecoder>();
     let preparedGrade = false;
-    for (const { frame: at, layer } of upcoming.list) {
-      if (at <= frame || at > frame + span) continue;
+    let earliest: number | null = null;
+    for (const appearance of openings) {
+      const { frame: at, layer } = appearance;
+      const early = at - frame - span;
       if (
+        early <= 0 &&
         !preparedGrade &&
         layer.clip.grade &&
         !useGradeBypass.getState().bypass
@@ -1509,20 +1774,42 @@ export function attachPipeline(
         if (key) void grades.get(key).catch(() => {});
       }
       const src = layer.clip.src!;
-      // At rest, only the next opening of each file: the spare lane holds one.
-      if (count === PREPARED && sources.has(src)) continue;
+      // Only the next opening of each file: the spare lane holds one.
+      if (sources.has(src)) continue;
+      const found = opened.get(pathOf(src));
+      if (
+        count === OPENING &&
+        found &&
+        cutAcross(found, appearance, at - frame, view.timeline.fps)
+      ) {
+        const spare = found.lanes.find((lane) => lane !== found.playing)!;
+        if (!drawn.has(spare)) unneeded.set(src, spare);
+        continue;
+      }
+      // Early, only the next cut is prepared, in each file that cuts there.
+      if (early > 0 && at !== (earliest ??= at)) break;
+      // Where the clips on screen barely decode in time, an early opening would only hold them up.
+      if (early > 0 && !keepsUp) {
+        const spare = found?.lanes.find((lane) => lane !== found.playing);
+        if (spare && !drawn.has(spare)) unneeded.set(src, spare);
+        continue;
+      }
+      unneeded.delete(src);
       sources.add(src);
       void source(src)
         .then((found) => {
           const index = indexAt(found, layer.time, layer.source());
           // The playing lane may hold it now, but drops it as the playhead moves on.
           const spare = found.lanes.find((lane) => lane !== found.playing)!;
+          if (drawn.has(spare) || early > spare.preroll(index)) return;
           spare.use();
-          if (!spare.has(index) && !spare.reaches(index))
-            spare.prefetch(index, index + spare.room(count) - 1);
+          if (!keepsUp && spare.has(index)) return;
+          const opening = spare.room(early > 0 ? PREPARED : count);
+          spare.prepare(index, index + opening - 1);
         })
         .catch(() => {});
     }
+    for (const spare of unneeded.values()) spare.abandon();
   };
 
   let planRequest = 0;
@@ -1564,17 +1851,22 @@ export function attachPipeline(
               : "")
           : "";
       checkingPlacement = !!page;
-      const request = await fetch(
-        `/api/cutroom/projects/${encodeURIComponent(projectId)}/pipeline?composition=${encodeURIComponent(view.composition)}${page}`,
+      response = await api(
+        `/projects/${encodeURIComponent(projectId)}/pipeline?composition=${encodeURIComponent(view.composition)}${page}`,
+        PipelineResponseSchema,
         { signal: closing.signal },
       );
-      response = PipelineResponseSchema.parse(await request.json());
     } catch (error) {
       if (!isCurrent()) return;
       return giveBack(error instanceof Error ? error.message : String(error));
     }
     if (!isCurrent()) return;
     const { plan: next, colours, sourceRefusals: refusals } = response;
+    for (const path of response.preparing) {
+      const { signal } = footage(path).controller;
+      if (!preparing.has(signal))
+        void proxyReady(proxyUrl(path), signal).then(refresh, () => {});
+    }
     // Which videos HyperFrames keeps, and why, for whoever tries the setting, each said once.
     for (const reason of Object.values(next.hyperframes ?? {}))
       if (!explained.has(reason)) {
@@ -1693,6 +1985,7 @@ export function attachPipeline(
     }
     media.forgetFailures();
     sources.forgetFailures();
+    forgetMatteFailures();
     // Read the index now: opening one mid-playback costs the clock a few frames.
     for (const clip of view.timeline.clips) {
       if (!clip.enabled || !clip.src || !next.drawable[clip.id]) continue;
@@ -1715,9 +2008,16 @@ export function attachPipeline(
     }),
     usePreviewGrade.subscribe(() => void draw()),
     usePreviewRegion.subscribe(() => void draw()),
-    usePreviewPlacement.subscribe((placing) => {
+    usePreviewLook.subscribe((state, previous) => {
+      if (
+        state.clipId !== previous.clipId ||
+        state.settled !== previous.settled
+      )
+        void draw();
+    }),
+    usePreviewPlacement.subscribe(({ position, transform }) => {
       clearTimeout(resting);
-      const dragging = Object.values(placing).some(
+      const dragging = [...position, transform].some(
         (item) => item && !item.settled,
       );
       if (dragging && compositor.software)
@@ -1725,15 +2025,20 @@ export function attachPipeline(
       else void draw();
     }),
     useMatteView.subscribe(() => void draw()),
-    // A matte that becomes ready, or goes, changes the picture; progress alone does not.
+    // A matte that becomes ready, goes or can be tried again changes the picture; progress alone
+    // does not. A matte can be listed before its job ends, and is ready only then.
     useMattes.subscribe((state, previous) => {
       if (state.projectId !== projectId) return;
+      // The status is read again when the server comes back, so a cutout that failed is too.
+      const retry = forgetMatteFailures();
       const changed = refreshMatteFootage(state.status?.revisions ?? {});
       const before = previous.projectId === projectId ? previous.status : null;
-      if (
-        changed ||
-        JSON.stringify(state.status?.mattes) !== JSON.stringify(before?.mattes)
-      )
+      const readiness = (status: MatteStatus | null) =>
+        JSON.stringify([
+          status?.mattes,
+          status?.jobs.map(({ id, status }) => [id, status]),
+        ]);
+      if (changed || retry || readiness(state.status) !== readiness(before))
         void draw();
     }),
     useGradeBypass.subscribe(() => void draw()),
@@ -1756,6 +2061,13 @@ export function attachPipeline(
           replaced = true;
         }
         if (replaced) return void refresh();
+        // Drawn now, a look whose version just arrived or changed does not wait for the next edit.
+        if (
+          [...looks].some(
+            (path) => state.fileChanges[path] !== previous.fileChanges[path],
+          )
+        )
+          return void draw();
       }
       if (state.inspector !== previous.inspector && scopesShown()) void draw();
     }),
@@ -1963,10 +2275,12 @@ export function attachPipeline(
     },
     dispose() {
       closing.abort();
+      clearTimeout(drawTimeout);
       disposeAudition();
       compositor.dispose();
       aboveCompositor?.dispose();
       aboveCanvas.hidden = true;
+      directCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
       clearTimeout(resting);

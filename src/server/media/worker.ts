@@ -1,7 +1,13 @@
 import { matchProjectRate } from "../../shared/projectFormat";
 import { availableParallelism, setPriority } from "node:os";
 import { join } from "node:path";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { rename, rm, writeFile } from "node:fs/promises";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
+import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
+import {
+  PCM_CLOCK_FILTER,
+  WAV_CODECS,
+} from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { encodePeaks, peakSampleRate } from "./peaks";
 import {
@@ -19,7 +25,7 @@ import {
   proxySamplesFile,
   streamBoxes,
 } from "./pieces";
-import { MediaInfoSchema, mediaSettings } from "../../shared/media";
+import { MediaInfoSchema, makesProxy, mediaSettings } from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
@@ -46,6 +52,12 @@ import {
 } from "../../shared/timeline/piece";
 
 const task = MediaTaskSchema.parse(await Bun.stdin.json());
+// Match the zero-start PCM tracks prepared as WAV. Other formats can have irregular
+// packet times (DVD audio) or a separate lead that the scrub cache pads below.
+const alignPcm =
+  task.info?.soundCopy && task.info.soundCopy !== "m4a"
+    ? ["-af", PCM_CLOCK_FILTER]
+    : [];
 const abort = new AbortController();
 let cancelled = false;
 let child: ReturnType<typeof Bun.spawn> | undefined;
@@ -60,6 +72,7 @@ const emit = (event: z.infer<typeof MediaEventSchema>) =>
   (writing = writing.then(() =>
     Bun.stdout.write(`${JSON.stringify(event)}\n`),
   ));
+await emit({ type: "started" });
 /** Alpha in the pixels, or VP8/VP9's sidecar plane. */
 const transparent = (stream: {
   pix_fmt?: string;
@@ -178,24 +191,34 @@ async function colourTags(video: { height: number; codec: string }) {
     .parse(JSON.parse(z.string().parse(raw))).streams[0];
   const guess = chromeColourGuess(video.height, video.codec);
   const tag = (value: string | undefined, fallback: string) =>
-    value && value !== "unknown" && /^[a-z0-9-]+$/.test(value)
+    value &&
+    value !== "unknown" &&
+    value !== "reserved" &&
+    /^[a-z0-9-]+$/.test(value)
       ? value
       : fallback;
-  return `setparams=colorspace=${tag(stream.color_space, guess)}:color_primaries=${tag(stream.color_primaries, guess)}:color_trc=${tag(stream.color_transfer, "bt709")}:range=${stream.color_range === "pc" ? "pc" : "tv"}`;
+  const matrix = tag(stream.color_space, guess);
+  const primaries = tag(
+    stream.color_primaries,
+    matrix === "bt709" ? "bt709" : guess,
+  );
+  return `setparams=colorspace=${matrix}:color_primaries=${primaries}:color_trc=${tag(stream.color_transfer, "bt709")}:range=${stream.color_range === "pc" ? "pc" : "tv"}`;
 }
 try {
   if (task.kind === "probe") {
-    const raw = await run([
-      task.ffprobe,
-      "-v",
-      "error",
-      ...localMediaInputOptions,
-      "-show_entries",
-      "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
-      "-of",
-      "json",
-      task.source,
-    ]);
+    const raw =
+      task.header ??
+      (await run([
+        task.ffprobe,
+        "-v",
+        "error",
+        ...localMediaInputOptions,
+        "-show_entries",
+        "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
+        "-of",
+        "json",
+        task.source,
+      ]));
     const probe = z
       .object({
         streams: z.array(
@@ -268,14 +291,16 @@ try {
       declaredDuration > 0
         ? declaredDuration
         : (trackEnd ?? streamStart) - streamStart;
+    const containers = probe.format.format_name?.split(",");
+    const mp4 = containers?.includes("mp4");
     const copyable =
       !!video &&
       probe.streams.filter((stream) => stream.codec_type === "audio").length ===
-        1 &&
-      !!probe.format.format_name?.split(",").includes("mp4");
+        1;
     // WAV has no start time, and a RIFF header no size past 4 GiB. FFmpeg moves the copy by the
     // file's own start, so both must be zero.
     const wav =
+      (mp4 || containers?.includes("matroska")) &&
       Number(audio?.start_time) === 0 &&
       formatStart === 0 &&
       ((Number(audio?.bit_rate) || Infinity) * (duration || Infinity)) / 8 <
@@ -286,13 +311,10 @@ try {
       channels: audio?.channels,
       soundCopy: !copyable
         ? undefined
-        : ["aac", "mp3"].includes(audio?.codec_name ?? "")
+        : mp4 && ["aac", "mp3"].includes(audio?.codec_name ?? "")
           ? "m4a"
-          : wav &&
-              ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"].includes(
-                audio?.codec_name ?? "",
-              )
-            ? "wav"
+          : wav
+            ? WAV_CODECS.find((codec) => codec === audio?.codec_name)
             : undefined,
       video: video && {
         width: rotated ? video.height : video.width,
@@ -315,7 +337,7 @@ try {
         hdr: ["smpte2084", "arib-std-b67"].includes(video.color_transfer ?? ""),
       },
     });
-    await Bun.write(join(task.directory, "probe.json"), JSON.stringify(info));
+    await writeFile(join(task.directory, "probe.json"), JSON.stringify(info));
   } else if (task.kind === "ramp") {
     if (!task.ramp) throw new Error("A ramp job needs its run.");
     const { prepareLocalRun } = await import("../hyperframes/rampSource");
@@ -329,10 +351,9 @@ try {
     if (!result?.success)
       throw new Error(result?.stderr || "Could not prepare ramp audio.");
   } else if (task.kind === "sound") {
-    const format = task.info?.soundCopy;
-    if (!format) throw new Error("This media has no sound to copy.");
-    // The sound track alone, its packets and clock untouched, for the preview's `<audio>`: a
-    // seek then reads sound, not the picture's bytes around it.
+    const copy = task.info?.soundCopy;
+    if (!copy) throw new Error("This media has no sound to copy.");
+    // WAV discards packet times. Fill dropouts as the mixer does or later words play early.
     await run([
       ...ffmpeg,
       ...localMediaInputOptions,
@@ -340,11 +361,9 @@ try {
       task.source,
       "-map",
       "0:a:0",
-      "-c:a",
-      "copy",
-      ...(format === "m4a"
-        ? ["-movflags", "+faststart", "-f", "mp4"]
-        : ["-f", "wav"]),
+      ...(copy === "m4a"
+        ? ["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4"]
+        : ["-af", PCM_CLOCK_FILTER, "-c:a", copy, "-f", "wav"]),
       join(task.directory, mediaArtifacts.sound),
     ]);
   } else if (task.kind === "copy") {
@@ -360,6 +379,9 @@ try {
       "0:v:0",
       "-c",
       "copy",
+      // The start is written in this clock, whose default of milliseconds is off a frame's time.
+      "-movie_timescale",
+      "48000",
       "-movflags",
       "+faststart",
       "-f",
@@ -378,6 +400,7 @@ try {
         "-map",
         "0:a:0",
         "-vn",
+        ...alignPcm,
         "-ar",
         String(peakSampleRate),
         "-c:a",
@@ -388,7 +411,7 @@ try {
       ],
       {
         consume: async (stream) => {
-          await Bun.write(
+          await writeFile(
             join(task.directory, "peaks.bin"),
             await encodePeaks(stream, channels),
           );
@@ -420,6 +443,7 @@ try {
         "-map",
         "0:a:0",
         "-vn",
+        ...alignPcm,
         "-ar",
         String(AUDIO_SAMPLE_RATE),
         "-ac",
@@ -512,8 +536,8 @@ try {
       const samples = new Float64Array(sampleOffsets.length + times.length);
       samples.set(sampleOffsets);
       samples.set(times, sampleOffsets.length);
-      await Bun.write(join(task.directory, proxySamplesFile), samples);
-      await Bun.write(
+      await writeFile(join(task.directory, proxySamplesFile), samples);
+      await writeFile(
         join(task.directory, "pieces.json"),
         JSON.stringify(
           PiecesSchema.parse({
@@ -531,6 +555,8 @@ try {
     } else if (task.kind === "proxy") {
       const step = task.proxy;
       if (!step) throw new Error("The editing proxy step is missing.");
+      // The video plays from its source meanwhile, so the editor goes first.
+      if (!makesProxy(video)) setPriority(19);
       const { pieces } = step;
       const sound = pieces.audio === "aac";
       const directory = join(task.directory, "pieces");
@@ -572,7 +598,7 @@ try {
             ...["-threads", "4"],
           ],
         };
-        await mkdir(directory, { recursive: true });
+        await mkdirWithinProjectAsync(task.directory, directory);
         // Each fragment goes to the piece its first frame's time falls in. A piece is whole
         // once the next one begins, or, for the run's last, once FFmpeg finishes.
         let piece: { index: number; file: Bun.FileSink } | undefined;
@@ -672,7 +698,7 @@ try {
                   // Every run writes the same header; it is kept from the first.
                   const init = Bun.file(join(directory, "init.mp4"));
                   if (!(await init.exists())) {
-                    await Bun.write(
+                    await writeFile(
                       join(directory, "init.tmp"),
                       Buffer.concat(header),
                     );
@@ -740,7 +766,7 @@ try {
             "copy",
             // AAC copies exactly; anything else becomes AAC, which MP4 and every browser hold.
             "-c:a",
-            sound ? "copy" : "aac",
+            ...(sound ? ["copy"] : AAC_ENCODER),
             ...(sound ? [] : ["-b:a", "256k"]),
             "-movflags",
             "+faststart",

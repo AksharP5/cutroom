@@ -1,4 +1,6 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
+import { emptyTimelineSettings } from "../src/shared/timeline/schema";
+import { parseComposition } from "../src/server/timeline/composition";
 
 const g = globalThis as Record<string, unknown>;
 // The timeline store runs in a browser. Stand in for the globals it reads at load, and put them
@@ -22,7 +24,7 @@ g.matchMedia = () => ({
   removeEventListener() {},
 });
 
-const { openTimeline, readOutsideEdit, refreshTimeline } =
+const { humanReason, openTimeline, readOutsideEdit, refreshTimeline } =
   await import("../src/client/edit/timeline");
 
 /** Opens a timeline whose reads stay in flight until the editor closes. */
@@ -138,4 +140,18 @@ test("an outside edit's preview still reads when no file event follows", async (
   } finally {
     tab.close();
   }
+});
+
+test("a refusal names tracks and frames as the timeline does, and leaves clip and file names alone", () => {
+  const { timeline } = parseComposition(
+    `<main data-composition-id="main" data-duration="10" data-fps="30"><video id="shot" src="shot.mp4" data-start="0" data-duration="5" data-track-index="0"></video><audio id="song" src="Track 1.mp3" data-start="0" data-duration="5" data-track-index="1"></audio></main>`,
+    emptyTimelineSettings(),
+  );
+  expect(humanReason("Clip song ends at frame 90.", timeline)).toBe(
+    "Clip Track 1.mp3 ends at 00:00:03:00.",
+  );
+  expect(
+    humanReason('"frame 30.png" would overlap shot on track 0.', timeline),
+  ).toBe("frame 30.png would overlap shot.mp4 on V1.");
+  expect(humanReason("Track 1 is locked.", timeline)).toBe("A1 is locked.");
 });

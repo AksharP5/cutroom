@@ -165,6 +165,26 @@ test.skipIf(!browserExecutable())(
         ),
       );
       expect(encoded).toEqual([403, 403, 403, 200]);
+      // A project without caption overrides has none, rather than an error on every load.
+      const overrides = () =>
+        page.evaluate(async () =>
+          Promise.all(
+            ["caption-overrides.json", "missing.json"].map(async (path) => {
+              const response = await fetch(path);
+              return [response.status, await response.text()];
+            }),
+          ),
+        );
+      expect(await overrides()).toEqual([
+        [200, "[]"],
+        [404, expect.any(String)],
+      ]);
+      const authored = '[{"wordIndex":0,"scale":2}]';
+      await writeFile(
+        join(fixture.project.path, "caption-overrides.json"),
+        authored,
+      );
+      expect((await overrides())[0]).toEqual([200, authored]);
       expect(
         await page.$eval(
           "#swatch",

@@ -1,10 +1,11 @@
-import { isEditable, variableDefaultValue } from "../../shared/variables";
+import { variableDefaultValue } from "../../shared/variables";
 import type {
-  EditableVariable,
+  CompositionVariable,
   VariableValue,
   VariableValues,
 } from "../../shared/variables";
 import { SelectMenu } from "../components/SelectMenu";
+import { FontVariableMenu } from "./FontVariableMenu";
 import { ImageVariableMenu } from "./ImageVariableMenu";
 import { useVariables } from "./variables";
 
@@ -15,7 +16,7 @@ import { useVariables } from "./variables";
 export function exportVariables(drafts: Record<string, string | boolean>) {
   const declarations = useVariables.getState().state?.declarations ?? [];
   const values: VariableValues = {};
-  for (const variable of declarations.filter(isEditable)) {
+  for (const variable of declarations) {
     const draft = drafts[variable.id];
     if (draft === undefined) continue;
     let value: VariableValue = draft;
@@ -46,7 +47,7 @@ export function ExportVariables({
   onChange(id: string, value: string | boolean): void;
 }) {
   const declarations = useVariables((store) => store.state?.declarations);
-  const variables = declarations?.filter(isEditable) ?? [];
+  const variables = declarations ?? [];
   if (!variables.length) return null;
   return (
     <fieldset className="export-variables">
@@ -81,7 +82,7 @@ function Field({
   value,
   onChange,
 }: {
-  variable: EditableVariable;
+  variable: CompositionVariable;
   value: string | boolean;
   onChange(value: string | boolean): void;
 }) {
@@ -89,6 +90,14 @@ function Field({
     case "image":
       return (
         <ImageVariableMenu
+          label={variable.label}
+          value={String(value)}
+          onChange={onChange}
+        />
+      );
+    case "font":
+      return (
+        <FontVariableMenu
           label={variable.label}
           value={String(value)}
           onChange={onChange}

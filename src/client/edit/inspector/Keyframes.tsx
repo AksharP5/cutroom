@@ -1,8 +1,30 @@
-import type { Clip, KeyframeProperty } from "../../../shared/timeline/schema";
-import { keyframeCss, tracksOf } from "../../../shared/timeline/keyframes";
+import type {
+  Clip,
+  CommandInput,
+  KeyframeProperty,
+  Timeline,
+} from "../../../shared/timeline/schema";
+import {
+  keyframeCss,
+  shadowFilter,
+  tracksOf,
+} from "../../../shared/timeline/keyframes";
 import type { KeyframeValues } from "../../../shared/timeline/keyframes";
 import { editTimeline } from "../timeline";
-import { commitKeyframePreview, previewKeyframe } from "../preview";
+import {
+  cancelPositionPreview,
+  cancelPositionsPreview,
+  cancelTransformPreview,
+  commitKeyframePreview,
+  commitPositionPreview,
+  commitTransformPreview,
+  previewKeyframe,
+  previewKeyframes,
+  previewPosition,
+  previewPositions,
+  previewTransform,
+} from "../preview";
+import { editTransform } from "../../../shared/timeline/transform";
 import { useTransport } from "../transport";
 
 const NAMES = {
@@ -39,9 +61,167 @@ export const draftKeyframe = <P extends KeyframeProperty>(
   property: P,
   value: KeyframeValues[P],
 ) => {
-  const [name, css] = keyframeCss(property, value);
+  const [name, css] = keyframeCss(property, value, shadowFilter(clip));
   previewKeyframe(clip.id, { [name]: css });
 };
+
+interface Offset {
+  x: number;
+  y: number;
+}
+const byKeyed = <Placed extends { clip: Clip }>(placed: readonly Placed[]) =>
+  [
+    placed.filter(({ clip }) => isKeyed(clip, "position")),
+    placed.filter(({ clip }) => !isKeyed(clip, "position")),
+  ] as const;
+
+/** Draws a move of one or more clips, each as its Position will save. */
+export function draftPositions(placed: readonly { clip: Clip; to: Offset }[]) {
+  const [keyed, free] = byKeyed(placed);
+  if (keyed.length)
+    previewKeyframes(
+      keyed.map(({ clip, to }) => {
+        const [name, css] = keyframeCss("position", to);
+        return { clipId: clip.id, style: { [name]: css } };
+      }),
+    );
+  if (free.length)
+    previewPositions(free.map(({ clip, to }) => ({ clipId: clip.id, ...to })));
+}
+
+export function cancelPositions(
+  placed: readonly { clip: Clip; from: Offset }[],
+) {
+  const [keyed, free] = byKeyed(placed);
+  if (keyed.length)
+    previewKeyframes(
+      keyed.map(({ clip }) => ({ clipId: clip.id, style: null })),
+    );
+  if (free.length)
+    cancelPositionsPreview(
+      free.map(({ clip, from }) => ({ clipId: clip.id, ...from })),
+    );
+}
+
+/** Saves a move of several clips as one edit, so one undo step. */
+export function commitPositions(
+  projectId: string,
+  timeline: Timeline,
+  placed: readonly { clip: Clip; to: Offset; local: number }[],
+) {
+  const [keyed, free] = byKeyed(placed);
+  const saved = editTimeline(
+    projectId,
+    { name: `Move ${placed.length} clips` },
+    () => [
+      ...keyed.map(({ clip, to, local }) => ({
+        type: "setKeyframe" as const,
+        clipId: clip.id,
+        property: "position" as const,
+        frame: local,
+        value: to,
+      })),
+      ...free.map(({ clip, to }) => ({
+        type: "setClip" as const,
+        clipId: clip.id,
+        ...to,
+      })),
+    ],
+    timeline,
+  );
+  const commit = () => saved;
+  if (keyed.length) void commitKeyframePreview(commit);
+  if (free.length) void commitPositionPreview(commit);
+}
+
+/**
+ * Draws several of a clip's values at once, each as it will save: a keyframed property as the
+ * keyframe at the playhead, any other as the clip's own.
+ */
+export function draftPlacement(clip: Clip, to: Placement) {
+  const keyed: Record<string, string> = {};
+  const key = <P extends keyof Placement>(
+    property: P,
+    value: KeyframeValues[P],
+  ) => {
+    if (!isKeyed(clip, property)) return;
+    const [name, css] = keyframeCss(property, value, shadowFilter(clip));
+    keyed[name] = css;
+  };
+  key("position", to.position);
+  key("scale", to.scale);
+  key("rotation", to.rotation);
+  if (Object.keys(keyed).length) previewKeyframe(clip.id, keyed);
+  if (!isKeyed(clip, "position"))
+    previewPosition(clip.id, to.position.x, to.position.y);
+  previewTransform(
+    clip.id,
+    editTransform(clip, {
+      ...(!isKeyed(clip, "scale") && {
+        scaleX: to.scale.x,
+        scaleY: to.scale.y,
+      }),
+      ...(!isKeyed(clip, "rotation") && { rotation: to.rotation }),
+    }),
+    clip,
+  );
+}
+export type Placement = Pick<KeyframeValues, "position" | "scale" | "rotation">;
+
+export function cancelPlacement(clip: Clip) {
+  if (clip.keyframes) previewKeyframe(clip.id, null);
+  if (!isKeyed(clip, "position"))
+    cancelPositionPreview(clip.id, clip.x ?? 0, clip.y ?? 0);
+  cancelTransformPreview(clip.id, clip);
+}
+
+/** Saves what `draftPlacement` drew as one edit, so one undo step. */
+export function commitPlacement(
+  projectId: string,
+  label: string,
+  timeline: Timeline,
+  clip: Clip,
+  local: number,
+  from: Placement,
+  to: Placement,
+) {
+  const commands: CommandInput[] = [];
+  const save = <P extends keyof Placement>(
+    property: P,
+    fields: Pick<
+      Extract<CommandInput, { type: "setClip" }>,
+      "x" | "y" | "scale" | "scaleX" | "scaleY" | "rotation"
+    >,
+  ) => {
+    if (JSON.stringify(to[property]) === JSON.stringify(from[property])) return;
+    commands.push(
+      isKeyed(clip, property)
+        ? {
+            type: "setKeyframe",
+            clipId: clip.id,
+            property,
+            frame: local,
+            value: to[property],
+          }
+        : { type: "setClip", clipId: clip.id, ...fields },
+    );
+  };
+  const { position, scale, rotation } = to;
+  save(
+    "scale",
+    scale.x === scale.y
+      ? { scale: scale.x }
+      : { scaleX: scale.x, scaleY: scale.y },
+  );
+  save("rotation", { rotation });
+  save("position", position);
+  if (!commands.length) return cancelPlacement(clip);
+  const saved = editTimeline(projectId, label, () => commands, timeline);
+  const commit = () => saved;
+  if (clip.keyframes) void commitKeyframePreview(commit);
+  if (!isKeyed(clip, "position")) void commitPositionPreview(commit);
+  void commitTransformPreview(clip, commit);
+}
 
 export const cancelKeyframeDraft = (clip: Clip) =>
   previewKeyframe(clip.id, null);

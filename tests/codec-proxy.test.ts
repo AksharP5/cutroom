@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   mkdtemp,
+  readFile,
   rename,
   rm,
   truncate,
@@ -11,7 +12,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
 import { collectRenderMedia } from "@hyperframes/producer";
-import { getProxyCachePath } from "@hyperframes/studio-server/proxy-transcoder";
+import {
+  getProxyCachePath,
+  resolveProxy,
+} from "@hyperframes/studio-server/proxy-transcoder";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
@@ -21,6 +25,7 @@ import { createMediaService } from "../src/server/media/service";
 import { createReviewService } from "../src/server/projects/review";
 import { createProjectRoutes } from "../src/server/projects/routes";
 import { createProjectStore } from "../src/server/projects/store";
+import { HttpError } from "../src/shared/errors";
 import { MediaListSchema } from "../src/shared/project";
 import { projectFixture } from "./project-fixture";
 
@@ -45,7 +50,7 @@ async function numbered(
     path.endsWith(".mkv") || codec === "h264"
       ? ["-c:a", "aac"]
       : ["-c:a", "pcm_s16le"];
-  const [width] = size.split("x");
+  const [width, height] = size.split("x");
   const child = Bun.spawn(
     [
       ...["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i"],
@@ -54,7 +59,7 @@ async function numbered(
       `nullsrc=size=16x1:rate=30000/1001:duration=${seconds}`,
       ...["-f", "lavfi", "-i", `sine=duration=${seconds}`],
       "-filter_complex",
-      `[1:v]format=gray,geq=lum='255*mod(floor(N/pow(2\\,X))\\,2)',scale=${width}:36:flags=neighbor[bar];[0:v][bar]overlay=0:0,format=yuv422p10le`,
+      `[1:v]format=gray,geq=lum='255*mod(floor(N/pow(2\\,X))\\,2)',scale=${width}:${Number(height) / 20}:flags=neighbor[bar];[0:v][bar]overlay=0:0,format=yuv422p10le`,
       ...["-map", "2:a", ...encoder, ...sound, "-shortest"],
       ...(start ? ["-output_ts_offset", String(start)] : []),
       path,
@@ -148,6 +153,8 @@ test.skipIf(!tools)(
       const asset = redirect.headers.get("location")!;
       const head = () => fixture.app.request(asset, { method: "HEAD" });
       expect((await head()).status).toBe(202);
+      // A copy just made is kept for a minute or until it is read, so finish making it first.
+      await resolveProxy(project.path, source, "vp8");
       const warm = await ready(head);
       expect(warm.status).toBe(200);
       expect(warm.body).toBeNull();
@@ -275,6 +282,115 @@ test.skipIf(!tools)(
 
       // HyperFrames plays H.264 itself, so nothing is made for it.
       expect((await ready(proxyOf("screen.mp4"))).status).toBe(422);
+    } finally {
+      await routes.dispose();
+      await fixture.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!tools)(
+  "a video above 1080p that plays by itself gets a 1080p editing proxy after other work, unlisted, and only with disk space to spare",
+  async () => {
+    const fixture = await projectFixture();
+    let free = 2 ** 40;
+    const media = createMediaService({
+      nvenc: async () => false,
+      freeBytes: async () => free,
+    });
+    try {
+      const project = await fixture.store.create({ name: "Large footage" });
+      const source = join(project.path, "large.mp4");
+      await numbered(source, "h264", { size: "3840x2160" });
+      await numbered(join(project.path, "camera.mov"), "prores");
+      const until = async (done: () => Promise<boolean>) => {
+        const deadline = performance.now() + 60_000;
+        while (!(await done())) {
+          if (performance.now() > deadline) throw new Error("It never ended.");
+          await Bun.sleep(20);
+        }
+      };
+      const proxyOf = (path: string) => media.request(project, path, "proxy");
+
+      await until(
+        async () => (await media.proxyState(project, "large.mp4")) === null,
+      );
+      free = 5 * 2 ** 30;
+      // Its pieces are planned first, which only reads the file.
+      await until(() =>
+        proxyOf("large.mp4").then(
+          ({ artifact }) => {
+            if (artifact) throw new Error("It filled the disk.");
+            return false;
+          },
+          (error: unknown) =>
+            error instanceof HttpError && error.status === 503,
+        ),
+      );
+
+      free = 2 ** 40;
+      await until(async () => !!(await proxyOf("camera.mov")).job?.work);
+      let made: string | null | undefined;
+      await until(async () => {
+        made = (await proxyOf("large.mp4")).artifact;
+        return !!made;
+      });
+      expect((await proxyOf("camera.mov")).artifact).toBeTruthy();
+      const size = Bun.spawnSync([
+        ...["ffprobe", "-v", "error", "-select_streams", "v:0"],
+        ...["-show_entries", "stream=codec_name,width,height"],
+        ...["-of", "csv=p=0", made!],
+      ]);
+      expect(size.stdout.toString().trim()).toBe("h264,1920,1080");
+      expect(await frames(made!)).toEqual(await frames(source));
+      expect(await media.proxyState(project, "large.mp4")).toBeNull();
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!tools)(
+  "a source with only its colour matrix written still gets an editing proxy, in BT.709",
+  async () => {
+    const fixture = await projectFixture();
+    const routes = createMediaRoutes(
+      fixture.store,
+      createMediaService({ nvenc: async () => false }),
+    );
+    fixture.app.route("/api/cutroom", routes);
+    try {
+      const project = await fixture.store.create({ name: "Camera tags" });
+      const plain = join(fixture.directory, "plain.mov");
+      await numbered(plain, "prores", { seconds: 0.2, size: "640x360" });
+      const source = join(project.path, "camera.mov");
+      Bun.spawnSync([
+        ...["ffmpeg", "-v", "error", "-i", plain, "-c", "copy"],
+        ...["-color_primaries", "bt709", "-color_trc", "bt709"],
+        ...["-colorspace", "bt709", source],
+      ]);
+      // The colour box holds the primaries, transfer and matrix; 0 is FFmpeg's "reserved".
+      const bytes = await readFile(source);
+      bytes.set([0, 0, 0, 0, 0, 1], bytes.indexOf("colrnclc") + 8);
+      await writeFile(source, bytes);
+      const response = await ready(() =>
+        fixture.request(`/projects/${project.id}/media/proxy?path=camera.mov`),
+      );
+      const proxy = join(fixture.directory, "proxy.mp4");
+      await writeFile(proxy, Buffer.from(await response.arrayBuffer()));
+      const colours = (path: string) =>
+        Bun.spawnSync([
+          ...["ffprobe", "-v", "error", "-select_streams", "v:0"],
+          ...["-show_entries", "stream=color_space,color_primaries"],
+          ...["-of", "csv=p=0", path],
+        ])
+          .stdout.toString()
+          .trim();
+      expect(colours(source)).toBe("bt709,reserved");
+      expect(colours(proxy)).toBe("bt709,bt709");
     } finally {
       await routes.dispose();
       await fixture.close();

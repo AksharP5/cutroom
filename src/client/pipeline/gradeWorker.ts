@@ -21,17 +21,19 @@ self.onmessage = async ({
 }: MessageEvent<GradeRequest>) => {
   try {
     if (lutUrl && look?.url !== lutUrl) {
-      look = {
-        url: lutUrl,
-        lut: fetch(lutUrl).then(async (response) => {
-          if (!response.ok)
-            throw new Error("The clip's look LUT could not be read.");
-          const text = new TextDecoder("utf-8", { fatal: true }).decode(
-            await response.arrayBuffer(),
-          );
-          return parseCubeLut(text, { maxSize: 65 });
-        }),
-      };
+      const lut = fetch(lutUrl).then(async (response) => {
+        if (!response.ok)
+          throw new Error("The clip's look LUT could not be read.");
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(
+          await response.arrayBuffer(),
+        );
+        return parseCubeLut(text, { maxSize: 65 });
+      });
+      look = { url: lutUrl, lut };
+      // A failed read is tried again the next time the look is asked for.
+      lut.catch(() => {
+        if (look?.lut === lut) look = undefined;
+      });
     }
     const lut = lutUrl ? await look?.lut : null;
     const data = bakeHfColorGradingTexture(grade, size, lut);

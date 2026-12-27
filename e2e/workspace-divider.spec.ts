@@ -23,6 +23,12 @@ test("the left divider keeps room for the viewer and remembers its width across 
 
   await divider.press("ArrowRight");
   await expect(divider).toHaveAttribute("aria-valuenow", "336");
+  // Keyboard focus draws the seam in the focus colour, not the hover grey.
+  expect(
+    await divider.evaluate(
+      (element) => getComputedStyle(element, "::before").backgroundColor,
+    ),
+  ).toBe("rgb(237, 237, 237)");
   const seam = await divider.boundingBox();
   if (!seam) throw new Error("The workspace divider has no bounds.");
   const x = seam.x + seam.width / 2;

@@ -12,10 +12,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { ActiveWorkSchema, describeWork } from "../shared/activeWork";
 import type { ActiveWork } from "../shared/activeWork";
+import { compareBaseVersion, parseBaseVersion } from "../shared/version";
 import {
   activateInstallVersion,
   confirmInstallTrial,
@@ -33,7 +35,6 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INITIAL_CHECK_DELAY_MS = 15_000;
 const DEFAULT_STALE_TEMP_MAX_AGE_MS = 10 * 60 * 1000;
 
-const BASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?$/;
 const STABLE_RELEASE_VERSION = /^v?(\d+\.\d+\.\d+)$/;
 const SHA256_LINE = /^([0-9a-fA-F]{64})\s+\*?([^\r\n]+)$/;
 
@@ -43,6 +44,7 @@ export interface DesktopUpdateState {
   currentVersion: string;
   status: "idle" | "checking" | "downloading" | "ready" | "error";
   checked: boolean;
+  /** With the status "error", the version whose download failed; null when the check itself did. */
   availableVersion: string | null;
   error: string | null;
   lastRolledBackVersion: string | null;
@@ -77,26 +79,6 @@ const ReleaseResponseSchema = z.object({
 });
 
 const StatusSchema = z.object({ activeWork: ActiveWorkSchema });
-
-export function parseBaseVersion(
-  version: string,
-): readonly [number, number, number] | null {
-  const match = BASE_VERSION.exec(version.trim());
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-export function compareBaseVersion(left: string, right: string): number {
-  const leftParts = parseBaseVersion(left);
-  const rightParts = parseBaseVersion(right);
-  if (!leftParts || !rightParts)
-    throw new Error(`Invalid Cutroom version: ${left} vs ${right}`);
-  for (let index = 0; index < 3; index++) {
-    const diff = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
 
 /**
  * Only stable X.Y.Z releases with a strictly higher base version than the current
@@ -175,6 +157,17 @@ function isLoopbackUrl(rawUrl: string) {
     return false;
   }
 }
+
+const connectionLost = (what: string) => (cause: unknown) => {
+  throw new Error(
+    `${what} Check your connection, then choose Check now to try again.`,
+    { cause },
+  );
+};
+
+const downloadStopped = connectionLost(
+  "The download stopped before it finished.",
+);
 
 async function writeJsonAtomically(path: string, value: unknown) {
   await mkdir(dirname(path), { recursive: true });
@@ -267,35 +260,26 @@ async function downloadAndVerifyArchive(options: {
     headers: { "User-Agent": options.userAgent },
     redirect: "follow",
     signal: options.signal,
-  });
+  }).catch(downloadStopped);
   if (!response.ok || !response.body)
     throw new Error(`Update download failed (${response.status}).`);
   assertAllowedDownloadUrl(response.url, options.allowLoopbackHttp);
   const hash = createHash("sha256");
-  const writer = createWriteStream(options.destination, { mode: 0o600 });
-  const reader = response.body.getReader();
-  try {
-    while (true) {
-      options.signal?.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      hash.update(value);
-      if (!writer.write(value)) {
-        await new Promise<void>((resolveWrite, rejectWrite) => {
-          writer.once("drain", resolveWrite);
-          writer.once("error", rejectWrite);
-        });
+  await pipeline(
+    response.body,
+    async function* (chunks) {
+      try {
+        for await (const chunk of chunks) {
+          hash.update(chunk);
+          yield chunk;
+        }
+      } catch (error) {
+        downloadStopped(error);
       }
-    }
-    await new Promise<void>((resolveEnd, rejectEnd) => {
-      writer.once("error", rejectEnd);
-      writer.end(() => resolveEnd());
-    });
-  } catch (error) {
-    writer.destroy();
-    await reader.cancel().catch(() => {});
-    throw error;
-  }
+    },
+    createWriteStream(options.destination, { mode: 0o600 }),
+    { signal: options.signal },
+  );
   const actualDigest = hash.digest("hex");
   if (actualDigest !== options.expectedDigest.toLowerCase())
     throw new Error(
@@ -460,15 +444,15 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       resolveRun = done;
     });
     status = "checking";
+    availableVersion = persisted.pending?.version ?? null;
     errorMessage = null;
-    if (persisted.switchError) {
-      persisted = { ...persisted, switchError: null };
-      await savePersisted();
-    }
-    emit();
-
     let stagingDir: string | undefined;
     try {
+      if (persisted.switchError) {
+        persisted = { ...persisted, switchError: null };
+        await savePersisted();
+      }
+      emit();
       assertAllowedDownloadUrl(feedUrl, allowLoopbackHttp);
       const releaseResponse = await fetch(feedUrl, {
         headers: {
@@ -479,7 +463,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
           controller.signal,
           AbortSignal.timeout(15_000),
         ]),
-      });
+      }).catch(connectionLost("Cutroom could not reach the update server."));
       if (!releaseResponse.ok)
         throw new Error(
           `Release check failed with status ${releaseResponse.status}.`,
@@ -538,14 +522,14 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
           controller.signal,
           AbortSignal.timeout(15_000),
         ]),
-      });
+      }).catch(downloadStopped);
       if (!checksumResponse.ok)
         throw new Error(
           `Checksum download failed with status ${checksumResponse.status}.`,
         );
       assertAllowedDownloadUrl(checksumResponse.url, allowLoopbackHttp);
       const expectedDigest = parseSha256Checksum(
-        await checksumResponse.text(),
+        await checksumResponse.text().catch(downloadStopped),
         archiveName,
       );
 
@@ -615,7 +599,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         availableVersion = persisted.pending?.version ?? null;
       } else {
         status = persisted.pending ? "ready" : "error";
-        availableVersion = persisted.pending?.version ?? null;
+        availableVersion = persisted.pending?.version ?? availableVersion;
         errorMessage = error instanceof Error ? error.message : String(error);
       }
       emit();

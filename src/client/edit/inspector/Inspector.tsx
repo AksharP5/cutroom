@@ -1,6 +1,7 @@
 import { isAudioKind } from "../../../shared/timeline/schema";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
 import {
+  Activity,
   useContext,
   useDeferredValue,
   useEffect,
@@ -34,8 +35,15 @@ import {
   useKeymap,
 } from "../../keymap";
 import { showToast, useWorkspace } from "../../workspace";
-import { editTimeline, loadTimeline, useTimeline } from "../timeline";
+import {
+  compositionName,
+  editTimeline,
+  loadTimeline,
+  useTimeline,
+} from "../timeline";
+import { NO_CLIP } from "../../../shared/preview";
 import { openClip } from "../compositions";
+import { useClipParts, useKeptPart } from "../parts";
 import { formatTimecode } from "../../../shared/timeline/timecode";
 import { TimecodeText } from "../../components/TimecodeText";
 import { combinedGainText, inspectorSubject, timingCommands } from "./fields";
@@ -49,6 +57,7 @@ import { AudioGroupRouting } from "./AudioGroupRouting";
 import { FadeRow, MuteRow } from "./SoundRows";
 import { TextField } from "./TextField";
 import { LayerTextFields } from "./LayerTextFields";
+import { PartSection, PartsList } from "./PartSection";
 import { TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
 import { clipName } from "../../../shared/timeline/labels";
@@ -56,6 +65,8 @@ import { mediaName } from "../../../shared/media";
 import { BlendRow } from "./BlendRow";
 import { MaskRows } from "./MaskRows";
 import { StyleSection } from "./StyleSection";
+import { editStyle } from "../../../shared/timeline/elementStyle";
+import { lookCss } from "../../../shared/timeline/transform";
 import { canHaveGrade } from "../../../shared/timeline/grade";
 import { ColorSection } from "./ColorSection";
 import { BackgroundRow } from "./BackgroundRow";
@@ -80,7 +91,6 @@ import {
   useClipFrame,
 } from "./Keyframes";
 import { useInspectorChanges } from "../reviewChanges";
-import { pendingEdit } from "../../../shared/timeline/reviewChanges";
 import { SelectionSummary } from "./SelectionSummary";
 import { SceneSection } from "./SceneSection";
 import { SourceSection } from "./SourceSection";
@@ -94,6 +104,11 @@ import {
   useTextWarning,
   cancelPositionPreview,
   commitPositionPreview,
+  changedCss,
+  commitLookPreview,
+  commitTextPreview,
+  previewLook,
+  previewText,
   usePictureMove,
   useTextEdit,
 } from "../preview";
@@ -325,9 +340,11 @@ function showOpenedSection({ target, currentTarget }: MouseEvent) {
 
 export function Inspector({
   projectId,
+  projectPath,
   projectName,
 }: {
   projectId: string;
+  projectPath: string;
   projectName: string;
 }) {
   const mode = useContext(EditorToolsContext)?.mode;
@@ -349,7 +366,7 @@ export function Inspector({
   const holdChanges = pointerInside || fieldFocused || gesture;
   useEffect(() => {
     // Native listeners, since React derives enter and leave from over and out. When the hovered
-    // control is removed (an accepted row's button) and the pointer leaves before the next frame,
+    // control is removed (a cleared mark's button) and the pointer leaves before the next frame,
     // the out event targets the removed node, React never sees it, and the hold would stick.
     const inspector = root.current!;
     const enter = () => setPointerInside(true);
@@ -465,15 +482,48 @@ export function Inspector({
     );
   };
   const warning = usePositionWarning((state) => state.warning);
+  /** The clip whose parts show, or the composition itself while no clip is selected. */
+  const partsOwner =
+    clip?.id ?? (timeline && !selection.ids.size ? NO_CLIP : null);
+  const pickedPart =
+    selection.part && selection.part.clip === partsOwner
+      ? selection.part.id
+      : null;
+  // Plain words hold no parts of their own.
+  const graphic =
+    clip?.kind === "element" &&
+    !clip.adjustment &&
+    !isTitle(clip) &&
+    (clip.text === null || !!clip.sourceRestrictions?.text);
+  const parts = useClipParts({
+    projectId,
+    composition: view?.composition ?? "",
+    clipId:
+      open &&
+      selection.transition === undefined &&
+      (graphic ||
+        pickedPart !== null ||
+        (!clip && view?.drawsOutsideClips === true))
+        ? partsOwner
+        : null,
+    revision: view?.revision ?? "",
+  });
+  useKeptPart(partsOwner, selection.part, parts);
   useEffect(() => {
     observePosition(
-      clip && !isAudioKind(clip.kind) ? clip.id : null,
+      pickedPart !== null
+        ? partsOwner
+        : clip && !isAudioKind(clip.kind)
+          ? clip.id
+          : null,
       clip?.sourceRestrictions?.text ? null : (clip?.text ?? null),
       clip ?? null,
+      pickedPart,
     );
   }, [
     projectId,
     clip?.id,
+    pickedPart,
     clip?.text,
     clip?.sourceRestrictions?.text,
     clip?.scaleX,
@@ -486,15 +536,17 @@ export function Inspector({
   useEffect(() => {
     if (!textEdit || !open || selectionPending) return;
     // A scene's fields load from its file; its Scene variables section takes the request.
-    if (textEdit === clip?.id && clip.kind === "composition" && clip.src)
+    if (clip && textEdit === clip.id && clip.kind === "composition" && clip.src)
+      return;
+    if (textEdit === partsOwner && pickedPart !== null && !parts.snapshot)
       return;
     // The section opens first; its field exists on the next pass.
-    if (textEdit === clip?.id && !textOpen) {
+    if (textEdit === partsOwner && !textOpen) {
       setTextOpen(true);
       return;
     }
     useTextEdit.setState({ clipId: null });
-    if (textEdit !== clip?.id) return;
+    if (textEdit !== partsOwner) return;
     const field = root.current?.querySelector<HTMLTextAreaElement>(
       '.inspector-text textarea[aria-label="Text"]',
     );
@@ -507,10 +559,12 @@ export function Inspector({
     textEdit,
     open,
     selectionPending,
-    clip?.id,
+    partsOwner,
     clip?.kind,
     clip?.src,
     textOpen,
+    pickedPart,
+    parts.snapshot,
   ]);
   // A ramp you can't see is the bug: Timing opens the first time a ramped clip is selected.
   const ramped = !!clip && hasRamp(clip);
@@ -587,11 +641,6 @@ export function Inspector({
       open && !!timeline && selection.transition === undefined,
       changeClips,
     ) ?? [];
-  // Agent work waiting for review leads, so it is never below the fold; settled history trails.
-  // Like the rows, the section keeps its place while the pointer or a field is in the inspector.
-  const [reviewFirst, setReviewFirst] = useState(false);
-  const pending = changes.some(pendingEdit);
-  if (!holdChanges && pending !== reviewFirst) setReviewFirst(pending);
   const changeList = timeline && (
     <ChangeList
       key={selection.anchor}
@@ -624,11 +673,20 @@ export function Inspector({
       key={clip.id}
       value={clip.text}
       disabled={track?.track.locked}
-      reason={clip.sourceRestrictions?.text}
+      reason={
+        parts.snapshot?.parts.some(
+          ({ text, reason }) => text !== null && reason === null,
+        )
+          ? "These words are in several parts. Choose one below to edit it."
+          : clip.sourceRestrictions?.text
+      }
+      onDraft={(text) => previewText(clip.id, text)}
       onCommit={(text) => {
-        void editTimeline(projectId, "Edit text", () => [
-          { type: "setClip", clipId: clip.id, text },
-        ]);
+        void commitTextPreview(() =>
+          editTimeline(projectId, "Edit text", () => [
+            { type: "setClip", clipId: clip.id, text },
+          ]),
+        );
       }}
     />
   );
@@ -645,7 +703,6 @@ export function Inspector({
             clips={timeline.clips.filter((clip) => selection.ids.has(clip.id))}
             fps={timeline.fps}
           />
-          {reviewFirst && changeList}
           <SceneSection
             projectId={projectId}
             timeline={timeline}
@@ -705,7 +762,7 @@ export function Inspector({
               />
             </details>
           )}
-          {!reviewFirst && changeList}
+          {changeList}
         </div>
       ) : selection.transition !== undefined && timeline ? (
         <TransitionSection
@@ -713,11 +770,26 @@ export function Inspector({
           timeline={timeline}
           incoming={selection.transition}
         />
+      ) : timeline && view && partsOwner && pickedPart !== null ? (
+        <PartSection
+          projectId={projectId}
+          clipId={partsOwner}
+          clipName={clip ? name || clip.id : compositionName(view.composition)}
+          partId={pickedPart}
+          built={selection.part?.built}
+          parts={parts}
+          fps={timeline.fps}
+          fonts={timeline.fonts ?? []}
+          textOpen={textOpen}
+          onTextToggle={setTextOpen}
+        />
       ) : !timeline || !view || !clip ? (
         <TimelineOverview
           projectId={projectId}
+          projectPath={projectPath}
           name={projectName}
           view={view}
+          parts={parts.snapshot?.parts}
           edits={changes}
           hold={holdChanges}
           lookOpen={lookOpen}
@@ -755,7 +827,6 @@ export function Inspector({
               </button>
             )}
           </div>
-          {reviewFirst && changeList}
           {clip.region && !isAudioKind(clip.kind) && (
             <RegionSection
               projectId={projectId}
@@ -802,11 +873,8 @@ export function Inspector({
               {clip.kind === "element" && clip.sourceRestrictions?.text ? (
                 <LayerTextFields
                   key={`${projectId}:${view!.composition}:${clip.id}`}
-                  projectId={projectId}
-                  composition={view!.composition}
                   clipId={clip.id}
-                  revision={view!.revision}
-                  active={open && textOpen}
+                  parts={parts}
                   disabled={track?.track.locked}
                   fallback={textField}
                 />
@@ -832,6 +900,13 @@ export function Inspector({
                 />
               )}
             </details>
+          )}
+          {parts.snapshot && (
+            <PartsList
+              key={`${clip.id}:parts`}
+              clipId={clip.id}
+              parts={parts.snapshot.parts}
+            />
           )}
           {titled && (
             <TitleSection
@@ -1007,9 +1082,13 @@ export function Inspector({
                 disabled={track?.track.locked}
               />
               <BlendRow
-                projectId={projectId}
-                clip={clip}
+                value={clip.style.blend}
                 disabled={track?.track.locked ?? false}
+                onChange={(blend) =>
+                  void editTimeline(projectId, "Edit blend mode", () => [
+                    { type: "setClip", clipId: clip.id, style: { blend } },
+                  ])
+                }
               />
               {!titled && (
                 <MaskRows
@@ -1059,6 +1138,28 @@ export function Inspector({
               disabled={track?.track.locked ?? false}
               open={styleOpen}
               onToggle={setStyleOpen}
+              picture={{ clipId: clip.id, partId: null }}
+              onEdit={(style) =>
+                void commitLookPreview(() =>
+                  editTimeline(projectId, "Edit style", () => [
+                    { type: "setClip", clipId: clip.id, style },
+                  ]),
+                )
+              }
+              onDraft={(change) =>
+                previewLook(
+                  clip.id,
+                  null,
+                  change &&
+                    changedCss(
+                      lookCss(clip),
+                      lookCss({
+                        ...clip,
+                        style: editStyle(clip.style, change),
+                      }),
+                    ),
+                )
+              }
             />
           )}
           {subject?.audio.map((audio, index) => {
@@ -1228,7 +1329,7 @@ export function Inspector({
               </>
             )}
           </details>
-          {!reviewFirst && changeList}
+          {changeList}
         </div>
       )}
     </div>
@@ -1245,7 +1346,7 @@ export function Inspector({
       onFocus={(event) => setFieldFocused(isField(event.target))}
       onBlur={(event) => setFieldFocused(isField(event.relatedTarget))}
     >
-      {content}
+      <Activity mode={open ? "visible" : "hidden"}>{content}</Activity>
       <Scopes />
     </aside>
   );

@@ -423,16 +423,20 @@ input.mixer-rename {
   font-size: var(--type-sm);
   font-weight: var(--weight-semibold);
 }
+/* A track's rack, in a dialog. */
+.track-fx {
+  padding: var(--space-2) var(--modal-inset) var(--modal-inset);
+}
 /* The rack's float is as dark as a well, so its buttons are lifted instead. */
 .mixer-rack .inspector-fx-add button {
   background: var(--overlay-hover);
 }
-.mixer-rack .inspector-field {
+:is(.mixer-rack, .track-fx) .inspector-field {
   grid-template-columns: var(--size-inspector-label) 1fr;
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
-.mixer-rack .inspector-fx-number input {
+:is(.mixer-rack, .track-fx) .inspector-fx-number input {
   width: 100%;
   height: var(--size-field);
   padding: 0 var(--space-2);

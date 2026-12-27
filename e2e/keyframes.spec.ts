@@ -644,3 +644,308 @@ test("a clip opens to rows of keyframes that select, move, copy and delete toget
   }
   await expect.poll(saved).toEqual(before);
 });
+
+test("the selected clip's path shows on the picture, and dragging one of its points moves that keyframe in one undo step", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Path", width: 360, height: 640, duration: 2 },
+    box
+      .replace(
+        'data-width="640" data-height="360"',
+        'data-width="360" data-height="640"',
+      )
+      .replace(
+        "left:220px;top:130px;width:200px",
+        "left:30px;top:400px;width:100px",
+      )
+      .replace(
+        'data-track-index="0"',
+        'data-track-index="0" data-cutroom-keyframes="position 0 0 0, 0.5 0 0 ease-in, 1.5 150 -200"',
+      ),
+  );
+  const path = async () =>
+    (await readTimeline(request, project.id)).clips[0]?.keyframes?.position;
+  await page.goto(`/#project/${project.id}`);
+  await page.locator('[data-clip="box"]').click();
+  await seekFrame(page, 5);
+  const before = await path();
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  const scale = picture.width / 360;
+  const at = (x: number, y: number) =>
+    [picture.x + x * scale, picture.y + y * scale] as const;
+  const centre = async (frame: number) => {
+    const point = (await page
+      .locator(`.edit-select-path [data-point="${frame}"]`)
+      .boundingBox())!;
+    return [
+      Math.round((point.x + point.width / 2 - picture.x) / scale),
+      Math.round((point.y + point.height / 2 - picture.y) / scale),
+    ];
+  };
+  const drag = async (from: [number, number], to: [number, number]) => {
+    await page.mouse.move(...at(...from));
+    await page.mouse.down();
+    await page.keyboard.down("Control");
+    await page.mouse.move(...at(...to), { steps: 6 });
+  };
+  const release = async () => {
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+  };
+
+  // The last point is where the clip's centre is then, though the playhead is elsewhere.
+  await expect.poll(() => centre(45)).toEqual([230, 250]);
+  await drag([230, 250], [200, 150]);
+  await expect.poll(() => centre(45)).toEqual([200, 150]);
+  const live = page.frameLocator("iframe[data-live]").locator("#box");
+  await expect
+    .poll(() =>
+      live.evaluate((element) => {
+        const { x, y } = element.getBoundingClientRect();
+        return [Math.round(x), Math.round(y)];
+      }),
+    )
+    .toEqual([150, 100]);
+  expect(await path()).toEqual(before);
+  await release();
+  await expect.poll(path).toEqual([
+    { frame: 0, value: { x: 0, y: 0 }, ease: "linear" },
+    { frame: 15, value: { x: 0, y: 0 }, ease: "ease-in" },
+    { frame: 45, value: { x: 120, y: -300 }, ease: "linear" },
+  ]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(path).toEqual(before);
+
+  // Two points lie under the clip while it rests, and a drag there still moves the clip now.
+  await seekFrame(page, 5);
+  await drag([80, 450], [80, 500]);
+  await release();
+  await expect
+    .poll(path)
+    .toEqual([
+      { frame: 0, value: { x: 0, y: 0 }, ease: "linear" },
+      { frame: 5, value: { x: 0, y: 50 }, ease: "linear" },
+      ...before!.slice(1),
+    ]);
+});
+
+test("a handle on the line between two keyframes shapes the motion of every selected one, in the picture as it moves and in one undo step", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Keyframe curve", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = z
+    .object({ revision: z.string() })
+    .parse(await (await request.get(`${base}/timeline`)).json());
+  const key = { type: "setKeyframe", clipId: "box" };
+  const keyed = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { ...key, property: "position", frame: 0, value: { x: 0, y: 0 } },
+        { ...key, property: "position", frame: 30, value: { x: 200 } },
+        { ...key, property: "opacity", frame: 0, value: 0 },
+        { ...key, property: "opacity", frame: 30, value: 1 },
+      ],
+    },
+  });
+  expect(keyed.ok()).toBe(true);
+  const eases = async () => {
+    const { clips } = await readTimeline(request, project.id);
+    return [
+      clips[0]?.keyframes?.position?.[0]?.ease,
+      clips[0]?.keyframes?.opacity?.[0]?.ease,
+    ];
+  };
+  const left = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#box")
+      .evaluate((element) => Math.round(element.getBoundingClientRect().left));
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await page.locator('[data-row-keyframe="position:0"]').click();
+  await page
+    .locator('[data-row-keyframe="opacity:0"]')
+    .click({ modifiers: ["Shift"] });
+  await seekFrame(page, 15);
+  await expect.poll(left).toBe(320);
+  await page.locator('[data-row-line="position:0"]').click();
+  const editor = page.getByRole("dialog", { name: "Easing" });
+  await expect(editor.getByRole("radio", { name: "Linear" })).toBeChecked();
+
+  // Straight up to the next value, the start handle takes the box seven eighths of the way by half time.
+  const start = (await editor
+    .getByRole("slider", { name: "Start handle" })
+    .boundingBox())!;
+  const end = (await editor
+    .getByRole("slider", { name: "End handle" })
+    .boundingBox())!;
+  const pull = async () => {
+    await page.mouse.move(
+      start.x + start.width / 2,
+      start.y + start.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(start.x + start.width / 2, end.y + end.height / 2, {
+      steps: 5,
+    });
+    await expect.poll(left).toBe(395);
+  };
+  await pull();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(left).toBe(320);
+  await expect(editor).toBeVisible();
+
+  await pull();
+  expect(await eases()).toEqual(["linear", "linear"]);
+  await page.mouse.up();
+  const curve = [0, 1, 1, 1];
+  await expect.poll(eases).toEqual([curve, curve]);
+  await expect.poll(left).toBe(395);
+  await page.keyboard.press("Control+z");
+  await expect.poll(eases).toEqual(["linear", "linear"]);
+  await expect.poll(left).toBe(320);
+
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+});
+
+test("dragging a clip on the picture with its Position row selected moves its whole path in one undo step", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Move path", width: 640, height: 360, duration: 2 },
+    box,
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const { revision } = z
+    .object({ revision: z.string() })
+    .parse(await (await request.get(`${base}/timeline`)).json());
+  const key = { type: "setKeyframe", clipId: "box", property: "position" };
+  const keyed = await request.post(`${base}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { ...key, frame: 0, value: { x: 0, y: 0 }, ease: "ease-out" },
+        { ...key, frame: 45, value: { x: 101, y: 20 } },
+      ],
+    },
+  });
+  expect(keyed.ok()).toBe(true);
+  const path = async () =>
+    (await readTimeline(request, project.id)).clips[0]?.keyframes?.position;
+  const before = await path();
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await page
+    .locator(".tl-keyframe-names")
+    .getByRole("button", { name: "Position" })
+    .click();
+  await seekFrame(page, 15);
+  const picture = (await page.locator(".edit-picture").boundingBox())!;
+  const scale = picture.width / 640;
+  const drag = async (x: number, y: number) => {
+    const at = [picture.x + 340 * scale, picture.y + 200 * scale] as const;
+    await page.mouse.move(...at);
+    await page.mouse.down();
+    await page.keyboard.down("Control");
+    await page.mouse.move(at[0] + x * scale, at[1] + y * scale, { steps: 6 });
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+  };
+
+  await drag(-40, 60);
+  // The playhead rests between the keyframes, and both still land on whole pixels.
+  await expect.poll(path).toEqual([
+    { frame: 0, value: { x: -40, y: 60 }, ease: "ease-out" },
+    { frame: 45, value: { x: 61, y: 80 }, ease: "linear" },
+  ]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(path).toEqual(before);
+});
+
+test("ripple cut and paste act on the selected keyframe without removing its clip", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Diamond cut", width: 640, height: 360, duration: 2 },
+    box.replace(
+      'data-track-index="0"',
+      'data-track-index="0" data-cutroom-keyframes="position 0 0 0, 0.333333 100 0"',
+    ),
+  );
+  const frames = async () =>
+    (
+      await readTimeline(request, project.id)
+    ).clips[0]?.keyframes?.position?.map(({ frame }) => frame);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await page.locator('[data-row-keyframe="position:10"]').click();
+  await page.keyboard.press("Control+Shift+x");
+  await expect.poll(frames).toEqual([0]);
+  await seekFrame(page, 25);
+  await page.keyboard.press("Control+v");
+  await expect.poll(frames).toEqual([0, 25]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(frames).toEqual([0]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(frames).toEqual([0, 10]);
+});
+
+test("pasting copied keyframes without a target never pastes an older clip", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Diamond paste", width: 640, height: 360, duration: 2 },
+    box.replace(
+      'data-track-index="0"',
+      'data-track-index="0" data-cutroom-keyframes="position 0 0 0, 0.333333 100 0"',
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const clip = page.locator('[data-clip="box"]');
+  await clip.click();
+  const copied = page.waitForResponse("**/timeline/copy");
+  await page.keyboard.press("Control+c");
+  expect((await copied).ok()).toBe(true);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await page.locator('[data-row-keyframe="position:10"]').click();
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-clip].selected")).toHaveCount(0);
+  await seekFrame(page, 25);
+  const before = await readTimeline(request, project.id);
+  await page.keyboard.press("Control+v");
+  await expect(
+    page.getByText("Select a picture clip at the playhead to paste keyframes"),
+  ).toBeVisible();
+  await page.keyboard.press("Control+Shift+v");
+  await expect(page.getByText("Copy clips before inserting")).toBeVisible();
+  expect(await readTimeline(request, project.id)).toEqual(before);
+  await clip.click();
+  await page.keyboard.press("Control+v");
+  await expect
+    .poll(async () =>
+      (
+        await readTimeline(request, project.id)
+      ).clips[0]?.keyframes?.position?.map(({ frame }) => frame),
+    )
+    .toEqual([0, 10, 25]);
+});

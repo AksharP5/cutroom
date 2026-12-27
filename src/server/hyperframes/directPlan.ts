@@ -1,9 +1,16 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
 } from "../timeline/versions";
 import { transform, transformStyleAttribute } from "lightningcss";
 import type { Declaration, Rule, SelectorComponent } from "lightningcss";
+import { readElementRateSpec } from "@hyperframes/core";
+import {
+  MOTION_BLUR_ATTR,
+  readMotionBlurSettings,
+} from "@hyperframes/core/motion-blur-settings";
+import type { RateSpec } from "@hyperframes/core/speed-ramp";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import type { Fps } from "../../shared/timeline/schema.ts";
@@ -20,11 +27,13 @@ import {
 } from "../../shared/timeline/grade.ts";
 import type { Grade } from "../../shared/timeline/grade.ts";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look.ts";
+import type { Region } from "../../shared/timeline/region.ts";
 import {
   ADJUSTMENT_ATTRIBUTE,
   REGION_ATTRIBUTE,
   REGION_STYLE_ATTRIBUTE,
   elementSpan,
+  regionOpacity,
   regionStyle,
   regionZooms,
   zoomAt,
@@ -37,10 +46,10 @@ import {
 } from "../timeline/composition.ts";
 import {
   declaredFonts,
-  titleStyle,
+  writtenTitleStyle,
   TITLE_ATTRIBUTE,
 } from "../timeline/titles.ts";
-import { staticPageStyle } from "./foregroundTitle.ts";
+import { staticPageStyle, titleChanges } from "./foregroundTitle.ts";
 import { readPosition } from "../timeline/position.ts";
 import { readRegion } from "../timeline/regions.ts";
 import {
@@ -51,6 +60,7 @@ import {
 import {
   KEYFRAMES_ATTRIBUTE,
   KEYFRAME_STYLE_ATTRIBUTE,
+  croppedShadows,
   keyframeStyle,
   keyframesAttribute,
   readKeyframes,
@@ -66,6 +76,8 @@ import {
   contentRect,
   coversFrame,
   cropSize,
+  placeOnFrame,
+  seeThrough,
   visibleRect,
   wholePixels,
 } from "./directPlacement.ts";
@@ -73,6 +85,7 @@ import type { Size } from "./directPlacement.ts";
 import type {
   DirectPlan,
   DirectPlanRefusal,
+  Finish,
   Placement,
   SourceLayer,
   SourceSegment,
@@ -83,6 +96,8 @@ type Element = DefaultTreeAdapterTypes.Element;
 
 /** Why the export needs the browser, for the logs; never shown as an error. */
 type Refusal = { reason: string };
+/** A blur or highlight layer, over the tracks beneath it. */
+type Box = Frames & Refusal & { id: string; track: number; region: Region };
 
 /** Cutroom's starter page loads GSAP, which does nothing until a script uses it. */
 export const LIBRARY_SCRIPTS = new Set(["assets/vendor/gsap.min.js"]);
@@ -252,6 +267,12 @@ const VIDEO_ATTRIBUTES = new Set([
   "data-hf-id",
   ...POSITION_ATTRIBUTES,
 ]);
+/** Attributes Cutroom writes on a clip whose speed was changed. */
+const SPEED_ATTRIBUTES = new Set([
+  "data-playback-rate",
+  "data-automation",
+  "data-cutroom-speed-span",
+]);
 /** Attributes Cutroom writes on a placed image. */
 const IMAGE_ATTRIBUTES = new Set([
   "id",
@@ -279,6 +300,11 @@ export const ROOT_ATTRIBUTES = new Set([
   "data-fx-chain",
   "data-cutroom-main-gain",
 ]);
+
+/** Motion blur's settings. They change only frames where something moves, which the browser draws. */
+export const MOTION_BLUR_ATTRIBUTES: ReadonlySet<string> = new Set(
+  Object.values(MOTION_BLUR_ATTR),
+);
 
 /** Elements that run code, or bring in styles or another document, wherever they sit. */
 const ACTIVE_ELEMENTS = new Set([
@@ -317,6 +343,8 @@ export function activeContent(root: Element): string | undefined {
 
 export const attribute = (element: Element, name: string) =>
   element.attrs.find((entry) => entry.name === name)?.value;
+export const attributes = (element: Element) =>
+  Object.fromEntries(element.attrs.map(({ name, value }) => [name, value]));
 export const elements = (node: DefaultTreeAdapterTypes.ParentNode) =>
   node.childNodes.filter(defaultTreeAdapter.isElementNode);
 /** Script marks where a transcript's clip sat with an empty template, which draws nothing. */
@@ -334,7 +362,10 @@ type CompiledSelector = {
   readonly hasPseudoElement: boolean;
 };
 
-/** Pre-extract a selector's subject compound constraints. Unknown parts remain unconstrained. */
+/**
+ * Pre-extract a selector's subject compound constraints. Unknown parts remain unconstrained. HTML
+ * matches tag and attribute names in any case, and the parser gives elements lower-case ones.
+ */
 function compileSelector(selector: SelectorComponent[]): CompiledSelector {
   let combinator = -1;
   let hasPseudoElement = false;
@@ -351,10 +382,12 @@ function compileSelector(selector: SelectorComponent[]): CompiledSelector {
   for (let index = combinator + 1; index < selector.length; index++) {
     const component = selector[index]!;
     switch (component.type) {
-      case "type":
-        if (tag !== null && tag !== component.name) impossible = true;
-        else tag = component.name;
+      case "type": {
+        const name = component.name.toLowerCase();
+        if (tag !== null && tag !== name) impossible = true;
+        else tag = name;
         break;
+      }
       case "id":
         if (id !== null && id !== component.name) impossible = true;
         else id = component.name;
@@ -363,7 +396,7 @@ function compileSelector(selector: SelectorComponent[]): CompiledSelector {
         classes.push(component.name);
         break;
       case "attribute":
-        attrs.push(component.name);
+        attrs.push(component.name.toLowerCase());
         break;
       default:
         break;
@@ -843,6 +876,37 @@ export const seconds = (value: string | undefined) => {
 const TRANSITION_ATTRIBUTE =
   /^data-transition-(in|out)(-duration|-align|-under)?$/;
 
+/** The most blur and highlight boxes FFmpeg draws on one frame. */
+const MOST_BOXES = 6;
+
+/** A box over the frames from `start` to `end`, or undefined where its fade hides it on all of them. */
+function finishBox(
+  { region, ...layer }: Box,
+  start: number,
+  end: number,
+): Finish | undefined {
+  const opacity = Array.from({ length: end - start }, (_, index) =>
+    Number(
+      regionOpacity(
+        region,
+        layer.end - layer.start,
+        start + index - layer.start,
+      ).toFixed(4),
+    ),
+  );
+  if (opacity.every((value) => value === 0)) return;
+  const { effect, box, blur, dim, area, radius, feather } = region;
+  return {
+    box: { effect, box, blur, dim, area, radius, feather },
+    ...(opacity.some((value) => value !== 1) && { fade: { start, opacity } }),
+  };
+}
+
+const regionReason = ({ effect }: Region, name: string) =>
+  effect === "blur"
+    ? `Blur on "${name}" reads underlying footage`
+    : `${effect === "highlight" ? "Highlight" : "Zoom"} on "${name}" affects underlying footage`;
+
 /** Accept the generated region sheet only when its inputs still match the saved document. */
 export function regionFrames(
   html: string,
@@ -882,17 +946,16 @@ export function regionFrames(
     const size = { width, height };
     if (regionStyle(timeline, size)?.css !== css) return null;
     const spans = timeline.clips.flatMap(
-      ({ id, label, enabled, track, start, duration, region }) =>
+      ({ id, label, enabled, track, start, duration, region, adjustment }) =>
         enabled && !hidden.has(track) && region
           ? [
               {
                 start,
                 end: start + duration,
                 zoom: region.effect === "zoom",
-                reason:
-                  region.effect === "blur"
-                    ? `Blur on "${label ?? id}" reads underlying footage`
-                    : `${region.effect === "highlight" ? "Highlight" : "Zoom"} on "${label ?? id}" affects underlying footage`,
+                // The root's own element says whether FFmpeg can draw this box.
+                box: adjustment && region.effect !== "zoom",
+                reason: regionReason(region, label ?? id),
               },
             ]
           : [],
@@ -937,6 +1000,15 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   GRADE_ATTRIBUTE,
   LOOK_ATTRIBUTE,
 ]);
+/** Whether an adjustment layer is that markup, with a blur or highlight box in place of a grade or not. */
+const plainLayer = (element: Element) =>
+  element.tagName === "div" &&
+  element.childNodes.every((node) => "value" in node && !node.value.trim()) &&
+  element.attrs.every(
+    ({ name }) =>
+      ADJUSTMENT_ATTRIBUTES.has(name) ||
+      (name === REGION_ATTRIBUTE && !isGradedAdjustment(element)),
+  );
 
 /**
  * Plans the frames FFmpeg can draw directly from source, including colour-only adjustments on
@@ -993,7 +1065,8 @@ export function planDirectExport(
     if (element.attrs.some((entry) => entry.name !== "lang"))
       return { reason: `<${element.tagName}> has attributes` };
   const unknownRootAttribute = root.attrs.find(
-    (entry) => !ROOT_ATTRIBUTES.has(entry.name),
+    ({ name }) =>
+      !ROOT_ATTRIBUTES.has(name) && !MOTION_BLUR_ATTRIBUTES.has(name),
   );
   if (unknownRootAttribute)
     return { reason: `the composition has ${unknownRootAttribute.name}` };
@@ -1028,8 +1101,9 @@ export function planDirectExport(
         attribute(element, "data-composition-id") !== undefined,
     ),
   );
+  const fonts = new Set(declaredFonts(html));
   const titleSheet = overlayClips.size
-    ? titleStyle([], declaredFonts(html))
+    ? writtenTitleStyle(html, rootElements.map(attributes), fps)
     : undefined;
   const trackLayer =
     "<style data-cutroom-track-layer>@layer cutroom-tracks;</style>";
@@ -1072,7 +1146,8 @@ export function planDirectExport(
           if (sheet) {
             regions = true;
             for (const span of sheet.spans)
-              (span.zoom ? zoomSpans : effects).push(span);
+              if (span.zoom) zoomSpans.push(span);
+              else if (!span.box) effects.push(span);
             zoomed = sheet.zoomed;
             continue;
           }
@@ -1117,6 +1192,8 @@ export function planDirectExport(
 
   type Clip = {
     element: Element;
+    /** The clip as the page writes it. A placement within it gets an `element` of its own. */
+    source: Element;
     start: number;
     end: number;
     order: number;
@@ -1127,6 +1204,8 @@ export function planDirectExport(
     trackAttr: string;
     /** Where its own keyframes put its picture at a frame. */
     punch?: (frame: number) => Punch;
+    /** What its own keyframes change of its placement at a frame, when they do more than punch in. */
+    move?: Move;
     id: string | undefined;
     name: string;
     overlay: boolean;
@@ -1134,9 +1213,18 @@ export function planDirectExport(
   };
   type PictureLayer = SourceLayer & { clip: Clip };
   const visual: Clip[] = [];
+  /** Where moving clips hold still for a while. */
+  const resting: Frames[] = [];
   const dissolves: (Frames &
     Refusal & { element: Element; edge: "in" | "out" })[] = [];
-  const adjustments: (Frames & { track: number; grade: Grade })[] = [];
+  /** `middle` is the first frame of a dip's second half, where one clip hides and the other shows. */
+  const dips: ((typeof dissolves)[number] & { middle: number })[] = [];
+  const adjustments: (Frames & {
+    id: string | undefined;
+    track: number;
+    grade: Grade;
+  })[] = [];
+  const boxes: Box[] = [];
   const pictures: Element[] = [];
   const cutouts = new Set<Element>();
   const colorGroups = new Map<string, string | undefined>();
@@ -1146,6 +1234,53 @@ export function planDirectExport(
     authored: false,
     backgrounds: [],
   };
+  const blur = readMotionBlurSettings((name) => attribute(root, name) ?? null);
+  const opens = blur.phaseDeg ?? -blur.shutterDeg / 2;
+  // How many frames either side of a move its smear can reach.
+  const reach =
+    Math.ceil(
+      Math.max(Math.abs(opens), Math.abs(opens + blur.shutterDeg)) / 360,
+    ) + 1;
+  /** Sends the frames between `from` and `to` where a picture moves under motion blur to the browser. */
+  const blurMoves = (
+    name: string,
+    from: number,
+    to: number,
+    moves: (frame: number) => boolean,
+  ) => {
+    if (!blur.enabled) return;
+    const reason = `Motion blur on "${name}" needs the browser`;
+    let span: (Frames & Refusal) | undefined;
+    for (let frame = from; frame < to; frame++) {
+      if (!moves(frame)) continue;
+      const start = Math.max(from, frame - reach);
+      const end = Math.min(to, frame + reach + 1);
+      if (span && start <= span.end) span.end = end;
+      else effects.push((span = { start, end, reason }));
+    }
+  };
+  const blurShifts = (
+    name: string,
+    from: number,
+    to: number,
+    shiftAfter: (frame: number) => number,
+  ) => {
+    if (!blur.enabled) return;
+    const shifts: number[] = [];
+    for (let frame = from; frame < to - 1; frame++)
+      shifts.push(shiftAfter(frame));
+    if (shifts.some((shift) => shift >= BLUR_SPEED))
+      blurMoves(name, from, to, (frame) => (shifts[frame - from] ?? 0) > 0.01);
+  };
+  const blurPunch = (
+    name: string,
+    from: number,
+    to: number,
+    punch: (frame: number) => Punch,
+  ) =>
+    blurShifts(name, from, to, (at) =>
+      punchShift(punch(at), punch(at + 1), { width, height }),
+    );
   let end = 0;
   for (const element of rootElements) {
     if (scriptAnchor(element)) continue;
@@ -1200,26 +1335,37 @@ export function planDirectExport(
       cutouts.add(element);
     const layer = attribute(element, ADJUSTMENT_ATTRIBUTE) !== undefined;
     const adjustment = isGradedAdjustment(element);
-    const region = attribute(element, REGION_ATTRIBUTE);
     // A zoom layer draws nothing itself: the accepted region sheet moves the pictures below it.
-    if (
-      layer &&
-      !adjustment &&
-      (region === undefined ||
-        (regions && readRegion(region, fps)?.effect === "zoom"))
-    )
-      continue;
+    if (layer && !adjustment) {
+      const region = regions
+        ? readRegion(attribute(element, REGION_ATTRIBUTE), fps)
+        : null;
+      if (
+        attribute(element, REGION_ATTRIBUTE) === undefined ||
+        region?.effect === "zoom"
+      )
+        continue;
+      if (region) {
+        const reason = regionReason(
+          region,
+          attribute(element, "data-timeline-label") ?? id ?? "unnamed",
+        );
+        const track = Number(attribute(element, "data-track-index"));
+        if (id && plainLayer(element) && Number.isInteger(track)) {
+          pictures.push(element);
+          if (region.blur || (region.effect === "highlight" && region.dim))
+            boxes.push({ start: first, end: last, reason, id, track, region });
+        } else effects.push({ start: first, end: last, reason });
+        continue;
+      }
+    }
     if (adjustment) {
       const grade = readGrade(attribute(element, GRADE_ATTRIBUTE), "layer");
       const track = Number(attribute(element, "data-track-index"));
       if (
         "restriction" in grade ||
         !Number.isInteger(track) ||
-        element.tagName !== "div" ||
-        element.childNodes.some(
-          (node) => !("value" in node) || node.value.trim(),
-        ) ||
-        element.attrs.some(({ name }) => !ADJUSTMENT_ATTRIBUTES.has(name))
+        !plainLayer(element)
       ) {
         effects.push({
           start: first,
@@ -1233,6 +1379,7 @@ export function planDirectExport(
         adjustments.push({
           start: first,
           end: last,
+          id,
           track,
           grade: active,
         });
@@ -1249,22 +1396,57 @@ export function planDirectExport(
       motion !== undefined && !overlay && !steps
         ? punchIn(element, motion, first, last, fps, { width, height })
         : null;
+    const moved =
+      motion !== undefined &&
+      !overlay &&
+      !steps &&
+      !punched &&
+      !cutouts.has(element)
+        ? movedPicture(element, motion, first, last, fps)
+        : null;
+    const drawn = punched ?? moved;
     const parts =
       motion === undefined || overlay
         ? whole
         : steps
           ? element.tagName === "video" &&
             heldPlacements(element, motion, steps, first, last, fps, height)
-          : punched && [{ ...punched, start: first, end: last }];
+          : drawn && [{ ...drawn, start: first, end: last }];
     if (!parts)
       effects.push({
         start: first,
         end: last,
         reason: `The motion on "${name}" needs the browser`,
       });
+    if (overlay && attribute(element, "data-composition-src") === undefined) {
+      const title = titleChanges(element, fps, fonts);
+      blurMoves(
+        name,
+        first,
+        last,
+        title ? (at) => title(at - first) : () => true,
+      );
+    }
+    if (punched) blurPunch(name, first, last, punched.punch);
+    else if (moved) {
+      const { move } = moved;
+      blurShifts(name, first, last, (at) =>
+        placementShift(
+          { ...FULL_FRAME, ...move(at) },
+          { ...FULL_FRAME, ...move(at + 1) },
+          { width, height },
+        ),
+      );
+      // A clip that slides in and then rests draws from its own placement once it rests.
+      resting.push(...rests(move, first, last));
+    } else if (parts && motion !== undefined && !overlay)
+      blurMoves(name, first, last, (at) =>
+        parts.some(({ start }) => start > first && start === at),
+      );
     for (const part of parts || whole)
       visual.push({
         ...part,
+        source: element,
         origin: first,
         order: visual.length,
         level: 0,
@@ -1299,7 +1481,20 @@ export function planDirectExport(
               ? { start: first, end: first + count, reason }
               : { start: last - count, end: last, reason };
           if (kind === "dissolve") dissolves.push({ ...span, element, edge });
-          else effects.push(span);
+          else if (overlay || cutouts.has(element)) effects.push(span);
+          else {
+            // The browser reads times the page rounds to a microsecond, so its middle frame can
+            // still fall in the first half.
+            const from = edge === "in" ? start : start + duration - length!;
+            const half = span.start + Math.ceil(count / 2);
+            const past = (half * fps.den) / fps.num - from >= length! / 2;
+            dips.push({
+              ...span,
+              element,
+              edge,
+              middle: past ? half : half + 1,
+            });
+          }
         }
       }
     }
@@ -1310,6 +1505,19 @@ export function planDirectExport(
       stacking.authored = true;
     }
   }
+  if (zoomed)
+    for (const { id, name, overlay, start, end } of visual)
+      if (
+        id &&
+        !overlay &&
+        zoomSpans.some((span) => span.start < end && span.end > start)
+      )
+        blurPunch(
+          name,
+          start,
+          end,
+          (frame) => zoomed!(id, frame) || { scale: 1, x: 0, y: 0 },
+        );
   for (const video of pictures)
     if (
       video.tagName === "video" &&
@@ -1367,7 +1575,15 @@ export function planDirectExport(
   addBoundaries(effects);
   addBoundaries(zoomSpans);
   addBoundaries(adjustments);
+  addBoundaries(boxes);
+  addBoundaries(resting);
   addBoundaries(dissolves);
+  addBoundaries(
+    dips.flatMap(({ start, middle, end }) => [
+      { start, end: middle },
+      { start: middle, end },
+    ]),
+  );
   const boundaries = [...boundarySet].sort((a, b) => a - b);
 
   const advanceVisual = createIntervalSweep(
@@ -1381,32 +1597,33 @@ export function planDirectExport(
     frames.start,
     frames.end,
   );
+  const advanceBoxes = createIntervalSweep(boxes, frames.start, frames.end);
   const advanceEffects = createIntervalSweep(effects, frames.start, frames.end);
   const advanceDissolves = createIntervalSweep(
     dissolves,
     frames.start,
     frames.end,
   );
+  const advanceDips = createIntervalSweep(dips, frames.start, frames.end);
   const advanceZooms = createIntervalSweep(zoomSpans, frames.start, frames.end);
 
   type PlacedClipResult =
-    | (PlacedPicture & {
-        src: string;
-        mediaStart: number;
-      })
+    | (PlacedPicture & Pick<SourceLayer, "src" | "mediaStart" | "playbackRate">)
     | Refusal;
   const placedCache = new Map<Element, PlacedClipResult>();
   const basePlacement = (clip: Clip): PlacedClipResult => {
     const kept = placedCache.get(clip.element);
     if (kept) return kept;
+    const playbackRate = clip.cutout ? undefined : speedOf(clip.element);
     const element =
-      regions || transitions
+      regions || transitions || playbackRate !== undefined
         ? {
             ...clip.element,
             attrs: clip.element.attrs.filter(
               ({ name }) =>
                 !(regions && name === REGION_ATTRIBUTE) &&
-                !(transitions && TRANSITION_ATTRIBUTE.test(name)),
+                !(transitions && TRANSITION_ATTRIBUTE.test(name)) &&
+                !(playbackRate !== undefined && SPEED_ATTRIBUTES.has(name)),
             ),
           }
         : clip.element;
@@ -1416,6 +1633,7 @@ export function planDirectExport(
         width,
         height,
         beneath: null,
+        moving: !!clip.move,
         shape: shapes?.get(attribute(clip.element, "src") ?? ""),
       },
       colorGroups,
@@ -1429,6 +1647,7 @@ export function planDirectExport(
             mediaStart: seconds(
               attribute(clip.element, "data-media-start") ?? "0",
             )!,
+            ...(playbackRate !== undefined && { playbackRate }),
             ...placed,
           };
     placedCache.set(clip.element, result);
@@ -1447,23 +1666,58 @@ export function planDirectExport(
   };
 
   const box = { left: 0, top: 0, right: width, bottom: height, width, height };
+  const darkenedFirst = (layer: PictureLayer): PictureLayer => {
+    const { grade, ...picture } = layer;
+    if (
+      !grade?.details?.vignette ||
+      layer.still ||
+      layer.shape ||
+      layer.cutout ||
+      layer.blend ||
+      layer.zoom
+    )
+      return layer;
+    const colour = colourOnly(grade);
+    return {
+      ...picture,
+      ...(colour && { grade: colour }),
+      ownVignette: grade.details,
+    };
+  };
   const segments: DirectPlan["segments"] = [];
   let reason: string | undefined;
   for (let index = 0; index < boundaries.length - 1; index++) {
     const start = boundaries[index]!;
     const end = boundaries[index + 1]!;
-    // A cutout can sit on either side of a title. At the bottom it shows the page colour.
     const stacked = advanceVisual(start);
     const top = stacked.at(-1);
     const activeAdjustments = advanceAdjustments(start);
-    let below = -1;
-    for (let position = stacked.length - 1; position >= 0; position--) {
-      const clip = stacked[position]!;
-      if (!clip.overlay && (position === 0 || !clip.cutout)) {
-        below = position;
-        break;
-      }
-    }
+    const activeBoxes = advanceBoxes(start).toSorted(
+      (a, b) => a.track - b.track,
+    );
+    // Cutouts, and stills over a title or a colour adjustment, draw among the overlays. The highest
+    // other picture ends the stack beneath them, and one at the bottom shows the page colour.
+    const still = (clip: Clip) => clip.element.tagName === "img";
+    const drawsOver = (clip: Clip, position: number) => {
+      const beneath =
+        stacked
+          .slice(0, position)
+          .findLast(
+            (lower) => lower.overlay || !(still(lower) || lower.cutout),
+          ) ?? stacked[0]!;
+      return (
+        beneath.overlay ||
+        activeAdjustments.some(
+          ({ track }) => track > beneath.track && track < clip.track,
+        )
+      );
+    };
+    const below = stacked.findLastIndex(
+      (clip, position) =>
+        !clip.overlay &&
+        (position === 0 ||
+          !(clip.cutout || (still(clip) && drawsOver(clip, position)))),
+    );
     const hasForegrounds = below < stacked.length - 1;
     const foregrounds = hasForegrounds ? stacked.slice(below + 1) : [];
     const underneath = below >= 0 ? stacked[below] : undefined;
@@ -1474,15 +1728,16 @@ export function planDirectExport(
     const underneathTrack = underneath ? underneath.track : Number.NaN;
     const effect = advanceEffects(start)[0];
     const fading = advanceDissolves(start);
+    const dipping = advanceDips(start);
     const place = (clip: Clip): PlacedClipResult => {
       if (clip.cutout && fading.length > 0) {
-        const fade = fading.find((span) => span.element === clip.element);
+        const fade = fading.find((span) => span.element === clip.source);
         if (fade) return fade;
       }
       return basePlacement(clip);
     };
-    // A zoom punches into the full-frame video it magnifies, on either side of a dissolve. A
-    // zoomed still, placed clip or title goes to the browser.
+    // A zoom punches into the video it magnifies, on either side of a dissolve. A zoomed title goes
+    // to the browser.
     const zooming = advanceZooms(start)[0];
     const regionZoom = (clip: Clip) =>
       zoomRuns((frame) => clip.id && zoomed?.(clip.id, frame));
@@ -1503,6 +1758,85 @@ export function planDirectExport(
         ? runs
         : undefined;
     };
+    /** One picture on these frames, or nothing where it doesn't show. */
+    const pictureLayer = (clip: Clip): PictureLayer | Refusal | undefined => {
+      const dip = dipping.find(({ element }) => element === clip.source);
+      if (dip) {
+        // Two transitions on one clip share its opacity, and the browser runs whichever comes last.
+        if (
+          [...dipping, ...fading].some(
+            (span) => span !== dip && span.element === clip.source,
+          )
+        )
+          return dip;
+        if (dip.edge === "in" ? start < dip.middle : start >= dip.middle)
+          return;
+      }
+      const drawn = place(clip);
+      if ("reason" in drawn) return drawn;
+      let { placement } = drawn;
+      let moves: SourceLayer["moves"];
+      const region = zooming && regionZoom(clip);
+      // A zoom magnifies a full-frame video as one picture, and any other by moving it.
+      const magnify =
+        region && (placement || clip.move || drawn.still)
+          ? (frame: number) => zoomed?.(clip.id!, frame)
+          : undefined;
+      const move = magnify
+        ? magnifiedMove(clip.move, placement ?? FULL_FRAME, magnify, box)
+        : clip.move;
+      if (move) {
+        placement ??= FULL_FRAME;
+        const runs = moveRuns(move, placement, start, end);
+        if (runs.every(({ at }) => at.opacity === 0)) return;
+        if (runs.length === 1) placement = { ...placement, ...runs[0]!.at };
+        else moves = runs.map(({ start, end, at }) => ({ start, end, ...at }));
+      }
+      const clear = seeThrough({ placement, moves, clipMask: drawn.clipMask });
+      // The dip animates the opacity of a see-through clip as well.
+      if (dip && (drawn.blend || clear)) return dip;
+      if (region && clip.punch)
+        return { reason: `The zoom on "${clip.name}" needs the browser` };
+      if (clip.punch && drawn.placement)
+        return { reason: `The motion on "${clip.name}" needs the browser` };
+      const zoom = clip.punch
+        ? zoomRuns(clip.punch)
+        : magnify
+          ? undefined
+          : region;
+      let fade: (typeof fading)[number] | undefined;
+      if (fading.length > 0) {
+        for (const span of fading) {
+          if (span.element !== clip.source) continue;
+          // Its dissolves in and out overlap, and the browser runs whichever comes last.
+          if (fade) return fade;
+          fade = span;
+        }
+      }
+      // So does a dissolve.
+      if (fade && clear) return fade;
+      return {
+        clip,
+        ...drawn,
+        ...(placement && { placement }),
+        ...(moves && { moves }),
+        ...(zoom && { zoom }),
+        ...(fade && {
+          dissolve: {
+            start: fade.start,
+            frames: fade.end - fade.start,
+            edge: fade.edge,
+          },
+        }),
+        ...(dip && {
+          dip: {
+            start: dip.start,
+            frames: dip.end - dip.start,
+            edge: dip.edge,
+          },
+        }),
+      };
+    };
     /**
      * The pictures that show, bottom-up: from the highest down to the first that hides everything
      * beneath it, or over the page colour when none does. A fading or blended picture hides nothing,
@@ -1518,50 +1852,35 @@ export function planDirectExport(
       let covered = false;
       for (let position = count - 1; position >= 0; position--) {
         const clip = clips[position]!;
+        if (clip.overlay) {
+          const above = clips.slice(position + 1);
+          const over =
+            above.find((clip) => !still(clip) && !clip.cutout) ?? above[0]!;
+          return {
+            reason: `"${over.name}" needs the whole frame because it sits over "${clip.name}"`,
+          };
+        }
+        const layer = pictureLayer(clip);
+        if (!layer) continue;
         if (layers.length === 4)
           return { reason: "More than four pictures show at once" };
-        const drawn = place(clip);
-        if ("reason" in drawn) return drawn;
-        const region = zooming && regionZoom(clip);
-        if (region && (drawn.placement || drawn.still || clip.punch))
-          return { reason: `The zoom on "${clip.name}" needs the browser` };
-        if (clip.punch && drawn.placement)
-          return { reason: `The motion on "${clip.name}" needs the browser` };
-        const zoom = clip.punch ? zoomRuns(clip.punch) : region;
-        let fade: (typeof fading)[number] | undefined;
-        if (fading.length > 0) {
-          for (const span of fading) {
-            if (span.element !== clip.element) continue;
-            // Its dissolves in and out overlap, and the browser runs whichever comes last.
-            if (fade) return fade;
-            fade = span;
-          }
-        }
-        layers.unshift({
-          clip,
-          ...drawn,
-          ...(zoom && { zoom }),
-          ...(fade && {
-            dissolve: {
-              start: fade.start,
-              frames: fade.end - fade.start,
-              edge: fade.edge,
-            },
-          }),
-        });
-        const { placement, shape } = drawn;
+        if ("reason" in layer) return layer;
+        layers.unshift(layer);
+        const { shape, placement, moves } = layer;
         const content = shape ? contentRect(shape.fit, shape, box) : box;
         covered =
-          !fade &&
-          !drawn.cutout &&
-          !drawn.still &&
-          !drawn.blend &&
-          !drawn.clipMask &&
+          !layer.dissolve &&
+          !layer.cutout &&
+          !layer.still &&
+          !layer.blend &&
+          !layer.clipMask &&
           (!placement ||
-            coversFrame(
-              placement,
-              visibleRect(content, placement.crop, box)!,
-              box,
+            (moves ?? [{}]).every((move) =>
+              coversFrame(
+                { ...placement, ...move },
+                visibleRect(content, placement.crop, box)!,
+                box,
+              ),
             ));
         if (covered) break;
       }
@@ -1571,17 +1890,12 @@ export function planDirectExport(
       const faded = layers.filter((layer) => layer.dissolve);
       // A dissolve needs a picture beneath it to blend with.
       if (faded.length > 1 || bottom.dissolve)
-        return fading.find((span) => span.element === faded[0]!.clip.element)!;
-      if (layers.length > 1)
-        for (const layer of layers) {
-          if (layer.placement?.rotation)
-            return { reason: `${id(layer)} is rotated over another picture` };
-          const { opacity = 1 } = layer.placement ?? {};
-          // A fade, or a grade that skips the page colour, would have to be drawn before it.
-          const mixes = !faded.length && (covered || !activeAdjustments.length);
-          if (layer.clipMask ? !mixes : opacity < 1 && !layer.blend)
-            return { reason: `${id(layer)} shows what lies beneath it` };
-        }
+        return fading.find((span) => span.element === faded[0]!.clip.source)!;
+      // A grade over a see-through picture reads what shows through it, so it waits for the whole
+      // stack, which must then cover the page.
+      const clear = layers.slice(1).find(seeThrough);
+      if (clear && !clear.blend && !covered && activeAdjustments.length > 0)
+        return { reason: `${id(clear)} shows what lies beneath it` };
       // A blend reads finished pictures: a fade in the stack, or a grade that skips the page
       // colour, would have to be drawn before it.
       const blended = layers.find((layer) => layer.blend);
@@ -1640,16 +1954,17 @@ export function planDirectExport(
           ? "it blends with the picture beneath it"
           : undefined);
       const backdrop = foregrounds.find((clip) => overlayRefusal(clip));
-      const label = (backdrop ?? foregrounds.at(-1)!).name;
+      const label = (
+        backdrop ??
+        foregrounds.findLast((clip) => clip.overlay) ??
+        foregrounds.at(-1)!
+      ).name;
       const base = pictureStack(stacked, below + 1);
       const lowest = Math.min(...overlayTracks);
       const unsupported =
         foregroundRefusal ??
         (backdrop && overlayRefusal(backdrop)) ??
         (foregrounds.some((clip) => !clip.id) ? "it has no id" : undefined) ??
-        (!("reason" in base) && base.some((layer) => layer.still)
-          ? "it sits over a still"
-          : undefined) ??
         (activeAdjustments.length &&
         ![underneathTrack, ...overlayTracks].every(Number.isInteger)
           ? "a colour adjustment has authored layer order"
@@ -1659,14 +1974,7 @@ export function planDirectExport(
         )
           ? "a colour adjustment lies between overlays"
           : undefined);
-      const blended =
-        !("reason" in base) &&
-        fading.length > 0 &&
-        fading.find(({ element }) =>
-          base.some((layer) => layer.clip.element === element),
-        );
       if ("reason" in base) drawn = base;
-      else if (blended) drawn = blended;
       else if (unsupported)
         drawn = {
           reason: `"${label}" needs the whole frame because ${unsupported}`,
@@ -1676,24 +1984,22 @@ export function planDirectExport(
         overlays = [];
         let pictures = base.length;
         for (const clip of foregrounds) {
-          if (!clip.cutout) {
+          if (clip.overlay) {
             overlays.push(clip.id!);
             continue;
           }
-          const cutout = place(clip);
-          if ("reason" in cutout) {
-            drawn = cutout;
+          const picture = pictureLayer(clip);
+          if (!picture) continue;
+          if ("reason" in picture) {
+            drawn = picture;
             break;
           }
           if (++pictures > 4) {
             drawn = { reason: "More than four pictures show at once" };
             break;
           }
-          overlays.push({
-            ...cutout,
-            cutout: true,
-            clipStart: clip.origin,
-          });
+          const { clip: _, ...layer } = picture;
+          overlays.push({ ...layer, clipStart: clip.origin });
         }
       }
     } else drawn = pictureStack(stacked, stacked.length);
@@ -1715,15 +2021,56 @@ export function planDirectExport(
       capture(drawn.reason);
       continue;
     }
+    const [sole] = drawn;
+    const whole =
+      drawn.length === 1 &&
+      !sole!.placement &&
+      !sole!.shape &&
+      !sole!.dissolve &&
+      !sole!.dip &&
+      !sole!.still &&
+      !sole!.cutout;
+    // A clip's vignette darkens its own picture, which only a clip filling the frame alone shares.
+    if (!whole) drawn = drawn.map(darkenedFirst);
     const { clip: picture, ...layer } = drawn.at(-1)!;
-    const under =
+    const beneath =
       drawn.length > 1
         ? drawn
             .slice(0, -1)
             .map(({ clip, ...layer }) => ({ ...layer, clipStart: clip.origin }))
         : [];
     // A fully covering picture hides every lower grade, so the grades between it and the title,
-    // or above it when there is none, see only that picture. Grades above a title see both.
+    // or above it when there is none, see only that picture. Grades above a title see both, and
+    // grades above a box see the box.
+    const tracks = drawn.map(({ clip }) => clip.track);
+    const bottom = drawn[0]!;
+    const covered = !bottom.still && !bottom.placement?.beneath;
+    const layered =
+      stacking.authored ||
+      ![...tracks, ...overlayTracks].every(Number.isInteger);
+    const shown = activeBoxes.filter(
+      (box) => layered || !covered || box.track > Math.min(...tracks),
+    );
+    const lowestOverlay = overlays ? Math.min(...overlayTracks) : Infinity;
+    const under = overlays
+      ? shown.filter((box) => box.track < lowestOverlay)
+      : [];
+    const over = shown.slice(under.length);
+    const unplaced =
+      shown.length > MOST_BOXES
+        ? shown[0]
+        : shown.find(
+            (box) =>
+              layered ||
+              box.track < Math.max(...tracks) ||
+              // Between overlays, or moved by a zoom layer above it.
+              (box.track > lowestOverlay && box.track < track) ||
+              (zooming && zoomRuns((frame) => zoomed?.(box.id, frame))),
+          );
+    if (unplaced) {
+      capture(unplaced.reason);
+      continue;
+    }
     const gradesBetween = (floor: number, ceiling: number) => {
       if (activeAdjustments.length === 0) return [];
       const byTrack = new Map<number, Grade>();
@@ -1732,43 +2079,85 @@ export function planDirectExport(
           byTrack.set(layer.track, layer.grade);
       return [...byTrack].sort(([a], [b]) => a - b).map(([, grade]) => grade);
     };
-    const pictureTrack = overlays ? underneathTrack : track;
+    const finishWith = (boxes: Box[], ceiling: number): Finish[] =>
+      boxes.flatMap((box, index) => [
+        ...[finishBox(box, start, end) ?? []].flat(),
+        ...gradesBetween(box.track, boxes[index + 1]?.track ?? ceiling).map(
+          (grade) => ({ grade }),
+        ),
+      ]);
+    const underFinish = finishWith(under, lowestOverlay);
+    const finish = finishWith(over, Infinity);
+    const highest = over[0]?.track ?? Infinity;
     const grades = gradesBetween(
-      pictureTrack,
-      overlays ? Math.min(...overlayTracks) : Infinity,
+      picture.track,
+      Math.min(under[0]?.track ?? Infinity, lowestOverlay, highest),
     );
-    const overTitle = overlays ? gradesBetween(track, Infinity) : [];
-    const last = grades.at(-1) ?? layer.grade;
-    const vignette = last?.details?.vignette ? last.details : undefined;
+    const overTitle = overlays ? gradesBetween(track, highest) : [];
+    // A look over a clip's own vignette grades the darkened picture.
     if (
-      drawn.some(({ grade }) => grade?.details?.vignette && grade !== last) ||
-      grades.some((grade) => grade.details?.vignette && grade !== last) ||
-      overTitle.some((grade) => grade.details?.vignette) ||
+      whole &&
+      !overlays &&
+      layer.grade?.details?.vignette &&
+      !grades.some((grade) => grade.details?.vignette)
+    )
+      finish.unshift(...grades.splice(0).map((grade) => ({ grade })));
+    // A vignette darkens a finished picture, so its grade has to be the last one over everything,
+    // or over everything beneath the overlays.
+    const footage = grades.at(-1) ?? (whole ? layer.grade : undefined);
+    const last = overlays ? overTitle.at(-1) : footage;
+    const darkest = [last, ...(overlays ? [footage] : [])];
+    const vignette = last?.details?.vignette ? last.details : undefined;
+    const underVignette =
+      overlays && footage?.details?.vignette ? footage.details : undefined;
+    // A zoom moves the vignette of the clip or look it magnifies, but not of a look above it.
+    const vignetteMoves = (grade: Grade | undefined) => {
+      if (!grade?.details?.vignette) return false;
+      const look = activeAdjustments.find((active) => active.grade === grade);
+      return look
+        ? !!zoomRuns((frame) => look.id && zoomed?.(look.id, frame))
+        : !!layer.zoom;
+    };
+    if (
+      [...drawn.map(({ grade }) => grade), ...grades, ...overTitle].some(
+        (grade) => grade?.details?.vignette && !darkest.includes(grade),
+      ) ||
       overlays?.some(
         (item) => typeof item !== "string" && item.grade?.details?.vignette,
       ) ||
-      (vignette &&
-        (under.length ||
-          overlays ||
-          layer.placement ||
-          layer.shape ||
-          layer.zoom ||
-          layer.dissolve ||
-          layer.still ||
-          layer.cutout))
+      [...underFinish, ...finish].some(
+        (step) => "grade" in step && step.grade.details?.vignette,
+      ) ||
+      darkest.some(vignetteMoves) ||
+      ((vignette || underVignette) &&
+        // The browser darkens the pictures, not the page colour showing around them.
+        drawn.some(
+          ({ placement }) =>
+            placement?.beneath && placement.beneath !== "#000000",
+        )) ||
+      (underVignette && bottom.placement?.beneath && overTitle.length)
     ) {
       capture("The vignette needs the composited picture");
       continue;
     }
-    if (vignette && last) {
-      const colour = colourOnly(last);
-      if (layer.grade === last) {
-        if (colour) layer.grade = colour;
-        else delete layer.grade;
-      } else {
-        grades.pop();
-        if (colour) grades.push(colour);
-      }
+    if (
+      bottom.placement?.beneath &&
+      ((underFinish.length && overTitle.length) ||
+        [...underFinish, ...finish].some((step) => "grade" in step))
+    ) {
+      capture("A colour adjustment grades a box over the page colour");
+      continue;
+    }
+    // The masks draw the vignettes, so only the colour of their grades stays.
+    for (const [grade, stack] of [
+      [vignette && last, overlays ? overTitle : grades],
+      [underVignette && footage, grades],
+    ] as const) {
+      if (!grade) continue;
+      const colour = colourOnly(grade);
+      if (stack.length) stack.splice(-1, 1, ...(colour ? [colour] : []));
+      else if (colour) layer.grade = colour;
+      else delete layer.grade;
     }
     segments.push({
       kind: "source",
@@ -1776,11 +2165,14 @@ export function planDirectExport(
       end,
       ...layer,
       ...(vignette && { vignette }),
+      ...(underVignette && { underVignette }),
       ...(picture.origin !== start && { clipStart: picture.origin }),
-      ...(under.length && { under }),
+      ...(beneath.length && { under: beneath }),
       ...(overlays && { overlays }),
       ...(grades.length && { adjustments: grades }),
       ...(overTitle.length && { overTitle }),
+      ...(underFinish.length && { underFinish }),
+      ...(finish.length && { finish }),
     });
   }
   if (!segments.some((segment) => segment.kind === "source"))
@@ -1801,19 +2193,55 @@ export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
     .map((node) => node.value)
     .join("")
     .trim();
+  const clips = elements(root);
   return (
     `<style ${marker.name}="${marker.value}">\n${css}\n</style>` ===
     keyframeStyle(
-      elements(root).flatMap(
-        (element) => attribute(element, KEYFRAMES_ATTRIBUTE) ?? [],
-      ),
+      clips.flatMap((element) => attribute(element, KEYFRAMES_ATTRIBUTE) ?? []),
       fps,
+      croppedShadows(
+        clips.map(({ attrs }) =>
+          Object.fromEntries(attrs.map(({ name, value }) => [name, value])),
+        ),
+      ),
     )
   );
 }
 
+/**
+ * A video's constant speed or its ramp, as the browser reads them. Undefined for a clip without one,
+ * and for automation of anything else, which stays on the element and sends it to the browser.
+ */
+function speedOf(element: Element): RateSpec | undefined {
+  if (
+    element.tagName !== "video" ||
+    !element.attrs.some(({ name }) => SPEED_ATTRIBUTES.has(name))
+  )
+    return;
+  const automation = attribute(element, "data-automation");
+  const rate = readElementRateSpec({
+    getAttribute: (name) => attribute(element, name) ?? null,
+  });
+  if (automation === undefined || typeof rate === "object") return rate;
+}
+
 /** A full-frame picture scaled about the frame's top left, then moved by `x` and `y` pixels. */
 type Punch = Pick<ReturnType<typeof zoomAt>, "scale" | "x" | "y">;
+
+/**
+ * HyperFrames blurs only what moves at least 2 pixels in a frame. It measures about every other
+ * frame, so a clip this close to that speed may count too.
+ */
+const BLUR_SPEED = 1.8;
+
+/** How many pixels the farthest-moving edge of a full-frame picture travels between two punches. */
+const punchShift = (from: Punch, to: Punch, { width, height }: Size) =>
+  Math.max(
+    Math.abs(to.x - from.x),
+    Math.abs(to.y - from.y),
+    Math.abs(to.x - from.x + width * (to.scale - from.scale)),
+    Math.abs(to.y - from.y + height * (to.scale - from.scale)),
+  );
 
 /**
  * A full-frame video whose keyframes only punch in, by position and an even scale that keep the
@@ -1871,6 +2299,146 @@ function punchIn(
     },
     punch,
   };
+}
+
+type Move = (frame: number) => Partial<Placement>;
+
+/** A clip with nothing set in the inspector. */
+const FULL_FRAME: Placement = {
+  x: 0,
+  y: 0,
+  scaleX: 1,
+  scaleY: 1,
+  rotation: 0,
+  crop: { top: 0, right: 0, bottom: 0, left: 0 },
+  opacity: 1,
+  beneath: null,
+};
+
+/**
+ * A video or image whose keyframes move, scale, turn or fade it, as the clip without them and what
+ * they change of its placement at each frame. Null for any other motion.
+ */
+function movedPicture(
+  element: Element,
+  motion: string,
+  first: number,
+  last: number,
+  fps: Fps,
+) {
+  if (element.tagName !== "video" && element.tagName !== "img") return null;
+  const keyframes = readKeyframes(motion, fps);
+  if (!keyframes || keyframesAttribute(keyframes, fps) !== motion) return null;
+  const { position, scale, rotation, opacity, crop } = keyframes;
+  const style = readClipStyle(attribute(element, "style") ?? "");
+  // A property with keyframes has no value of its own.
+  if (
+    crop ||
+    (scale && style.scaleX !== null) ||
+    (rotation && style.rotation !== null) ||
+    (opacity && style.opacity !== null) ||
+    (position &&
+      (attribute(element, "data-x") !== undefined ||
+        attribute(element, "data-y") !== undefined))
+  )
+    return null;
+  const move: Move = (at) => {
+    const local = at - first;
+    const size = scale && trackValueAt("scale", scale, local);
+    return {
+      ...(position && trackValueAt("position", position, local)),
+      ...(size && { scaleX: size.x, scaleY: size.y }),
+      ...(rotation && { rotation: trackValueAt("rotation", rotation, local) }),
+      ...(opacity && { opacity: trackValueAt("opacity", opacity, local) }),
+    };
+  };
+  // An ease that overshoots can turn a small picture inside out.
+  for (let at = first; scale && at < last; at++) {
+    const { scaleX, scaleY } = move(at);
+    if (scaleX! <= 0 || scaleY! <= 0) return null;
+  }
+  return {
+    element: {
+      ...element,
+      attrs: element.attrs.filter(({ name }) => name !== KEYFRAMES_ATTRIBUTE),
+    },
+    move,
+  };
+}
+
+/** Where a moving clip sits at one frame, rounded far below a pixel. */
+function placedAt(move: Move, placement: Placement, frame: number) {
+  const { x, y, scaleX, scaleY, rotation, opacity } = {
+    ...placement,
+    ...move(frame),
+  };
+  return {
+    x: Number(x.toFixed(4)) + 0,
+    y: Number(y.toFixed(4)) + 0,
+    scaleX: Number(scaleX.toFixed(6)),
+    scaleY: Number(scaleY.toFixed(6)),
+    rotation: Number(rotation.toFixed(6)) + 0,
+    opacity: Number(opacity.toFixed(4)),
+  };
+}
+
+/** Where a zoom over a placed clip puts it: scaled about the frame's top left with its offset, and moved. */
+const magnifiedMove =
+  (
+    move: Move | undefined,
+    placement: Placement,
+    zoomAt: (frame: number) => Punch | undefined,
+    { width, height }: Size,
+  ): Move =>
+  (frame) => {
+    const at = { ...placement, ...move?.(frame) };
+    const zoom = zoomAt(frame);
+    if (!zoom) return at;
+    const { scale } = zoom;
+    return {
+      ...at,
+      x: zoom.x + scale * at.x + ((scale - 1) * width) / 2,
+      y: zoom.y + scale * at.y + ((scale - 1) * height) / 2,
+      scaleX: at.scaleX * scale,
+      scaleY: at.scaleY * scale,
+    };
+  };
+
+/** A moving clip's placements from `start` to `end`, one for each stretch it rests. */
+function moveRuns(
+  move: Move,
+  placement: Placement,
+  start: number,
+  end: number,
+) {
+  const runs: (Frames & { at: ReturnType<typeof placedAt> })[] = [];
+  for (let frame = start; frame < end; frame++) {
+    const at = placedAt(move, placement, frame);
+    const last = runs.at(-1);
+    if (last && isDeepStrictEqual(last.at, at)) last.end = frame + 1;
+    else runs.push({ start: frame, end: frame + 1, at });
+  }
+  return runs;
+}
+
+/** Holds shorter than this are drawn with the moves around them, as each run opens its source again. */
+const REST_FRAMES = 15;
+const rests = (move: Move, first: number, last: number) =>
+  moveRuns(move, FULL_FRAME, first, last).filter(
+    ({ start, end }) => end - start >= REST_FRAMES,
+  );
+
+/** How many pixels the farthest-moving corner of a full-frame picture travels between two placements. */
+function placementShift(from: Placement, to: Placement, frame: Size) {
+  const [before, after] = [placeOnFrame(from, frame), placeOnFrame(to, frame)];
+  return Math.max(
+    ...[0, frame.width].flatMap((x) =>
+      [0, frame.height].map((y) => {
+        const [a, b] = [before({ x, y }), after({ x, y })];
+        return Math.hypot(b.x - a.x, b.y - a.y);
+      }),
+    ),
+  );
 }
 
 const HELD = new Set(["position", "scale", "crop"]);
@@ -2016,6 +2584,7 @@ export function placedClip(
     width: number;
     height: number;
     beneath: string | null;
+    moving?: boolean;
     previewBox?: number;
     /** The preview canvas weighs each pixel by how much of it a crop covers. */
     coverage?: boolean;
@@ -2062,16 +2631,27 @@ export function placedClip(
     return { reason: `${id} is not a file in the project` };
   if (seconds(attrs["data-media-start"] ?? "0") === null)
     return { reason: `${id} has an unreadable media start` };
-  const { blend, mask } = readElementStyle(attrs["style"]);
+  const { blend, mask, borderRadius, shadow, blur } = readElementStyle(
+    attrs["style"],
+  );
   if (blend && cutout) return { reason: `${id} is a blended cutout` };
   if (mask && cutout) return { reason: `${id} is a masked cutout` };
-  const styleAttr =
-    blend || mask
-      ? (writeClipStyle(attrs["style"], {
-          ...(blend && { "mix-blend-mode": null }),
-          ...(mask && { mask: null }),
-        }) ?? undefined)
-      : attrs["style"];
+  // The preview canvas and a cutout keep the browser's corners, shadow and blur.
+  const decorated = !cutout && !frame.coverage;
+  const radius = decorated && borderRadius ? { radius: borderRadius } : {};
+  const filtered = decorated && {
+    ...(shadow && { shadow }),
+    ...(blur && { blur }),
+  };
+  const drawnApart = {
+    ...(blend && { "mix-blend-mode": null }),
+    ...(mask && { mask: null }),
+    ...(decorated && borderRadius !== undefined && { "border-radius": null }),
+    ...(decorated && (shadow || blur !== undefined) && { filter: null }),
+  };
+  const styleAttr = Object.keys(drawnApart).length
+    ? (writeClipStyle(attrs["style"], drawnApart) ?? undefined)
+    : attrs["style"];
   let validated: ClipStyleValidation;
   try {
     validated = validateClipStyle(
@@ -2094,7 +2674,14 @@ export function placedClip(
     attrs[`data-hf-edit-base-${axis}`] !== undefined;
   if (!based("x") || !based("y"))
     return { reason: `${id} has a position without its baseline` };
-  const crop = style.crop ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  // A cropped shadow keeps its crop in the filter, which the style above leaves out.
+  const crop = (decorated && shadow ? readClipStyle(attrs["style"]) : style)
+    .crop ?? {
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  };
   const placement: Placement = {
     x: readPosition(attrs, "x") ?? 0,
     y: readPosition(attrs, "y") ?? 0,
@@ -2103,8 +2690,13 @@ export function placedClip(
     rotation: style.rotation ?? 0,
     crop,
     opacity: style.opacity ?? 1,
+    ...radius,
+    ...filtered,
     beneath: frame.beneath,
   };
+  // The browser crops the blur's reach along with the picture.
+  if (placement.blur && Object.values(crop).some((edge) => edge > 0))
+    return { reason: `${id} has a cropped blur` };
   const box = {
     left: 0,
     top: 0,
@@ -2121,17 +2713,38 @@ export function placedClip(
   if (
     !frame.previewBox &&
     !(frame.coverage && !image && placement.rotation === 0) &&
-    !Object.values(crop).every(Number.isInteger) &&
-    (image ||
-      attrs[SCENE_ATTRIBUTE] !== "inset" ||
-      placement.scaleX > 1 ||
-      placement.scaleY > 1 ||
-      !shown ||
-      shown.right - shown.left < 1 ||
-      shown.bottom - shown.top < 1 ||
-      !wholePixels(placement, shown, frame))
-  )
-    return { reason: `${id} crops part of a pixel` };
+    !Object.values(crop).every(Number.isInteger)
+  ) {
+    const target = shown && wholePixels(placement, shown, frame);
+    if (image || !shown || !target)
+      return { reason: `${id} crops part of a pixel` };
+    const inset =
+      attrs[SCENE_ATTRIBUTE] === "inset" &&
+      placement.scaleX <= 1 &&
+      placement.scaleY <= 1 &&
+      shown.right - shown.left >= 1 &&
+      shown.bottom - shown.top >= 1;
+    // Camera writes its crop in the unscaled box, rounded to hundredths. When
+    // both the picture and the crop land on whole pixels and the crop is the
+    // frame itself, the output frame already trims exactly those edges.
+    if (
+      attrs[SCENE_ATTRIBUTE] === "camera" &&
+      !shape &&
+      !cutout &&
+      !frame.moving &&
+      !placement.radius &&
+      !placement.shadow &&
+      placement.scaleX > 1 &&
+      placement.scaleX === placement.scaleY &&
+      target.left === 0 &&
+      target.top === 0 &&
+      target.width === frame.width &&
+      target.height === frame.height &&
+      wholePixels(placement, box, frame)
+    )
+      placement.crop = FULL_FRAME.crop;
+    else if (!inset) return { reason: `${id} crops part of a pixel` };
+  }
   const fitted = shape && fit !== "fill" ? shape : undefined;
   if (fitted && shown && !cropSize(content, shown, fitted, placement))
     return { reason: `${id} crops part of a pixel` };
@@ -2147,7 +2760,10 @@ export function placedClip(
     placement.scaleY === 1 &&
     placement.rotation === 0 &&
     Object.values(crop).every((edge) => edge === 0) &&
-    placement.opacity === 1;
+    placement.opacity === 1 &&
+    !placement.radius &&
+    !placement.shadow &&
+    !placement.blur;
   const drawn = { ...(shape && { shape }), ...mixed, ...grade };
   if (plain && !cutout && !fitted && !blend && !mask) return drawn;
   if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };

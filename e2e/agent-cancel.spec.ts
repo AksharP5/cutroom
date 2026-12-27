@@ -1,3 +1,4 @@
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
@@ -50,13 +51,10 @@ test("Stop cancels turn preparation, keeps the draft, and does not appear for mo
   await page.route("**/api/cutroom/agents/sessions?**", (route) =>
     route.fulfill({ json: { sessions: [session] } }),
   );
-  await page.route(
+  await routeEvents(
+    page,
     `**/api/cutroom/agents/sessions/${session.id}/events`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-      }),
+    () => snapshotEvent(session),
   );
   let changed = () => {};
   const modelChanged = new Promise<void>((resolve) => {

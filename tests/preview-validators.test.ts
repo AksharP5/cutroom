@@ -133,3 +133,32 @@ test("raw nested previews preserve source bytes and revalidate against image def
     await rm(root, { recursive: true, force: true });
   }
 }, 10_000);
+
+test("one response to an open-ended footage request stays ahead of high-bitrate video", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-preview-footage-range-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const editor = createHyperframesApi(store, createReviewService(store));
+  const app = new Hono().route("/api", editor);
+  try {
+    const project = await store.create({ name: "Footage ranges" });
+    const size = 32 * 1024 * 1024;
+    await writeFile(join(project.path, "take.mp4"), new Uint8Array(size));
+    const response = await app.request(
+      `/api/projects/${project.id}/preview/take.mp4`,
+      { headers: { Range: "bytes=0-" } },
+    );
+    await response.body?.cancel();
+    expect(response.status).toBe(206);
+    // The browser pauses between requests, so each must carry at least 200 ms of 150 Mbps video.
+    const sent = Number(response.headers.get("Content-Length"));
+    expect(sent).toBeGreaterThan(3_750_000);
+    expect(sent).toBeLessThan(size);
+  } finally {
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -110,6 +110,29 @@
 .select-menu button[aria-selected="true"] {
   background: var(--surface-active);
 }
+/* Options shown as pictures over their names. One without a picture takes a row of its own. */
+.select-menu[data-grid] {
+  grid-template-columns: repeat(var(--columns), 104px);
+  max-height: 50vh;
+}
+.select-menu[data-grid] button {
+  font-size: var(--type-xs);
+}
+.select-menu[data-grid] button:not(:has(.select-picture)) {
+  grid-column: 1 / -1;
+}
+.select-picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  object-fit: contain;
+}
+.select-picture[data-tall] {
+  aspect-ratio: 1;
+}
 .select-hint {
   float: right;
   margin-left: var(--space-4);
@@ -123,6 +146,7 @@
   left: 0;
   position-try-fallbacks: none;
   margin: 0;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 208px;
   max-width: min(360px, calc(100vw - var(--space-4)));
   max-height: calc(100dvh - var(--space-4));
@@ -130,21 +154,26 @@
 }
 .context-menu button {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--space-5);
   overflow-wrap: normal;
   white-space: nowrap;
 }
+/* A long name ends in an ellipsis, so its key hint stays in view. */
+.context-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .context-menu[data-checks] > button {
-  grid-template-columns: var(--icon-sm) 1fr auto;
+  grid-template-columns: var(--icon-sm) minmax(0, 1fr) auto;
 }
 .context-menu[data-checks] > button > span:nth-child(2) {
   margin-left: calc(var(--space-2) - var(--space-5));
 }
 /* Rows that picture what they do, such as speed presets: the glyph, then the name. */
 .context-menu[data-glyphs] > button {
-  grid-template-columns: 32px 1fr auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   column-gap: var(--space-2);
 }
 .context-menu-check {

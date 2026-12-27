@@ -3,6 +3,8 @@ import { z } from "zod";
 import { ClipEditSchema, CutMarkSchema } from "../../shared/timeline/schema";
 import type { CutMark } from "../../shared/timeline/schema";
 import { missingSignature } from "./changes";
+import type { ClipVersions } from "./changes";
+import { versionKey } from "./savedParts";
 
 export const LegacyEditSchema = ClipEditSchema.omit({
   resolution: true,
@@ -25,6 +27,8 @@ const overrides = z.record(z.string(), z.number().int().min(-1));
 const targetSchema = z.object({
   composition: z.string(),
   clipId: z.string().nullable(),
+  // Names what is saved outside the page: a marker, a track setting or a caption word.
+  part: z.string().optional(),
   // The ordinary case is one pre-agent signature. Older baselines stay addressable
   // when acceptance, undo, or a return to source gives later work a different one.
   baselines: z.array(z.string()),
@@ -123,7 +127,10 @@ export function* members(ledger: Ledger, entry: Entry): Generator<Member> {
 const indexedTargets = (ledger: Ledger) =>
   new Map(
     ledger.targets.map((target, index) => [
-      JSON.stringify([target.composition, target.clipId]),
+      JSON.stringify([
+        target.composition,
+        versionKey(target.clipId, target.part),
+      ]),
       index,
     ]),
   );
@@ -132,12 +139,13 @@ function addTarget(
   indexes: Map<string, number>,
   composition: string,
   clipId: string | null,
+  part?: string,
 ) {
-  const key = JSON.stringify([composition, clipId]);
+  const key = JSON.stringify([composition, versionKey(clipId, part)]);
   const found = indexes.get(key);
   if (found !== undefined) return found;
   const index = ledger.targets.length;
-  ledger.targets.push({ composition, clipId, baselines: [] });
+  ledger.targets.push({ composition, clipId, part, baselines: [] });
   indexes.set(key, index);
   return index;
 }
@@ -146,7 +154,7 @@ function addTarget(
 export function memberId({ entry, ordinal, target }: Member) {
   return (
     entry.legacyIds?.[ordinal] ??
-    `${entry.id}:${target.composition}:${target.clipId}`
+    `${entry.id}:${target.composition}:${target.clipId}${target.part === undefined ? "" : `:${target.part}`}`
   );
 }
 function beforeSignature({ entry, target, ordinal }: Member) {
@@ -171,10 +179,15 @@ const comparable = ({ entry, ordinal }: Member) =>
 export const pending = (member: Member) =>
   member.entry.by === "agent" && !member.accepted;
 
-export function sourceResolved(member: Member, version: string | undefined) {
+export function sourceResolved(
+  member: Member,
+  versions: ClipVersions | undefined,
+) {
+  const { clipId, part } = member.target;
   return (
     comparable(member) &&
-    beforeSignature(member) === (version ?? missingSignature)
+    beforeSignature(member) ===
+      (versions?.get(versionKey(clipId, part)) ?? missingSignature)
   );
 }
 
@@ -430,6 +443,7 @@ export function appendEdit(
   rows: (Omit<WriteMember, "index" | "id"> & {
     composition: string;
     clipId: string | null;
+    part?: string;
   })[],
   batchLabels?: string[],
   movement?: Movement & { composition: string },
@@ -469,8 +483,8 @@ export function appendEdit(
         [...members(ledger, edit)].map((member) => member.index),
       ),
   );
-  const added = rows.flatMap(({ composition, clipId, ...row }) => {
-    const index = addTarget(ledger, indexes, composition, clipId);
+  const added = rows.flatMap(({ composition, clipId, part, ...row }) => {
+    const index = addTarget(ledger, indexes, composition, clipId, part);
     return recorded.has(index) ? [] : [{ ...row, index }];
   });
   // A clip the turn cut earlier and has now edited counts as edited.
@@ -685,26 +699,24 @@ export function pendingBaselines(
   ledger: Ledger,
   entries: Iterable<Entry>,
   composition: string,
-  versions: ReadonlyMap<string | null, string>,
+  versions: ClipVersions,
 ) {
   const baselines = new Map<string | null, string>();
   for (const entry of entries) {
     if (entry.by !== "agent" || entry.accepted === true) continue;
     for (const member of members(ledger, entry)) {
       const { target } = member;
+      const key = versionKey(target.clipId, target.part);
       if (
         target.composition !== composition ||
         !pending(member) ||
         !comparable(member) ||
-        baselines.has(target.clipId)
+        baselines.has(key)
       )
         continue;
       const baseline = beforeSignature(member);
-      if (
-        baseline !== undefined &&
-        !sourceResolved(member, versions.get(target.clipId))
-      )
-        baselines.set(target.clipId, baseline);
+      if (baseline !== undefined && !sourceResolved(member, versions))
+        baselines.set(key, baseline);
     }
   }
   return baselines;

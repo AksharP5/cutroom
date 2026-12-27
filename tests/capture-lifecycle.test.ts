@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { z } from "zod";
 import { launchCaptureBrowser } from "../src/server/hyperframes/captureBrowser";
 import { captureBrowserArgs } from "../src/server/hyperframes/captureBrowserArgs";
 import { browserExecutable } from "../src/server/hyperframes/render";
@@ -251,4 +252,45 @@ test.skipIf(!supported)(
       await fixture.close();
     }
   },
+);
+
+test.skipIf(!supported || !Bun.which("ffmpeg"))(
+  "an export closes the idle capture browser, and the next frame starts another",
+  async () => {
+    const fixture = await captureFixture();
+    const server = Bun.spawn([process.execPath, "src/server/index.ts"], {
+      cwd: root,
+      env: fixture.env,
+      stdout: "ignore",
+      stderr: "inherit",
+    });
+    try {
+      const projectId = await fixture.capture();
+      const api = `${fixture.baseUrl}/api/projects/${projectId}`;
+      const started = await fetch(`${api}/export`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: fixture.baseUrl,
+        },
+        body: JSON.stringify({ quality: "draft" }),
+      });
+      expect(started.status).toBe(200);
+      const job = async () =>
+        z
+          .object({ status: z.string() })
+          .parse(await (await fetch(`${api}/export`)).json()).status;
+      while ((await job()) === "rendering") await Bun.sleep(100);
+      expect(await job()).toBe("complete");
+      await fixture.expectStopped();
+      const frame = await fetch(`${api}/thumbnail/index.html?t=0.5`);
+      expect(frame.status).toBe(200);
+      expect(await fixture.profiles()).toHaveLength(1);
+    } finally {
+      server.kill("SIGTERM");
+      await server.exited;
+      await fixture.close();
+    }
+  },
+  60_000,
 );

@@ -1,5 +1,6 @@
 import { prepareMatteExport } from "../matte/export";
 import type { MatteService } from "../matte/service";
+import { clipBackground, cutoutWait } from "../../shared/matte";
 import {
   fileFingerprint,
   inMediaTrash,
@@ -27,6 +28,7 @@ import {
   StillFrameRequestSchema,
   StillRequestSchema,
 } from "../../shared/export";
+import type { ResolveExportJob } from "../../shared/export";
 import { projectMutationGuard } from "../projects/authorization";
 import { historyActor } from "../projects/historyActor";
 import { uploadGuard } from "./source-guard";
@@ -44,7 +46,7 @@ import {
   rebaseSceneMediaSources,
 } from "../projects/sceneSources";
 import { watch } from "node:fs";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import {
   dirname,
   extname,
@@ -56,6 +58,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -76,6 +79,7 @@ import {
   rebaseSceneImageDeclarations,
 } from "./imageVariables";
 import type { lintHyperframeHtml } from "@hyperframes/core/lint";
+import { setMediaHeaderReader } from "@hyperframes/parsers/ff-binaries";
 import { createLinter } from "./lint";
 import { declaredFonts } from "../timeline/titles";
 import {
@@ -106,27 +110,42 @@ import {
 } from "../projects/store";
 import type { ReviewService } from "../projects/review";
 import { HttpError } from "../../shared/errors";
+import { ffmpegReady } from "../ffmpeg";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   createThumbnailRenderer,
   thumbnailRendererVersion,
 } from "./thumbnails";
 import { LIBRARY_RELEASE } from "../library/registry";
-import { STAGING_PREFIX, createRenderWorkers } from "./jobs";
+import { createRenderWorkers, heldCaptions } from "./jobs";
+import { RENDER_STAGING_PREFIX } from "./ownedDirectories";
 import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
+import {
+  CAPTURE_COPIES_HEADER,
+  CAPTURE_COPY_PARAM,
+  captureCopies,
+  drawFromCopies,
+} from "./captureCopies";
 import { captureStill } from "./captureStill";
 import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
-import { nextExportName, sidecarNames } from "./exportName";
+import { exportFolder, nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
-import { captionCues, placedCaptions } from "../captions/project";
+import { lintCaptions } from "../captions/lint";
+import { mountedCaptions } from "../captions/mounted";
+import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
 import { createResolveJobs } from "../resolve/jobs";
-import { layerHtml, layerSources } from "../resolve/layers";
+import {
+  isScene,
+  layerHtml,
+  layerProgress,
+  layerSources,
+} from "../resolve/layers";
 import { previewPolicy } from "./isolation";
 import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy";
 import {
@@ -148,6 +167,7 @@ import {
 import type { SoundRead } from "./previewSound";
 import { SEPARATE_PAGE_PARAM } from "../../shared/preview";
 import type {
+  PreviewScenes,
   PreviewSounds,
   PreviewTiming,
   TrackGainPreview,
@@ -183,7 +203,7 @@ import {
   emptyTimelineSettings,
   isAudioKind,
 } from "../../shared/timeline/schema";
-import type { Clip } from "../../shared/timeline/schema";
+import type { Clip, TimelineSettings } from "../../shared/timeline/schema";
 import { trackGainPreview } from "./trackGainPreview";
 import { sceneLayoutUpdate, sceneLayouts } from "./sceneLayouts";
 import { linkedBoxes } from "./linkedFootage";
@@ -211,8 +231,9 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
+import { mediaHeader } from "../media/header";
 import { convertHeicUploads } from "../media/heic";
-import type { MediaService, OriginalSounds, RampPins } from "../media/service";
+import type { MediaService, SoundChecks, RampPins } from "../media/service";
 
 export interface FileChange {
   projectId: string;
@@ -229,6 +250,8 @@ const ignored = new Set([
   ".thumbnails",
   "renders",
 ]);
+const EXPIRED_EXPORT =
+  "No export job has this ID. Finished jobs are kept for five minutes, but the files stay: export_list gives their paths, and audio_loudness measures one by path.";
 
 function scheduleFileSettle(_path: string, read: () => Promise<void>) {
   const timer = setTimeout(() => void read(), 60);
@@ -261,8 +284,27 @@ export function createHyperframesApi(
   mattes?: MatteService,
 ) {
   const api = new Hono();
+  // Copies are named by their contents, so a set never changes.
+  const copySets = new Map<string, ReadonlyMap<string, string>>();
+  const captureSet = new AsyncLocalStorage<string>();
   api.use("/projects/:id/thumbnail/*", async (c, next) => {
     const url = new URL(c.req.url);
+    const copyWidth = Number(url.searchParams.get("copies"));
+    const composition = requestSubPath(c.req.url, "projects/:id/thumbnail");
+    const copies =
+      media && copyWidth > 0 && composition
+        ? await (async () => {
+            const project = await store.get(c.req.param("id"));
+            const { content } = await readSource(project, composition);
+            return captureCopies(media, project, content, copyWidth);
+          })().catch(() => null)
+        : null;
+    const copySet = copies?.size
+      ? createHash("sha256")
+          .update(JSON.stringify([...copies]))
+          .digest("hex")
+      : "";
+    if (copies && copySet) copySets.set(copySet, copies);
     const time = Number.parseFloat(url.searchParams.get("t") ?? "");
     // Studio rounds time in its disk cache key. Include the exact seek in its version key so
     // nearby captures cannot reuse the wrong side of a cut, even with the cache already warm.
@@ -274,13 +316,19 @@ export function createHyperframesApi(
           LIBRARY_RELEASE.version,
           url.searchParams.get("v") ?? "",
           Number.isFinite(time) ? time : 0.5,
+          ...(copySet ? [copySet] : []),
         ]),
       )
       .digest("base64url")
       .slice(0, 22);
     url.searchParams.set("v", version);
     c.req.raw = new Request(url, c.req.raw);
-    await next();
+    await captureSet.run(copySet, next);
+    if (copies && copySet)
+      c.res.headers.set(
+        CAPTURE_COPIES_HEADER,
+        encodeURIComponent(JSON.stringify([...copies.keys()])),
+      );
   });
   // Internal export forwarding must preserve errors for the application's HTTP boundary.
   api.onError((error) => {
@@ -338,22 +386,38 @@ export function createHyperframesApi(
     footage?: { mix: TrackGainPreview; rest: string };
     projectId: string;
     allowed: boolean;
-    ramp?: Pick<
+    ramp?: { sources: ReadonlySet<string> } & Pick<
       NonNullable<Awaited<ReturnType<typeof prepareRampPreview>>>,
-      "assets" | "pending"
+      "assets"
     >;
+    pendingAudio: Promise<boolean>[];
     /** Keep the ramp runs and sound copies the document names through cache eviction. */
     pins?: RampPins;
+    /** The saved sources this page may show: as last known shown, and as last sent to it. */
+    shown?: PageSource[];
+  };
+  /** A saved source under the mix signature of a page showing it. */
+  type PageSource = Pick<
+    SourceTiming,
+    "source" | "dependencies" | "mixStamp"
+  > & {
+    signature: string;
+    /** The mix apart from root faders, for a page updated without a compile. */
+    fixedMix?: string;
+    layouts?: SceneLayouts | null;
   };
   type Placement = {
     record: TimingDocument;
     check: PlacementCheck;
     level: (id: string) => string | null | undefined;
+    copied: ReadonlySet<string>;
   };
   let placement: Placement | undefined;
   let pendingPlacement:
     (Placement & { confirm: () => Promise<boolean> }) | undefined;
   const timingDocuments = new Map<string, TimingDocument>();
+  /** The documents still being compiled for a page that opens. */
+  const openingDocuments = new Map<string, Promise<unknown>>();
   /** Each project's newest preview document, whose ramp runs and sound copies are pinned. */
   const rampPreviews = new Map<string, TimingDocument>();
   type SourceTiming = {
@@ -362,6 +426,7 @@ export function createHyperframesApi(
     ids: ReadonlySet<string>;
     dependencies: string;
     mixStamp: string;
+    settings: TimelineSettings;
     authored: SourceTimingRead;
     compiled: PreviewTiming;
     mix: TrackGainPreview;
@@ -378,7 +443,20 @@ export function createHyperframesApi(
     prior?: SourceTiming;
     /** The sounds in `source`, read ahead of the first edit during Play. */
     sounds?: Promise<SoundRead | null>;
+    /** The updates last sent to the page without a compile, which it may not have taken. */
+    retimed?: SoundPage[];
   };
+  /** What tells which sounds a page plays. */
+  type SoundPage = Pick<
+    SourceTiming,
+    | "source"
+    | "dependencies"
+    | "mixStamp"
+    | "settings"
+    | "compiled"
+    | "mix"
+    | "sounds"
+  >;
   type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (
@@ -402,7 +480,7 @@ export function createHyperframesApi(
   /** The saved sounds a loaded page may take while it plays, or null when only a compile can say. */
   const playedSounds = async (
     project: Project,
-    page: SourceTiming,
+    page: SoundPage,
     /** Whether to read once more when a save lands during the read. */
     again = true,
   ): Promise<PreviewSounds | null> => {
@@ -415,9 +493,14 @@ export function createHyperframesApi(
     const saved = await read();
     if (!saved) return null;
     const [source, dependencies, document] = saved;
+    const mixStamp = trackMixStamp(document);
+    const scenesMix = trackMixStamp({
+      ...document,
+      timelines: { ...document.timelines, "index.html": page.settings },
+    });
     if (
       dependencies === null ||
-      trackMixStamp(document) !== page.mixStamp ||
+      scenesMix !== page.mixStamp ||
       !(await onlyCaptionsChanged(
         project,
         source.content,
@@ -426,10 +509,10 @@ export function createHyperframesApi(
       ))
     )
       return null;
-    const sounding = async (content: string) =>
+    const sounding = async (content: string, settings: TimelineSettings) =>
       readSounds(
         content,
-        document.timelines["index.html"] ?? emptyTimelineSettings(),
+        settings,
         (
           await mediaFacts(
             project,
@@ -442,9 +525,14 @@ export function createHyperframesApi(
         ),
       );
     // Nothing it was read from has changed since, so one read of the loaded page serves every edit.
-    page.sounds ??= sounding(page.source).catch(() => null);
+    page.sounds ??= sounding(page.source, page.settings).catch(() => null);
     const before = await page.sounds;
-    const after = before && (await sounding(source.content));
+    const after =
+      before &&
+      (await sounding(
+        source.content,
+        document.timelines["index.html"] ?? emptyTimelineSettings(),
+      ));
     const sounds = after && savedSounds(before, after, page.compiled.clips);
     if (!sounds) return null;
     const now = await read();
@@ -452,16 +540,51 @@ export function createHyperframesApi(
       !now ||
       now[0].version !== source.version ||
       now[1] !== dependencies ||
-      trackMixStamp(now[2]) !== page.mixStamp
+      trackMixStamp(now[2]) !== mixStamp
     )
       return again ? playedSounds(project, page, false) : null;
+    const signature = sameSounds(before, after)
+      ? page.mix.signature
+      : `sound:${createHash("sha256").update(source.version).update(mixStamp).digest("hex")}`;
     return {
       version: source.version,
-      signature:
-        source.version === page.version || sameSounds(before, after)
-          ? page.mix.signature
-          : `sound:${source.version}`,
+      signature,
+      mix:
+        before.page === after.page && dependencies === page.dependencies
+          ? { ...page.mix, signature }
+          : null,
       sounds,
+    };
+  };
+  /** The layouts that take a playing page to the saved timeline, or null when it changed more. */
+  const scenesOf = async (project: Project, page: PageSource) => {
+    const read = () =>
+      Promise.all([
+        readSource(project, "index.html"),
+        previewDependencies(project.path, "index.html"),
+        store.document(project),
+      ]).catch(() => null);
+    const [saved, again] = [await read(), await read()];
+    if (!saved || !again) return null;
+    const [{ content: source, version }, dependencies, document] = saved;
+    const mixStamp = trackMixStamp(document);
+    if (
+      dependencies === null ||
+      dependencies !== page.dependencies ||
+      mixStamp !== page.mixStamp ||
+      again[0].version !== version ||
+      again[1] !== dependencies ||
+      trackMixStamp(again[2]) !== mixStamp
+    )
+      return null;
+    const shown = (page.layouts ??= sceneLayouts(page.source));
+    const layouts = shown && sceneLayouts(source);
+    const layout = layouts && sceneLayoutUpdate(shown, layouts);
+    if (!layout) return null;
+    const signature = `scene:${createHash("sha256").update(version).update(mixStamp).digest("hex")}`;
+    return {
+      next: { source, dependencies, mixStamp, signature, layouts },
+      reply: { version, signature, layout } satisfies PreviewScenes,
     };
   };
   // Keep the compiler's decision outside authored HTML. The upstream cache's write
@@ -470,6 +593,9 @@ export function createHyperframesApi(
   const timingBuild = new AsyncLocalStorage<TimingBuild>();
   const timingPolicies = new Set<string>();
   const eligiblePreviews = new Set<string>();
+  /** Each use renews an approval: the compiled cache keeps the pages it serves and never approves them again. */
+  const approved = (approvals: Set<string>, key: string) =>
+    approvals.delete(key) && !!approvals.add(key);
   const previewContext: MiddlewareHandler = (_c, next) =>
     timingBuild.getStore() ? next() : timingBuild.run({}, next);
   api.use("/projects/:id/preview", previewContext);
@@ -586,8 +712,10 @@ export function createHyperframesApi(
   const signatures = new Map<string, Promise<string>>();
   const thumbnails = createThumbnailRenderer();
   const renderIndex = createRenderIndex();
+  let openWindows = 0;
   const renders = createRenderWorkers({
     ...renderCacheConfig(),
+    releaseMemory: () => thumbnails.release(),
     prepareMattes: async ({ projectId, ...input }) =>
       mattes
         ? prepareMatteExport({
@@ -651,8 +779,12 @@ export function createHyperframesApi(
       );
   };
   const exportRequest = new AsyncLocalStorage<ExportRequest>();
-  /** The timeline the editor shows while it asks for lint; unset lints every timeline in full. */
-  const lintScope = new AsyncLocalStorage<string>();
+  /** The project being linted, and the timeline the editor shows; unset lints every one in full. */
+  const lintScope = new AsyncLocalStorage<{
+    projectId: string;
+    open: string | undefined;
+  }>();
+  setMediaHeaderReader(mediaHeader);
   const linter = createLinter();
   const timelineLints = new Map<
     string,
@@ -807,6 +939,8 @@ export function createHyperframesApi(
             }
             // Ramp runs the viewer already made are shared, and kept until the package is written.
             const pins = media?.rampPins();
+            /** The frames each layer draws. */
+            let drawn: number[] | undefined;
             const result = await exportResolve(
               {
                 project,
@@ -821,10 +955,10 @@ export function createHyperframesApi(
                 folder: input.filename,
                 copyMedia: input.copyMedia,
                 signal,
-                onAssemble: () => update("Writing Resolve package", 95),
+                onStage: update,
                 rampRun: media
                   ? async (path, run, frames) => {
-                      update("Preparing ramp audio", 5);
+                      update("Preparing ramp audio");
                       const result = await media.rampRun(
                         project,
                         path,
@@ -839,10 +973,28 @@ export function createHyperframesApi(
                     }
                   : undefined,
                 // Each layer is an ordinary MOV render job, so the editor shows its progress.
-                render: async (layer, output, index, total, scenesHeard) => {
-                  const stage = `Rendering layer ${index + 1} of ${total}`;
+                render: async (layer, output, index, layers, scenesHeard) => {
+                  const stage = `Rendering layer ${index + 1} of ${layers.length}`;
+                  drawn ??= await Promise.all(
+                    layers.map(async (each) => {
+                      const { clips, start, end } = each;
+                      const scenes = new Set(
+                        clips.filter(isScene).map(({ id }) => id),
+                      );
+                      const held =
+                        clips.some(({ captions }) => captions) &&
+                        (await heldCaptions(
+                          layerHtml(parsed, each, scenes),
+                          project.path,
+                          undefined,
+                          { start, end },
+                          timeline.fps,
+                        ));
+                      return held ? held.frames.length : end - start;
+                    }),
+                  );
                   const progress = (percent: number) =>
-                    5 + (90 * (index + percent / 100)) / total;
+                    layerProgress(drawn!, index, percent);
                   update(stage, progress(0));
                   const started = await layerSources.run(
                     {
@@ -907,7 +1059,7 @@ export function createHyperframesApi(
                   if (job.status === "complete") return outputPath;
                   throw new HttpError(
                     500,
-                    `The ${output.filename} layer did not render: ${job.error ?? job.status}.`,
+                    `The ${output.filename} layer did not render: ${(job.error ?? job.status).replace(/\.*$/, ".")}`,
                   );
                 },
                 indexOutput: (path, staged) =>
@@ -919,7 +1071,13 @@ export function createHyperframesApi(
       );
       if (c.req.query("background") === "1")
         return c.json({ jobId: job.state.jobId }, 202);
-      return c.json(await job.done);
+      return c.json(
+        await job.done.catch((error: unknown) => {
+          if (job.state.status === "cancelled")
+            throw new HttpError(409, "The Resolve export was stopped.");
+          throw error;
+        }),
+      );
     }
     const { timeline, size, variables } = await readComposition(
       project.id,
@@ -1013,13 +1171,12 @@ export function createHyperframesApi(
     } else {
       ({ time, timecode } = input);
     }
-    // The capture leaves such a clip out of the picture; a saved frame never does.
-    const { missing, web } = await undrawn(
-      picturesAt(
-        timeline.clips,
-        Math.floor((time * timeline.fps.num) / timeline.fps.den + 1e-6),
-      ),
+    const shown = picturesAt(
+      timeline.clips,
+      Math.floor((time * timeline.fps.num) / timeline.fps.den + 1e-6),
     );
+    // The capture leaves such a clip out of the picture; a saved frame never does.
+    const { missing, web } = await undrawn(shown);
     if (missing.length)
       throw new HttpError(
         422,
@@ -1030,6 +1187,24 @@ export function createHyperframesApi(
         422,
         `Download these web files before saving this frame: ${web.join(", ")}.`,
       );
+    if (mattes && shown.some((clip) => clip.background)) {
+      const status = await mattes.status(project);
+      const waits = shown.flatMap((clip) => {
+        const background = clipBackground(
+          status,
+          composition,
+          clip,
+          timeline.fps,
+        );
+        const wait = background && cutoutWait(background);
+        return wait ? [`${clip.src}: ${wait}`] : [];
+      });
+      if (waits.length)
+        throw new HttpError(
+          409,
+          `This frame cannot show the cutout yet (${waits.join("; ")}). Save it once the background is removed.`,
+        );
+    }
     const frame = await api.request(
       new URL(
         `/projects/${encodeURIComponent(project.id)}/thumbnail/${encodeURIComponent(composition)}?${new URLSearchParams({ t: String(time), format: "png", output: "source" })}`,
@@ -1050,7 +1225,7 @@ export function createHyperframesApi(
           .catch(() => frame.text())}`,
       );
     const directory = await projectStatePath(project, ".cutroom/renders", true);
-    await mkdir(directory, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, directory);
     const name = exportFilename(project.name).replace(
       /\.mp4$/,
       ` ${timecode.replaceAll(":", "-")}.png`,
@@ -1207,8 +1382,8 @@ export function createHyperframesApi(
       );
     const defaultDirectory = await projectStatePath(project, "renders", true);
     if (cutroom.directory === defaultDirectory)
-      await mkdir(defaultDirectory, { recursive: true });
-    const directory = await realpath(cutroom.directory);
+      await mkdirWithinProjectAsync(project.path, defaultDirectory);
+    const directory = await exportFolder(cutroom.directory);
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
     const names = sidecarNames(cutroom.filename, cutroom);
     const sidecars = [];
@@ -1235,8 +1410,16 @@ export function createHyperframesApi(
         start: toSeconds(frames.start, timeline.fps),
         end: toSeconds(frames.end, timeline.fps),
       };
-      const cues = placed
-        .flatMap((clip) => captionCues(clip, seconds))
+      const transcripts = new Set(
+        placed.map(({ captions }) => captions.transcriptId),
+      );
+      const cues = [...transcripts]
+        .flatMap((id) =>
+          transcriptCues(
+            placed.filter(({ captions }) => captions.transcriptId === id),
+            seconds,
+          ),
+        )
         .sort((a, b) => a.start - b.start);
       if (!cues.length) throw new HttpError(400, "No captions in this range.");
       sidecars.push({
@@ -1384,6 +1567,7 @@ export function createHyperframesApi(
                   : retimeFrames(frames, timeline.fps, fps).end,
               }),
         size: { width: size.width, height: size.height },
+        closableWindow: openWindows > 0 && !!c.req.header(AGENT_HEADER),
         retimed: fps.num * timeline.fps.den !== timeline.fps.num * fps.den,
       },
       next,
@@ -1464,7 +1648,8 @@ export function createHyperframesApi(
         // An export's staging folder churns thousands of files that never affect the preview.
         if (
           parts.some(
-            (part) => ignored.has(part) || part.startsWith(STAGING_PREFIX),
+            (part) =>
+              ignored.has(part) || part.startsWith(RENDER_STAGING_PREFIX),
           )
         )
           return;
@@ -1611,6 +1796,7 @@ export function createHyperframesApi(
   };
 
   const fontFetch = createPreviewFontFetch();
+  const fontCharacters = new Map<string, Set<string>>();
   const adapter: StudioApiAdapter & {
     previewDocuments: ReturnType<typeof createPreviewDocumentStore>;
   } = {
@@ -1628,6 +1814,7 @@ export function createHyperframesApi(
       const html = await bundleToSingleHtml(dir, {
         ...PREVIEW_BUNDLE_OPTIONS,
         ...options,
+        transformMount: mountedCaptions,
         onRead: (path) => {
           options?.onRead?.(path);
           policy.read(path);
@@ -1698,6 +1885,16 @@ export function createHyperframesApi(
         lengths,
       );
       html = mixSceneSound(html);
+      // Embedding only the page's own characters would change its fonts, and so reload it, when an
+      // edit removes or adds the only word or generated id with a letter.
+      const keptCharacters =
+        fontCharacters.get(project.dir) ??
+        new Set(
+          Array.from({ length: 95 }, (_, index) =>
+            String.fromCharCode(0x20 + index),
+          ),
+        );
+      fontCharacters.set(project.dir, keptCharacters);
       return injectDeterministicFontFaces(
         withPreviewClipIdentities(
           rebaseCompiledImageVariables(
@@ -1709,7 +1906,7 @@ export function createHyperframesApi(
           scope,
           lengths,
         ),
-        { fetchImpl: fontFetch },
+        { fetchImpl: fontFetch, keptCharacters },
       );
     },
     async getProjectSignature(dir) {
@@ -1739,7 +1936,7 @@ export function createHyperframesApi(
     // lints are cached by live project signature so an unchanged revision is never re-linted,
     // while an immediate edit invalidates the cache without waiting for the file watcher.
     lintProject: async (dir) => {
-      const open = lintScope.getStore();
+      const { projectId, open } = lintScope.getStore() ?? {};
       const signature = await createProjectSignatureAsync(dir);
       const full = (file: string) => {
         const key = `${dir}\0${file}`;
@@ -1779,6 +1976,21 @@ export function createHyperframesApi(
       // A scene the lints above left uncovered gets the inline @font-face families declared
       // by every timeline that plays it, scenes included, as HyperFrames does for index.html.
       const covered = new Set(results.map(({ file }) => file));
+      const project = projectId && (await store.get(projectId));
+      const captions = project
+        ? new Map(
+            await Promise.all(
+              files.map(
+                async (file) =>
+                  [
+                    file,
+                    // Unreadable markup has HyperFrames' own findings.
+                    await lintCaptions(store, project, file).catch(() => []),
+                  ] as const,
+              ),
+            ),
+          )
+        : undefined;
       const sources = new Map<string, Promise<string | undefined>>();
       const source = (file: string) => {
         const known = sources.get(file);
@@ -1829,9 +2041,12 @@ export function createHyperframesApi(
           file,
           result: {
             ...result,
-            findings: result.findings.filter(
-              ({ code }) => code !== "multiple_root_compositions",
-            ),
+            findings: [
+              ...result.findings.filter(
+                ({ code }) => code !== "multiple_root_compositions",
+              ),
+              ...(captions?.get(file) ?? []),
+            ],
           },
         })),
       };
@@ -1849,6 +2064,8 @@ export function createHyperframesApi(
           options.project.id,
           decodeURIComponent(url.pathname.slice(scene.length)),
         );
+      const copySet = captureSet.getStore();
+      if (copySet) url.searchParams.set(CAPTURE_COPY_PARAM, copySet);
       return thumbnails.capture({
         ...options,
         previewUrl: isolatedPreview(options.project.id, url.href),
@@ -1900,6 +2117,14 @@ export function createHyperframesApi(
       },
     });
   });
+  api.use("/isolated/:key/*", async (c, next) => {
+    const documentId = c.req.query("document");
+    if (!documentId || c.req.header("sec-fetch-dest") !== "iframe")
+      return next();
+    const opened = next();
+    openingDocuments.set(documentId, opened);
+    await opened.finally(() => openingDocuments.delete(documentId));
+  });
   api.get("/isolated/:key/*", async (c) => {
     const key = c.req.param("key");
     const projectId = [...previewKeys].find(([, value]) => value === key)?.[0];
@@ -1931,6 +2156,7 @@ export function createHyperframesApi(
         await store.get(projectId),
         c.req.query(),
         c.req.raw.signal,
+        mattes,
       ).catch(
         (error: unknown) =>
           new Response(error instanceof Error ? error.message : String(error), {
@@ -2047,23 +2273,29 @@ export function createHyperframesApi(
           : null;
     if (!target) return c.notFound();
     const documentId = url.searchParams.get("document");
-    if (url.searchParams.has("cutroom-ramp")) {
+    if (url.searchParams.has("cutroom-audio-ready")) {
       const record = timingDocuments.get(documentId ?? "");
       const pending =
-        record?.projectId === projectId ? record.ramp?.pending : undefined;
+        record?.projectId === projectId ? record.pendingAudio : undefined;
       const signal = c.req.raw.signal;
       c.header("Cache-Control", "no-store");
       if (!pending?.length || signal.aborted) return c.json({ ready: false });
-      const aborted = Promise.withResolvers<boolean>();
-      const cancel = () => aborted.resolve(false);
+      // A replacement page will watch the remaining recordings. A failed copy
+      // must neither trigger a reload nor hide a later success.
+      const ready = Promise.withResolvers<boolean>();
+      const cancel = () => ready.resolve(false);
       signal.addEventListener("abort", cancel, { once: true });
+      let remaining = pending.length;
+      for (const job of pending) {
+        void job.then((done) => {
+          if (done || --remaining === 0) ready.resolve(done);
+        }, ready.reject);
+      }
       try {
-        const ready = await Promise.race([
-          aborted.promise,
-          Promise.all(pending).then((jobs) => jobs.some(Boolean)),
-        ]);
         return c.json({
-          ready: ready && timingDocuments.get(documentId ?? "") === record,
+          ready:
+            (await ready.promise) &&
+            timingDocuments.get(documentId ?? "") === record,
         });
       } finally {
         signal.removeEventListener("abort", cancel);
@@ -2086,9 +2318,12 @@ export function createHyperframesApi(
               record: candidate.record,
               check: candidate.check,
               level: candidate.level,
+              copied: candidate.copied,
             };
         }
       }
+      // Asked before the page has its document, this answers once that is compiled.
+      await openingDocuments.get(documentId ?? "")?.catch(() => {});
       const record = timingDocuments.get(documentId ?? "");
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,
@@ -2105,11 +2340,14 @@ export function createHyperframesApi(
       c.header("Cache-Control", "no-store");
       const pageId = url.searchParams.get("cutroom-layout") ?? "";
       const held = sourceTimings.get(pageId);
-      const page = [held, held?.prior].find(
-        (timing) =>
-          timing?.mix.signature ===
-          url.searchParams.get("cutroom-sound-timing"),
-      );
+      const page = [held, held?.prior]
+        .flatMap((timing) =>
+          timing ? [timing, ...(timing.retimed ?? [])] : [],
+        )
+        .find(
+          ({ mix }) =>
+            mix.signature === url.searchParams.get("cutroom-sound-timing"),
+        );
       const record = timingDocuments.get(pageId);
       const answer =
         path === "preview" &&
@@ -2121,9 +2359,43 @@ export function createHyperframesApi(
         !url.searchParams.has(AUDITION_PARAM)
           ? await playedSounds(await store.get(projectId), page)
           : null;
-      return answer
-        ? c.json(answer)
-        : c.json({ error: "These sounds need a fresh document." }, 409);
+      return answer ? c.json(answer) : c.body(null, 204);
+    }
+    // An open page asks whether the edit only changes scene layouts, sooner than a compile
+    // could answer. The page keeps its elements and their sound, and moves its pictures. Most
+    // edits change more: that is an empty answer, since a browser logs a refusal as an error.
+    if (url.searchParams.has("cutroom-scene-timing")) {
+      c.header("Cache-Control", "no-store");
+      const pageId = url.searchParams.get("cutroom-layout") ?? "";
+      const record = timingDocuments.get(pageId);
+      const held = sourceTimings.get(pageId);
+      const signature = url.searchParams.get("cutroom-scene-timing");
+      const page =
+        path === "preview" &&
+        record?.projectId === projectId &&
+        !url.searchParams.has("variables") &&
+        !url.searchParams.has(AUDITION_PARAM)
+          ? [
+              ...(record.shown ?? []),
+              ...[held, held?.prior].flatMap((timing) =>
+                timing
+                  ? [
+                      {
+                        source: timing.source,
+                        dependencies: timing.dependencies,
+                        mixStamp: timing.mixStamp,
+                        signature: timing.mix.signature,
+                      },
+                    ]
+                  : [],
+              ),
+            ].find((shown) => shown.signature === signature)
+          : undefined;
+      const answer =
+        record && page && (await scenesOf(await store.get(projectId), page));
+      if (!answer) return c.body(null, 204);
+      record.shown = [page, answer.next];
+      return c.json(answer.reply);
     }
     const timingOnly = url.searchParams.has("cutroom-timing");
     url.searchParams.delete("cutroom-timing");
@@ -2135,6 +2407,8 @@ export function createHyperframesApi(
     url.searchParams.delete("cutroom-scene");
     const revision = url.searchParams.get("cutroom-revision");
     url.searchParams.delete("cutroom-revision");
+    const playing = url.searchParams.has("cutroom-playing");
+    url.searchParams.delete("cutroom-playing");
     const changedScenes = (
       timing: PreviewTiming,
       parts: ReadonlyMap<string, string>,
@@ -2166,6 +2440,15 @@ export function createHyperframesApi(
     const prior = !url.searchParams.has("variables")
       ? sourceTimings.get(documentId ?? "")
       : undefined;
+    // A playing page takes an edit's picture and sound together, so both answer in one reply.
+    const soundRead =
+      timingOnly && playing && prior
+        ? playedSounds(project, prior).catch(() => null)
+        : null;
+    const soundsOf = async (version: string) => {
+      const read = await soundRead;
+      return read?.version === version ? read.sounds : null;
+    };
     const readEntry = () =>
       readSource(project, "index.html").catch((error: unknown) => {
         if (
@@ -2186,11 +2469,21 @@ export function createHyperframesApi(
     const original = layoutId ? timingDocuments.get(layoutId) : undefined;
     const expected = appliedHint(url.searchParams.get("cutroom-applied"));
     url.searchParams.delete("cutroom-applied");
+    const checkingMix = url.searchParams.get("cutroom-mix") === "1";
+    const shownMix = url.searchParams.get("cutroom-shown");
+    const timed =
+      checkingMix && original?.projectId === projectId && indexPage
+        ? original.shown?.find(
+            (page) => page.fixedMix && page.signature === shownMix,
+          )
+        : undefined;
     const compare =
+      !timed &&
       !!original?.footage &&
       original.projectId === projectId &&
-      url.searchParams.get("cutroom-mix") === "1";
-    const observe = !!media && (compare || (navigation && indexPage));
+      checkingMix;
+    const observe =
+      !!timed || (!!media && (compare || (navigation && indexPage)));
     const entryRead =
       timingOnly || sourceTimingRequest || observe ? readEntry() : null;
     // An opened page reads its dependencies before compiling only when it has scenes.
@@ -2199,7 +2492,7 @@ export function createHyperframesApi(
     const [sourceBefore, dependenciesBefore, documentBefore] =
       await Promise.all([
         entryRead,
-        timingOnly
+        timingOnly || timed
           ? previewDependencies(project.path, "index.html")
           : observe && entryRead
             ? entryRead.then((entry) =>
@@ -2210,10 +2503,41 @@ export function createHyperframesApi(
             : null,
         sourceTimingRequest || observe ? readDocument() : null,
       ]);
+    // Without these a playing page would refuse the edit, so its fresh page needn't wait for a compile.
+    // This is an ordinary answer, and browsers log an error status in the console.
+    if (
+      timingOnly &&
+      playing &&
+      (dependenciesBefore !== prior?.dependencies || !(await soundRead))
+    )
+      return c.body(null, 204);
     const mixStampBefore = documentBefore && trackMixStamp(documentBefore);
+    /** Notes the source a timing reply takes this page to. The page may refuse it, so its last ones stay. */
+    const offerSource = (signature: string, fixedMix?: string) => {
+      if (
+        !loaded ||
+        !sourceBefore ||
+        dependenciesBefore === null ||
+        mixStampBefore === null
+      )
+        return;
+      loaded.shown = [
+        ...(loaded.shown ?? []).slice(-2),
+        {
+          source: sourceBefore.content,
+          dependencies: dependenciesBefore,
+          mixStamp: mixStampBefore,
+          fixedMix,
+          signature,
+        },
+      ];
+    };
+    // A ramped video can have a separate, compiler-created sound. Moving
+    // just the authored video would leave that sound at its old start.
     if (
       timingOnly &&
       sourceTimingRequest &&
+      !loaded?.ramp &&
       prior &&
       sourceBefore &&
       dependenciesBefore !== null &&
@@ -2221,6 +2545,7 @@ export function createHyperframesApi(
     ) {
       const unchanged = dependenciesBefore === prior.dependencies;
       const sameSource = sourceBefore.version === prior.version;
+      const titled = prior.compiled.clips.some(({ title }) => title);
       const captionData = () =>
         captionDataUpdate(
           project,
@@ -2241,7 +2566,8 @@ export function createHyperframesApi(
           : previewSourceTiming(
               sourceBefore.content,
               prior.ids,
-              prior.authored.shapes,
+              prior.authored,
+              titled,
             );
       const timing =
         authored &&
@@ -2272,7 +2598,7 @@ export function createHyperframesApi(
           : undefined);
       const retimed =
         captions &&
-        previewSourceTiming(captions.page, prior.ids, prior.authored.shapes);
+        previewSourceTiming(captions.page, prior.ids, prior.authored, titled);
       const rebuilt =
         retimed &&
         updatePreviewSourceTiming(
@@ -2314,13 +2640,34 @@ export function createHyperframesApi(
           const mix =
             timing === prior.compiled
               ? prior.mix
-              : { ...prior.mix, signature: timing.revision };
+              : { ...prior.mix, signature: `timing:${timing.revision}` };
+          if (mix !== prior.mix)
+            prior.retimed = [
+              ...(prior.retimed ?? []).slice(-1),
+              {
+                source: sourceBefore.content,
+                dependencies: dependenciesBefore,
+                mixStamp: mixStampBefore,
+                settings:
+                  documentBefore?.timelines["index.html"] ??
+                  emptyTimelineSettings(),
+                compiled: timing,
+                mix,
+              },
+            ];
+          offerSource(
+            mix.signature,
+            mix !== prior.mix && documentBefore
+              ? trackMixStamp(documentBefore, "index.html")
+              : undefined,
+          );
           return c.json({
             version: sourceBefore.version,
             timing,
             scenes: changedScenes(timing, parts),
             pictures: livePictureTable(prior.served, timing),
             mix,
+            sounds: await soundsOf(sourceBefore.version),
             live: true,
           });
         }
@@ -2386,12 +2733,24 @@ export function createHyperframesApi(
           isolate(result.headers);
           return result;
         }
+        const copy = url.searchParams.get(CAPTURE_COPY_PARAM);
+        if (media && !composition && copy) {
+          const response = await scrubPreview(
+            media,
+            project,
+            `scrub/${copy}`,
+            null,
+          );
+          isolate(response.headers);
+          return response;
+        }
         const sound =
           media && !composition && url.searchParams.has(SOUND_PARAM)
             ? await soundResponse(
                 media,
                 project,
                 relative(project.path, canonical),
+                c.req.header("Range"),
               )
             : null;
         if (sound) {
@@ -2444,6 +2803,12 @@ export function createHyperframesApi(
       if (!(error instanceof HttpError)) throw error;
       response = c.text(error.message, error.status);
     }
+    // The runtime asks every page with captions for this file. A project without one has no overrides.
+    if (
+      response.status === 404 &&
+      /^preview\/(?:.*\/)?caption-overrides\.json$/.test(path)
+    )
+      response = c.json([]);
     const headers = new Headers(response.headers);
     if (response.ok && assetContentType)
       headers.set("Content-Type", assetContentType);
@@ -2456,6 +2821,7 @@ export function createHyperframesApi(
     // Reuse that build's source policy by input signature for guarded comparisons only.
     // Approval of an executing document still requires a finalized response.
     const audition = indexPage ? url.searchParams.get(AUDITION_PARAM) : null;
+    const eligiblePreview = approved(eligiblePreviews, compiled);
     // A document carrying a clip's other versions differs from the source, so it always reloads.
     const eligible =
       !audition &&
@@ -2464,8 +2830,11 @@ export function createHyperframesApi(
         ? timingRead.allowed === true ||
           (timingRead.allowed !== false &&
             !!timingRead.signature &&
-            timingPolicies.has(`${project.path}\0${timingRead.signature}`))
-        : eligiblePreviews.has(compiled));
+            approved(
+              timingPolicies,
+              `${project.path}\0${timingRead.signature}`,
+            ))
+        : eligiblePreview);
     const rewritten = rewriteIsolatedPreviewUrls(
       compiled,
       projectId,
@@ -2473,8 +2842,18 @@ export function createHyperframesApi(
       project.path,
       activeCompositionPath,
     );
-    const html =
-      audition && response.ok && audition.length <= 200
+    const copies =
+      url.searchParams.has("hf-capture") && page
+        ? copySets.get(url.searchParams.get(CAPTURE_COPY_PARAM) ?? "")
+        : undefined;
+    const html = copies
+      ? drawFromCopies(
+          rewritten,
+          activeCompositionPath,
+          `${url.origin}${prefix}preview/`,
+          copies,
+        )
+      : audition && response.ok && audition.length <= 200
         ? await auditionDocument(
             rewritten,
             project,
@@ -2487,35 +2866,52 @@ export function createHyperframesApi(
       response.ok &&
       !audition &&
       !entry &&
-      eligiblePreviews.has(compiled) &&
-      !timingOnly &&
+      (timingOnly ? loaded?.ramp : eligiblePreview) &&
       !url.searchParams.has("cutroom-native-ramp") &&
       !url.searchParams.has("hf-capture") &&
       page
         ? await prepareRampPreview(html, url, prefix, project, media)
         : null;
+    // The page keeps the sounds it opened with. A piece they don't cover needs a fresh page.
+    if (ramp && timingOnly) {
+      ramp.pins.release();
+      if (
+        ramp.pending.length ||
+        ramp.pieces.some(([src]) => !loaded?.ramp?.sources.has(src))
+      )
+        return c.json({ error: "This speed change needs new sound." }, 409);
+    }
     if (ramp) {
       headers.delete("ETag");
       headers.set("Cache-Control", "no-store");
     }
     // A document that may become the open preview keeps what it names.
-    const pins = ramp?.pins ?? (timingOnly ? undefined : media?.rampPins());
+    const pins = timingOnly ? undefined : (ramp?.pins ?? media?.rampPins());
     const unsounded = ramp?.html ?? html;
     // After the ramps, whose prepared runs replace the sound of the clips they play.
-    const originals: OriginalSounds | undefined = navigation
+    const soundChecks: SoundChecks | undefined = navigation
       ? new Map()
       : undefined;
+    const copied = new Set<string>();
+    // Keep one refresh for a batch of ramp pieces, independent of MKV copies.
+    const pendingAudio: Promise<boolean>[] = [];
+    if (ramp?.pending.length)
+      pendingAudio.push(
+        Promise.all(ramp.pending).then((jobs) => jobs.some(Boolean)),
+      );
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
-        ? await soundPreview(
-            unsounded,
-            url,
-            prefix,
-            project,
-            media,
+        ? await soundPreview(unsounded, url, prefix, project, media, {
             pins,
-            originals,
-          )
+            soundChecks,
+            copied,
+            pending:
+              navigation &&
+              sourceTimingRequest &&
+              !url.searchParams.has("cutroom-native-ramp")
+                ? pendingAudio
+                : undefined,
+          })
         : unsounded;
     // A scene file the runtime fetches mounts inside the page that asked for it, under that
     // page's bridge. Served as a page itself, it would run a second bridge inside the scene.
@@ -2547,6 +2943,7 @@ export function createHyperframesApi(
         : undefined;
     const linked =
       observe &&
+      !timed &&
       settings &&
       sourceBefore &&
       dependenciesBefore !== null &&
@@ -2587,6 +2984,7 @@ export function createHyperframesApi(
                       url.searchParams.get("cutroom-shown") ?? "",
                       expected.clip.id,
                       placement.level(expected.clip.id),
+                      placement.copied,
                       true,
                     )
                   : undefined;
@@ -2610,9 +3008,7 @@ export function createHyperframesApi(
             .catch(() => null)
         : null;
     const [dependencies, after, doc] = await Promise.all([
-      eligible &&
-      !ramp &&
-      (compare || url.searchParams.get("cutroom-mix") !== "1")
+      eligible && !ramp?.pending.length && (compare || timed || !checkingMix)
         ? previewDependencies(project.path, activeCompositionPath)
         : null,
       observe ? readEntry() : null,
@@ -2666,9 +3062,27 @@ export function createHyperframesApi(
         }
       }
     }
-    if (url.searchParams.get("cutroom-mix") === "1") {
+    if (checkingMix) {
       pins?.release();
       headers.set("Content-Type", "application/json");
+      // A timing update has no compiled mix signature. Check the exact source
+      // offered to this page, then use the compiler's current fader values.
+      if (
+        timed &&
+        saved &&
+        doc &&
+        sourceBefore &&
+        !audition &&
+        !ramp &&
+        dependencies === timed.dependencies &&
+        dependenciesBefore === dependencies &&
+        trackMixStamp(doc) === mixStampBefore &&
+        trackMixStamp(doc, "index.html") === timed.fixedMix &&
+        (timed.source === sourceBefore.content ||
+          trackGainPreview(timed.source).signature ===
+            trackGainPreview(sourceBefore.content).signature)
+      )
+        return c.json({ ...mix, signature: timed.signature });
       if (
         compare &&
         original?.allowed &&
@@ -2702,7 +3116,6 @@ export function createHyperframesApi(
       const shownPage = sourceTimings.get(
         url.searchParams.get("cutroom-layout") ?? "",
       );
-      const shownMix = url.searchParams.get("cutroom-shown");
       const shown = [shownPage?.layouts?.sent, shownPage?.layouts?.shown].find(
         (layouts) => layouts?.signature === shownMix,
       );
@@ -2735,7 +3148,7 @@ export function createHyperframesApi(
       activeCompositionPath,
       dependencies,
       mix.signature,
-      Boolean(ramp?.pending.length),
+      pendingAudio.length > 0,
       ramp?.pieces ?? [],
       url.searchParams.has("hf-capture"),
       // Only where the page's own load reads it too, or the two sides hash different structure.
@@ -2760,7 +3173,12 @@ export function createHyperframesApi(
       )
         return;
       const ids = new Set(compiled.clips.map(({ id }) => id));
-      const authored = previewSourceTiming(sourceBefore.content, ids);
+      const authored = previewSourceTiming(
+        sourceBefore.content,
+        ids,
+        undefined,
+        compiled.clips.some(({ title }) => title),
+      );
       if (authored?.timing.clips.length !== ids.size) return;
       const timing: SourceTiming = {
         version: sourceVersion,
@@ -2768,6 +3186,8 @@ export function createHyperframesApi(
         ids,
         dependencies,
         mixStamp: mixStampBefore,
+        settings:
+          documentBefore?.timelines["index.html"] ?? emptyTimelineSettings(),
         authored,
         compiled,
         mix,
@@ -2788,15 +3208,13 @@ export function createHyperframesApi(
     if (timingOnly) {
       c.header("Cache-Control", "no-store");
       const sourceAfter = await readEntry();
-      if (
-        !response.ok ||
-        !sourceBefore ||
-        sourceBefore.version !== sourceAfter?.version
-      )
+      if (!response.ok || !sourceBefore || !sourceAfter)
         return c.json(
           { error: "The preview changed while reading timing." },
           409,
         );
+      if (sourceBefore.version !== sourceAfter.version)
+        return c.body(null, 204);
       if (!document.timing)
         return c.json({
           version: sourceBefore.version,
@@ -2822,12 +3240,14 @@ export function createHyperframesApi(
       if (checked && documentId && timingDocuments.get(documentId) === loaded)
         rememberSourceTiming(documentId, checked, projectId);
       if (loaded) loaded.pcm.offered = pcmTrack(document.timing, dependencies);
+      offerSource(mix.signature);
       return c.json({
         version: sourceBefore.version,
         timing: document.timing,
         scenes: changedScenes(document.timing, document.sceneParts),
         pictures: document.pictures,
         mix,
+        sounds: await soundsOf(sourceBefore.version),
         live:
           timingDocuments.get(documentId ?? "")?.projectId === projectId &&
           timingDocuments.get(documentId ?? "")?.allowed === true,
@@ -2861,13 +3281,42 @@ export function createHyperframesApi(
                 : undefined,
           },
           revision: saved,
-          footage: compiled && !checked ? footage : undefined,
+          // Mixer IDs now allow timing updates too. Keep the linked camera and
+          // screen binding that owns angle switches and the GPU-off handoff.
+          footage:
+            compiled && (!checked || checked.authored.pinned.size)
+              ? footage
+              : undefined,
           projectId,
           allowed: compiled !== null,
+          pendingAudio,
           ramp: ramp
-            ? { assets: ramp.assets, pending: ramp.pending }
+            ? {
+                assets: ramp.assets,
+                sources: new Set(ramp.pieces.map(([src]) => src)),
+              }
             : undefined,
           pins,
+          shown:
+            eligible &&
+            sourceTimingRequest &&
+            response.ok &&
+            sourceBefore &&
+            after?.version === sourceBefore.version &&
+            dependenciesBefore !== null &&
+            mixStampBefore !== null &&
+            mixStampBefore === (doc && trackMixStamp(doc)) &&
+            dependenciesBefore ===
+              (await previewDependencies(project.path, "index.html"))
+              ? [
+                  {
+                    source: sourceBefore.content,
+                    dependencies: dependenciesBefore,
+                    mixStamp: mixStampBefore,
+                    signature: mix.signature,
+                  },
+                ]
+              : undefined,
         };
         timingDocuments.set(documentId, record);
         // The project's newest preview is the open one: what it names stays through cache eviction.
@@ -2883,17 +3332,17 @@ export function createHyperframesApi(
           linked &&
           dependencies &&
           mixStampBefore &&
-          originals &&
+          soundChecks &&
           media &&
           sourceTimingRequest &&
           !ramp &&
-          served === unsounded &&
           !url.searchParams.has("cutroom-native-ramp")
         ) {
           const verify = await preparePlacement(
             { ...linked, project, revision: saved },
             identities,
-            originals,
+            soundChecks,
+            copied,
             dependencies,
             mixStampBefore,
             store,
@@ -2936,24 +3385,20 @@ export function createHyperframesApi(
                 after: target.revision,
               };
             };
-            const pending = [...originals.values()].filter(
+            const pending = [...soundChecks.values()].filter(
               (value) => value !== true,
             );
+            const ready = { record, check, level: verify.level, copied };
             if (pending.length) {
               let confirmation: Promise<boolean> | undefined;
               const confirm = () =>
                 (confirmation ??= Promise.all(
                   pending.map((read) => read()),
                 ).then((results) => results.every(Boolean) && current()));
-              pendingPlacement = {
-                record,
-                check,
-                level: verify.level,
-                confirm,
-              };
+              pendingPlacement = { ...ready, confirm };
             } else {
               pendingPlacement = undefined;
-              placement = { record, check, level: verify.level };
+              placement = ready;
             }
           }
         }
@@ -2997,14 +3442,14 @@ export function createHyperframesApi(
       },
     });
   });
-  api.get("/environment/ffmpeg", (c) =>
+  api.get("/environment/ffmpeg", async (c) =>
     c.json(
-      Bun.which("ffmpeg")
+      (await ffmpegReady())
         ? { ok: true }
         : {
             ok: false,
-            title: "FFmpeg not found",
-            hint: "Install FFmpeg to export video locally.",
+            title: "Cutroom needs FFmpeg 5.1 or newer to export",
+            hint: "Install or update it with your package manager.",
           },
     ),
   );
@@ -3133,16 +3578,19 @@ export function createHyperframesApi(
       renders: await renderIndex.list(await store.get(c.req.param("id"))),
     });
   });
-  const exportFile = async (
-    id: string,
-    path: string,
-    disposition: "inline" | "attachment",
-  ) => {
+  const requireRender = async (id: string, path: string) => {
     const project = await store.get(id);
     const render = (await renderIndex.list(project)).find(
       (render) => render.path === path && render.format !== "resolve",
     );
     if (!render) throw new HttpError(404, "Render not found.");
+  };
+  const exportFile = async (
+    id: string,
+    path: string,
+    disposition: "inline" | "attachment",
+  ) => {
+    await requireRender(id, path);
     const file = Bun.file(path);
     return new Response(file, {
       headers: {
@@ -3158,6 +3606,12 @@ export function createHyperframesApi(
       "inline",
     ),
   );
+  api.get("/projects/:id/exports/loudness", async (c) => {
+    const path = z.string().min(1).parse(c.req.query("path"));
+    await requireRender(c.req.param("id"), path);
+    c.header("Cache-Control", "no-store");
+    return c.json(await measureLoudness(path, c.req.raw.signal));
+  });
   api.on(
     "GET",
     ["/render/:jobId/view", "/render/:jobId/download"],
@@ -3197,7 +3651,7 @@ export function createHyperframesApi(
     const packageJob = resolveJobs.get(c.req.param("jobId"));
     if (packageJob) return c.json(packageJob.state);
     const job = renders.get(c.req.param("jobId"));
-    if (!job) throw new HttpError(404, "Export job not found.");
+    if (!job) throw new HttpError(404, EXPIRED_EXPORT);
     return c.json(snapshot(job));
   });
   api.get("/projects/:id/export", async (c) => {
@@ -3217,7 +3671,7 @@ export function createHyperframesApi(
   // The sound an export wrote, measured with FFmpeg's EBU R128 meter.
   api.get("/render/:jobId/loudness", async (c) => {
     const job = renders.get(c.req.param("jobId"));
-    if (!job) throw new HttpError(404, "Export job not found.");
+    if (!job) throw new HttpError(404, EXPIRED_EXPORT);
     if (job.status !== "complete")
       throw new HttpError(409, "The export has not finished.");
     c.header("Cache-Control", "no-store");
@@ -3287,8 +3741,16 @@ export function createHyperframesApi(
   });
   api.get("/projects/:id/lint", async (c, next) => {
     const composition = c.req.query("composition");
-    if (composition === undefined) return next();
-    await lintScope.run(canonicalProjectPath(composition), next);
+    await lintScope.run(
+      {
+        projectId: c.req.param("id"),
+        open:
+          composition === undefined
+            ? undefined
+            : canonicalProjectPath(composition),
+      },
+      next,
+    );
   });
   const studio = createStudioApi(adapter);
   const onlyStudioRoutes: MiddlewareHandler = (c, next) => {
@@ -3326,7 +3788,7 @@ export function createHyperframesApi(
     },
     subscribeExports(
       projectId: string,
-      listener: (job: ReturnType<typeof snapshot>) => void,
+      listener: (job: ReturnType<typeof snapshot> | ResolveExportJob) => void,
     ) {
       let current = renders.active();
       if (current?.projectId !== projectId) current = undefined;
@@ -3337,13 +3799,25 @@ export function createHyperframesApi(
         listener(snapshot(job));
       };
       const stop = renders.subscribe(notify);
+      openWindows++;
       if (current) notify(current);
+      let packageJob: ResolveExportJob | undefined;
+      const followPackage = () => {
+        const running = resolveJobs.active()?.state;
+        if (running?.projectId === projectId) packageJob = running;
+        if (!packageJob) return;
+        listener(packageJob);
+        if (packageJob.status !== "rendering") packageJob = undefined;
+      };
+      followPackage();
       // Share progress with the project connection rather than consuming another HTTP slot per tab.
       const timer = setInterval(() => {
+        followPackage();
         if (!current) return;
         listener(snapshot(current));
       }, 500);
       return () => {
+        openWindows--;
         clearInterval(timer);
         stop();
       };

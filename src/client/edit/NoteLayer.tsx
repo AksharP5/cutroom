@@ -10,6 +10,7 @@ import type { ReviewItem } from "../../shared/review";
 import { frameTime, toFrames } from "../../shared/timeline/apply";
 import type { Fps } from "../../shared/timeline/schema";
 import { actionFor, comboOf, isTyping, keymap } from "../keymap";
+import { useWorkspace } from "../workspace";
 import { noteNumbers } from "../review";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
@@ -183,11 +184,22 @@ export function NoteLayer({
         field.current?.focus({ preventScroll: true });
     };
     const key = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       const inside = event.target === field.current;
       if (event.target instanceof Element && event.target.closest("dialog"))
         return;
       if (!inside && isTyping(event.target)) return;
       const combo = comboOf(event);
+      // Space presses the note's button that has the keyboard, instead of playing or typing.
+      if (
+        combo === "Space" &&
+        event.target instanceof HTMLButtonElement &&
+        popover.current?.contains(event.target)
+      ) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (combo === "Esc" && useWorkspace.getState().gesture) return;
       if (combo === "Esc") dispatchNote(projectId, { type: "cancel" });
       else if (
         combo === keymap.editUndo.keys[0] ||
@@ -249,6 +261,11 @@ export function NoteLayer({
         }),
     );
   };
+
+  // Esc or another tool can take Draw away in the middle of a stroke, which then never ends.
+  useEffect(() => {
+    if (mode !== "draw") endLive();
+  }, [mode]);
 
   const drawLive = () => {
     paint.current = null;

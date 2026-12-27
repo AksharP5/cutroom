@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HttpError } from "../../shared/errors";
-import { localMediaPath, mediaSettings } from "../../shared/media";
+import { localMediaPath, mediaName, mediaSettings } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import { SyncRequestSchema } from "../../shared/timeline/audioRequests";
 import { TimelineError } from "../../shared/timeline/errors";
@@ -221,8 +221,6 @@ export function matchSound(a: Float64Array, b: Float64Array) {
   };
 }
 
-const fileName = (src: string) => src.split("/").at(-1)!;
-
 /**
  * Syncs files by sound: measures where each file starts against the camera, then answers the
  * edit that lines them up as ordinary commands, so the editor and agents apply it as one undo step.
@@ -251,7 +249,7 @@ export function createSyncRoutes(
     const path = (src: string) => {
       const local = localMediaPath(composition, src);
       if (!local)
-        throw new HttpError(422, `${fileName(src)} is not a project file.`);
+        throw new HttpError(422, `${mediaName(src)} is not a project file.`);
       return local;
     };
     const synced = await Promise.all(
@@ -284,7 +282,7 @@ export function createSyncRoutes(
         .map(({ src, offset }) => {
           const [earlier, later] =
             offset < 0 ? [src, files.camera.src] : [files.camera.src, src];
-          return `${fileName(later)} starts ${Math.abs(offset).toFixed(2)} s after ${fileName(earlier)}.`;
+          return `${mediaName(later)} starts ${Math.abs(offset).toFixed(2)} s after ${mediaName(earlier)}.`;
         })
         .join(" ")}`,
     });

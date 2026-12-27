@@ -41,7 +41,8 @@ export function RenameField({
         onKeyDown={(event) => {
           // Typing a name never opens, removes, or moves through the rows.
           event.stopPropagation();
-          if (event.key === "Enter") settle(event.currentTarget.value, "key");
+          if (event.key === "Enter" && !settled.current)
+            settle(event.currentTarget.value, "key");
           if (event.key === "Escape") settle(stem, "key");
         }}
         onBlur={(event) => {

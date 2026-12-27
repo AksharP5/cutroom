@@ -6,12 +6,14 @@ import { renderCaptions } from "../src/server/captions/captions";
 import { captionExport } from "../src/server/hyperframes/captionExport";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { layerHtml, layerTracks } from "../src/server/resolve/layers";
 import {
   parseComposition,
   patchComposition,
 } from "../src/server/timeline/composition";
 import { keyframeStyle } from "../src/server/timeline/keyframes";
 import { applyAll } from "../src/shared/timeline/apply";
+import type { ClipOrigin } from "../src/shared/timeline/apply";
 import {
   CommandSchema,
   emptyTimelineSettings,
@@ -67,6 +69,43 @@ async function command(...args: string[]) {
   return text;
 }
 
+test("a Resolve layer holds its captions when the timeline has a look", async () => {
+  const root = await mkdtemp(join(tmpdir(), "caption-look-"));
+  try {
+    await writeFile(join(root, "captions.html"), captions("karaoke"));
+    const placed = parseComposition(page, emptyTimelineSettings());
+    const graded = parseComposition(
+      patchComposition(
+        placed,
+        applyAll(
+          placed.timeline,
+          [
+            CommandSchema.parse({
+              type: "setLook",
+              grade: { adjust: { contrast: 0.2 } },
+            }),
+          ],
+          { mediaLengths: new Map() },
+        ),
+        new Map(),
+      ),
+      emptyTimelineSettings(),
+    );
+    expect(graded.html).toContain("data-cutroom-look");
+    const [layer] = layerTracks(graded.timeline, new Set());
+    const found = await captionExport(
+      layerHtml(graded, layer!, new Set(["first", "second"])),
+      root,
+      undefined,
+      new Set(),
+      fps,
+    );
+    expect(found?.layer).toHaveLength(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("authored motion and other drawable content cannot be held as generated captions", async () => {
   const root = await mkdtemp(join(tmpdir(), "caption-eligibility-"));
   try {
@@ -100,6 +139,42 @@ test("authored motion and other drawable content cannot be held as generated cap
     expect((await keyframed(sheet))?.hosts.size).toBe(2);
     expect(
       await keyframed(sheet.replace("--cutroom-keyframes-span:", "--x:")),
+    ).toBeUndefined();
+    // So does a title in a chosen font, while the sheet that sets the font is Cutroom's own.
+    const lettered = parseComposition(
+      page.replace(
+        "</head>",
+        '<style>@font-face{font-family:"Oswald";src:url("oswald.woff2")}</style></head>',
+      ),
+      emptyTimelineSettings(),
+    );
+    const origins = new Map<string, ClipOrigin>();
+    const titled = patchComposition(
+      lettered,
+      applyAll(
+        lettered.timeline,
+        [
+          CommandSchema.parse({
+            type: "insert",
+            track: 1,
+            at: 0,
+            clip: {
+              kind: "title",
+              text: "Name",
+              duration: 30,
+              title: { font: "Oswald" },
+            },
+          }),
+        ],
+        { onCreate: (id, origin) => origins.set(id, origin) },
+      ),
+      origins,
+    );
+    expect((await eligible(titled))?.hosts.size).toBe(2);
+    expect(
+      await eligible(
+        titled.replace('font-family:"Oswald",sans-serif', "opacity:.5"),
+      ),
     ).toBeUndefined();
     // So does a zoom on footage, while the sheet that draws it is Cutroom's own.
     const footage = parseComposition(

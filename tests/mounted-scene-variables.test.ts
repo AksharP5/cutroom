@@ -5,6 +5,7 @@ import { projectFixture } from "./project-fixture";
 import { createVariableRoutes } from "../src/server/projects/variables";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { rebaseSceneImageDeclarations } from "../src/server/hyperframes/imageVariables";
 import { parseHTML } from "linkedom";
 
 const page = (body: string, id = "main") =>
@@ -411,6 +412,32 @@ test("a preview-only sibling still protects its image from an unsafe rename", as
     expect(rename.status).toBe(409);
     expect(await readFile(f.path("scenes/parent.html"), "utf8")).toBe(parent);
     expect(await Bun.file(f.path("chosen.svg")).exists()).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a nested scene's image default is found from the project folder however its variables are quoted", async () => {
+  const f = await projectFixture();
+  try {
+    const { path } = await f.store.create({ name: "Unquoted" });
+    await mkdir(join(path, "scenes"));
+    await writeFile(join(path, "scenes/default.svg"), svg);
+    const declared = JSON.stringify([art]);
+    for (const quote of ["", "'"]) {
+      const html = rebaseSceneImageDeclarations(
+        `<section data-composition-variables=${quote}${declared}${quote}></section>`,
+        path,
+        "scenes/card.html",
+      );
+      expect(
+        JSON.parse(
+          parseHTML(html)
+            .document.querySelector("section")!
+            .getAttribute("data-composition-variables")!,
+        ),
+      ).toEqual([{ ...art, default: "scenes/default.svg" }]);
+    }
   } finally {
     await f.close();
   }

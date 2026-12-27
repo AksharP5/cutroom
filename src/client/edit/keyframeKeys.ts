@@ -63,13 +63,6 @@ export const removeAt = (clip: Clip, frame: number): CommandInput[] =>
     }),
   );
 
-type CopiedKeyframe = ReturnType<typeof pickKeyframes>[number];
-/** Keyframes as copied, the first of them at frame 0. Copying clips lets them go. */
-let copied: CopiedKeyframe[] | null = null;
-export const forgetKeyframes = () => {
-  copied = null;
-};
-
 const count = (keys: ReadonlySet<KeyframeKey>) =>
   keys.size === 1 ? "keyframe" : `${keys.size} keyframes`;
 
@@ -139,42 +132,3 @@ export const deleteKeyframes = (
       frame,
     })),
   );
-
-export function copyKeyframes(clip: Clip, keys: ReadonlySet<KeyframeKey>) {
-  const picked = pickKeyframes(clip, keys);
-  const first = Math.min(...picked.map(({ frame }) => frame));
-  copied = picked.map((keyframe) => ({
-    ...keyframe,
-    frame: keyframe.frame - first,
-  }));
-}
-
-/** Pastes copied keyframes onto a clip from a frame of it, over any already there. False when none are copied. */
-export function pasteKeyframes(projectId: string, clip: Clip, at: number) {
-  if (!copied) return false;
-  const pasted = copied.map((keyframe) => ({
-    ...keyframe,
-    frame: keyframe.frame + at,
-  }));
-  const keys = new Set(
-    pasted.map(({ property, frame }) => keyframeKey(property, frame)),
-  );
-  void editTimeline(
-    projectId,
-    { name: `Paste ${count(keys)}` },
-    () =>
-      pasted.map((keyframe) => ({
-        type: "setKeyframe",
-        clipId: clip.id,
-        ...keyframe,
-      })),
-    undefined,
-    () => {
-      useTimeline.setState({ keyframeRows: clip.id });
-      selectKeyframes(clip.id, keys);
-    },
-    undefined,
-    { target: { clipIds: [clip.id] } },
-  );
-  return true;
-}

@@ -74,7 +74,7 @@ export function rebaseSceneImageDeclarations(
         rebaseImageUrl(dir, composition, url),
       );
       if (next === value) continue;
-      const quote = attr.quote ?? '"';
+      const quote = attr.quote || '"';
       const encoded = next
         .replaceAll("&", "&amp;")
         .replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");

@@ -1,4 +1,5 @@
-// Modified by Cutroom to resolve mounted compositions and their scripts from the project root.
+// Modified by Cutroom to resolve mounted compositions and their scripts from the project root, and
+// to let the caller rewrite a source for the host that mounts it.
 import { endsWithLineComment, stripJsCommentsInProcess } from "./stripJsComments";
 import { markAuthoredGifs } from "../runtime/runtimeGif";
 import {
@@ -949,6 +950,8 @@ export interface BundleOptions {
   inlineAssets?: boolean;
   /** Preview only: tag each scene's host, styles and scripts (`data-hf-scene`) so one can be swapped. */
   sceneParts?: boolean;
+  /** Rewrites a mounted file for the one host that mounts it. */
+  transformMount?: (html: string, host: Element) => string;
   /** Warn when the compiled HTML breaks the HyperFrames contract (default true). */
   staticGuard?: boolean;
   /** Called once per build for each project file the build reads or looks for. */
@@ -1310,7 +1313,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
       );
       return selected ? relative(projectDir, selected.file).split(sep).join("/") : null;
     },
-    resolveHtml: (srcPath: string) => {
+    resolveHtml: (srcPath: string, host: Element) => {
       const compPath = resolveProjectPath(srcPath);
       if (!compPath) return null;
       let source = sceneSources.get(compPath);
@@ -1322,8 +1325,10 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
       } else {
         noteRead(compPath);
       }
-      if (source !== null) budget.charge(srcPath, Buffer.byteLength(source));
-      return source;
+      if (source === null) return null;
+      const mounted = options?.transformMount?.(source, host) ?? source;
+      budget.charge(srcPath, Buffer.byteLength(mounted));
+      return mounted;
     },
     chargeEmitted: (srcPath: string, bytes: number) => budget.chargeGenerated(srcPath, bytes),
     chargeElements: (srcPath: string, count: number) => budget.chargeElements(srcPath, count),

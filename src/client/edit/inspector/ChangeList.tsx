@@ -9,16 +9,13 @@ import { showToast } from "../../workspace";
 import { showSource } from "../source";
 import { loadTimeline, stepHistory, useTimeline } from "../timeline";
 import { transport } from "../transport";
-import { acceptChangeRow } from "../reviewChanges";
-import {
-  pendingEdit,
-  shownChanges,
-} from "../../../shared/timeline/reviewChanges";
+import { clearChangeMark } from "../reviewChanges";
+import { pendingEdit } from "../../../shared/timeline/reviewChanges";
 import type { InspectorChange } from "../../../shared/timeline/reviewChanges";
 
 /**
  * What changed, newest first: one row per change, verb first. A row seeks to its clip and selects
- * it; agent work waiting for review keeps its Accept.
+ * it. Clearing a mark leaves the edit and its Undo in place.
  */
 export function ChangeList({
   projectId,
@@ -39,7 +36,7 @@ export function ChangeList({
   heading?: string;
   /** Formats row positions as short m:ss instead of full timecode. */
   shortTime?: boolean;
-  /** Rows shown before "Show all"; pending agent work is always shown. */
+  /** Rows shown before "Show all". */
   limit: number;
   /** Each row's clip start, or the frame its change is at. Left out where every row is the same clip. */
   times?: boolean;
@@ -51,7 +48,7 @@ export function ChangeList({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState(true);
-  const [accepting, setAccepting] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
   // Closing the project cancels a pending reload, like the timeline's own read.
   const closing = useRef(new AbortController());
   useEffect(() => {
@@ -67,20 +64,15 @@ export function ChangeList({
   const rows =
     hold && held ? held.map((edit) => latest.get(edit.id) ?? edit) : edits;
   if (!rows.length) return null;
-  const shown = shownChanges(rows, expanded, limit);
-  // While agent work waits, the section is what needs you: it says so, counts that work and lists
-  // it first. Settled rows follow under their own head.
-  const waiting = rows.filter(pendingEdit).length;
-  const pending = shown.filter(pendingEdit);
-  const settled = shown.filter((edit) => !pendingEdit(edit));
+  const shown = (expanded ? rows : rows.slice(-limit)).toReversed();
   const clips = new Map<string | undefined, Timeline["clips"][number]>(
     timeline.clips.map((clip) => [clip.id, clip]),
   );
-  const accept = async (edit: InspectorChange) => {
-    setAccepting(edit.id);
+  const clear = async (edit: InspectorChange) => {
+    setClearing(true);
     const { signal } = closing.current;
     try {
-      await acceptChangeRow(
+      await clearChangeMark(
         projectId,
         edit,
         useTimeline.getState().composition,
@@ -91,7 +83,7 @@ export function ChangeList({
       if (!signal.aborted)
         showToast(error instanceof Error ? error.message : String(error));
     } finally {
-      setAccepting(null);
+      setClearing(false);
     }
   };
   const row = (edit: InspectorChange) => {
@@ -105,8 +97,8 @@ export function ChangeList({
         clip={clip}
         fps={times ? timeline.fps : undefined}
         shortTime={shortTime}
-        accepting={accepting !== null}
-        onAccept={() => void accept(edit)}
+        clearing={clearing}
+        onClear={() => void clear(edit)}
         onReveal={
           clip &&
           (() => revealClip(timeline, clip.id, edit.frame ?? clip.start))
@@ -124,19 +116,11 @@ export function ChangeList({
         <CaretRight size={10} aria-hidden />
         {/* Still a heading inside the disclosure, so the section stays one step away by heading. */}
         <h3 className="inspector-history-heading">
-          {heading ?? (waiting ? "To review" : "Changes")}{" "}
-          <span className="inspector-count">{waiting || rows.length}</span>
+          {heading ?? "Changes"}{" "}
+          <span className="inspector-count">{rows.length}</span>
         </h3>
       </summary>
-      <ol className="inspector-changes">
-        {(waiting ? pending : shown).map(row)}
-      </ol>
-      {waiting > 0 && settled.length > 0 && (
-        <>
-          <h4 className="inspector-subhead">Changes</h4>
-          <ol className="inspector-changes">{settled.map(row)}</ol>
-        </>
-      )}
+      <ol className="inspector-changes">{shown.map(row)}</ol>
       {(expanded || shown.length < rows.length) && (
         <button
           className="inspector-show-all"
@@ -172,7 +156,7 @@ export function revealClip(timeline: Timeline, clipId: string, frame: number) {
 
 /**
  * One change: verb first, or an agent's pass in its own words with its name and what it touched.
- * Agent work keeps its Undo, and its Accept while it waits. The inspector and Review share it.
+ * The Inspector and the optional list of agent edits share this row.
  */
 export function ChangeRow({
   projectId,
@@ -180,9 +164,9 @@ export function ChangeRow({
   clip,
   fps,
   shortTime = false,
-  accepting,
+  clearing,
   settled,
-  onAccept,
+  onClear,
   onUndo,
   onReveal,
 }: {
@@ -194,13 +178,13 @@ export function ChangeRow({
   fps?: Fps;
   /** Formats row positions as short m:ss instead of full timecode. */
   shortTime?: boolean;
-  accepting: boolean;
+  clearing: boolean;
   /**
    * A row that left review while held in place: what became of it, shown where its actions were,
    * so a second click there acts on nothing.
    */
   settled?: string;
-  onAccept(): void;
+  onClear(): void;
   onUndo?(): void;
   /** Shows the change on the timeline; without it the row is text. */
   onReveal?(): void;
@@ -208,7 +192,7 @@ export function ChangeRow({
   // A settled row keeps the height it had with its actions, so the rows below stay put.
   const item = useRef<HTMLLIElement>(null);
   const pendingHeight = useRef(0);
-  const waiting = pendingEdit(edit);
+  const marked = pendingEdit(edit);
   // Undo is busy while it is sent and, once it lands, until a refreshed list brings a new row:
   // the same change is gone, and a redone one arrives as a new row that can be undone again.
   const [undoing, setUndoing] = useState<InspectorChange | "sending" | null>(
@@ -219,7 +203,7 @@ export function ChangeRow({
     const li = item.current!;
     if (settled !== undefined)
       li.style.minHeight = `${pendingHeight.current}px`;
-    else if (waiting) {
+    else if (marked) {
       li.style.minHeight = "";
       pendingHeight.current = li.offsetHeight;
     }
@@ -256,7 +240,7 @@ export function ChangeRow({
   const said = edit.by === "agent" ? edit.agentLabel : null;
   const name = edit.agentName ?? "Agent";
   // The first line is what changed, so the clip and time survive a narrow panel. The second
-  // carries the rest of the batch and, for agent work, whose it was, so an accepted row still
+  // carries the rest of the batch and, for agent work, whose it was, so a row without its mark still
   // says so. An agent that described its pass is titled by those words instead.
   const detail =
     edit.by === "human" ? (
@@ -294,7 +278,7 @@ export function ChangeRow({
     <li
       ref={item}
       data-by={edit.by}
-      data-pending={(settled === undefined && waiting) || undefined}
+      data-pending={(settled === undefined && marked) || undefined}
     >
       {onReveal ? (
         <button
@@ -332,28 +316,26 @@ export function ChangeRow({
           Undo
         </button>
       )}
-      {/* Accepted agent work loses its rule and says so; your own edits say nothing. */}
       {settled !== undefined ? (
         settled && <small>{settled}</small>
-      ) : edit.by === "human" ? null : edit.accepted ? (
-        <small>Accepted</small>
-      ) : !waiting ? (
+      ) : edit.by === "human" || edit.accepted ? null : !marked ? (
         <small>
           {edit.resolution === "owner" ? "Edited by you" : "Source changed"}
         </small>
       ) : (
-        // Busy rather than disabled, so a keyboard Accept keeps its focus while it saves.
+        // Busy rather than disabled, so the button keeps its focus while it saves.
         <button
-          className="inspector-accept"
-          aria-disabled={accepting}
+          className="inspector-clear"
+          title="Clear this mark and keep the edit"
+          aria-disabled={clearing}
           onClick={() => {
-            if (!accepting) onAccept();
+            if (!clearing) onClear();
           }}
           onKeyDown={(event) => {
             if (event.repeat && event.key === "Enter") event.preventDefault();
           }}
         >
-          Accept
+          Clear mark
         </button>
       )}
     </li>

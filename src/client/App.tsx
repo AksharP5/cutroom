@@ -35,6 +35,7 @@ import type {
 } from "../shared/editor";
 import type { DesktopUpdateState } from "../desktop/updater";
 import { ApiError, api, json, subscribeProjectEvents } from "./api";
+import { EventStream } from "./eventStream";
 import { toFrames } from "../shared/timeline/apply";
 import { version } from "../shared/version";
 import { ChatPanel } from "./components/ChatPanel";
@@ -50,9 +51,9 @@ import { ContextMenuHost, revealAction } from "./components/ContextMenu";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { saveReviewNote, toReviewStatuses } from "./review";
-import { useProjectReviewChanges } from "./edit/reviewChanges";
 import { EditorToolsContext } from "./edit/editorTools";
 import { ScriptPanel } from "./components/ScriptPanel";
+import type { TranscriptWord } from "./components/ScriptPanel";
 import { Toast } from "./components/Toast";
 import { Tooltip } from "./components/Tooltip";
 import { MediaDivider, WorkspaceDivider } from "./components/WorkspaceDivider";
@@ -69,7 +70,9 @@ import type { MenuItem } from "./components/menu";
 import { useProblems } from "./lint";
 import { ROOT_COMPOSITION, useTimeline } from "./edit/timeline";
 import { useHoldShuttle } from "./edit/holdKey";
+import { transport } from "./edit/transport";
 import { usePipeline } from "./pipeline/setting";
+import { hasFiles, pageDrag } from "./timeline/mediaDrag";
 import "./edit/shell.css";
 
 const EditPage = lazy(() =>
@@ -111,6 +114,19 @@ class EditorBoundary extends Component<
       );
     return this.props.children;
   }
+}
+
+/** Hears Play before the editor is there to, so the project plays once it can. */
+function PlayWhileOpening() {
+  useEffect(() => {
+    transport.open();
+  }, []);
+  useKeymap({
+    controlPlayToggle: () => transport.dispatch({ type: "toggle" }),
+    controlPlayForward: () =>
+      transport.dispatch({ type: "shuttle", dir: "forward", fast: false }),
+  });
+  return null;
 }
 
 function projectFromHash() {
@@ -166,6 +182,16 @@ function ProjectSwitcher({
   );
 }
 
+/** Gives the header's notices the width the project's name and its buttons really take. */
+function measureProjectCell(cell: HTMLElement) {
+  const workspace = cell.parentElement!;
+  const resized = new ResizeObserver(() =>
+    workspace.style.setProperty("--project-cell", `${cell.offsetWidth}px`),
+  );
+  resized.observe(cell);
+  return () => resized.disconnect();
+}
+
 /** Whether the server lists a project it can no longer find on disk. */
 const folderGone = (projectId: string) =>
   api(`/projects/${encodeURIComponent(projectId)}`, ProjectSchema).then(
@@ -193,7 +219,6 @@ export function App() {
   const [mode, setMode] = useState<EditorMode>("select");
   const editorTools = { mode, setMode };
   const [sourceRevision, setSourceRevision] = useState(0);
-  const reviewTab = useRef<HTMLButtonElement>(null);
   const panelTabs = useRef<HTMLElement>(null);
   const [promptState, setPromptState] = useState<{
     projectId: string;
@@ -208,8 +233,6 @@ export function App() {
     leftLayout === "split" && chosenPanel === "media" ? "agent" : chosenPanel;
   const showPanel = (panel: typeof chosenPanel) =>
     useWorkspace.setState({ left: true, leftPanel: panel });
-  // Chromium offers an image dragged within the page as Files too; only a drag from outside imports.
-  const pageDrag = useRef(false);
   useEffect(() => {
     const start = () => (pageDrag.current = true);
     const end = () => (pageDrag.current = false);
@@ -226,8 +249,8 @@ export function App() {
   useEffect(() => {
     const takes = (event: DragEvent) =>
       !event.defaultPrevented &&
-      !pageDrag.current &&
-      !!event.dataTransfer?.types.includes("Files");
+      !!event.dataTransfer &&
+      hasFiles(event.dataTransfer);
     const over = (event: DragEvent) => {
       if (!takes(event)) return;
       event.preventDefault();
@@ -261,19 +284,12 @@ export function App() {
   const newNotes = projectDocument.items.filter(
     (item) => item.review.status === "open",
   );
-  // The Review tab says what waits on you, one number at a time: the agent's work (passes you have
-  // not accepted, and notes it answered or asked about) on a chip, or once none of that waits,
-  // your unsent notes in paper.
-  const reviewChanges = useProjectReviewChanges(projectId ?? "", !!projectId);
-  const agentWaiting =
-    (reviewChanges?.pending ?? 0) +
-    projectDocument.items.filter((item) =>
-      toReviewStatuses.includes(item.review.status),
-    ).length;
-  // Until the agent's passes are read, a paper count could be wrong a moment later.
+  const agentWaiting = projectDocument.items.filter((item) =>
+    toReviewStatuses.includes(item.review.status),
+  ).length;
   const reviewCount = agentWaiting
     ? { tone: "agent", count: agentWaiting }
-    : reviewChanges && newNotes.length
+    : newNotes.length
       ? { tone: "human", count: newNotes.length }
       : null;
   const workingIndex = projectDocument.items.findIndex(
@@ -351,7 +367,10 @@ export function App() {
   useEffect(() => {
     const closing = new AbortController();
     projectRequests.current = closing;
-    return () => closing.abort();
+    return () => {
+      closing.abort();
+      transport.close();
+    };
   }, [projectId]);
   const project = projects?.find((item) => item.id === projectId);
   const title = project ? `${project.name} · Cutroom` : "Cutroom";
@@ -417,7 +436,7 @@ export function App() {
 
   useEffect(() => {
     if (projectId) return;
-    const open = new EventSource("/api/cutroom/events");
+    const open = new EventStream("/api/cutroom/events");
     return () => open.close();
   }, [projectId]);
 
@@ -438,6 +457,7 @@ export function App() {
         );
         return;
       }
+      if (next !== current) clearToasts();
       setProjectId(next);
     };
     window.addEventListener("hashchange", change);
@@ -451,29 +471,47 @@ export function App() {
     attachmentResolve.current = null;
     setPicker((current) => (current === "directory" ? current : null));
     context.current = null;
+    let told = false;
+    /** Leaves a project whose folder is gone and asks where it went, or says so once over unsaved work. */
+    const askIfGone = async () => {
+      if (told || !projectId || !(await folderGone(projectId))) return false;
+      const listed = await loadProjects().catch(() => []);
+      const gone = listed.find((item) => item.id === projectId);
+      if (told || !gone || activeProjectId.current !== projectId) return false;
+      const unsaved = useWorkspace.getState().unsavedWork?.();
+      if (unsaved) {
+        told = true;
+        showToast(
+          `This project's folder was moved. ${unsaved}, then open the project from Home.`,
+        );
+        return true;
+      }
+      window.location.hash = "";
+      setProjectId(null);
+      clearToasts();
+      setLost(gone);
+      return true;
+    };
     void refreshDocument().catch(async (error: unknown) => {
       if (
-        projectId &&
         error instanceof ApiError &&
         error.status === 404 &&
-        (await folderGone(projectId))
-      ) {
-        const listed = await loadProjects().catch(() => []);
-        const gone = listed.find((item) => item.id === projectId);
-        if (gone && activeProjectId.current === projectId) {
-          window.location.hash = "";
-          setProjectId(null);
-          clearToasts();
-          setLost(gone);
-          return;
-        }
-      }
+        (await askIfGone())
+      )
+        return;
       showToast(error instanceof Error ? error.message : String(error));
     });
-    useWorkspace.setState({ fileChanges: {}, fileListingCompositions: {} });
+    useWorkspace.setState({
+      agentEditsExpanded: false,
+      fileChanges: {},
+      fileListingCompositions: {},
+    });
     if (!projectId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = 0;
+    const checkFolder = () => void askIfGone();
+    const stopGone = subscribeProjectEvents(projectId, "gone", checkFolder);
+    window.addEventListener("focus", checkFolder);
     const stop = subscribeProjectEvents(projectId, "message", (event) => {
       try {
         const payload = z
@@ -537,9 +575,17 @@ export function App() {
         Math.max(0, Math.min(100, deadline - now)),
       );
     });
+    const stopReconnected = subscribeProjectEvents(
+      projectId,
+      "reconnected",
+      () => void refreshDocument().catch(() => {}),
+    );
     return () => {
       clearTimeout(timer);
+      window.removeEventListener("focus", checkFolder);
+      stopGone();
       stop();
+      stopReconnected();
     };
   }, [projectId, refreshDocument, loadProjects]);
 
@@ -585,8 +631,9 @@ export function App() {
     projectOpening.current = operation;
     const gone = await folderGone(next.id);
     if (projectOpening.current !== operation) return;
-    if (gone) setLost(next);
-    else openProject(next);
+    if (!gone) return openProject(next);
+    projectOpening.current = null;
+    setLost(next);
   }
   async function removeProject(item: Project) {
     const gone = await folderGone(item.id);
@@ -668,40 +715,62 @@ export function App() {
     },
     [projectId],
   );
-  const seek = useCallback(async (time: number, compositionPath?: string) => {
-    const expectedProject = activeProjectId.current;
-    const [
-      { transport, useTransport },
-      { openComposition },
-      { currentCompositionEpoch, loadTimeline, useTimeline },
-    ] = await Promise.all([
-      import("./edit/transport"),
-      import("./edit/compositions"),
-      import("./edit/timeline"),
-    ]);
-    if (!expectedProject || activeProjectId.current !== expectedProject) return;
-    // A note opens its composition before seeking to its frame.
-    if (
-      compositionPath &&
-      compositionPath !== useTimeline.getState().composition
-    ) {
-      openComposition(expectedProject, compositionPath, time);
-      return;
-    }
-    const frame = () => toFrames(time, useTransport.getState().fps);
-    // A place past the end can be on a timeline the editor has yet to read, as a word restored
-    // a moment ago is, so the editor reads it before the seek stops at the end.
-    if (frame() >= useTransport.getState().duration) {
-      const epoch = currentCompositionEpoch();
-      await loadTimeline(expectedProject, projectRequests.current.signal);
+  const seekRequest = useRef(0);
+  const seek = useCallback(
+    async (time: number, compositionPath?: string, word?: TranscriptWord) => {
+      const request = ++seekRequest.current;
+      const expectedProject = activeProjectId.current;
+      const [
+        { transport, useTransport },
+        { openComposition },
+        { currentCompositionEpoch, loadTimeline, useTimeline },
+      ] = await Promise.all([
+        import("./edit/transport"),
+        import("./edit/compositions"),
+        import("./edit/timeline"),
+      ]);
       if (
+        !expectedProject ||
         activeProjectId.current !== expectedProject ||
-        currentCompositionEpoch() !== epoch
+        request !== seekRequest.current
       )
         return;
-    }
-    transport.seek(frame());
-  }, []);
+      // A note opens its composition before seeking to its frame.
+      if (
+        compositionPath &&
+        compositionPath !== useTimeline.getState().composition
+      ) {
+        openComposition(expectedProject, compositionPath, time);
+        return;
+      }
+      const frame = () => toFrames(time, useTransport.getState().fps);
+      // Restored speech can extend a timeline we haven't read yet. A trailing cut already
+      // belongs at the exclusive end, where seek clamps to the last frame.
+      const before = useTransport.getState();
+      const target = frame();
+      if (
+        target > before.duration ||
+        (target === before.duration && !word?.cut)
+      ) {
+        const epoch = currentCompositionEpoch();
+        const command = transport.commandId;
+        await loadTimeline(expectedProject, projectRequests.current.signal);
+        if (
+          activeProjectId.current !== expectedProject ||
+          currentCompositionEpoch() !== epoch ||
+          request !== seekRequest.current ||
+          transport.commandId !== command
+        )
+          return;
+      }
+      transport.seek(frame());
+      if (word) {
+        const from = useTransport.getState().frame;
+        useTimeline.setState({ reveal: { from, to: from + 1, quiet: true } });
+      }
+    },
+    [],
+  );
   // The server adds the review queue digest to each message.
   function getContext() {
     return JSON.stringify(
@@ -838,6 +907,7 @@ export function App() {
           </div>
         </header>
       )}
+      {projectId && !projects && <PlayWhileOpening />}
       {!project ? (
         projects &&
         homeListed &&
@@ -873,7 +943,7 @@ export function App() {
           data-panel={leftPanel}
         >
           {/* The header's first cell sits over the left column; the editor draws the rest. */}
-          <header className="shell-head-left">
+          <header ref={measureProjectCell} className="shell-head-left">
             <button
               className="logo-button"
               aria-label={keymap.fileProjectManager.label}
@@ -885,6 +955,16 @@ export function App() {
             </button>
             <span className="header-divider" />
             <ProjectSwitcher project={project} items={projectMenu} />
+            <button
+              className="icon-button shell-left-toggle"
+              aria-label="Left panel"
+              data-tip="Left panel"
+              aria-controls="work-panel"
+              aria-pressed={leftOpen}
+              onClick={() => useWorkspace.setState({ left: !leftOpen })}
+            >
+              <SidebarSimple size={16} weight={leftOpen ? "fill" : "regular"} />
+            </button>
             {leftOpen && (
               <button
                 className="icon-button shell-left-split"
@@ -903,16 +983,6 @@ export function App() {
                 />
               </button>
             )}
-            <button
-              className="icon-button shell-left-toggle"
-              aria-label="Left panel"
-              data-tip="Left panel"
-              aria-controls="work-panel"
-              aria-pressed={leftOpen}
-              onClick={() => useWorkspace.setState({ left: !leftOpen })}
-            >
-              <SidebarSimple size={16} weight={leftOpen ? "fill" : "regular"} />
-            </button>
           </header>
           <WorkspaceDivider />
           <MediaDivider />
@@ -923,11 +993,7 @@ export function App() {
             aria-label="Project workspace"
             // Files dragged from outside open Media, which takes them with its own checks.
             onDragEnter={(event) => {
-              if (
-                leftLayout === "focus" &&
-                !pageDrag.current &&
-                event.dataTransfer.types.includes("Files")
-              )
+              if (leftLayout === "focus" && hasFiles(event.dataTransfer))
                 showPanel("media");
             }}
           >
@@ -972,7 +1038,6 @@ export function App() {
                 Agent
               </button>
               <button
-                ref={reviewTab}
                 aria-label="Review"
                 title="Review"
                 className={leftPanel === "review" ? "active" : ""}
@@ -1021,7 +1086,6 @@ export function App() {
                     key={project.id}
                     projectId={project.id}
                     visible={leftOpen && leftPanel === "review"}
-                    reviewChanges={reviewChanges}
                     items={projectDocument.items}
                     reviewError={projectDocument.reviewError}
                     onSeek={(item) =>
@@ -1035,7 +1099,7 @@ export function App() {
                       );
                       await refreshDocument();
                     }}
-                    onAcceptChanges={async () => {
+                    onClearMarks={async () => {
                       await api(
                         `/projects/${projectId}/review/changes/accept-all`,
                         z.unknown(),
@@ -1105,11 +1169,6 @@ export function App() {
                 onPromptConsumed={consumePrompt}
                 workingNote={workingIndex < 0 ? null : workingIndex + 1}
                 waitingNotes={newNotes}
-                toReview={reviewChanges?.pending ?? 0}
-                onOpenReview={() => {
-                  showPanel("review");
-                  reviewTab.current?.focus();
-                }}
                 onOpenNote={(note) => {
                   openReview(note.id);
                   void seek(note.time, note.compositionPath);
@@ -1135,6 +1194,7 @@ export function App() {
                   fallback={
                     <>
                       {editorHead}
+                      <PlayWhileOpening />
                       <div className="editor-loading">
                         <span>Opening editor</span>
                         <div className="loading-line" />
@@ -1397,7 +1457,9 @@ export function App() {
                                 desktopUpdate.availableVersion
                               ? `${desktopUpdate.availableVersion} ready`
                               : desktopUpdate.status === "error"
-                                ? "Couldn't check for updates"
+                                ? desktopUpdate.availableVersion
+                                  ? `Couldn't download ${desktopUpdate.availableVersion}`
+                                  : "Couldn't check for updates"
                                 : desktopUpdate.checked
                                   ? "Up to date"
                                   : null;

@@ -9,6 +9,7 @@ import { TimelineError } from "../../shared/timeline/apply";
 import type { Project } from "../../shared/project";
 import { fileFingerprint, localMediaPath } from "../../shared/media";
 import { imageDeclarationUrls } from "../../shared/variables";
+import { CAPTIONS_TRACK_KIND } from "../captions/project";
 import {
   compositionMarkup,
   compositionScope,
@@ -26,7 +27,7 @@ import { freezeExportSource } from "../hyperframes/freezeSources";
 
 export type ClipVersions = Map<string | null, string>;
 export const missingSignature = "v3:missing";
-const signature = (content: string) =>
+export const signature = (content: string) =>
   `v3:${createHash("sha256").update(content).digest("hex")}`;
 
 const MAX_SIGNATURE_CACHE = 8_192;
@@ -83,7 +84,8 @@ function cachedSignature(
   const value = signature(payload());
   if (store.size >= MAX_SIGNATURE_CACHE)
     store.delete(store.keys().next().value!);
-  store.set(key, value);
+  // A slice of a page keeps the whole page in memory, so the cache holds a copy of its own.
+  store.set(Buffer.from(key).toString(), value);
   return value;
 }
 
@@ -114,6 +116,8 @@ type SourceVersions = {
   scope: CompositionScope;
   versions: ClipVersions;
   urls: Map<string | null, Set<string>>;
+  /** Each captions clip's file, as its page names it. */
+  captions: Map<string, string>;
   incremental?: IncrementalMeta;
   editedFrom?: {
     previousRevisionId: number;
@@ -348,6 +352,7 @@ function tryIncrementalSourceVersions(
     scope,
     versions,
     urls,
+    captions: previous.captions,
     incremental: { ...meta, spans },
     editedFrom: {
       previousRevisionId: previous.revisionId,
@@ -372,6 +377,7 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
   }
   const versions: ClipVersions = new Map();
   const media = new Map<string | null, Set<string>>();
+  const captions = new Map<string, string>();
   const add = (id: string | null, value: string) => {
     const url = value.trim();
     if (!url || url.startsWith("#")) return;
@@ -395,6 +401,11 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
       ? parsedRootFps.value.num / parsedRootFps.value.den
       : 30;
     clips.sort((a, b) => a.element.start - b.element.start);
+    for (const { id, element } of clips) {
+      const src = element.attrs["data-composition-src"];
+      if (src && element.attrs["data-track-kind"] === CAPTIONS_TRACK_KIND)
+        captions.set(id, src);
+    }
     const owners = new Map(clips.map((clip) => [clip.element, clip.id]));
     let canRetime = true;
     const visit = (elements: typeof roots, owner: string | null) => {
@@ -508,6 +519,7 @@ function sourceVersions(source: string, composition: string, cacheKey: string) {
     scope,
     versions,
     urls: media,
+    captions,
     incremental,
   };
   cache.delete(cacheKey);
@@ -524,7 +536,7 @@ export function sourceClipVersions(
   return sourceVersions(source, composition, cacheKey).versions;
 }
 
-async function readCompositionContent(
+export async function readCompositionContent(
   project: Pick<Project, "path">,
   path: string,
 ) {
@@ -809,6 +821,7 @@ export async function compositionVersions(
       if (cachedComp.parsed === parsed) {
         return {
           versions: new Map(cachedComp.versions),
+          captions: parsed.captions,
           mediaFiles,
           canonicalMedia,
           references: cachedComp.references,
@@ -840,6 +853,7 @@ export async function compositionVersions(
           compositionCache.delete(compositionCache.keys().next().value!);
         return {
           versions: new Map(nextVersions),
+          captions: parsed.captions,
           mediaFiles,
           canonicalMedia,
           references: paths,
@@ -889,6 +903,7 @@ export async function compositionVersions(
   }
   return {
     versions,
+    captions: parsed.captions,
     mediaFiles,
     canonicalMedia,
     references: paths,

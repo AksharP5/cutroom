@@ -18,6 +18,7 @@ import { version } from "../shared/version";
 import { createApp } from "./app";
 import { HistoryBusyError, takeHistoryOwnership } from "./history/ownerLock";
 import { adoptEnvironment } from "./agents/environment";
+import { eventSockets, isEventSocket, openEventSocket } from "./eventSockets";
 import { createLifetime, unavailable } from "./lifetime";
 
 // Register before startup so quitting the desktop during initialization is remembered.
@@ -32,7 +33,8 @@ const dataDir = resolve(
 const quietMs = process.env.CUTROOM_QUIET_MS
   ? Number(process.env.CUTROOM_QUIET_MS)
   : undefined;
-const install = managedInstall(resolve(import.meta.dir, "../.."));
+const root = resolve(import.meta.dir, "../..");
+const install = managedInstall(root);
 const startedOnTrial = onTrial();
 
 let runtime: Awaited<ReturnType<typeof createApp>> | undefined;
@@ -46,9 +48,13 @@ const lifetime = createLifetime({
     return runtime.activeWork();
   },
   connected: () =>
-    !rolledBack() && (server.pendingRequests > 0 || !!runtime?.mcpSessions()),
+    !rolledBack() &&
+    (server.pendingRequests > 0 ||
+      server.pendingWebSockets > 0 ||
+      !!runtime?.mcpSessions()),
   quietMs: () =>
     quietMs !== undefined && (onTrial() || !isInstalled()) ? 0 : quietMs,
+  root: () => (isInstalled() ? root : undefined),
   adopt: adoptEnvironment,
   close: () => {
     void stop().catch((error: unknown) => {
@@ -114,10 +120,15 @@ function listen() {
       idleTimeout: 120,
       // The upload route accepts 500 MB of media per request; leave room for multipart framing.
       maxRequestBodySize: 512 * 1024 * 1024,
-      fetch(request) {
+      fetch(request, server) {
         if (!runtime || !ready) return unavailable("Cutroom is starting.");
-        return lifetime.admit(request, runtime.app.fetch);
+        const { fetch } = runtime.app;
+        const answer = (request: Request) => lifetime.admit(request, fetch);
+        return isEventSocket(request)
+          ? openEventSocket(request, server, answer)
+          : answer(request);
       },
+      websocket: eventSockets,
     });
   } catch (error) {
     if (!hasCode(error, "EADDRINUSE")) throw error;

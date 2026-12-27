@@ -10,6 +10,7 @@ import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { formatTimecode } from "../src/shared/timeline/timecode";
+import { capture } from "./capture";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 
@@ -273,9 +274,7 @@ ${offsets.map((offset, index) => `<video id="v${index}" src="${index % 2}.mp4" m
           numbers(
             await imageCells(
               page,
-              (await page.locator(".edit-picture").screenshot()).toString(
-                "base64",
-              ),
+              (await capture(page.locator(".edit-picture"))).toString("base64"),
             ),
             digits + 1,
             2,
@@ -583,7 +582,7 @@ ${clips.join("\n")}
             await expect(stage).toBeVisible();
             if (pipeline)
               await expect(stage).toHaveAttribute("data-pipeline", "on");
-            const png = await page.locator(".edit-picture").screenshot();
+            const png = await capture(page.locator(".edit-picture"));
             const rgb = await imageCells(page, png.toString("base64"));
             check(
               pipeline ? "GPU viewer" : "Native viewer",

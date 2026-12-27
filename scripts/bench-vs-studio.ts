@@ -38,6 +38,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
+  benchGrade,
   clipSeconds,
   fps as studioFps,
   makeProject,
@@ -371,19 +372,25 @@ async function measure(editor: Editor) {
           stdio: "inherit",
         },
       );
-    else
-      await makeProject(master, options.grade, options["pipeline-compatible"]);
-    if (options.bus) {
-      const index = join(master, "index.html");
-      const html = await readFile(index, "utf8");
-      await writeFile(
-        index,
-        html.replace(
-          '<audio id="music" class="clip"',
-          `<hf-audio-group id="bed" data-label="Bed" data-volume="0.8" data-fx-chain='{"version":1,"nodes":[{"id":"n1","type":"compressor","params":{}}]}'></hf-audio-group>\n<audio id="music" data-audio-group="bed" class="clip"`,
-        ),
+    else await makeProject(master, options["pipeline-compatible"]);
+    const index = join(master, "index.html");
+    let html = await readFile(index, "utf8");
+    if (options.grade)
+      html = html.replaceAll(
+        '<video id="shot-',
+        `<video data-color-grading='${JSON.stringify(benchGrade)}' id="shot-`,
       );
-    }
+    if (options.bus)
+      html = html
+        .replaceAll(
+          '<audio id="music',
+          '<audio data-audio-group="bed" id="music',
+        )
+        .replace(
+          '<audio data-audio-group="bed"',
+          `<hf-audio-group id="bed" data-label="Bed" data-volume="0.8" data-fx-chain='{"version":1,"nodes":[{"id":"n1","type":"compressor","params":{}}]}'></hf-audio-group>\n$&`,
+        );
+    await writeFile(index, html);
   }
   const results = [];
   for (let run = 0; run < runs; run++) {
@@ -860,6 +867,7 @@ async function playback(
   );
   // A picture stays up for whole display frames; the capture times jitter by a few ms.
   const display = median(gaps(composited.map((p) => p.time)))!;
+  const due = Math.max(1, Math.round(1000 / fps / display)) * display;
   const held = gaps(changes.map((p) => p.time)).map(
     (gap) => Math.max(1, Math.round(gap / display)) * display,
   );
@@ -875,8 +883,8 @@ async function playback(
     ),
     gapP95: quantile(held, 0.95),
     gapMax: held.length ? Math.max(...held) : null,
-    // A 30 fps picture held for a display frame longer than it should be.
-    lateGaps: held.filter((gap) => gap > 2 * display).length,
+    // A picture held for a display frame longer than it should be.
+    lateGaps: held.filter((gap) => gap > due).length,
     editorFrameP95: quantile(editor, 0.95),
     editorLateFrames: editor.filter((gap) => gap > 25).length,
   };

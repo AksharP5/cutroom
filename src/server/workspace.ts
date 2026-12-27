@@ -18,6 +18,7 @@ import {
   relative,
   resolve,
 } from "node:path";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -38,6 +39,7 @@ import type { createHyperframesApi } from "./hyperframes/api";
 import type { createVariableRoutes } from "./projects/variables";
 import { timelineWriteStatus } from "./timeline/watch";
 import { projectOutputs } from "./hyperframes/renders";
+import { ffmpegReady } from "./ffmpeg";
 
 export function createWorkspaceRoutes(options: {
   projects: ProjectStore;
@@ -76,7 +78,7 @@ export function createWorkspaceRoutes(options: {
       projectsDir: options.projectsDir,
       mcpCommand: options.mcpCommand,
       // Read on each request, so an install while Cutroom runs is found.
-      ffmpeg: Boolean(Bun.which("ffmpeg") && Bun.which("ffprobe")),
+      ffmpeg: await ffmpegReady(),
       ...(options.activeWork ? { activeWork: await options.activeWork() } : {}),
     }),
   );
@@ -146,9 +148,9 @@ export function createWorkspaceRoutes(options: {
     )
       throw new HttpError(400, "The attachment must be a PNG image.");
     const cutroom = await projectPath(project, ".cutroom", true);
-    await mkdir(cutroom, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, cutroom);
     const directory = await projectPath(project, ".cutroom/attachments", true);
-    await mkdir(directory, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, directory);
     const path = await projectPath(
       project,
       `.cutroom/attachments/${randomUUID()}.png`,
@@ -176,9 +178,10 @@ export function createWorkspaceRoutes(options: {
         "Attachments outside the project must be smaller than 50 MB. Add larger media to the project folder first.",
       );
     for (const folder of [".cutroom", ".cutroom/attachments"])
-      await mkdir(await projectPath(project, folder, true), {
-        recursive: true,
-      });
+      await mkdirWithinProjectAsync(
+        project.path,
+        await projectPath(project, folder, true),
+      );
     const folder = await projectPath(
       project,
       `.cutroom/attachments/${randomUUID()}`,
@@ -235,6 +238,14 @@ export function createWorkspaceRoutes(options: {
       // One debounce per path, so a burst touching several files reports each of them.
       const timers = new Map<string, ReturnType<typeof setTimeout>>();
       const closed = Promise.withResolvers<void>();
+      const sayIfGone = () =>
+        options.projects.get(project.id).then(
+          () => {},
+          (error: unknown) => {
+            if (error instanceof HttpError && error.status === 404)
+              return stream.writeSSE({ event: "gone", data: "{}" });
+          },
+        );
       let watcherFailed = false;
       const watchProject = options.watch ?? watch;
       try {
@@ -276,7 +287,8 @@ export function createWorkspaceRoutes(options: {
           project.path,
           { recursive: true },
           (_event, filename) => {
-            if (!filename) return;
+            // An event about the folder itself names no file.
+            if (!filename) return void sayIfGone().catch(() => {});
             // View preferences are not project content: only the open timeline reads them again.
             if (filename.replaceAll("\\", "/") === VIEW_PATH) {
               clearTimeout(timers.get(filename));
@@ -371,6 +383,8 @@ export function createWorkspaceRoutes(options: {
         });
         heartbeat = setInterval(() => {
           void stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
+          // The folder's own watch misses a move of a folder above it.
+          void sayIfGone().catch(() => {});
         }, 20_000);
         if (watcherFailed) return;
         await stream.writeSSE({ event: "ready", data: "{}" });

@@ -13,6 +13,7 @@ const RequestSchema = z.object({
   from: z.number().finite().nonnegative(),
   to: z.number().finite().nonnegative(),
   retry: z.boolean().optional(),
+  composition: z.string().transform(canonicalProjectPath).optional(),
 });
 
 /** Matte jobs and the model download, under `/api/cutroom`. */
@@ -61,7 +62,7 @@ export function createMatteRoutes(
       ),
     );
   });
-  const syncMattes = async (
+  const sync = async (
     project: Awaited<ReturnType<ProjectStore["get"]>>,
     path: string,
     retry: ReadonlySet<string> = new Set(),
@@ -72,11 +73,26 @@ export function createMatteRoutes(
     const needs = matteNeeds(view.timeline, composition);
     await mattes.release(project, composition, needs);
     for (const { clip, ...need } of needs)
-      // A source that is offline or unreadable shows its original picture.
+      // A source that is offline or unreadable shows its original picture, and its status says why.
       await mattes
         .request(project, { ...need, composition, retry: retry.has(clip) })
         .catch(() => {});
     return mattes.status(project);
+  };
+  // Read and reconcile each edit in order. Otherwise an earlier Remove can
+  // queue work after a later Keep has already released it.
+  const syncing = new Map<string, Promise<unknown>>();
+  const syncMattes = async (...args: Parameters<typeof sync>) => {
+    const { id } = args[0];
+    const pending = (syncing.get(id) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => sync(...args));
+    syncing.set(id, pending);
+    try {
+      return await pending;
+    } finally {
+      if (syncing.get(id) === pending) syncing.delete(id);
+    }
   };
   api.post("/projects/:id/mattes", async (c) => {
     const project = await projects.get(c.req.param("id"));

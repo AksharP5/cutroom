@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { shownFrames } from "./timeline-picks";
@@ -508,13 +509,10 @@ for (const finishCapture of [true, false]) {
       await page.route("**/api/cutroom/agents/sessions", (route) =>
         route.fulfill({ status: 201, json: session }),
       );
-      await page.route(
+      await routeEvents(
+        page,
         `**/api/cutroom/agents/sessions/${session.id}/events`,
-        (route) =>
-          route.fulfill({
-            contentType: "text/event-stream",
-            body: `data: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-          }),
+        snapshotEvent(session),
       );
       const submitted = Promise.withResolvers<unknown>();
       await page.route(
@@ -1448,7 +1446,54 @@ test("Esc after setting or clearing a note end discards the note and keeps its t
       }),
     ).toHaveAttribute("aria-pressed", "true");
   }
+
+  // Esc in the middle of a stroke takes the stroke with the tool.
+  const from = await project.at(0.2, 0.2);
+  const to = await project.at(0.4, 0.4);
+  const live = page.locator("path[data-live]").first();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  await expect(live).toHaveAttribute("d", /^M/);
+  await page.keyboard.press("Escape");
+  await expect(live).toHaveAttribute("d", "");
+  await page.mouse.up();
+
+  // Space presses the button that has the keyboard instead of typing in the note.
+  await page.keyboard.press("c");
+  await page.mouse.click(from.x, from.y);
+  await field.fill("Discard this too");
+  await page.getByRole("button", { name: "Discard note" }).focus();
+  await page.keyboard.press("Space");
+  await expect(field).toBeHidden();
   expect(await project.notes()).toHaveLength(0);
+});
+
+test("Esc while an input method is composing keeps the note", async ({
+  page,
+  request,
+}) => {
+  const project = await openProject(page, request, "Compose then escape");
+  const field = page.getByLabel("What should change?");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const point = await project.at(0.3, 0.5);
+  await page.mouse.click(point.x, point.y);
+  await field.fill("字幕を");
+  const input = await page.context().newCDPSession(page);
+  await input.send("Input.imeSetComposition", {
+    text: "おおきく",
+    selectionStart: 4,
+    selectionEnd: 4,
+  });
+  await expect(field).toHaveValue("字幕をおおきく");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveValue("字幕をおおきく");
+  await expect(field).toBeFocused();
+
+  await input.send("Input.insertText", { text: "大きく" });
+  await expect(field).toHaveValue("字幕を大きく");
+  await page.keyboard.press("Escape");
+  await expect(field).toBeHidden();
 });
 
 test("six notes capture the sandboxed picture with both strokes and no black frames", async ({

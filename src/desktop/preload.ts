@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld("cutroomDesktop", {
     ipcRenderer.invoke("cutroom:export-file", { path, action }),
   reveal: (path: string): Promise<void> =>
     ipcRenderer.invoke("cutroom:reveal", path),
+  closeHeld: (reason: string): Promise<void> =>
+    ipcRenderer.invoke("cutroom:close-held", reason),
   updates: {
     getState: (): Promise<DesktopUpdateState> =>
       ipcRenderer.invoke("cutroom:update-state"),

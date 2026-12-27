@@ -41,6 +41,7 @@ export const useWorkspace = create(() => ({
     : "focus") as "focus" | "split",
   /** The left column's panel. Media is one of them only in focus; split keeps it above. */
   leftPanel: "agent" as "agent" | "review" | "script" | "media",
+  agentEditsExpanded: false,
   /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
   scriptTranscript: null as string | null,
   showCutWords: localStorage.getItem("cutroom.showCutWords") !== "false",
@@ -53,7 +54,7 @@ export const useWorkspace = create(() => ({
   safeZones: localStorage.getItem("cutroom.safeZones") === "true",
   grid: localStorage.getItem("cutroom.grid") === "true",
   /** Sound while dragging the playhead and stepping frames. Shuttle always sounds. */
-  audioScrubbing: localStorage.getItem("cutroom.audioScrubbing") !== "false",
+  audioScrubbing: localStorage.getItem("cutroom.audioScrubbing") === "true",
   /** The pause a Script tighten leaves, in seconds. */
   tightenLeave: (() => {
     const stored = Number(localStorage.getItem("cutroom.tightenLeave") ?? NaN);
@@ -79,7 +80,7 @@ export const useWorkspace = create(() => ({
   } | null,
   /** The chat panel's selected native agent, once its configuration is read. */
   agent: null as { name: string; available: boolean } | null,
-  /** A press is under way in the timeline. Esc cancels it and does nothing else. */
+  /** An editor gesture is under way. Esc cancels it and does nothing else. */
   gesture: false,
   /**
    * Media's own import, while it is there: the files given, or the ones picked from its dialog.
@@ -94,19 +95,30 @@ export const useWorkspace = create(() => ({
     | null,
   /** The open editor can refuse navigation while it holds an unsaved take. */
   beforeProjectChange: null as (() => boolean) | null,
+  /** What to do about work the open editor could not save if its folder were gone, or null. */
+  unsavedWork: null as (() => string | null) | null,
   /**
    * The editor's failures, shown in the header while no notice is. Each side sets and clears only its own,
-   * so a preview that loads fine never hides a timeline the engine refused.
+   * so a preview that loads fine never hides a timeline the engine refused. `preferences` is a view
+   * setting that could not be read or saved for now, and clears once it can.
    */
-  editorErrors: { viewer: null, timeline: null, previewFrame: null } as Record<
-    EditorErrorSide,
-    string | null
-  >,
+  editorErrors: {
+    viewer: null,
+    timeline: null,
+    previewFrame: null,
+    preferences: null,
+  } as Record<EditorErrorSide, string | null>,
   /** The header toast's message, empty when none shows. */
   toast: "",
   toastTone: "error" as "error" | "info",
   toastActions: [] as readonly ToastAction[],
 }));
+
+export const useAgentEditsVisible = () =>
+  useWorkspace(
+    ({ left, leftPanel, agentEditsExpanded }) =>
+      left && leftPanel === "review" && agentEditsExpanded,
+  );
 
 interface ToastAction {
   label: string;
@@ -223,21 +235,25 @@ export const showToast = (
 export const NO_COMPOSITION_ROOT =
   "This file has no live element with data-composition-id.";
 
-type EditorErrorSide = "viewer" | "timeline" | "previewFrame";
+type EditorErrorSide = "viewer" | "timeline" | "previewFrame" | "preferences";
 
 /** Shows a failure from one side of the editor, or clears that side with null. */
 export const reportEditorError = (side: EditorErrorSide, error: unknown) =>
-  useWorkspace.setState((state) => ({
-    editorErrors: {
-      ...state.editorErrors,
-      [side]:
-        error === null
-          ? null
-          : error instanceof Error
-            ? error.message
-            : String(error),
-    },
-  }));
+  useWorkspace.setState((state) =>
+    error === null && state.editorErrors[side] === null
+      ? state
+      : {
+          editorErrors: {
+            ...state.editorErrors,
+            [side]:
+              error === null
+                ? null
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
+          },
+        },
+  );
 
 useWorkspace.subscribe((state, previous) => {
   for (const key of [

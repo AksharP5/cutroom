@@ -6,6 +6,7 @@ import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import type { Clip, Fps } from "../../shared/timeline/schema";
 import { TimelinePlaceSchema } from "../../shared/timeline/view";
+import type { ScenePlace } from "../../shared/preview";
 import { emptySelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
 import { api, json } from "../api";
@@ -19,6 +20,8 @@ import {
   showComposition,
   useTimeline,
 } from "./timeline";
+import { selectPart } from "./parts";
+import { pickWhenShown } from "./preview";
 import { transport, useTransport } from "./transport";
 import { keepPlace, placeOf, readPlaces } from "../timeline/places";
 
@@ -48,23 +51,27 @@ function go(
   composition: string,
   parents: readonly string[],
   frame?: (fps: Fps) => number,
+  onPositioned?: () => void,
 ) {
   const state = useTimeline.getState();
   if (state.projectId !== projectId || state.composition === composition)
     return;
   levels.set(level(projectId, state.composition), state.selection);
-  // The timeline saves this with its zoom and scroll as it lets the level go.
-  keepPlace(projectId, state.composition, {
-    frame: useTransport.getState().frame,
-  });
+  // The timeline saves this with its zoom and scroll as it lets the level go. One still loading
+  // has not reached the place it was left at, so it keeps that.
+  if (state.view)
+    keepPlace(projectId, state.composition, {
+      frame: useTransport.getState().frame,
+    });
   const left = placeOf(projectId, composition)?.frame;
   transport.dispatch({ type: "stop" });
   // The shown document is about to be replaced; the playhead waits for the new one.
   transport.suspend();
   const seek = () => {
     const { composition: open, view } = useTimeline.getState();
-    if (open === composition && view)
-      transport.seek(frame?.(view.timeline.fps) ?? left ?? 0);
+    if (open !== composition || !view) return;
+    transport.seek(frame?.(view.timeline.fps) ?? left ?? 0);
+    onPositioned?.();
   };
   const reading = showComposition(
     projectId,
@@ -79,13 +86,15 @@ function go(
     view !== null &&
     (!frame || frame(view.timeline.fps) < view.timeline.duration);
   if (seekNow) seek();
+  const opened = seekNow ? undefined : transport.open();
   void reading
     .then(() => {
       if (!seekNow && currentCompositionEpoch() === epoch) seek();
     })
     .catch((error: unknown) =>
       showToast(error instanceof Error ? error.message : String(error)),
-    );
+    )
+    .finally(opened);
   // The project reopens on the timeline last shown.
   if (!parents.length) saveOpen(projectId, composition);
 }
@@ -148,7 +157,7 @@ export const newTimeline = (projectId: string) =>
 /** Timelines on their way to a new name, by level key: the editor waits for it instead of leaving. */
 const renaming = new Set<string>();
 
-/** Renames a timeline in one undo step. The editor keeps showing it under its new name. */
+/** Renames a timeline or scene in one undo step. The editor keeps showing it under its new name. */
 export async function renameTimeline(
   projectId: string,
   composition: string,
@@ -157,13 +166,27 @@ export async function renameTimeline(
   const key = level(projectId, composition);
   renaming.add(key);
   try {
-    const renamed = await api(
-      `/projects/${encodeURIComponent(projectId)}/timelines/rename`,
-      TimelinePathSchema,
-      json("POST", { composition, name }),
-    );
-    followTimeline(projectId, composition, renamed.composition);
-    return renamed.composition;
+    const base = `/projects/${encodeURIComponent(projectId)}`;
+    const renamed = isTimelinePath(composition)
+      ? (
+          await api(
+            `${base}/timelines/rename`,
+            TimelinePathSchema,
+            json("POST", { composition, name }),
+          )
+        ).composition
+      : (
+          await api(
+            `${base}/media/rename`,
+            z.object({ path: z.string() }),
+            json("POST", {
+              path: composition,
+              name: `${name}${composition.slice(composition.lastIndexOf("."))}`,
+            }),
+          )
+        ).path;
+    followTimeline(projectId, composition, renamed);
+    return renamed;
   } finally {
     renaming.delete(key);
   }
@@ -186,7 +209,7 @@ function followTimeline(projectId: string, from: string, to: string) {
   if (state.composition !== from) return;
   levels.set(level(projectId, to), state.selection);
   keepPlace(projectId, to, { frame: useTransport.getState().frame });
-  go(projectId, to, []);
+  go(projectId, to, state.parents);
 }
 onTimelineRenamed(followTimeline);
 
@@ -195,6 +218,19 @@ onCompositionGone((projectId) => {
   if (!renaming.has(level(projectId, useTimeline.getState().composition)))
     go(projectId, ROOT_COMPOSITION, []);
 });
+
+/** Goes back to what a composition was opened from, once its file is deleted. */
+export function leaveDeleted(projectId: string, path: string) {
+  const { composition, parents } = useTimeline.getState();
+  const open = [...parents, composition];
+  const at = open.indexOf(path);
+  if (at >= 0)
+    go(
+      projectId,
+      open[at - 1] ?? ROOT_COMPOSITION,
+      open.slice(0, Math.max(0, at - 1)),
+    );
+}
 
 /** The project file a sub-composition host plays, or null for any other clip. */
 export function hostedComposition(clip: Clip, composition: string) {
@@ -207,7 +243,12 @@ export function hostedComposition(clip: Clip, composition: string) {
  * Opens the composition a host clip plays, at the frame under the playhead when the playhead is
  * on the clip. False when the clip hosts none.
  */
-export function openHost(projectId: string, clip: Clip) {
+export function openHost(
+  projectId: string,
+  clip: Clip,
+  /** What was pressed in it, which the open scene shows at the same moment and picks. */
+  place?: ScenePlace,
+) {
   const { composition, parents, view } = useTimeline.getState();
   const path = hostedComposition(clip, composition);
   if (!path || !view) return false;
@@ -221,7 +262,7 @@ export function openHost(projectId: string, clip: Clip) {
   const at = useTransport.getState().frame;
   // A level opened before keeps its playhead; the first visit starts at the frame the parent shows.
   const first =
-    !levels.has(level(projectId, path)) &&
+    (place || !levels.has(level(projectId, path))) &&
     at >= clip.start &&
     at < clipEnd(clip);
   // The scene's own time the parent shows, read on the scene's grid.
@@ -231,6 +272,16 @@ export function openHost(projectId: string, clip: Clip) {
         frames(at, view.timeline.fps),
       )
     : null;
+  if (place)
+    pickWhenShown({
+      scope: { projectId, composition: path },
+      place,
+      pick: (part) => {
+        const state = useTimeline.getState();
+        if (state.projectId === projectId && state.composition === path)
+          selectPart(part.clipId, part.id);
+      },
+    });
   go(
     projectId,
     path,
@@ -297,6 +348,7 @@ export function openComposition(
   projectId: string,
   composition: string,
   seconds?: number,
+  onPositioned?: () => void,
 ) {
   const frame =
     seconds === undefined ? undefined : (fps: Fps) => toFrames(seconds, fps);
@@ -312,12 +364,11 @@ export function openComposition(
     return;
   }
   const index = parents.indexOf(composition);
-  if (index >= 0)
-    return go(projectId, composition, parents.slice(0, index), frame);
-  go(
-    projectId,
-    composition,
-    isTimelinePath(composition) ? [] : [parents[0] ?? open],
-    frame,
-  );
+  const nextParents =
+    index >= 0
+      ? parents.slice(0, index)
+      : isTimelinePath(composition)
+        ? []
+        : [parents[0] ?? open];
+  go(projectId, composition, nextParents, frame, onPositioned);
 }

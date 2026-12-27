@@ -9,14 +9,17 @@ import { expect, test } from "./fixtures";
 import { menuRow } from "./menus";
 
 test.use({
-  launchOptions: {
-    executablePath: process.env.CUTROOM_BROWSER_PATH ?? "/usr/bin/chromium",
-    args: [
-      "--mute-audio",
-      "--no-sandbox",
-      "--use-fake-device-for-media-stream",
-    ],
-  },
+  launchOptions: [
+    async ({ launchOptions }, use) =>
+      use({
+        ...launchOptions,
+        args: [
+          ...(launchOptions.args ?? []),
+          "--use-fake-device-for-media-stream",
+        ],
+      }),
+    { scope: "worker" },
+  ],
 });
 
 async function createProject(

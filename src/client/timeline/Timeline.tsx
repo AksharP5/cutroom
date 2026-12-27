@@ -4,7 +4,7 @@ import { syncOffsets } from "../../shared/timeline/sync";
 import { setRowHeight, useTrackResize } from "./heights";
 import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
-import { useWorkspace } from "../workspace";
+import { showToast, useAgentEditsVisible, useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
 import { isWebAddress } from "../../shared/media";
 import { clipVideoPath, usePreparation } from "../edit/preparation";
@@ -106,6 +106,8 @@ import type {
   TickStep,
 } from "./math";
 import { clipLook, createBodies } from "./bodies";
+import { beatsIn } from "../../shared/timeline/beats";
+import { useBeats } from "../edit/beats";
 import { useCaptionLines } from "./captions";
 import type { Bodies } from "./bodies";
 import type { Tool } from "./gesture";
@@ -123,7 +125,7 @@ import { useLaneGestures } from "./lanes";
 import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
 import { syncMotion } from "./motion";
 import type { LaneGestureOptions } from "./lanes";
-import { selectedEditEdges } from "./selection";
+import { selectedEditEdges, selectedSpan } from "./selection";
 import type { Selection } from "./selection";
 import { createViewport } from "./view";
 import { endSeams, useSeams } from "./seams";
@@ -136,7 +138,7 @@ import type { TimelineViewport } from "./view";
 import { leavePlace, placeOf } from "./places";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { TimecodeText } from "../components/TimecodeText";
-import { hint, keymap, useKeymap } from "../keymap";
+import { blurPointerButton, hint, keymap, useKeymap } from "../keymap";
 import { FramePreview } from "../edit/FramePreview";
 import type { FramePreviewControl } from "../edit/FramePreview";
 import { useTimeline } from "../edit/timeline";
@@ -162,8 +164,8 @@ export interface TimelineClock {
   frame(): number;
   /** The way playback runs: 1 forward, -1 in reverse, 0 when stopped or scrubbing. */
   direction(): 1 | 0 | -1;
-  /** Calls back when the frame changes and at no other time, at most once per displayed frame. */
-  subscribe(listener: () => void): () => void;
+  /** Frame changes and explicit seeks call the listener. Playback can start on the same frame. */
+  subscribe(listener: () => void, onStart?: () => void): () => void;
 }
 export interface TimelinePin {
   id: string;
@@ -179,6 +181,8 @@ export interface TimelineProps {
   /** The bar's place for the zoom slider. */
   zoomSlot?: HTMLElement | null;
   viewSettings: TimelineViewSettings;
+  /** Shown across a timeline without clips. */
+  empty: ReactNode;
   onViewSettings(settings: TimelineViewSettings): void;
   /** The index of the track of each kind that media placed without a drag goes to. */
   destinations: Record<Track["kind"], number | null>;
@@ -189,10 +193,10 @@ export interface TimelineProps {
   clock: TimelineClock;
   /** Review notes shown on the ruler's top edge. */
   pins: readonly TimelinePin[];
-  /** Clips with agent edits awaiting review, drawn as spans on the ruler. */
+  /** Clips to highlight while inspecting agent edits. */
   agentChanges?: ReadonlySet<string>;
   agentMarks?: readonly AgentMark[];
-  /** An agent span was clicked: select its clips so Changes lists the work. */
+  /** Jump to a cut or select the changed clips. */
   onOpenAgentSpan?(span: AgentSpan): void;
   /** What the agent said of a span's work, for its tooltip. */
   agentSpanLabel?(span: AgentSpan): Promise<string | null>;
@@ -267,8 +271,6 @@ const pinLabels = {
 
 /** A clip's fade handles, speed points and keyframes show once it is this wide. */
 const MARKS_MIN_WIDTH = 28;
-/** Narrower agent spans draw as a tick, since their bracket ends would meet. */
-const SPAN_TICK_WIDTH = 10;
 /** A press on a span that travels this far scrubs instead of opening it. */
 const SPAN_CLICK_SLOP = 3;
 /** Keep positioned boxes once a fitted clip spans three CSS pixels. */
@@ -309,7 +311,7 @@ function readSizes(): {
       video: px("--size-track-video-tall"),
       audio: px("--size-track-audio-tall"),
     },
-    tick: px("--size-pin-ruler"),
+    tick: px("--size-agent-tick"),
   };
 }
 
@@ -535,6 +537,9 @@ const ClipLabel = memo(function ClipLabel({
   );
 });
 
+/** Longer than any mark's fade, which ends only a mark on a track in view. */
+const MARK_MS = 1000;
+
 /**
  * A 3 px paper line where the last keyboard edit, Undo or Redo changed each lane, faded by CSS.
  * The marks go once their fade ends, so a later project or composition never shows them.
@@ -551,9 +556,12 @@ const SeamMarks = memo(function SeamMarks({
   const marks = useSeams((state) => state.marks);
   const shown =
     marks?.projectId === projectId && marks.composition === composition;
-  // Marks never wait for a timeline to come back.
+  // Marks never wait for a timeline to come back, nor for a track to scroll into view.
   useEffect(() => {
-    if (marks && !shown) endSeams(marks.edit);
+    if (!marks) return;
+    if (!shown) return endSeams(marks.edit);
+    const timer = setTimeout(() => endSeams(marks.edit), MARK_MS);
+    return () => clearTimeout(timer);
   }, [marks, shown]);
   useEffect(
     () => () => {
@@ -604,7 +612,10 @@ const RefusalMarks = memo(function RefusalMarks({
   const shown =
     refusal?.projectId === projectId && refusal.composition === composition;
   useEffect(() => {
-    if (refusal && !shown) endRefusal(refusal.id);
+    if (!refusal) return;
+    if (!shown) return endRefusal(refusal.id);
+    const timer = setTimeout(() => endRefusal(refusal.id), MARK_MS);
+    return () => clearTimeout(timer);
   }, [refusal, shown]);
   useEffect(
     () => () => {
@@ -741,6 +752,7 @@ const Ruler = memo(function Ruler({
   }>();
   // Each Show fades its span once, now or when the scroll mounts it. Read here, not passed down,
   // so a Show redraws the ruler alone and not the whole timeline.
+  const inspecting = useAgentEditsVisible();
   const reveal = useTimeline((state) => state.reveal);
   const [flash, setFlash] = useState<FrameRange | null>(null);
   const [revealed, setRevealed] = useState(reveal);
@@ -748,23 +760,37 @@ const Ruler = memo(function Ruler({
     setRevealed(reveal);
     setFlash(reveal?.quiet ? null : reveal);
   }
-  // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
-  // keeps its company as the ruler scrolls.
+  // Leave a hit width between cut marks so the ruler stays usable when zoomed out.
+  // Group before culling to keep the same cuts together while scrolling.
   const drawn = useMemo(
-    () => clusterMarks(spans, tickWidth / ppf),
-    [spans, tickWidth, ppf],
+    () => (inspecting ? clusterMarks(spans, (2 * tickWidth) / ppf) : spans),
+    [inspecting, spans, tickWidth, ppf],
   );
-  const inView = drawn.filter(
-    (span) => span.to >= frames.from && span.from <= frames.to,
-  );
+  // Outside Review, Show and the change shortcuts briefly reveal just their target.
+  const highlighted = (span: AgentSpan) =>
+    flash &&
+    (span.clips.length
+      ? flash.from === span.from && flash.to === span.to
+      : flash.from === flash.to &&
+        span.from <= flash.from &&
+        flash.from <= span.to);
+  const inView =
+    !inspecting && !flash
+      ? []
+      : drawn.filter(
+          (span) =>
+            span.to >= frames.from &&
+            span.from <= frames.to &&
+            (inspecting || highlighted(span)),
+        );
   const wide = (span: AgentSpan) =>
-    (span.to - span.from) * ppf >= SPAN_TICK_WIDTH;
+    span.clips.length > 0 && (span.to - span.from) * ppf >= tickWidth;
   const spanKey = (span: AgentSpan) =>
     span.clips.length ? span.clips.join(" ") : `frame:${span.from}`;
   const spanButton = (span: AgentSpan, tick: boolean) => (
     <button
       key={spanKey(span)}
-      className={`tl-agent-span${tick ? " tick" : ""}${flash && (span.clips.length ? flash.from === span.from : span.from <= flash.from && flash.from <= span.to) ? " shown" : ""}`}
+      className={`tl-agent-span${tick ? " tick" : ""}${highlighted(span) ? " shown" : ""}`}
       data-agent-span={spanKey(span)}
       data-unscaled={tick || undefined}
       style={
@@ -945,31 +971,40 @@ const FLASH_MS = 600;
  * The switches whose setting just changed, as `index:setting`. A header shows its default-state
  * buttons only while pointed at or focused, so a toggle from the menu would otherwise go unseen.
  */
-function useSwitchFlash(rows: readonly Row[]) {
-  const previous = useRef(new Map<number, Track>());
+function useSwitchFlash(rows: readonly Row[], timeline: string) {
+  const previous = useRef({ timeline, tracks: new Map<number, Track>() });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [flash, setFlash] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
+    // Another timeline's tracks are not these ones changed.
+    const before =
+      previous.current.timeline === timeline
+        ? previous.current.tracks
+        : new Map<number, Track>();
     const changed = rows.flatMap(({ track }) => {
-      const before = previous.current.get(track.index);
-      return before
+      const was = before.get(track.index);
+      return was
         ? TRACK_SWITCHES.filter(
-            (setting) => before[setting] !== track[setting],
+            (setting) => was[setting] !== track[setting],
           ).map((setting) => `${track.index}:${setting}`)
         : [];
     });
-    previous.current = new Map(rows.map(({ track }) => [track.index, track]));
+    previous.current = {
+      timeline,
+      tracks: new Map(rows.map(({ track }) => [track.index, track])),
+    };
     if (!changed.length) return;
     setFlash(new Set(changed));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setFlash(new Set()), FLASH_MS);
-  }, [rows]);
+  }, [rows, timeline]);
   useEffect(() => () => clearTimeout(timer.current), []);
   return (track: Track, setting: (typeof TRACK_SWITCHES)[number]) =>
     flash.has(`${track.index}:${setting}`) || undefined;
 }
 
 const TrackHeads = memo(function TrackHeads({
+  timeline,
   rows,
   destinations,
   onDestination,
@@ -982,6 +1017,8 @@ const TrackHeads = memo(function TrackHeads({
   resize,
   onHeight,
 }: {
+  /** Which timeline the rows are of. */
+  timeline: string;
   rows: readonly Row[];
   destinations: TimelineProps["destinations"];
   onDestination: TimelineProps["onDestination"];
@@ -994,7 +1031,7 @@ const TrackHeads = memo(function TrackHeads({
   resize: ReturnType<typeof useTrackResize>;
   onHeight(row: Row, height: number): void;
 }) {
-  const flashing = useSwitchFlash(rows);
+  const flashing = useSwitchFlash(rows, timeline);
   return rows.map((row) => {
     const { track, id, top, height } = row;
     const roleLabel =
@@ -1105,7 +1142,7 @@ const TrackHeads = memo(function TrackHeads({
             />
           )}
         </div>
-        <div className="tl-head-buttons">
+        <div className="tl-head-buttons" onClick={blurPointerButton}>
           <button
             className={`tl-track-button optional track-lock${track.locked ? " exception" : ""}`}
             data-flash={flashing(track, "locked")}
@@ -1252,6 +1289,7 @@ export function Timeline({
   timeline,
   zoomSlot,
   viewSettings,
+  empty,
   onViewSettings,
   destinations,
   onDestination,
@@ -1372,12 +1410,30 @@ export function Timeline({
     pointerId: number;
     moves: AbortController;
     frame: number | null;
+    /** Where the pointer went down and where it is now. */
+    pressedX: number;
+    x: number;
+    /** The next step of a drag held at an edge. */
+    step: number;
+    steppedAt: number | null;
     /** A press that began on an agent span opens it unless the pointer travels. */
     press: { span: AgentSpan; x: number; y: number } | null;
   } | null>(null);
-  useEffect(() => () => scrubbing.current?.moves.abort(), []);
+  useEffect(
+    () => () => {
+      scrubbing.current?.moves.abort();
+      cancelAnimationFrame(scrubbing.current?.step ?? 0);
+    },
+    [],
+  );
 
   const { fps } = timeline;
+  const beatFiles = useBeats(({ files }) => files);
+  const { num, den } = fps;
+  const beats = useMemo(
+    () => beatsIn(beatFiles, source.composition, { num, den }),
+    [beatFiles, source.composition, num, den],
+  );
   const frames = timelineFrames(timeline);
   const totalFramesRef = useRef(frames);
   totalFramesRef.current = frames;
@@ -1778,6 +1834,7 @@ export function Timeline({
     linkedSelection,
     tool,
     snapping,
+    beats,
     lanes,
     viewport,
     bodies,
@@ -1817,6 +1874,9 @@ export function Timeline({
     timeline.clips,
     (lines) => bodies.current?.captions(lines),
   );
+  useLayoutEffect(() => {
+    bodies.current?.beats(beats);
+  }, [source.projectId, source.composition, beats]);
   useLayoutEffect(() => {
     bodies.current?.scene({
       rows: layout.rows,
@@ -1877,6 +1937,7 @@ export function Timeline({
       scroller.current,
       grid.current,
       header.current,
+      clock.frame,
       (flush, zooming = false, stretching = false) => {
         const state = created.state();
         publishProgrammeViewport({
@@ -1974,7 +2035,7 @@ export function Timeline({
       programmeViewport.setState(null, true);
       viewport.current = null;
     };
-  }, [sizes]);
+  }, [sizes, clock]);
 
   // Each composition opens at the zoom and scroll it was left at, also after a reload. Kept
   // before the new timeline is measured, while the viewport still holds the one being left.
@@ -2037,12 +2098,11 @@ export function Timeline({
     [timeline.clips, layout.rows, agentSpanLabel],
   );
 
-  // Only mounted points on this or the previous frame get a DOM write.
+  // Speed handles change when the visible clips change. Playback only has to check
+  // those handles, including any that a drag has moved since the last render.
+  const speedHandles = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const markSpeedPlayhead = useCallback((frame: number) => {
-    const matches = lanes.current?.querySelectorAll<HTMLElement>(
-      `[data-speed-frame="${frame}"], [data-speed-frame][data-on]`,
-    );
-    for (const point of matches ?? [])
+    for (const point of speedHandles.current ?? [])
       point.toggleAttribute(
         "data-on",
         Number(point.dataset.speedFrame) === frame,
@@ -2050,6 +2110,8 @@ export function Timeline({
   }, []);
 
   useLayoutEffect(() => {
+    speedHandles.current =
+      lanes.current?.querySelectorAll<HTMLElement>("[data-speed-frame]");
     markSpeedPlayhead(clock.frame());
   }, [clock, timeline, mounted, speedShown, markSpeedPlayhead]);
 
@@ -2068,7 +2130,7 @@ export function Timeline({
         viewport.current?.follow(frame, clock.direction());
     };
     write();
-    return clock.subscribe(write);
+    return clock.subscribe(write, () => viewport.current?.resumeFollow());
   }, [clock, markSpeedPlayhead]);
 
   useEffect(() => {
@@ -2084,11 +2146,7 @@ export function Timeline({
   function zoomTo(position: number, animate: boolean) {
     const view = viewport.current;
     if (!view) return;
-    view.zoomTo(
-      sliderToZoom(position, view.state().fit),
-      clock.frame(),
-      animate,
-    );
+    view.zoomTo(sliderToZoom(position, view.state().fit), animate);
   }
   function sliderPosition(event: PointerEvent<HTMLDivElement>) {
     const track = event.currentTarget.getBoundingClientRect();
@@ -2098,12 +2156,21 @@ export function Timeline({
   }
   function stepZoom(factor: number) {
     const view = viewport.current;
-    view?.zoomTo(view.state().ppf * factor, clock.frame());
+    view?.zoomTo(view.state().ppf * factor);
   }
   useKeymap({
     viewZoomSubZoomIn: () => stepZoom(ZOOM_STEP),
     viewZoomSubZoomOut: () => stepZoom(1 / ZOOM_STEP),
-    viewZoomSubZoomToFit: () => viewport.current?.toggleFit(clock.frame()),
+    viewZoomSubZoomToFit: () => viewport.current?.toggleFit(),
+    cutroomZoomToSelection: () => {
+      const span = selectedSpan(timeline, selection);
+      if (span) viewport.current?.zoomToRange(span);
+      else
+        showToast("Select clips to zoom to.", null, {
+          tone: "info",
+          transient: true,
+        });
+    },
   });
   function zoomKey(event: KeyboardEvent) {
     const view = viewport.current;
@@ -2122,20 +2189,28 @@ export function Timeline({
     // The transport binds the same keys; on the slider they zoom and nothing else.
     event.preventDefault();
     event.stopPropagation();
-    view.zoomTo(target, clock.frame());
+    view.zoomTo(target);
   }
 
-  function scrub(clientX: number) {
+  function scrub(seconds = 0) {
     const drag = scrubbing.current;
-    if (!drag) return;
-    const frame = Math.min(
-      frames,
-      viewport.current?.frameAtClient(clientX) ?? 0,
-    );
+    const at = drag && viewport.current?.dragTo(drag.x, drag.pressedX, seconds);
+    if (!at) return;
+    if (at.scrolling && !drag.step) {
+      drag.step = requestAnimationFrame((now) => {
+        drag.step = 0;
+        // A stall scrolls no further than a tenth of a second, so the playhead never leaps.
+        const seconds = Math.min(0.1, (now - (drag.steppedAt ?? now)) / 1000);
+        drag.steppedAt = now;
+        scrollScrub(seconds);
+      });
+    } else if (!at.scrolling) drag.steppedAt = null;
+    const frame = Math.min(frames, at.frame);
     if (drag.frame === frame) return;
     drag.frame = frame;
     onScrub(frame);
   }
+  const scrollScrub = useEffectEvent(scrub);
   const moveScrub = useEffectEvent((event: Event) => {
     const drag = scrubbing.current;
     if (
@@ -2150,13 +2225,15 @@ export function Timeline({
         SPAN_CLICK_SLOP
     )
       drag.press = null;
-    scrub(event.clientX);
+    drag.x = event.clientX;
+    scrub();
   });
   function endScrub(pointerId: number) {
     const drag = scrubbing.current;
     if (drag?.pointerId !== pointerId) return;
     scrubbing.current = null;
     drag.moves.abort();
+    cancelAnimationFrame(drag.step);
     onScrubEnd();
     return drag.press;
   }
@@ -2271,7 +2348,7 @@ export function Timeline({
                   if (event.currentTarget.hasPointerCapture(event.pointerId))
                     zoomTo(sliderPosition(event), false);
                 }}
-                onDoubleClick={() => viewport.current?.fit(clock.frame())}
+                onDoubleClick={() => viewport.current?.fit()}
                 onKeyDown={zoomKey}
               >
                 <i ref={zoomThumb} className="tl-zoom-thumb" />
@@ -2282,7 +2359,7 @@ export function Timeline({
           <div
             className="tl-ruler"
             ref={ruler}
-            title="Click or drag to move the playhead"
+            title="Click or drag to move the playhead. Middle-drag to pan."
             onPointerEnter={(event) => {
               if (
                 event.pointerType === "touch" ||
@@ -2335,6 +2412,10 @@ export function Timeline({
                 pointerId,
                 moves,
                 frame: null,
+                pressedX: event.clientX,
+                x: event.clientX,
+                step: 0,
+                steppedAt: null,
                 press: span
                   ? { span, x: event.clientX, y: event.clientY }
                   : null,
@@ -2348,7 +2429,7 @@ export function Timeline({
                 moveScrub,
                 { passive: true, signal: moves.signal },
               );
-              scrub(event.clientX);
+              scrub();
             }}
             onPointerUp={(event) => {
               const press = endScrub(event.pointerId);
@@ -2440,6 +2521,7 @@ export function Timeline({
             }}
           >
             <TrackHeads
+              timeline={`${source.projectId}/${source.composition}`}
               rows={headRows}
               destinations={destinations}
               onDestination={onDestination}
@@ -2500,6 +2582,18 @@ export function Timeline({
               );
               if (hit && !hit.mix && !hit.speed) onOpenClip?.(hit.clip);
             }}
+            onContextMenuCapture={(event) => {
+              if (
+                event.button < 0 ||
+                !(event.target instanceof Element) ||
+                !event.target.closest("[data-transition]")
+              )
+                return;
+              const clip = gestures.menuHitAt(event)?.clip;
+              if (!clip) return;
+              event.stopPropagation();
+              onClipMenu(event, event.currentTarget, clip, null);
+            }}
             onContextMenu={(event) => {
               if (event.button < 0) return;
               const clip = gestures.menuHitAt(event)?.clip ?? null;
@@ -2524,7 +2618,15 @@ export function Timeline({
               <div className="tl-scaled">
                 {rows.map((row) => (
                   <div
-                    className="tl-row"
+                    className="tl-row tl-clip-row"
+                    onPointerOver={(event) => {
+                      if (event.target instanceof HTMLElement)
+                        event.target.setAttribute("data-cursor-target", "");
+                    }}
+                    onPointerOut={(event) => {
+                      if (event.target instanceof HTMLElement)
+                        event.target.removeAttribute("data-cursor-target");
+                    }}
                     key={row.track.index}
                     data-row={row.track.index}
                     style={{ top: row.top, height: row.height }}
@@ -2905,7 +3007,7 @@ export function Timeline({
             </div>
             {timeline.clips.length === 0 && (
               <p className="tl-empty">
-                <span>Drop media here</span>
+                <span>{empty}</span>
               </p>
             )}
             {[timeline.range.in, timeline.range.out].map(

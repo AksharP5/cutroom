@@ -47,6 +47,7 @@ import { retrySpawnWhileLocked } from "../utils/spawnLockRetry.js";
 import { withEvenDimensionPad } from "../utils/evenDimensions.js";
 import {
   SDR_BT709_TV_SETPARAMS_FILTER,
+  captureChromaLabelArgs,
   SDR_CAPTURE_TO_BT709_FILTER,
   SDR_CAPTURE_TO_WEBM_FILTER,
   SDR_RGB_TO_BT709_FILTER,
@@ -706,6 +707,8 @@ export function buildStreamingArgs(
         withEvenDimensionPad(frameFilter, pixelFormat, options.width, options.height),
       );
     }
+
+    if (!options.hdr && pixelFormat === "yuv420p") args.push(...captureChromaLabelArgs(codec));
 
     // Fixed timescale for consistent A/V timing across platforms.
     args.push("-video_track_timescale", "90000");

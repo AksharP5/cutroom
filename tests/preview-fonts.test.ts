@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { createPreviewFontFetch } from "../src/server/hyperframes/previewFonts";
 
 test("a font server that never answers holds the preview once, and is asked again later", async () => {
@@ -52,3 +56,76 @@ test("a font file that takes longer than the wait still arrives once the server 
     await server.stop(true);
   }
 });
+
+test("a page keeps its fonts when its words change but not its characters, or lose some it is asked to keep", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "cutroom-fonts-"));
+  const { HYPERFRAMES_FONT_CACHE_DIR } = process.env;
+  process.env.HYPERFRAMES_FONT_CACHE_DIR = cache;
+  // Google can answer the same characters with a different file each time it is asked.
+  let answers = 0;
+  const fetchImpl = Object.assign(
+    async (input: string | URL | Request) => {
+      if (String(input).includes("fonts.googleapis.com"))
+        return new Response(
+          `@font-face{font-family:'Inter';font-style:italic;font-weight:400;src:url(https://fonts.gstatic.com/${answers++}) format('woff2')}`,
+        );
+      const font = Buffer.alloc(48);
+      font.write("wOF2");
+      font.writeUInt32BE(font.length, 8);
+      font.writeUInt32BE(answers, 44);
+      return new Response(font);
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const fonts = async (words: string, keptCharacters?: Set<string>) =>
+    /<style data-hyperframes-deterministic-fonts[^>]*>[^<]*/.exec(
+      await injectDeterministicFontFaces(
+        `<html><head><style>p{font-family:Inter}</style></head><body><p>${words}</p></body></html>`,
+        { fetchImpl, keptCharacters },
+      ),
+    )?.[0];
+  try {
+    const first = await fonts("Quick wax");
+    expect(first).toContain("font-style: italic");
+    expect(await fonts("Wax quick")).toBe(first);
+
+    const kept = new Set<string>();
+    const whole = await fonts("Quick wax, café 東京", kept);
+    expect(await fonts("Wax", kept)).toBe(whole);
+    expect(await fonts("Wax")).not.toBe(whole);
+  } finally {
+    if (HYPERFRAMES_FONT_CACHE_DIR === undefined)
+      delete process.env.HYPERFRAMES_FONT_CACHE_DIR;
+    else process.env.HYPERFRAMES_FONT_CACHE_DIR = HYPERFRAMES_FONT_CACHE_DIR;
+    await rm(cache, { recursive: true });
+  }
+});
+
+test("a font file that stops arriving partway is given up on, and the next one is not waited for", async () => {
+  let asked = 0;
+  const server = Bun.serve({
+    port: 0,
+    fetch() {
+      asked++;
+      return new Response(
+        new ReadableStream({
+          async start(controller) {
+            controller.enqueue(new TextEncoder().encode("first "));
+            await Bun.sleep(100);
+            controller.enqueue(new TextEncoder().encode("second"));
+          },
+        }),
+      );
+    },
+  });
+  try {
+    const fetchFont = createPreviewFontFetch({ stallMs: 300 });
+    const url = server.url.href;
+    const response = await fetchFont(url);
+    await expect(response.text()).rejects.toThrow("did not answer");
+    await expect(fetchFont(url)).rejects.toThrow("a moment ago");
+    expect(asked).toBe(1);
+  } finally {
+    await server.stop(true);
+  }
+}, 2000);

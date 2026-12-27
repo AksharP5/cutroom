@@ -2,7 +2,11 @@ import { CaretRight } from "@phosphor-icons/react";
 import { useRef } from "react";
 import { clipEnd } from "../../../shared/timeline/apply";
 import { mediaName } from "../../../shared/media";
-import { DEFAULT_HEAD, placeScenes } from "../../../shared/timeline/scene";
+import {
+  DEFAULT_HEAD,
+  placeScenes,
+  resetCameraFraming,
+} from "../../../shared/timeline/scene";
 import type { Box } from "../../../shared/timeline/scene";
 import type { Clip, Fps, Timeline } from "../../../shared/timeline/schema";
 import { SelectMenu } from "../../components/SelectMenu";
@@ -24,12 +28,16 @@ const roles = [
   { value: "screen", label: "Screen" },
 ] as const;
 
+/** Each side of the box, with the one it shares the picture's length with. */
 const cells = [
-  ["x", "X"],
-  ["y", "Y"],
-  ["width", "W"],
-  ["height", "H"],
-] as const satisfies readonly (readonly [keyof Box, string])[];
+  ["x", "X", "width"],
+  ["y", "Y", "height"],
+  ["width", "W", "x"],
+  ["height", "H", "y"],
+] as const satisfies readonly (readonly [keyof Box, string, keyof Box])[];
+
+/** What is left of the picture beside `side`, in hundredths of a percent. */
+const room = (side: number) => Math.floor((1 - side) * 1e4 + 1e-6) / 1e4;
 
 /** What a video file is in a synced take, and for a camera where its head sits. */
 export function SourceSection({
@@ -52,6 +60,9 @@ export function SourceSection({
 }) {
   const source = timeline.sources?.[src];
   const head = source?.head ?? DEFAULT_HEAD;
+  const framed =
+    source?.head ||
+    timeline.clips.some((clip) => clip.src === src && clip.cameraCloseUp);
   const name = mediaName(src);
   const previewed = useRef<Clip | undefined>(undefined);
   const piece = () => {
@@ -73,7 +84,7 @@ export function SourceSection({
     cancelTransformPreview(shown.id, shown);
   };
   /** Draws the scene piece under the playhead as the server will place it, ahead of the reload. */
-  const draft = (next: Box) => {
+  const draft = (next: Box | undefined) => {
     const shown = piece();
     if (shown?.id !== previewed.current?.id) cancel();
     if (!shown || !source || !frame) return undefined;
@@ -81,6 +92,7 @@ export function SourceSection({
     const placed = placeScenes(
       {
         ...timeline,
+        clips: next ? timeline.clips : resetCameraFraming(timeline.clips, src),
         sources: { ...timeline.sources, [src]: { ...source, head: next } },
       },
       frame,
@@ -90,7 +102,7 @@ export function SourceSection({
     return shown;
   };
   const setHead = async (next: Box | null) => {
-    const shown = draft(next ?? DEFAULT_HEAD);
+    const shown = draft(next ?? undefined);
     previewed.current = undefined;
     const saved = editTimeline(projectId, "Set head box", () => [
       { type: "setSource", src, head: next },
@@ -128,17 +140,20 @@ export function SourceSection({
         />
       </FieldRow>
       {source?.role === "camera" && (
-        <FieldRow label="Head box" onReset={() => source.head && setHead(null)}>
-          {cells.map(([key, axis]) => (
+        <FieldRow
+          label="Head box"
+          onReset={framed ? () => setHead(null) : undefined}
+        >
+          {cells.map(([key, axis, other]) => (
             <ValueCell
               key={`${src}:${key}`}
               axis={axis}
               label={`Head box ${axis}`}
               value={head[key]}
-              initial={DEFAULT_HEAD[key]}
+              initial={framed ? undefined : DEFAULT_HEAD[key]}
               unit="percent"
               min={key === "x" || key === "y" ? 0 : 0.01}
-              max={1}
+              max={room(head[other])}
               fps={fps}
               onPreview={(value) => draft({ ...head, [key]: value })}
               onCancel={cancel}

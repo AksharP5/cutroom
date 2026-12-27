@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
+import { auditionDocument } from "../src/server/hyperframes/audition";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { SourceSchema } from "../src/shared/project";
@@ -199,6 +200,25 @@ test("an agent gives a title four versions; each edit carries them and only the 
       (await read()).timeline.clips.find((clip) => clip.id === "pasted")
         ?.versions,
     ).toEqual(versions);
+
+    // A title can take versions again after an undo.
+    const text = "A long line ".repeat(12).trim();
+    await edit([
+      {
+        type: "insert",
+        track: 6,
+        at: 0,
+        clip: { kind: "title", id: "long", text, duration: 90 },
+      },
+    ]);
+    await result("clip_versions_set", { clipId: "long", versions });
+    await result("history_undo", {});
+    const again = z
+      .object({ clipId: z.string() })
+      .parse(await result("clip_versions_set", { clipId: "long", versions }));
+    expect(
+      (await read()).timeline.clips.find(({ id }) => id === again.clipId),
+    ).toMatchObject({ label: text, versions });
   } finally {
     await client.close();
     server.stop(true);
@@ -488,6 +508,62 @@ test("an offline take stays unavailable after a rename or a cross-folder paste",
   }
 });
 
+test("a take without sound pastes into a timeline whose mix was never touched", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  const project = await fixture.store.create({ name: "Silent take" });
+  const base = `/projects/${project.id}`;
+  const edit = async (composition: string, command: unknown) => {
+    const { revision } = TimelineViewSchema.parse(
+      await (
+        await fixture.request(`${base}/timeline?composition=${composition}`)
+      ).json(),
+    );
+    const response = await fixture.request(`${base}/commands`, "POST", {
+      composition,
+      expectedRevision: revision,
+      commands: [command],
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return TimelineViewSchema.parse(await response.json());
+  };
+  try {
+    await Bun.write(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="4" data-fps="30">
+        <audio id="silent" src="retake.mp4" data-cutroom-version-silent muted data-start="0" data-duration="1" data-track-index="1"></audio>
+        <audio id="voice" src="voice.wav" data-start="2" data-duration="1" data-track-index="1"></audio>
+      </main>`,
+    );
+    await Bun.write(
+      join(project.path, "other.html"),
+      '<main data-composition-id="other" data-duration="4" data-fps="30"></main>',
+    );
+    const { revision } = await edit("index.html", {
+      type: "setTrack",
+      index: 1,
+      volume: 0.5,
+    });
+    const copied = await fixture.request(`${base}/timeline/copy`, "POST", {
+      composition: "index.html",
+      expectedRevision: revision,
+      clipIds: ["silent"],
+    });
+    const { id } = z.object({ id: z.string() }).parse(await copied.json());
+    const { timeline } = await edit("other.html", {
+      type: "paste",
+      clipboardId: id,
+      at: 0,
+    });
+    expect(timeline.clips.map(({ src }) => src)).toEqual(["retake.mp4"]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("renaming a take's file in Media renames it in the clip's versions", async () => {
   const fixture = await projectFixture();
   fixture.app.route(
@@ -552,5 +628,25 @@ test("renaming a take's file in Media renames it in the clip's versions", async 
     expect(voice!.versions![1]!.sourceIn).toBeCloseTo(15, 6);
   } finally {
     await fixture.close();
+  }
+});
+
+test("a version whose file name has #, ? or % is addressed so the preview can load it", async () => {
+  const f = await projectFixture();
+  try {
+    const project = await f.store.create({ name: "Awkward names" });
+    const versions = JSON.stringify([
+      { name: "One", src: "one.png" },
+      { name: "Two", src: "take%20%232%3F%20100%25.png" },
+    ]);
+    const html = `<!doctype html><html><head></head><body><main data-composition-id="main" data-duration="2"><img id="shot" src="one.png" data-start="0" data-duration="2" data-track-index="0" data-cutroom-versions='${versions}' data-cutroom-version-index="0"></main></body></html>`;
+    for (const file of ["one.png", "take #2? 100%.png"])
+      await writeFile(join(project.path, file), "picture");
+    await writeFile(join(project.path, "index.html"), html);
+    expect(
+      await auditionDocument(html, project, "index.html", "shot"),
+    ).toContain('src="take%20%232%3F%20100%25.png"');
+  } finally {
+    await f.close();
   }
 });

@@ -99,8 +99,10 @@ async function switchScene(
         "error",
         "-i",
         camera,
-        "-c",
+        "-c:v",
         "copy",
+        "-c:a",
+        sound === "levels" ? "pcm_s24le" : "copy",
         join(path, voice),
       ]);
     execFileSync("ffmpeg", [
@@ -349,22 +351,27 @@ async function switchScene(
     if (active)
       expect(await active.status()).toMatchObject({ placement: true });
     if (sound) {
-      const completed = async () => {
-        let probe = await media.request(project, voice, "probe");
+      const completed = async (kind: "probe" | "sound") => {
+        let result = await media.request(project, voice, kind);
         while (
-          probe.state.status === "queued" ||
-          probe.state.status === "running"
+          result.state.status === "queued" ||
+          result.state.status === "running"
         ) {
           await Bun.sleep(10);
-          probe = await media.request(project, voice, "probe");
+          result = await media.request(project, voice, kind);
         }
-        expect(probe.state.status).toBe("done");
-        return probe.artifact!;
+        expect(result.state.status).toBe("done");
+        return result.artifact!;
       };
-      const artifact = await completed();
+      const artifact = await completed("probe");
+      if (sound === "levels") {
+        // This page opened before the WAV existed. It must keep the original even once the copy is ready.
+        expect(await media.soundFormat(project, voice)).toBe("wav");
+        await completed("sound");
+      }
       if (sound === "changed") {
         await utimes(join(path, voice), 1, 1);
-        expect(await completed()).not.toBe(artifact);
+        expect(await completed("probe")).not.toBe(artifact);
       }
       if (sound === "evicted") await unlink(artifact);
       const newer =
@@ -403,6 +410,7 @@ async function switchScene(
       const saved = (await plan(shown, initial, "voice")).placement!;
       expect(saved.mix.clip).toMatchObject({
         id: "voice",
+        src: voice,
         from: null,
         to: "0.38",
       });

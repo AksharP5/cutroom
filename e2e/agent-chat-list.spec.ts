@@ -1,3 +1,4 @@
+import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 import { agentSessionSchema } from "../src/shared/agent";
@@ -44,13 +45,10 @@ test("switching away keeps a live chat running and remembers the selected chat",
     route.fulfill({ json: { sessions: chats } }),
   );
   for (const session of chats)
-    await page.route(
+    await routeEvents(
+      page,
       `**/api/cutroom/agents/sessions/${session.id}/events`,
-      (route) =>
-        route.fulfill({
-          contentType: "text/event-stream",
-          body: `retry: 600000\ndata: ${JSON.stringify({ seq: 0, event: { type: "snapshot", session } })}\n\n`,
-        }),
+      snapshotEvent(session),
     );
   const refusal =
     "Another chat in this project is already working. Stop it or wait for it to finish.";

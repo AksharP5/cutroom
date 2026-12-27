@@ -248,7 +248,10 @@ async function mcpTimeline(
 ) {
   const reply = await client.callTool({
     name: tool,
-    arguments: { ...args, fullTimeline: true },
+    arguments: {
+      ...args,
+      ...(tool === "timeline_edit" && { fullTimeline: true }),
+    },
   });
   expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
   return z.object({ result: TimelineViewSchema }).parse(reply.structuredContent)

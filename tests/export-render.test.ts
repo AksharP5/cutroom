@@ -812,6 +812,17 @@ test("a failed plan reaches the editor without the renderer's internals", () => 
   );
 });
 
+test("a page that stops answering is not blamed on the Chromium installation", () => {
+  expect(
+    renderFailure(
+      "start_browsers",
+      "[Parallel] Capture failed: Worker 0: [Render] The composition's script kept the page busy for 45000ms. Something on the page never returns, so it cannot be rendered.",
+    ),
+  ).toBe(
+    "The browser page drawing the export did not respond for 45 seconds, so the export stopped. A script that never finishes or many videos playing at once can cause this.",
+  );
+});
+
 test("an export without a browser says what to install", () => {
   expect(
     renderFailure(

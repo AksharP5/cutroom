@@ -21,7 +21,7 @@ const STILL_BYTES = 16 * 2 ** 20;
 /** Single frames asked for at once; the rest wait, newest first. */
 const FRAME_REQUESTS = 4;
 /** A frame is one FFmpeg seek, so it is asked for again sooner than the server's one second. */
-const FRAME_POLL_MS = 200;
+export const FRAME_POLL_MS = 200;
 const POLL_MS = 1000;
 /** Bytes before the bucket pairs in a ranged waveform response. */
 const PEAK_HEADER = 48;
@@ -57,6 +57,30 @@ export function filmTileAt(strip: Film, time: number) {
     width: strip.tileWidth,
     height: strip.tileHeight,
   };
+}
+
+/** A picture from the server, decoded once it is ready. Null when there is none. */
+export async function loadPicture(
+  url: string,
+  pollMs: number,
+  signal: AbortSignal,
+  options?: ImageBitmapOptions,
+) {
+  const response = await fetchMediaReady(url, signal, pollMs);
+  if (!response) return null;
+  const blob = await response.blob();
+  if (blob.type !== "image/svg+xml") return createImageBitmap(blob, options);
+  // Chromium decodes SVG through an image element, even when it rejects the same blob.
+  const source = URL.createObjectURL(blob);
+  const image = new Image();
+  try {
+    image.src = source;
+    await image.decode();
+    signal.throwIfAborted();
+    return await createImageBitmap(image, options);
+  } finally {
+    URL.revokeObjectURL(source);
+  }
 }
 
 export type TimelineMedia = ReturnType<typeof createTimelineMedia>;
@@ -231,28 +255,6 @@ export function createTimelineMedia(
     const response = await fetchMediaReady(url, closing.signal, POLL_MS);
     return response && FilmSchema.parse(await response.json());
   });
-  const loadPicture = async (
-    url: string,
-    pollMs: number,
-    options?: ImageBitmapOptions,
-    signal = closing.signal,
-  ) => {
-    const response = await fetchMediaReady(url, signal, pollMs);
-    if (!response) return null;
-    const blob = await response.blob();
-    if (blob.type !== "image/svg+xml") return createImageBitmap(blob, options);
-    // Chromium decodes SVG through an image element, even when it rejects the same blob.
-    const source = URL.createObjectURL(blob);
-    const image = new Image();
-    try {
-      image.src = source;
-      await image.decode();
-      signal.throwIfAborted();
-      return await createImageBitmap(image, options);
-    } finally {
-      URL.revokeObjectURL(source);
-    }
-  };
   /** Sheets the server is still making, polled only while a paint shows them. */
   const polling = new Map<string, AbortController>();
   const pictures = cache((url) => {
@@ -261,7 +263,6 @@ export function createTimelineMedia(
     return loadPicture(
       url,
       POLL_MS,
-      undefined,
       AbortSignal.any([closing.signal, stop.signal]),
     )
       .catch((error: unknown) => {
@@ -272,13 +273,16 @@ export function createTimelineMedia(
   }, SHEET_BYTES);
   const stills = cache(
     (url) =>
-      loadPicture(url, POLL_MS, {
+      loadPicture(url, POLL_MS, closing.signal, {
         resizeHeight: mediaSettings.tileHeight,
         resizeQuality: "high",
       }),
     STILL_BYTES,
   );
-  const frames = cache((url) => loadPicture(url, FRAME_POLL_MS), FRAME_BYTES);
+  const frames = cache(
+    (url) => loadPicture(url, FRAME_POLL_MS, closing.signal),
+    FRAME_BYTES,
+  );
   const peaks = cache(async (url) => {
     const response = await fetchMediaReady(url, closing.signal, POLL_MS);
     if (!response) return null;

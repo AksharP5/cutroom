@@ -376,7 +376,7 @@ const KEPT_HIDDEN_PATHS = new Set<string>([
  * A hidden name anywhere in a path (a tool's own record, .DS_Store) is nobody's work, except the kept ones above.
  * Nor is a background matte, which Cutroom makes from the source and saves whenever its job finishes.
  */
-function isHistoryPath(path: string): boolean {
+export function isHistoryPath(path: string): boolean {
   if (KEPT_HIDDEN_PATHS.has(path)) return true;
   if (inMattes(path)) return false;
   return !path.split("/").some((segment) => segment.startsWith("."));
@@ -430,6 +430,12 @@ function splitAt(
 
 const isMissingFolder = (error: unknown) =>
   ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** The file is gone, or Cutroom may not read it. */
+const isUnreadable = (error: unknown) =>
+  ["ENOENT", "EACCES", "EPERM"].includes(
+    (error as NodeJS.ErrnoException).code ?? "",
+  );
 
 /** Removes a folder at `dir` that holds only empty folders (inTheWay checked), so a file can take its place. */
 async function removeEmptyFolders(dir: string): Promise<void> {
@@ -552,7 +558,8 @@ class Engine {
   quietTimer: NodeJS.Timeout | undefined;
   maxTimer: NodeJS.Timeout | undefined;
   notedTimer: NodeJS.Timeout | null = null;
-  trust: { timer: NodeJS.Timeout; paths: Set<string> } | undefined;
+  trust:
+    { timer: NodeJS.Timeout; paths: Set<string>; until: number } | undefined;
   listeners = new Set<(entry: HistoryEntry) => void>();
   tail: Promise<unknown> = Promise.resolve();
   stateDirty = true;
@@ -836,7 +843,7 @@ class Engine {
   async storeWithStat(
     path: string,
     onCapture?: () => void,
-  ): Promise<{ hash: string; size: number; stat: string } | null> {
+  ): Promise<(Tracked & { size: number; recheckAt?: number }) | null> {
     const abs = join(this.root, path);
     const statAt = Date.now();
     let before: Stats;
@@ -857,11 +864,12 @@ class Engine {
       after.size === before.size &&
       after.mtimeMs === before.mtimeMs &&
       after.ctimeMs === before.ctimeMs;
-    return {
-      hash,
-      size: before.size,
-      stat: unchanged ? statKey(before, statAt) : "",
-    };
+    const key = unchanged ? statKey(before, statAt) : "";
+    const recheckAt =
+      unchanged && !key && isUncopied(path, before.size)
+        ? trustedFrom(before, statAt)
+        : undefined;
+    return { hash, size: before.size, stat: key, recheckAt };
   }
 
   async adopt(path: string) {
@@ -870,7 +878,20 @@ class Engine {
       const read = this.storeWithStat(path, () => {
         this.staged = { path, read };
       });
-      const stored = await read;
+      let stored = await read;
+      // A long first read can outlast the timestamp tick. Confirm it here, outside
+      // the edit queue, so the next Undo doesn't read the whole recording again.
+      if (stored?.recheckAt !== undefined && stored.recheckAt <= Date.now()) {
+        if (!this.adopting.has(path) || this.whereFolder() !== "here") return;
+        const checked = await this.storeWithStat(path).catch((error) => {
+          this.options.onError?.(error);
+        });
+        // Keep the original baseline on a mismatch. The next sweep must see the outside edit.
+        stored =
+          checked?.hash === stored.hash
+            ? checked
+            : { ...stored, recheckAt: undefined };
+      }
       await this.queue(async () => {
         if (!this.adopting.has(path) || this.whereFolder() !== "here") return;
         // A prune that ran while this copy waited for the queue may have taken its bytes.
@@ -880,6 +901,8 @@ class Engine {
           isUncopied(path, stored.size);
         const adopted = kept ? stored : await this.storeWithStat(path);
         this.finishAdoption(path, adopted);
+        if (adopted?.recheckAt !== undefined)
+          this.sweepOnceTrusted(new Map([[path, adopted.recheckAt]]));
       });
     } catch (error) {
       if (!(error instanceof HistoryClosedError)) this.options.onError?.(error);
@@ -960,8 +983,8 @@ class Engine {
       const stat = statKey(file, statAt);
       if (stat && this.tracked.get(file.path)?.stat === stat) continue;
       const hash = await hashFile(join(this.root, file.path)).catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return null;
+        (error: unknown) => {
+          if (isUnreadable(error)) return null;
           throw error;
         },
       );
@@ -1038,6 +1061,7 @@ class Engine {
    */
   sweepOnceTrusted(racy: ReadonlyMap<string, number>): void {
     const paths = new Set([...(this.trust?.paths ?? []), ...racy.keys()]);
+    const until = Math.max(this.trust?.until ?? 0, ...racy.values());
     clearTimeout(this.trust?.timer);
     this.trust = undefined;
     if (this.closed) return;
@@ -1056,13 +1080,16 @@ class Engine {
           else await this.sweep();
         });
       },
-      Math.max(...racy.values()) - Date.now() + TRUST_MARGIN_MS,
+      Math.max(0, until - Date.now() + TRUST_MARGIN_MS),
     );
     timer.unref?.();
-    this.trust = { timer, paths };
+    this.trust = { timer, paths, until };
   }
 
-  /** The file's hash once copied in; null when it was removed before the copy (the next sweep records that). */
+  /**
+   * The file's hash once copied in; null when it was removed before the copy (the next sweep records that), or when
+   * Cutroom may not read it, so one such file never stops the project's edits.
+   */
   async storeIfPresent(
     path: string,
     onCapture?: () => void,
@@ -1077,8 +1104,8 @@ class Engine {
             onCapture?.();
           }));
     } catch (error) {
-      if (error instanceof HistoryClosedError) return null;
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      if (error instanceof HistoryClosedError || isUnreadable(error))
+        return null;
       throw error;
     }
   }
@@ -1841,10 +1868,13 @@ class Engine {
         throw error;
       }
       if (journal) rmSync(journal, { force: true });
+      const written = new Set(changes.map(({ after }) => after));
       await this.blobs.release(
-        changes.flatMap(({ path, after }) =>
-          after ? [[after, path] as const] : [],
-        ),
+        changes.flatMap(({ path, before, after }) => {
+          if (after) return [[after, path] as const];
+          // A moved file's bytes stand at its other path, so its old path needs no copy of them.
+          return before && written.has(before) ? [[before, path] as const] : [];
+        }),
       );
       return entry;
     } finally {

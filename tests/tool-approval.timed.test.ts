@@ -12,7 +12,12 @@ import {
 import type { ToolNames } from "../src/server/agents/tool-subject";
 import { addAnnotation } from "../src/server/projects/review";
 import type { Project } from "../src/shared/project";
-import { describedCutroomTools } from "../src/shared/toolRow";
+import { agentMessageSchema } from "../src/shared/agent";
+import {
+  describedCutroomTools,
+  describeTool,
+  summarizeSteps,
+} from "../src/shared/toolRow";
 import { projectFixture } from "./project-fixture";
 
 const tool = (name: string) => `mcp__cutroom_studio__${name}`;
@@ -29,6 +34,7 @@ beforeAll(async () => {
     `<!doctype html><html><body><main data-composition-id="main" data-width="320" data-height="240" data-duration="12">
 <div id="lt-7f3a" class="clip" data-start="0" data-duration="5" data-track-index="1" data-label="Lower third"></div>
 <div id="kicker-9c1e" class="clip" data-start="5" data-duration="3" data-track-index="2" data-label="Kicker"></div>
+<video id="take-5e1f" class="clip" src="assets/My%20take.mp4" data-start="8" data-duration="4" data-track-index="0" muted></video>
 <video id="broll-2b8d" class="clip" src="assets/broll.mp4" data-start="0" data-duration="8" data-track-index="0" muted></video>
 <div id="9833c4fb-2f39-49af-bab0-30d39bfda8ed" class="clip" data-start="0" data-duration="5" data-track-index="3">Hello</div>
 <div id="text-2" class="clip" data-start="5" data-duration="3" data-track-index="3">World</div>
@@ -139,6 +145,162 @@ test("an approval names the note, clips, or file, and never an id or tool identi
     expect(shown).not.toContain(project.id);
     expect(shown).not.toMatch(/mcp__|cutroom_studio|lt-7f3a|kicker-9c1e/);
   }
+});
+
+test("approvals name every clip an edit changes, by its name on the timeline", async () => {
+  const cut = { from: "lt-7f3a", to: "kicker-9c1e" };
+  const edits: [string, Record<string, unknown>, string][] = [
+    ...[
+      { type: "setSpeed", clipId: "lt-7f3a", speed: 2 },
+      {
+        type: "removeKeyframe",
+        clipId: "lt-7f3a",
+        property: "scale",
+        frame: 0,
+      },
+      { type: "pasteGrade", clipIds: ["lt-7f3a"], grade: null },
+    ].map((command): [string, Record<string, unknown>, string] => [
+      "timeline_edit",
+      { expectedRevision: "r", commands: [command] },
+      "Edit Lower third?",
+    ]),
+    [
+      "timeline_edit",
+      {
+        expectedRevision: "r",
+        commands: [
+          {
+            type: "setTransitions",
+            cuts: [
+              {
+                ...cut,
+                transition: {
+                  kind: "dissolve",
+                  duration: 6,
+                  alignment: "center",
+                },
+              },
+            ],
+          },
+        ],
+      },
+      "Edit Lower third and Kicker?",
+    ],
+    [
+      "timeline_edit",
+      {
+        expectedRevision: "r",
+        commands: [{ type: "remove", clipIds: ["take-5e1f"] }],
+      },
+      "Edit My take.mp4?",
+    ],
+    [
+      "motion_add_fade",
+      {
+        composition: "index.html",
+        clipId: "lt-7f3a",
+        expectedVersion: "v",
+        frame: 0,
+      },
+      "Add a fade in for Lower third?",
+    ],
+    [
+      "motion_update",
+      {
+        composition: "index.html",
+        clipId: "lt-7f3a",
+        expectedVersion: "v",
+        animationId: "a",
+        change: { kind: "duration", value: 1 },
+      },
+      "Edit the motion of Lower third?",
+    ],
+    [
+      "layer_text_update",
+      {
+        clipId: "lt-7f3a",
+        layerId: "layer-91c2",
+        expectedVersion: "v",
+        text: "Ada",
+      },
+      "Edit a part of Lower third?",
+    ],
+  ];
+  for (const [name, input, title] of edits)
+    expect(
+      (
+        await toolApproval(
+          tool(name),
+          { projectId: project.id, ...input },
+          project.path,
+          names,
+        )
+      ).title,
+    ).toBe(title);
+});
+
+test("loudness checks read as measurements and only gain changes stay visible as edits", async () => {
+  const calls = toolCalls(project.path);
+  const rows = [];
+  for (const [args, question, done] of [
+    [{}, "Measure mix loudness?", "Measured mix loudness"],
+    [
+      { jobId: "recent" },
+      "Measure export loudness?",
+      "Measured export loudness",
+    ],
+    [
+      { path: "/renders/Review.wav" },
+      "Measure export loudness?",
+      "Measured export loudness",
+    ],
+    [
+      { clipIds: ["voice"] },
+      "Normalize clip loudness?",
+      "Normalized clip loudness",
+    ],
+    [
+      { clipIds: ["voice"], mode: "even" },
+      "Even out clip levels?",
+      "Evened out clip levels",
+    ],
+  ] as const) {
+    const input = { projectId: project.id, ...args };
+    const approval = await toolApproval(
+      tool("audio_loudness"),
+      input,
+      project.path,
+    );
+    expect(approval.title).toBe(question);
+    const started = calls.start("a", "cutroom_studio: audio_loudness", input);
+    const row = agentMessageSchema.parse(calls.finish(started.id, "{}", false));
+    const { verb, object } = describeTool(row);
+    expect(`${verb} ${object}`).toBe(done);
+    rows.push(row);
+  }
+  expect(summarizeSteps(rows).shown).toEqual(rows.slice(3));
+});
+
+test("tightening pauses never reads as cutting words", async () => {
+  const detail = async (wordIds?: string[]) =>
+    (
+      await toolApproval(
+        tool("transcript_edit"),
+        {
+          projectId: project.id,
+          transcriptId: "t",
+          action: "tighten",
+          leave: 0.25,
+          ...(wordIds && { wordIds }),
+        },
+        project.path,
+        names,
+      )
+    ).detail;
+  expect(await detail(["w1", "w2"])).toBe(
+    "Shorten pauses to 0.25 s across 2 words",
+  );
+  expect(await detail()).toBe("Shorten pauses to 0.25 s");
 });
 
 test("native and outside tools ask in plain words", async () => {

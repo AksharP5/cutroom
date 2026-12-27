@@ -152,6 +152,40 @@ test("Place on top from Media keeps the interview and its sound intact, and the 
   await expect.poll(clips).toEqual(interview);
 });
 
+test("Place on top and Add title go above footage on a higher track, where they show", async ({
+  page,
+  request,
+}) => {
+  const { api, clips, place, seek } = await open(page, request);
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${api}/timeline`)).json(),
+  );
+  const covered = await request.post(`${api}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: [
+        { type: "setTrack", index: 4, kind: "video" },
+        {
+          type: "insert",
+          track: 4,
+          at: 0,
+          clip: { kind: "image", src: "still.png", duration: 180 },
+        },
+      ],
+    },
+  });
+  expect(covered.ok(), await covered.text()).toBe(true);
+  await expect(page.locator(".tl-lanes [data-clip]")).toHaveCount(3);
+  await seek("00000100");
+  // V2 is empty, but the still on V3 would hide anything there.
+  await place("still.png", "Place on top");
+  const placed = [...interview, ["image", 4, 0, 180], ["image", 5, 30, 150]];
+  await expect.poll(clips).toEqual(placed);
+  await page.getByRole("region", { name: "Timeline" }).focus();
+  await page.keyboard.press("Alt+Shift+T");
+  await expect.poll(clips).toEqual([...placed, ["element", 6, 30, 150]]);
+});
+
 test("Place on a free track puts music beside the voice and leaves the playhead where it is", async ({
   page,
   request,

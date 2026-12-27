@@ -79,6 +79,36 @@ test("only video clips have a background, and refine needs Remove first", () => 
   ).toThrow();
 });
 
+test("a clip with a speed ramp keeps its background until the ramp is gone", () => {
+  const remove = {
+    type: "setClip",
+    clipId: "shot",
+    background: { mode: "remove" },
+  } as const;
+  const ramped = edit(page(shot), [
+    { type: "setSpeed", clipId: "shot", preset: "slow-mo-hit" },
+  ]);
+  expect(() => edit(ramped, [remove])).toThrow(
+    "Clip shot has a speed ramp. Set a constant speed before removing its background.",
+  );
+  const constant = edit(ramped, [
+    { type: "setSpeed", clipId: "shot", speed: 1 },
+    remove,
+  ]);
+  expect(background(constant)).toEqual({ shrink: 1, soften: 1 });
+  // A project saved with both can go back to Keep.
+  const both = ramped.replace(
+    'id="shot"',
+    'id="shot" data-cutroom-matte="shrink:1;soften:1"',
+  );
+  expect(background(both)).toEqual({ shrink: 1, soften: 1 });
+  expect(
+    background(
+      edit(both, [{ type: "setClip", clipId: "shot", background: null }]),
+    ),
+  ).toBeNull();
+});
+
 test("a removed clip stays drawable by the footage pipeline and goes to frame capture for export", () => {
   const removed = edit(page(shot), [
     { type: "setClip", clipId: "shot", background: { mode: "remove" } },

@@ -1,8 +1,6 @@
 import { TrackGainPreviewSchema } from "./preview";
 import { z } from "zod";
 
-export const FOOTAGE_PIXEL_LIMIT = 1920 * 1080;
-
 /**
  * Which of a composition's clips the footage pipeline may draw in the viewer, as the server's
  * classifier proved them. Everything else stays with HyperFrames, which draws it on top.
@@ -55,4 +53,6 @@ export const PipelineResponseSchema = z.object({
   colours: z.record(z.string(), FootageColourSchema).default({}),
   /** Sources the pipeline cannot draw, including alternates not mounted in the composition. */
   sourceRefusals: z.record(z.string(), z.string()).default({}),
+  /** Files among those that the pipeline draws once their editing proxy is made. */
+  preparing: z.array(z.string()).default([]),
 });

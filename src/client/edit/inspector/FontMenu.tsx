@@ -5,6 +5,7 @@ import { ApiError, api, json, reportCommittedEntry } from "../../api";
 import { queueNoteChange } from "../noteStore";
 import { Modal } from "../../components/Modal";
 import { SelectMenu } from "../../components/SelectMenu";
+import { showToast } from "../../workspace";
 import {
   FONT_FILE_BYTES,
   FONT_FILE_EXTENSIONS,
@@ -49,17 +50,22 @@ const googleFamilies = () => {
  */
 export function FontMenu({
   projectId,
+  label = "Font",
   value,
   fonts,
   unset,
+  shown,
   disabled,
   onChange,
 }: {
   projectId: string;
+  label?: string;
   value: string | null;
   fonts: readonly string[];
-  /** The label for no font of its own, such as Auto. */
-  unset: string;
+  /** The label for no font of its own, such as Auto, where that is a choice. */
+  unset?: string;
+  /** The family drawn while it has none of its own. */
+  shown?: string;
   disabled: boolean;
   onChange(font: string | null): void;
 }) {
@@ -67,11 +73,12 @@ export function FontMenu({
   return (
     <>
       <SelectMenu
-        label="Font"
+        label={label}
         value={value ?? ""}
+        unset={shown}
         disabled={disabled}
         options={[
-          { value: "", label: unset },
+          ...(unset ? [{ value: "", label: unset }] : []),
           // A family just added shows before the timeline reads it back.
           ...(value === null || fonts.includes(value)
             ? fonts
@@ -155,6 +162,7 @@ function AddFontDialog({
       // Closing the dialog first leaves the clip's font alone.
       if (open.current) onAdded(added.families[0]!);
     } catch (failure) {
+      if (!open.current) return showToast(message(failure));
       setError(message(failure));
       setBusy(false);
     }

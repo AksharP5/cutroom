@@ -1,22 +1,19 @@
 import { randomUUID } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  open,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, open, rename, rm, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
   extractMediaMetadata,
   videoStartOnMediaTimeline,
 } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { hasCode } from "../../local/mediaImport.ts";
+import { writeFileAtomically } from "../atomicWrite.ts";
 import type { Project } from "../../shared/project.ts";
 import { HttpError } from "../../shared/errors.ts";
+import { tiedBun } from "../tied.ts";
+import { ownerMark } from "../unfinished.ts";
 import { mediaKind } from "../../shared/media.ts";
 import {
   MATTE_MODEL,
@@ -85,12 +82,16 @@ interface SourceFrames extends ReturnType<typeof matteSource> {
 
 interface Job extends MatteJob {
   project: MatteProject;
-  /** The composition whose clips asked for it, so a later read of that timeline can let it go. */
-  composition?: string;
+  /** The compositions whose clips need it. It is let go once none of their timelines does. */
+  compositions?: Set<string>;
   source: SourceFrames;
   startedAt?: number;
   endedAt?: number;
   stop?: () => void;
+  /** Settles once a job told to stop has kept the frames it made. */
+  stopping?: Promise<void>;
+  /** The source could not be read, so the job only says why. */
+  unread?: true;
 }
 
 /** `00-01-02` for 62 seconds: a time a file name can carry. */
@@ -204,6 +205,8 @@ export function createMatteService(options: MatteServiceOptions = {}) {
   let model: MatteModelState | null = null;
   let download: AbortController | null = null;
   let running: Job | null = null;
+  /** Settles when the running job has ended. */
+  let ended = Promise.resolve();
   let closed = false;
 
   const modelState = async (): Promise<MatteModelState> => {
@@ -245,10 +248,12 @@ export function createMatteService(options: MatteServiceOptions = {}) {
         ({
           project: _p,
           source,
-          composition: _c,
+          compositions: _c,
           startedAt,
           endedAt,
           stop: _stop,
+          stopping: _stopping,
+          unread: _unread,
           ...job
         }) => ({
           revision: source.revision,
@@ -323,9 +328,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
         const previous = await readManifest(project);
         const next = change(previous);
         const path = await projectPath(project, MATTE_MANIFEST, true);
-        const partial = `${path}.${randomUUID()}.part`;
-        await writeFile(partial, `${JSON.stringify(next, null, 2)}\n`);
-        await rename(partial, path);
+        await writeFileAtomically(path, `${JSON.stringify(next, null, 2)}\n`);
         const kept = new Set(next.mattes.map(({ file }) => file));
         const dropped = new Set(
           previous.mattes
@@ -436,7 +439,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     }
     running = next;
     // Any failure, such as the project folder disappearing, ends as this job's error.
-    void run(next)
+    ended = run(next)
       .catch((error: unknown) =>
         fail(next, error instanceof Error ? error.message : String(error)),
       )
@@ -459,10 +462,10 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     const to = source.start + (job.first + job.frames) / source.rate;
     const name = basename(source.path, extname(source.path));
     const folder = await projectPath(project, MATTES_FOLDER, true);
-    await mkdir(folder, { recursive: true });
+    await mkdirWithinProjectAsync(project.path, folder);
     // FFmpeg writes into a file this service just created, never through a name that may already
     // be a link; the finished matte is renamed to a free name.
-    const output = join(folder, `.${randomUUID()}.part.mp4`);
+    const output = join(folder, `.${ownerMark()}-${randomUUID()}.part.mp4`);
     await (await open(output, "wx")).close();
     if (closed || !jobs.includes(job)) {
       await rm(output, { force: true });
@@ -487,16 +490,14 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     job.startedAt = Date.now();
     changed(project.id);
     const child = Bun.spawn(
-      [
-        process.execPath,
-        fileURLToPath(new URL("./worker.ts", import.meta.url)),
-      ],
+      [...tiedBun, fileURLToPath(new URL("./worker.ts", import.meta.url))],
       { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: process.env },
     );
     let stopped = false;
     let killer: ReturnType<typeof setTimeout> | undefined;
     job.stop = () => {
       stopped = true;
+      job.stopping = ended;
       child.kill("SIGTERM");
       killer ??= setTimeout(() => child.kill("SIGKILL"), STOP_TIMEOUT_MS);
     };
@@ -640,6 +641,49 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     });
   };
 
+  /** Records why a source cannot be read as a failed job, which its clips then show. */
+  const refuse = async (
+    project: MatteProject,
+    { src }: MatteRequest,
+    error: unknown,
+  ) => {
+    const revision = await currentRevision(project, src).catch(() => "");
+    const every = {
+      start: 0,
+      rate: 1,
+      count: Number.MAX_SAFE_INTEGER,
+    };
+    const at = jobs.findIndex(
+      (job) => job.unread && job.project.id === project.id && job.src === src,
+    );
+    if (at >= 0) jobs.splice(at, 1);
+    jobs.push({
+      id: randomUUID(),
+      project,
+      src,
+      ...every,
+      first: 0,
+      frames: every.count,
+      done: 0,
+      status: "failed",
+      elapsed: 0,
+      error: error instanceof Error ? error.message : String(error),
+      unread: true,
+      source: {
+        ...every,
+        absolute: "",
+        path: src,
+        revision,
+        size: 0,
+        mtimeMs: 0,
+        still: true,
+        rateText: "1",
+        variable: false,
+      },
+    });
+    changed(project.id);
+  };
+
   const service = {
     status,
 
@@ -648,7 +692,12 @@ export function createMatteService(options: MatteServiceOptions = {}) {
      * no job. A range that failed is asked again only with `retry`.
      */
     async queue(project: MatteProject, request: MatteRequest) {
-      const source = await sourceFrames(project, request.src);
+      const source = await sourceFrames(project, request.src).catch(
+        async (error: unknown) => {
+          await refuse(project, request, error);
+          throw error;
+        },
+      );
       const first = source.still
         ? 0
         : Math.min(source.count - 1, matteFrameAt(source, request.from));
@@ -666,7 +715,11 @@ export function createMatteService(options: MatteServiceOptions = {}) {
       const current = (job: Job) => job.source.revision === source.revision;
       // Results for an older version of the file, and failures being retried, are forgotten.
       for (const job of jobs.filter(mine))
-        if (!current(job) || (request.retry && job.status === "failed")) {
+        if (
+          !current(job) ||
+          job.unread ||
+          (request.retry && job.status === "failed")
+        ) {
           job.stop?.();
           jobs.splice(jobs.indexOf(job), 1);
         }
@@ -676,12 +729,18 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           !["done", "stopped"].includes(job.status) &&
           current(job),
       );
+      if (request.composition)
+        for (const job of busy)
+          if (job.first < end && job.first + job.frames > first)
+            job.compositions?.add(request.composition);
       const covered = [...fresh(await readManifest(project), source), ...busy];
       for (const [gapFirst, gapEnd] of missing(covered, first, end))
         jobs.push({
           id: randomUUID(),
           project,
-          composition: request.composition,
+          ...(request.composition && {
+            compositions: new Set([request.composition]),
+          }),
           source,
           src: source.path,
           start: source.start,
@@ -718,9 +777,10 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     },
 
     /**
-     * Stops the jobs a composition's clips asked for that none of `needed` covers any more: the
-     * clip went back to Keep, was deleted, or an undo took its Remove away. Frames already made
-     * are kept.
+     * Stops the jobs a composition's clips asked for that neither `needed` nor another
+     * composition covers any more: the clip went back to Keep, was deleted, or an undo took its
+     * Remove away. Wait for a stopped worker to save its frames before a rapid switch back
+     * to Remove can count them or request what is missing.
      */
     async release(
       project: MatteProject,
@@ -739,12 +799,16 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           ),
         ),
       );
+      // Only one job runs at a time. Drop all unwanted queued work before
+      // waiting for that worker, or it can start the next job on its way out.
+      let stopping: Promise<void> | undefined;
       for (const job of jobs.filter(
         (job) =>
           job.project.id === project.id &&
-          job.composition === composition &&
+          (job.compositions?.has(composition) || job.stopping) &&
           (job.status === "waiting" ||
             job.status === "needs-model" ||
+            job.status === "failed" ||
             job.status === "running"),
       )) {
         const used = needed.some(
@@ -754,11 +818,19 @@ export function createMatteService(options: MatteServiceOptions = {}) {
             job.first + job.frames >
               Math.floor((need.from - job.start) * job.rate + 1e-6),
         );
-        if (used) continue;
-        if (job.stop) job.stop();
-        else jobs.splice(jobs.indexOf(job), 1);
+        if (used) {
+          stopping ??= job.stopping;
+          continue;
+        }
+        if (!job.compositions?.delete(composition) || job.compositions.size)
+          continue;
+        if (job.status === "running") {
+          job.stop?.();
+          stopping = ended;
+        } else jobs.splice(jobs.indexOf(job), 1);
         changed(project.id);
       }
+      await stopping;
     },
 
     /** The fresh mattes of a source, for the viewer and export. */
@@ -791,7 +863,11 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           ? null
           : {
               status: "failed",
-              error: error instanceof Error ? error.message : String(error),
+              error: hasCode(error, "ENOSPC", "EDQUOT")
+                ? "The disk is full. Free some space, then try again."
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
             };
       } finally {
         download = null;

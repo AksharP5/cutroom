@@ -730,6 +730,69 @@ test("Space while the picture is taking an edit plays once it has, Space again t
   }
 });
 
+test("Play pressed while a timeline is being read runs from the place it was left on, unless pressed again or the project closes", () => {
+  const globals = globalThis as Record<string, unknown>;
+  const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
+  globals.requestAnimationFrame = () => 1;
+  globals.cancelAnimationFrame = () => {};
+  const player = createTransport();
+  const state = () => player.use.getState();
+  const read = () =>
+    player.setTimeline({
+      fps: { num: 30, den: 1 },
+      duration: 300,
+      range: { in: null, out: null },
+    });
+  try {
+    player.open();
+    player.dispatch({ type: "toggle" });
+    const opened = player.open();
+    player.seek(0);
+    expect(state()).toMatchObject({
+      state: { kind: "stopped" },
+      starting: true,
+    });
+    read();
+    player.seek(90);
+    opened();
+    expect(state()).toMatchObject({
+      state: { kind: "playing" },
+      frame: 90,
+      starting: false,
+    });
+
+    player.dispatch({ type: "stop" });
+    const again = player.open();
+    player.dispatch({ type: "toggle" });
+    player.dispatch({ type: "toggle" });
+    again();
+    expect(state().state.kind).toBe("stopped");
+
+    const forward = { type: "shuttle", dir: "forward", fast: false } as const;
+    const pressedL = player.open();
+    player.dispatch(forward);
+    player.dispatch(forward);
+    expect(state().state.kind).toBe("stopped");
+    pressedL();
+    expect(state().state).toMatchObject({ dir: "forward", speed: 2 });
+
+    player.dispatch({ type: "stop" });
+    const pressedK = player.open();
+    player.dispatch(forward);
+    player.dispatch({ type: "stop" });
+    pressedK();
+    expect(state().state.kind).toBe("stopped");
+
+    player.open();
+    player.dispatch({ type: "toggle" });
+    player.close();
+    player.open()();
+    expect(state().state.kind).toBe("stopped");
+  } finally {
+    [globals.requestAnimationFrame, globals.cancelAnimationFrame] = saved;
+  }
+});
+
 test("a shuttle keeps running when the first animation frame timestamp precedes its start", () => {
   const globals = globalThis as Record<string, unknown>;
   const saved = [globals.requestAnimationFrame, globals.cancelAnimationFrame];
