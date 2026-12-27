@@ -3,6 +3,7 @@ import {
   STUDIO_SIGNATURE_MANIFEST_PATHS,
 } from "@hyperframes/studio-server";
 import { scopeCssToComposition } from "@hyperframes/core/compiler";
+import { readClipTiming } from "@hyperframes/parsers";
 import { unfingerprinted } from "./previewTimingPolicy";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
@@ -40,6 +41,7 @@ import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { trackStackingStyle } from "../timeline/composition";
+import { starterTimelineCssVersions } from "../projects/store";
 import { HIDDEN_AUDIO_RULE } from "../timeline/transitions";
 import { soundSrc } from "./soundPreview";
 import { hfReferences, isGeneratedHfId } from "./hfReferences";
@@ -48,6 +50,43 @@ import type { Project } from "../../shared/project";
 import { CaptionsSchema } from "../../shared/captions";
 import { placedCaptions } from "../captions/project";
 import { captionAppearance, renderCaptions } from "../captions/captions";
+
+/**
+ * A first cut adds track rules ahead of the starter sheet. The compiler merges
+ * sheets at the first one's position, so that would reload the playing page.
+ * A lone video has nothing to stack against. Give its preview the same rule
+ * up front, leaving the file and any authored layer order alone.
+ */
+export function prepareFootagePreview(document: Document) {
+  const sheet = document.head.querySelector("style");
+  const stage = document.body.firstElementChild;
+  if (
+    !sheet ||
+    sheet.hasAttributes() ||
+    !starterTimelineCssVersions.includes(
+      sheet.textContent?.trimStart() ?? "",
+    ) ||
+    !stage?.matches(
+      'main#main.stage[data-composition-id="main"][data-no-timeline]:only-child',
+    ) ||
+    document.querySelector(
+      "link, style ~ style, body style, [data-composition-src]",
+    )
+  )
+    return;
+  let video: Element | undefined;
+  for (const clip of stage.children) {
+    if (clip.matches("audio:not([controls])")) continue;
+    if (video || !clip.matches("video[data-start][data-track-index]")) return;
+    video = clip;
+  }
+  if (!video) return;
+  const { trackIndex } = readClipTiming(video);
+  document.head.insertAdjacentHTML(
+    "afterbegin",
+    trackStackingStyle("main", [trackIndex]) + "\n",
+  );
+}
 
 /** HyperFrames' marks of a scene's parts and their manifest in a preview document. */
 const SCENE_PART_ATTR = "data-hf-scene";
