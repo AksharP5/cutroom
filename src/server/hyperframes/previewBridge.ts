@@ -3354,8 +3354,13 @@ function installPreviewBridge(
         if (late >= 0) void audio.play().catch(() => {});
         return false;
       }
-      audio.playbackRate = rate * Math.min(2, Math.max(0.5, 1 + late * 5));
-      return Math.abs(late) < IN_STEP;
+      // The media clock moves in blocks. Chasing its jitter can interrupt the first word.
+      const inStep = Math.abs(late) < IN_STEP;
+      const speed = inStep
+        ? rate
+        : rate * Math.min(2, Math.max(0.5, 1 + late * 5));
+      if (audio.playbackRate !== speed) audio.playbackRate = speed;
+      return inStep;
     };
     while (
       !retired &&
