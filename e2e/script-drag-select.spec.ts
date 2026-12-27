@@ -553,6 +553,31 @@ test("hidden cut words stay out of Restore across a reload until shown again", a
   ]);
 });
 
+test("hiding a cut keeps later rows lined up and selection skips the hidden word", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => `word${i}`, 150, 0.2);
+  await waitForPreview(page);
+  const word = (i: number) => panel.locator(`[data-word-id="w${i}"]`);
+  await word(4).click({ modifiers: ["Shift"] });
+  await expect(word(4)).toHaveClass(/word-cut/);
+  await waitForPreview(page);
+  const row = panel
+    .locator(".script-run")
+    .nth(1)
+    .locator("[data-word-id]")
+    .first();
+  const start = await row.textContent();
+  await word(4).click();
+  await panel.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(word(4)).toHaveCount(0);
+  await expect(row).toHaveText(start!);
+  await word(5).click();
+  await page.keyboard.press("Shift+ArrowLeft");
+  expect(await selectedWords(page)).toEqual(["word3", "word5"]);
+});
+
 test("click selects spoken and cut words, Shift-click edits only the word under the pointer", async ({
   page,
   request,

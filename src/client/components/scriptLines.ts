@@ -141,24 +141,23 @@ export function keepWordRows(
   return { ...next, lines };
 }
 
-/** Hide after laying out the text so a hidden passage never changes later paragraph breaks. */
-export function visibleScript(
-  script: Script,
-  hidden: ReadonlySet<string>,
-): Script {
+/** Keep page positions for layout. Selection and playback use contiguous visible positions. */
+export function visibleScript(script: Script, hidden: ReadonlySet<string>) {
   const words: ScriptWord[] = [];
   const lines: ScriptLine[] = [];
+  const positions: number[] = [];
   for (const line of script.lines) {
     const start = words.length;
-    for (const word of line.words)
-      if (!hidden.has(word.id))
-        words.push(
-          word.index === words.length ? word : { ...word, index: words.length },
-        );
-    if (start !== words.length || !line.words.length)
-      lines.push({ ...line, words: words.slice(start) });
+    for (const word of line.words) {
+      if (hidden.has(word.id)) continue;
+      positions[word.index] = words.length;
+      words.push(
+        word.index === words.length ? word : { ...word, index: words.length },
+      );
+    }
+    if (start !== words.length || !line.words.length) lines.push(line);
   }
-  return { lines, words, playing: script.playing };
+  return { lines, words, playing: script.playing, positions };
 }
 
 /**
