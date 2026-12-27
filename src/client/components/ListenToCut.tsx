@@ -3,7 +3,6 @@ import { Play, Stop } from "@phosphor-icons/react";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
 import { sourcePlayer } from "../edit/source";
 import { transport } from "../edit/transport";
-import { blurPointerButton } from "../keymap";
 import { waitForRetry } from "../mediaAsset";
 import { loadChunk } from "../scrubAudio/chunks";
 import { CHUNK_SAMPLES } from "../scrubAudio/render";
@@ -207,10 +206,7 @@ export function ListenToCut({
       ref={control}
       className="text-button script-listen"
       disabled={disabled}
-      onClick={(event) => {
-        blurPointerButton(event);
-        void listen();
-      }}
+      onClick={() => void listen()}
       data-tip={
         playing
           ? "Stop listening"
