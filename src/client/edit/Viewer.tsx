@@ -116,6 +116,31 @@ const READY_TIMEOUT = 15_000;
 const PIPELINE_DRAW_TIMEOUT = 1_000;
 /** Send only the sounds near the playhead, even for a feature-length timeline. */
 const EXPECTED_SECONDS = 8;
+/** A visual-only save can leave the native player with exactly the right audio. */
+function nativeSoundMatches(before: Timeline, after: Timeline, from: number) {
+  const sounds = (clip: Timeline["clips"][number]) =>
+    clip.hasAudio || isAudioKind(clip.kind) || clip.kind === "composition";
+  const old = before.clips.filter(sounds);
+  const next = after.clips.filter(sounds);
+  // A newly recorded take behind the playhead cannot be heard on a forward pass.
+  if (!old.length)
+    return next.every(
+      (clip) => clip.kind === "voiceover" && clip.start + clip.duration <= from,
+    );
+  if (
+    old.some((clip) => clip.kind === "composition") ||
+    !sameValue(old, next) ||
+    !sameValue(before.fps, after.fps) ||
+    !sameValue(before.main, after.main) ||
+    !sameValue(before.authoredAudioGroups, after.authoredAudioGroups)
+  )
+    return false;
+  const used = new Set(old.map((clip) => clip.track));
+  const mixed = (track: Timeline["tracks"][number]) =>
+    track.kind === "audio" || used.has(track.index);
+  return sameValue(before.tracks.filter(mixed), after.tracks.filter(mixed));
+}
+
 /**
  * Warm one candidate over the last confirmed picture. Only a visible paint can
  * confirm its replacement; a failed or superseded candidate is retired.
@@ -1304,12 +1329,7 @@ export function Viewer({
   } | null>(null);
   /** The timeline as last saved, whose clips the page most likely has. */
   const lastSaved = useRef<Timeline | null>(null);
-  /** A recording can add an audio track and require a new page, even on a silent film. */
-  const addedTake = useRef<{
-    before: string;
-    after: string;
-    end: number;
-  } | null>(null);
+  const previousView = useRef<ReturnType<typeof savedView>>(null);
   /** The timeline a page played before it took newer sounds. */
   const beneathTimeline = useRef<{
     preview: ReturnType<typeof connectPreview>;
@@ -1559,29 +1579,7 @@ export function Viewer({
       ahead = false;
       if (edited) {
         keepOwn();
-        addedTake.current = null;
-        if (
-          !usePipeline.getState().active &&
-          last &&
-          clips.length === last.timeline.clips.length + 1
-        ) {
-          const take = clips.find((clip) => clip.kind === "voiceover");
-          if (
-            take &&
-            !last.timeline.clips.some(
-              (clip) => clip.hasAudio || clip.kind === "composition",
-            ) &&
-            sameValue(
-              clips.filter((clip) => clip !== take),
-              last.timeline.clips,
-            )
-          )
-            addedTake.current = {
-              before: last.revision,
-              after: view.revision,
-              end: take.start + take.duration,
-            };
-        }
+        previousView.current = last;
       }
       last = view;
       if (!edited || !usePipeline.getState().active) return;
@@ -1684,25 +1682,26 @@ export function Viewer({
       const { confirmed } = shownHandoff.current;
       const stale = native && confirmed && !owner.current.currentDocument;
       if (!saving && !refresh.current?.busy() && !stale) return null;
-      // Past a new take, an otherwise unchanged silent page can play even if a missing
-      // video holds up its replacement. A loop or Play Around could return to the take.
-      const take = addedTake.current;
+      // Reuse only the exact page and mix that preceded this save. A failed picture
+      // refresh must not silence playback, or let sound from an older cut through.
+      const before = previousView.current;
+      const after = savedView();
       if (
         native &&
         !saving &&
-        !quick &&
-        take &&
-        take.after === savedView()?.revision
+        before &&
+        after &&
+        before.composition === after.composition
       ) {
         const preview = shownPreview()?.preview;
         const { frame, loop, span, duration } = useTransport.getState();
+        const from =
+          !quick && !loop && !span && frame < duration - 1 ? frame : 0;
         if (
-          preview?.saved?.timeline === take.before &&
+          preview?.saved?.timeline === before.revision &&
           preview.heard === preview.saved.source &&
-          !loop &&
-          !span &&
-          frame >= take.end &&
-          frame < duration - 1
+          !preview.beneath &&
+          nativeSoundMatches(before.timeline, after.timeline, from)
         )
           return null;
       }
