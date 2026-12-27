@@ -875,3 +875,77 @@ test("dragging a clip on the picture with its Position row selected moves its wh
   await page.keyboard.press("Control+z");
   await expect.poll(path).toEqual(before);
 });
+
+test("ripple cut and paste act on the selected keyframe without removing its clip", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Diamond cut", width: 640, height: 360, duration: 2 },
+    box.replace(
+      'data-track-index="0"',
+      'data-track-index="0" data-cutroom-keyframes="position 0 0 0, 0.333333 100 0"',
+    ),
+  );
+  const frames = async () =>
+    (
+      await readTimeline(request, project.id)
+    ).clips[0]?.keyframes?.position?.map(({ frame }) => frame);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await page.locator('[data-row-keyframe="position:10"]').click();
+  await page.keyboard.press("Control+Shift+x");
+  await expect.poll(frames).toEqual([0]);
+  await seekFrame(page, 25);
+  await page.keyboard.press("Control+v");
+  await expect.poll(frames).toEqual([0, 25]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(frames).toEqual([0]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(frames).toEqual([0, 10]);
+});
+
+test("pasting copied keyframes without a target never pastes an older clip", async ({
+  page,
+  request,
+}) => {
+  const project = await createPositionProject(
+    request,
+    { name: "Diamond paste", width: 640, height: 360, duration: 2 },
+    box.replace(
+      'data-track-index="0"',
+      'data-track-index="0" data-cutroom-keyframes="position 0 0 0, 0.333333 100 0"',
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const clip = page.locator('[data-clip="box"]');
+  await clip.click();
+  const copied = page.waitForResponse("**/timeline/copy");
+  await page.keyboard.press("Control+c");
+  expect((await copied).ok()).toBe(true);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  await page.locator('[data-row-keyframe="position:10"]').click();
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-clip].selected")).toHaveCount(0);
+  await seekFrame(page, 25);
+  const before = await readTimeline(request, project.id);
+  await page.keyboard.press("Control+v");
+  await expect(
+    page.getByText("Select a picture clip at the playhead to paste keyframes"),
+  ).toBeVisible();
+  await page.keyboard.press("Control+Shift+v");
+  await expect(page.getByText("Copy clips before inserting")).toBeVisible();
+  expect(await readTimeline(request, project.id)).toEqual(before);
+  await clip.click();
+  await page.keyboard.press("Control+v");
+  await expect
+    .poll(async () =>
+      (
+        await readTimeline(request, project.id)
+      ).clips[0]?.keyframes?.position?.map(({ frame }) => frame),
+    )
+    .toEqual([0, 10, 25]);
+});

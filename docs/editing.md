@@ -152,7 +152,7 @@ To work on one property at a time, open the clip: press the arrow beside its nam
 - Click a keyframe to select it and move the playhead there. Shift- or Ctrl-click adds one, a drag from empty space selects what it crosses, and a property's name selects its whole row.
 - Drag a selected keyframe to move the selection together. It stops at the clip's ends and beside a keyframe that stays, and with snapping on it lands on the playhead or another keyframe.
 - Comma and period move the selection a frame, or five with Shift.
-- Ctrl+C and Ctrl+V paste the selection at the playhead with its spacing, on this clip or another selected one. Ctrl+X cuts it.
+- Ctrl+C and Ctrl+V paste the selection at the playhead with its spacing, on this clip or another selected picture clip under the playhead. Ctrl+X and Ctrl+Shift+X cut the selected keyframes and leave the clip in place. Copying keyframes replaces the previous clip on this project’s clipboard.
 - To move a whole path across the picture, press Position to select its row, then drag the clip on the picture. Every Position keyframe moves by the same amount in one undo step, and the arrow keys then nudge the path.
 - Delete removes it, and right-click sets its ease. While keyframes are selected these keys leave the clip alone; Esc goes back to the clip.
 
