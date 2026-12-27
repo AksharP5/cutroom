@@ -595,6 +595,66 @@ test("click selects spoken and cut words, Shift-click edits only the word under 
   await expect(cutWords).toHaveText(["charlie", "echo"]);
 });
 
+test("right-click edits the selected passage or just the word outside it", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const cut = panel.locator(".word-cut");
+  const select = async () => {
+    await dragWords(page, "charlie", "echo");
+    await page.mouse.up();
+  };
+  await select();
+  await word("golf").click({ button: "right" });
+  await expect(cut).toHaveText(["golf"]);
+  await word("golf").click({ button: "right" });
+  await expect(cut).toHaveCount(0);
+
+  await select();
+  // The highlighted space between two words belongs to the selection too.
+  const left = (await word("charlie").boundingBox())!;
+  const right = (await word("delta").boundingBox())!;
+  await page.mouse.click(
+    (left.x + left.width + right.x) / 2,
+    left.y + left.height / 2,
+    { button: "right" },
+  );
+  await expect(cut).toHaveText(["charlie", "delta", "echo"]);
+  await select();
+  await word("delta").click({ button: "right" });
+  await expect(cut).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cut).toHaveText(["charlie", "delta", "echo"]);
+});
+
+test("right-click previews only matching words in a mixed selection and Escape cancels", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const word = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const cut = panel.locator(".word-cut");
+  await word("delta").click({ button: "right" });
+  await expect(cut).toHaveText(["delta"]);
+  await dragWords(page, "echo", "charlie");
+  await page.mouse.up();
+  await word("echo").hover();
+  await page.mouse.down({ button: "right" });
+  await expect(panel.getByText("Release to cut 2 words")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.up({ button: "right" });
+  expect(await selectedWords(page)).toEqual(["charlie", "delta", "echo"]);
+  await expect(cut).toHaveText(["delta"]);
+  await word("delta").click({ button: "right" });
+  await expect(cut).toHaveCount(0);
+});
+
 test("Shift-drag follows a cut in another timeline and waits for it before playing", async ({
   page,
   request,

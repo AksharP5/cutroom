@@ -3294,6 +3294,12 @@ button.chat-steps[data-finished]:hover {
     0.2em 0 var(--text-primary);
   color: var(--surface-ground);
 }
+/* Include the painted space between selected words in the click target. */
+.script-run:hover .word-selected::after {
+  content: "";
+  position: absolute;
+  inset: 0 -0.2em;
+}
 /* A paper ring would cover a narrow word on a paper band. */
 .transcript-words button.word-selected:focus-visible {
   outline: var(--stroke-hair) solid var(--surface-ground);

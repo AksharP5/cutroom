@@ -600,7 +600,9 @@ Click a word to select it and see its frame. Click a struck word to select it an
 
 Click the same word again to clear a single selection without moving the playhead. After clicking a word, press Space to play, pause or resume the active viewer. When timeline playback starts, a single click on a spoken word gives way to the playback highlight. The highlight follows the speech without selecting words for Cut. Ranges and struck words stay selected. If you use Tab to reach another word, Space selects it.
 
-**Shift-click** a word to cut it or a struck word to restore it. Shift-drag to edit a passage in one undo step. Start on a struck word to restore only struck words, or on a word that plays to cut only words that play. The highlight previews the edit. Release in the text or just past the end of a line to apply it. Press Esc or drag outside the transcript to cancel.
+**Right-click** a word to cut it or a struck word to restore it. Right-click inside a selection to edit the passage in one undo step. If the selection contains both kinds, right-click a spoken word to cut only the spoken words, or a struck word to restore only the struck words. Right-clicking outside the selection edits just the word you clicked.
+
+Shift-click always edits one word. Shift-drag to edit a passage in one undo step. Start on a struck word to restore only struck words, or on a word that plays to cut only words that play. The highlight previews the edit. Release in the text or just past the end of a line to apply it. Press Esc or drag outside the transcript to cancel.
 
 **Listen** is available when the selection includes cut words. It pauses the viewer and plays the whole selection from the original recording, skipping hidden words and the gaps between separate matches. Select just one word to hear three quarters of a second on either side. Playing the timeline or source again stops Listen.
 
