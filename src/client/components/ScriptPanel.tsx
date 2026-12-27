@@ -30,7 +30,7 @@ import { z } from "zod";
 import {
   MediaListSchema,
   RunningWorkSchema,
-  TranscriptEditSchema,
+  transcriptChangesSchema,
   TranscriptFillSchema,
   TranscriptImportedSchema,
   TranscriptJobSchema,
@@ -1783,12 +1783,13 @@ export const ScriptPanel = memo(function ScriptPanel({
         ...view
       } = await api(
         `/projects/${projectId}/transcripts/${active.id}/cuts`,
-        TranscriptEditSchema,
+        transcriptChangesSchema(active),
         json("POST", {
           ...input,
           ...(wordIds.length && { wordIds }),
           expectedVersion: source,
           expectedWordsVersion: active.wordsVersion,
+          positionsOnly: true,
           captionTimes: [
             frameTime(frame, fps),
             word?.timelineStart ?? [],

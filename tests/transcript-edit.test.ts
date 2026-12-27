@@ -15,6 +15,8 @@ import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import {
   MediaListSchema,
+  transcriptChangesSchema,
+  TranscriptListSchema,
   TranscriptSchema,
   TranscriptViewSchema,
 } from "../src/shared/project";
@@ -218,13 +220,31 @@ test("a script cut is a ripple delete of the words' frames, one undo step, and r
       { mediaPath: "footage.mp4", words },
     );
     expect(imported.status).toBe(201);
-    const transcript = TranscriptSchema.parse(await imported.json());
-    const edit = (action: "cut" | "restore") =>
-      fixture.request(
+    const transcript = TranscriptViewSchema.parse(await imported.json());
+    const readScript = async () => {
+      const response = await fixture.request(
+        `/projects/${project.id}/transcripts`,
+      );
+      return TranscriptListSchema.parse(await response.json()).transcripts[0]!;
+    };
+    const edit = async (action: "cut" | "restore") => {
+      const before = await readScript();
+      const response = await fixture.request(
         `/projects/${project.id}/transcripts/${transcript.id}/cuts`,
         "POST",
-        { wordIds: ["three", "four"], action },
+        {
+          wordIds: ["three", "four"],
+          action,
+          expectedWordsVersion: before.wordsVersion,
+          positionsOnly: true,
+        },
       );
+      expect(response.status).toBe(200);
+      const changes = transcriptChangesSchema(before).parse(
+        await response.json(),
+      );
+      expect(changes.words).toEqual((await readScript()).words);
+    };
     const timeline = async () =>
       TimelineViewSchema.parse(
         await (
@@ -242,19 +262,12 @@ test("a script cut is a ripple delete of the words' frames, one undo step, and r
         ],
       );
     const cutIds = async () =>
-      TranscriptViewSchema.array()
-        .parse(
-          (
-            (await (
-              await fixture.request(`/projects/${project.id}/transcripts`)
-            ).json()) as { transcripts: unknown }
-          ).transcripts,
-        )[0]!
-        .words.filter((word) => word.cut)
-        .map(({ id }) => id);
+      (await readScript()).words
+        .filter((word) => word.cut)
+        .map((word) => word.id);
 
     // "three" and "four" play 2 s to 4 s: those frames go, and every track after them moves up.
-    expect((await edit("cut")).status).toBe(200);
+    await edit("cut");
     const [, piece] = await clips();
     expect(piece![0]).toMatch(/^footage-[a-z0-9]{6}$/);
     expect(await clips()).toEqual([
@@ -289,7 +302,7 @@ test("a script cut is a ripple delete of the words' frames, one undo step, and r
     expect(await cutIds()).toEqual(["three", "four"]);
 
     // Restoring lengthens the piece before the words, which joins the piece after it again.
-    expect((await edit("restore")).status).toBe(200);
+    await edit("restore");
     expect(await clips()).toEqual([
       ["footage", 0, 0, 10, 2],
       ["following", 0, 10, 4, 10],

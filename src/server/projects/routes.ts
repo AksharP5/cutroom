@@ -27,6 +27,7 @@ import {
   CreateProjectSchema,
   CutWordsSchema,
   DuplicateTimelineSchema,
+  editedPosition,
   HistoryPageSchema,
   ImportProjectSchema,
   MediaSourcesPageSchema,
@@ -830,8 +831,11 @@ export function createProjectRoutes(
     const transcriptId = c.req.param("transcriptId");
     const body: unknown = await c.req.json();
     const input = parseInput(CutWordsSchema, body);
-    const { captionTimes } = parseInput(
-      z.object({ captionTimes: CaptionTimesSchema }),
+    const { captionTimes, positionsOnly } = parseInput(
+      z.object({
+        captionTimes: CaptionTimesSchema,
+        positionsOnly: z.boolean().optional(),
+      }),
       body,
     );
     const transcript = (await store.document(project)).transcripts.find(
@@ -866,6 +870,11 @@ export function createProjectRoutes(
     );
     // The sentence that names other tracks the cut reached, as a timeline edit's reply has it.
     if (label) c.header(EDIT_SUMMARY_HEADER, encodeURIComponent(label));
+    if (positionsOnly && input.expectedWordsVersion === view.wordsVersion) {
+      const { words, ...edit } = view;
+      const positions = words.map(editedPosition);
+      return c.json({ ...edit, positions });
+    }
     return c.json(view);
   });
   api.get("/projects/:id/history", async (c) => {

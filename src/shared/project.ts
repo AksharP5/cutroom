@@ -81,6 +81,22 @@ export const TranscriptSchema = z.object({
   words: z.array(WordSchema),
   createdAt: z.string(),
 });
+const WordPositionSchema = z.object({
+  cut: z.boolean(),
+  /** Edited timeline edge to seek to for a word omitted from the recording. */
+  cutAt: z.number().optional(),
+  timelineStart: z.number().nullable(),
+  /** Where the word stops on the timeline; null with `timelineStart`. */
+  timelineEnd: z.number().nullable(),
+  /** Under a quarter of the word plays: what a cut beside it left, at any speed. */
+  scrap: z.boolean().optional(),
+  /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
+  afterInsert: z.boolean().optional(),
+  /** Sound in the middle of the gap rules it out as a pause. */
+  soundBefore: z.boolean().optional(),
+  /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */
+  cutAwayAt: z.number().optional(),
+});
 export const TranscriptViewSchema = TranscriptSchema.extend({
   /** Source words and timings, independent of where the timeline plays them. */
   wordsVersion: z.string(),
@@ -107,24 +123,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
       ),
     }),
   ),
-  words: z.array(
-    WordSchema.extend({
-      cut: z.boolean(),
-      /** Edited timeline edge to seek to for a word omitted from the recording. */
-      cutAt: z.number().optional(),
-      timelineStart: z.number().nullable(),
-      /** Where the word stops on the timeline; null with `timelineStart`. */
-      timelineEnd: z.number().nullable(),
-      /** Under a quarter of the word plays: what a cut beside it left, at any speed. */
-      scrap: z.boolean().optional(),
-      /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
-      afterInsert: z.boolean().optional(),
-      /** Sound in the middle of the gap rules it out as a pause. */
-      soundBefore: z.boolean().optional(),
-      /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */
-      cutAwayAt: z.number().optional(),
-    }),
-  ),
+  words: z.array(WordSchema.extend(WordPositionSchema.shape)),
   duration: z.number().nonnegative(),
 });
 /** An import's result: the script, whether it replaced the file's earlier words, and what its captions lost then. */
@@ -153,6 +152,62 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
   /** The pauses Tighten kept, because a clip over them can't be cut there. */
   left: z.number().optional(),
 });
+
+const EditedPositionSchema = z.union([
+  z.tuple([z.number(), z.number()]),
+  WordPositionSchema,
+]);
+
+/** A spoken word usually needs just its two times. Keep all flags for other placements. */
+export function editedPosition(
+  word: TranscriptView["words"][number],
+): z.input<typeof EditedPositionSchema> {
+  const {
+    id: _id,
+    text: _text,
+    start: _start,
+    end: _end,
+    cut,
+    timelineStart,
+    timelineEnd,
+    ...flags
+  } = word;
+  if (
+    !cut &&
+    timelineStart !== null &&
+    timelineEnd !== null &&
+    !Object.keys(flags).length
+  )
+    return [timelineStart, timelineEnd];
+  return { cut, timelineStart, timelineEnd, ...flags };
+}
+
+/** The editor already has the original words. Only their positions change after a cut. */
+export function transcriptChangesSchema(script: TranscriptView) {
+  return TranscriptEditSchema.omit({ words: true })
+    .extend({
+      id: z.literal(script.id),
+      wordsVersion: z.literal(script.wordsVersion),
+      positions: z.array(EditedPositionSchema).length(script.words.length),
+    })
+    .transform(({ positions, ...edit }) => ({
+      ...edit,
+      words: positions.map((position, index) => {
+        const { id, text, start, end } = script.words[index]!;
+        return Array.isArray(position)
+          ? {
+              id,
+              text,
+              start,
+              end,
+              cut: false,
+              timelineStart: position[0],
+              timelineEnd: position[1],
+            }
+          : { id, text, start, end, ...position };
+      }),
+    }));
+}
 /** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
 export const TranscriptListSchema = z.object({
   transcripts: z.array(TranscriptViewSchema),
