@@ -195,7 +195,7 @@ test("the preview joins cuts at whole-sample frame times and leaves partial samp
   }
 });
 
-test("a WAV track whose routing Cutroom saved joins on the first open", async () => {
+test("a 24-bit WAV with saved routing plays the original samples across a split on first open", async () => {
   const fixture = await projectFixture();
   const { store, review, app, request } = fixture;
   const media = createMediaService({});
@@ -218,6 +218,8 @@ test("a WAV track whose routing Cutroom saved joins on the first open", async ()
       "anoisesrc=d=3:r=48000",
       "-ac",
       "2",
+      "-c:a",
+      "pcm_s24le",
       join(project.path, "take.wav"),
     ]);
     const timeline = `/projects/${project.id}`;
@@ -253,16 +255,25 @@ test("a WAV track whose routing Cutroom saved joins on the first open", async ()
     const revision = /"revision":"([0-9a-f]{64})"/.exec(
       await navigation.text(),
     )?.[1];
-    const plan = await app.request(
-      `${page.split("?")[0]}/take.wav?document=open&cutroom-pcm-plan=${revision}`,
-    );
+    const asset = `${page.split("?")[0]}/take.wav?document=open`;
+    const plan = await app.request(`${asset}&cutroom-pcm-plan=${revision}`);
     expect(plan.status).toBe(200);
-    expect(
-      z
-        .object({ pieces: z.array(z.object({ id: z.string() })) })
-        .parse(await plan.json())
-        .pieces.at(0)?.id,
-    ).toBe("voice");
+    const { key, pieces } = z
+      .object({
+        key: z.string(),
+        pieces: z.array(z.object({ id: z.string() })),
+      })
+      .parse(await plan.json());
+    expect(pieces.at(0)?.id).toBe("voice");
+    const source = await readFile(join(project.path, "take.wav"));
+    const split = source.indexOf("data") + 8 + 48000 * 6;
+    const audio = await app.request(`${asset}&cutroom-pcm=${key}`, {
+      headers: { range: `bytes=${split - 13}-${split + 22}` },
+    });
+    expect(audio.status).toBe(206);
+    expect(Buffer.from(await audio.arrayBuffer())).toEqual(
+      source.subarray(split - 13, split + 23),
+    );
   } finally {
     await editor.dispose();
     await media.dispose();
