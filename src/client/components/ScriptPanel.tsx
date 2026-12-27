@@ -1071,20 +1071,23 @@ export const ScriptPanel = memo(function ScriptPanel({
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [locate, selectedWords]);
+  const pressed = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
-    const marked = (stroke?.words ?? selected).flatMap(
-      ({ id }) => byId.get(id) ?? [],
-    );
-    const mark = (pressed: boolean) => {
-      for (const word of marked) {
+    // A word can play more than once. Mark every copy, but leave the shared part of a drag alone.
+    const next = new Set<HTMLElement>();
+    for (const { id } of stroke?.words ?? selected) {
+      for (const word of byId.get(id) ?? []) {
         const button = buttons.current?.[word.index];
-        if (!button) continue;
-        button.classList.toggle("word-selected", pressed);
-        button.setAttribute("aria-pressed", String(pressed));
+        if (button) next.add(button);
       }
-    };
-    mark(true);
-    return () => mark(false);
+    }
+    for (const button of pressed.current) {
+      if (!next.has(button)) button.ariaPressed = "false";
+    }
+    for (const button of next) {
+      if (!pressed.current.has(button)) button.ariaPressed = "true";
+    }
+    pressed.current = next;
   }, [selected, byId, stroke]);
   useLayoutEffect(
     () => () => drag.current?.stop(),
@@ -2304,15 +2307,18 @@ export const ScriptPanel = memo(function ScriptPanel({
           {showCutWords && !hasSelection && hidden.ids.size > 0 && (
             <MenuButton
               label="Hidden cut words"
+              end
+              search={
+                hidden.runs.length > 6
+                  ? "Search hidden words or time"
+                  : undefined
+              }
               className="text-button"
               tip="Show hidden words, most recently hidden first"
               items={() => [
                 ...hidden.runs.map((run) => ({
-                  label: `Show at ${timecode(run[0]!.start)} · ${run
-                    .slice(0, 4)
-                    .map((word) => word.text)
-                    .join(" ")
-                    .slice(0, 48)}${run.length > 4 ? "…" : ""}`,
+                  timecode: timecode(run[0]!.start),
+                  label: run.map((word) => word.text).join(" "),
                   run: () => {
                     rememberPosition();
                     hidden.show(run);
@@ -2321,6 +2327,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 "separator",
                 {
                   label: "Show all hidden words",
+                  searchable: false,
                   run: () => {
                     rememberPosition();
                     hidden.show();
