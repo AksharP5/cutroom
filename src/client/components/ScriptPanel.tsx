@@ -1116,6 +1116,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     (ReadingPosition & { inside?: ReadingPosition }) | null
   >(null);
   const folded = useRef<(ReadingPosition & { scroll: number }) | null>(null);
+  const showPassage = useRef<readonly TranscriptWord[] | null>(null);
   const rememberPosition = (
     disappears?: (word: ScriptWord) => boolean,
     point = focus.current,
@@ -1215,6 +1216,29 @@ export const ScriptPanel = memo(function ScriptPanel({
       }
       reading.current = null;
     }
+    const passage = showPassage.current;
+    showPassage.current = null;
+    const list = wordList.current;
+    if (passage && list && buttons.current) {
+      const first = byId.get(passage[0]!.id)?.[0];
+      const last = byId.get(passage.at(-1)!.id)?.[0];
+      const start = first && buttons.current[first.index];
+      const end = last && buttons.current[last.index];
+      if (start && end) {
+        const top = list.previousElementSibling!.getBoundingClientRect().bottom;
+        const bottom = list.nextElementSibling!.getBoundingClientRect().top;
+        const box = start.getBoundingClientRect();
+        // Keep a nearby join or the reader's place inside a long cut.
+        const offscreen =
+          box.bottom > bottom || end.getBoundingClientRect().top < top;
+        if (offscreen) {
+          if (frame !== undefined) cancelAnimationFrame(frame);
+          start.scrollIntoView({ block: "center" });
+        }
+        if (offscreen || box.top >= top)
+          start.focus({ preventScroll: true, focusVisible: true });
+      }
+    }
     if (!selectedWords.length) {
       anchor.current = focus.current = null;
     } else if (anchor.current && focus.current) {
@@ -1247,7 +1271,15 @@ export const ScriptPanel = memo(function ScriptPanel({
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [locate, selectedWords, positions, hidden.ids, words.length, finding]);
+  }, [
+    locate,
+    selectedWords,
+    positions,
+    hidden.ids,
+    words.length,
+    finding,
+    byId,
+  ]);
   const pressed = useRef(new Set<HTMLElement>());
   const marked = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
@@ -2663,6 +2695,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                     timecode: timecode(run[0]!.start),
                     label: run.map((word) => word.text).join(" "),
                     run: () => {
+                      showPassage.current = run;
                       rememberPosition();
                       hidden.show(run);
                     },
