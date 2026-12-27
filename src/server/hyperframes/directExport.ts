@@ -803,8 +803,9 @@ const MARGIN = 2;
 const deliveryMatrix =
   "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd";
 const deliveryFormat = "format=yuv420p";
+// The probe treats near-square pixels as square. Concat compares the exact ratios.
 const deliveryTags =
-  "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
+  "setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
 const delivered = [deliveryMatrix, deliveryFormat, deliveryTags];
 
 /** How many times smaller a picture can be before a Gaussian this wide shows it. */
