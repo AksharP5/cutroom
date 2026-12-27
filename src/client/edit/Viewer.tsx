@@ -565,10 +565,10 @@ export function Viewer({
         page.placementMix,
       );
   }, [handoff.confirmed, timingReady, pipelineActive, pipelineDrawn, retained]);
-  const owner = useRef({ retained, needsPage, change });
+  const owner = useRef({ retained, needsPage, change, currentDocument });
   useLayoutEffect(() => {
-    owner.current = { retained, needsPage, change };
-  }, [retained, needsPage, change]);
+    owner.current = { retained, needsPage, change, currentDocument };
+  }, [retained, needsPage, change, currentDocument]);
   const settled = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     shownHandoff.current = handoff;
@@ -1304,6 +1304,12 @@ export function Viewer({
   } | null>(null);
   /** The timeline as last saved, whose clips the page most likely has. */
   const lastSaved = useRef<Timeline | null>(null);
+  /** A recording can add an audio track and require a new page, even on a silent film. */
+  const addedTake = useRef<{
+    before: string;
+    after: string;
+    end: number;
+  } | null>(null);
   /** The timeline a page played before it took newer sounds. */
   const beneathTimeline = useRef<{
     preview: ReturnType<typeof connectPreview>;
@@ -1551,7 +1557,32 @@ export function Viewer({
             sameValue(tracks, last.timeline.tracks)
           ));
       ahead = false;
-      if (edited) keepOwn();
+      if (edited) {
+        keepOwn();
+        addedTake.current = null;
+        if (
+          !usePipeline.getState().active &&
+          last &&
+          clips.length === last.timeline.clips.length + 1
+        ) {
+          const take = clips.find((clip) => clip.kind === "voiceover");
+          if (
+            take &&
+            !last.timeline.clips.some(
+              (clip) => clip.hasAudio || clip.kind === "composition",
+            ) &&
+            sameValue(
+              clips.filter((clip) => clip !== take),
+              last.timeline.clips,
+            )
+          )
+            addedTake.current = {
+              before: last.revision,
+              after: view.revision,
+              end: take.start + take.duration,
+            };
+        }
+      }
       last = view;
       if (!edited || !usePipeline.getState().active) return;
       // Paused, the whole update shows the edit. Play may not wait for it to end.
@@ -1651,9 +1682,30 @@ export function Viewer({
       if (!native && (quick || !timingEligible.current)) return null;
       const saving = editsLanding(projectId, shownComposition.current);
       const { confirmed } = shownHandoff.current;
-      const stale =
-        native && confirmed && confirmed.revision !== shownRevision.current;
+      const stale = native && confirmed && !owner.current.currentDocument;
       if (!saving && !refresh.current?.busy() && !stale) return null;
+      // Past a new take, an otherwise unchanged silent page can play even if a missing
+      // video holds up its replacement. A loop or Play Around could return to the take.
+      const take = addedTake.current;
+      if (
+        native &&
+        !saving &&
+        !quick &&
+        take &&
+        take.after === savedView()?.revision
+      ) {
+        const preview = shownPreview()?.preview;
+        const { frame, loop, span, duration } = useTransport.getState();
+        if (
+          preview?.saved?.timeline === take.before &&
+          preview.heard === preview.saved.source &&
+          !loop &&
+          !span &&
+          frame >= take.end &&
+          frame < duration - 1
+        )
+          return null;
+      }
       // A native player cannot play a moved sound separately from its picture.
       if (native) {
         const editedPage = async () => {
@@ -1662,14 +1714,12 @@ export function Viewer({
           if (closing.signal.aborted) return false;
           const page = shownHandoff.current;
           if (page.kind === "failed") return false;
-          if (
-            page.kind === "showing" &&
-            page.confirmed?.revision === shownRevision.current
-          )
+          if (page.kind === "showing" && owner.current.currentDocument)
             return true;
           const wait = (replacement.current ??=
             Promise.withResolvers<boolean>());
-          if (page.kind === "waiting-for-range") loadRequiredPage();
+          if (page.kind === "waiting-for-range" || page.kind === "showing")
+            loadRequiredPage();
           return wait.promise;
         };
         return { required: editedPage() };

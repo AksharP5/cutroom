@@ -978,7 +978,9 @@ test("a take plays on past a clip that has not loaded, where plain playback wait
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+Alt+Shift+V");
   await expect(recordingMark(page)).toBeVisible();
-  await expect.poll(frame).toBeGreaterThan(90);
+  // Stop inside the fourth second so the later Play starts past the take, even on
+  // a runner where the default polling interval would skip that entire second.
+  await expect.poll(frame, { intervals: [50] }).toBeGreaterThan(90);
   await page.keyboard.press("Space");
   const takes = async () =>
     TimelineViewSchema.parse(
@@ -991,6 +993,7 @@ test("a take plays on past a clip that has not loaded, where plain playback wait
     Math.abs((await takes())[0]!.duration - (await frame())),
   ).toBeLessThanOrEqual(3);
 
+  expect((await takes())[0]!.duration).toBeLessThanOrEqual(120);
   // Playback gives up on a file after eight seconds without data, so this waits for another one.
   await time.click();
   await page.getByLabel("Go to time").pressSequentially("0400");

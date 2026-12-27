@@ -304,9 +304,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     next: TransportState,
     settleWithin?: { first: number; end: number },
   ) {
-    endWait();
     const { state: previous, duration, frame: shown, blocked } = get();
-    if (!duration || (blocked && velocity(next))) return;
+    if (!duration || (blocked && velocity(next))) return endWait();
+    waiting = 0;
     // Read the runtime before pausing: its last clock message can trail the picture.
     let frame = shown;
     if (previous.kind === "playing" && player) {
@@ -321,7 +321,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     const speed = velocity(next);
     const settles = !speed && previous.kind === "playing" && player?.settle;
     if (!settles) player?.pause();
-    set({ state: next, frame, held: false, momentary: false });
+    // Record subscribes while Play waits. Report the start and the end of the wait together.
+    set({ state: next, frame, held: false, momentary: false, starting: false });
     if (!speed) {
       if (!settles) return show(frame);
       const last =
@@ -381,8 +382,8 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
           ]);
     void result.then((allowed) => {
       if (waiting !== id) return;
-      endWait();
-      if (allowed !== false) play();
+      if (allowed === false) return endWait();
+      play();
     });
   }
 
@@ -471,10 +472,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         if (opening !== id) return;
         opening = null;
         if (!waiting) return;
-        endWait();
-        // A Script edit can start as the timeline opens. Play still waits for its new picture.
-        if (startsInto.kind === "playing" && get().held === "saving")
-          return transport.dispatch({ type: "toggle" });
+        if (startsInto.kind === "playing") return start(startsInto, false);
         run(startsInto);
       };
     },

@@ -271,6 +271,7 @@ export function createVoiceoverSession(projectId: string) {
         clearMessage();
         let landing = armed.track.index;
         stopTransport = useTransport.subscribe((next, previous) => {
+          if (next.starting && get().state.kind === "starting") return;
           if (next.state.kind !== "playing") {
             const reachedEnd =
               previous.frame >= duration - 2 && next.frame === duration - 1;
