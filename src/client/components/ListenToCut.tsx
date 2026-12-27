@@ -10,6 +10,19 @@ import { scriptKeys } from "./scriptKeys";
 
 type Passage = { start: number; end: number };
 
+/** Stop the extra context at hidden speech. Overlapping timestamps never trim the word itself. */
+function withContext(word: Passage, hidden: readonly (readonly Passage[])[]) {
+  let start = word.start - 0.75;
+  let end = word.end + 0.75;
+  for (const run of hidden) {
+    for (const other of run) {
+      if (other.start < word.start) start = Math.max(start, other.end);
+      if (other.end > word.end) end = Math.min(end, other.start);
+    }
+  }
+  return { start: Math.min(start, word.start), end: Math.max(end, word.end) };
+}
+
 /** Read only the selected samples. Fill fixed-size buffers even for a selection spanning many takes. */
 async function* audioBuffers(
   context: AudioContext,
@@ -63,12 +76,14 @@ export function ListenToCut({
   projectId,
   path,
   passages,
+  hidden,
   single,
   onError,
 }: {
   projectId: string;
   path: string;
   passages: readonly Passage[];
+  hidden: readonly (readonly Passage[])[];
   single: boolean;
   onError: (message: string) => void;
 }) {
@@ -121,9 +136,7 @@ export function ListenToCut({
       );
       await context.resume();
       signal.throwIfAborted();
-      const ranges = single
-        ? [{ start: passages[0]!.start - 0.75, end: passages[0]!.end + 0.75 }]
-        : passages;
+      const ranges = single ? [withContext(passages[0]!, hidden)] : passages;
       volume.connect(context.destination);
       // Keep just one buffer scheduled ahead, even when the selection spans hours.
       let previous: Promise<void> | undefined;
