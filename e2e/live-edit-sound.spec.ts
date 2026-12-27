@@ -279,8 +279,18 @@ test("a ripple delete during Play leaves its sound out before a new preview arri
   await select("b");
   await page.keyboard.press("Space");
   await playPast(3.2);
+  const soundReads: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname.endsWith("/isolated-preview") &&
+      url.searchParams.has("cutroom-sound-timing")
+    )
+      soundReads.push(url.href);
+  });
   await page.keyboard.press("Delete");
   await playPast(10);
+  expect(soundReads.length).toBeLessThanOrEqual(1);
   const edited = await heard();
   expect(
     edited.filter(({ leak }) => leak),
@@ -544,6 +554,11 @@ test("without GPU playback a ripple delete during Play resumes with the right au
   await seek("00000600");
   await page.keyboard.press("Space");
   await playPast(6.2);
+  const sceneReads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("cutroom-scene-timing="))
+      sceneReads.push(request.url());
+  });
   try {
     await page.keyboard.press("Delete");
     const play = page.getByRole("button", { name: "Play", exact: true });
@@ -553,6 +568,7 @@ test("without GPU playback a ripple delete during Play resumes with the right au
     save.resolve();
   }
   await playPast(9);
+  expect(sceneReads).toEqual([]);
   const samples = await heard();
   expect(samples.filter(({ source }) => source > 8.2 && source < 10.8)).toEqual(
     [],
