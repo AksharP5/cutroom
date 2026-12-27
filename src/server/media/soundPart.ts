@@ -2,8 +2,69 @@ import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { PCM_CLOCK_FILTER } from "@hyperframes/parsers/media-streams";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
 import { localMediaInputOptions } from "./input";
+import { firstSoundFrames } from "./pictureIndex";
 
 const LONGEST_PART_BYTES = 1 << 20;
+
+async function readAudio(
+  binary: "ffprobe" | "ffmpeg",
+  args: string[],
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const executable = findFfBinary(binary, { configuredMustExist: true });
+  if (!executable) throw new Error(binary + " is needed to read this sound.");
+  const child = Bun.spawn([executable, "-v", "error", ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+    signal,
+  });
+  const [bytes, errors, code] = await Promise.all([
+    new Response(child.stdout).bytes(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  signal.throwIfAborted();
+  if (code !== 0) throw new Error(errors.trim() || "The sound was not read.");
+  return bytes;
+}
+
+type PacketClock = { samples: number; start: number };
+// The media job covers one revision. Keep only completed reads so a cancelled scrub cannot poison the next.
+const clocks = new WeakMap<object, PacketClock>();
+
+/** Matroska rounds packet times to milliseconds. Recover the audio frame cadence before seeking. */
+async function packetClock(path: string, signal: AbortSignal, job?: object) {
+  const known = job && clocks.get(job);
+  if (known) return known;
+  const {
+    streams: [stream],
+    frames,
+  } = await firstSoundFrames(async (args) =>
+    new TextDecoder().decode(
+      await readAudio("ffprobe", [...args, path], signal),
+    ),
+  );
+  const first = frames[0];
+  if (
+    stream.time_base !== "1/1000" ||
+    first?.best_effort_timestamp === undefined
+  )
+    return;
+  const opus = stream.codec_name === "opus";
+  // Opus frames span multiples of 2.5 ms at 48 kHz. The first frame can lose samples to priming.
+  const samples = opus ? 120 : first.nb_samples;
+  if (
+    !samples ||
+    (!opus &&
+      (frames.length < 2 ||
+        frames.some((frame) => frame.nb_samples !== samples)))
+  )
+    return;
+  const clock = { samples, start: Number(first.best_effort_timestamp) / 1000 };
+  if (job) clocks.set(job, clock);
+  return clock;
+}
 
 /** The whole samples a byte range of a file's sound names, when they are few enough to decode at once. */
 export function soundPartRange(header: string | undefined) {
@@ -22,31 +83,58 @@ export async function decodeSoundPart(
   { start, length }: { start: number; length: number },
   signal: AbortSignal,
   wav: boolean,
+  job?: object,
 ) {
-  const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
-  if (!ffmpeg) throw new Error("FFmpeg is needed to play this sound.");
-  const seconds = (bytes: number) => String(bytes / 2 / AUDIO_SAMPLE_RATE);
-  const child = Bun.spawn(
+  // Start a whole second early so the decoder and resampler have their history.
+  // Even seeking to zero can skip a packet used to prime the first frame.
+  const seek = Math.max(0, Math.floor(start / 2 / AUDIO_SAMPLE_RATE) - 1);
+  const skip = start / 2 - seek * AUDIO_SAMPLE_RATE;
+  const matroska = /\.(webm|mkv)$/i.test(path);
+  // These containers keep their lead before the first stream, as in mediaClockOrigin.
+  const fromZero = matroska || /\.(mp4|m4a|m4v|mov)$/i.test(path);
+  const clock =
+    matroska && seek ? await packetClock(path, signal, job) : undefined;
+  const filters: string[] = [];
+  if (clock) {
+    // Round the first packet relative to the audio track, then keep all subsequent timestamps.
+    const snapped = `round((STARTPTS-SR*(${clock.start}))/${clock.samples})*${clock.samples}`;
+    const skipTo = seek - Math.max(0, clock.start);
+    filters.push(`asetpts=PTS-STARTPTS+${snapped}-SR*(${skipTo})`);
+  } else if (seek && fromZero) {
+    // FFmpeg's accurate seek would trim on the first stream's clock, even with -seek_timestamp.
+    filters.push(`asetpts=PTS-SR*${seek}`, "atrim=start=0");
+  } else if (fromZero) {
+    // At the start we can read the lead directly. Priming before zero adds no silence.
+    filters.push("asetpts=PTS-min(0\\,STARTPTS)");
+  }
+  filters.push(
+    wav
+      ? PCM_CLOCK_FILTER
+      : `aresample=${AUDIO_SAMPLE_RATE}:async=1:first_pts=0`,
+  );
+  if (skip) {
+    if (wav) filters.push(`aresample=${AUDIO_SAMPLE_RATE}`);
+    filters.push(`atrim=start_sample=${skip}`, "asetpts=PTS-STARTPTS");
+  }
+  const duration = String(length / 2 / AUDIO_SAMPLE_RATE);
+  const samples = await readAudio(
+    "ffmpeg",
     [
-      ...[ffmpeg, "-v", "error", "-nostdin", ...localMediaInputOptions],
-      ...["-ss", seconds(start), "-i", path, "-map", "0:a:0", "-vn"],
+      "-nostdin",
+      ...localMediaInputOptions,
+      ...(fromZero
+        ? ["-copyts", "-seek_timestamp", "1", "-noaccurate_seek"]
+        : []),
+      ...(seek ? ["-ss", String(seek)] : []),
+      ...["-i", path, "-map", "0:a:0", "-vn"],
       // Sound that starts late or has a gap keeps its place.
       "-af",
-      wav
-        ? PCM_CLOCK_FILTER
-        : `aresample=${AUDIO_SAMPLE_RATE}:async=1:first_pts=0`,
+      filters.join(","),
       "-ar",
       String(AUDIO_SAMPLE_RATE),
-      ...["-t", seconds(length), "-ac", "1", "-f", "s16le", "pipe:1"],
+      ...["-t", duration, "-ac", "1", "-f", "s16le", "pipe:1"],
     ],
-    { stdout: "pipe", stderr: "pipe", signal },
+    signal,
   );
-  const [samples, errors, code] = await Promise.all([
-    new Response(child.stdout).bytes(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  signal.throwIfAborted();
-  if (code !== 0) throw new Error(errors.trim() || "The sound was not read.");
   return samples.subarray(0, length);
 }
