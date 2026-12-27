@@ -215,20 +215,32 @@ test("Space plays from the selected word, pauses and resumes without reselecting
   const word = panel.getByRole("button", { name: "charlie", exact: true });
   const clock = page.getByRole("button", { name: /^Current time/ });
   const play = page.getByRole("button", { name: "Play", exact: true });
+  await panel.getByRole("button", { name: /^Select clip at/ }).click();
+  await expect(page.locator(".tl-clip.selected")).toHaveCount(1);
   await word.click();
   await expect(clock).toHaveText("00:00:02:00");
+  const highlight = await word.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
   await page.keyboard.press("Space");
   await expect(play).toHaveAttribute("aria-pressed", "true");
-  await expect(panel.locator("[data-current]")).toHaveText("delta");
+  const current = panel.locator("[data-current]");
+  await expect(current).toHaveText("delta");
+  await expect(current).toHaveCSS("background-color", highlight);
+  expect(await selectedWords(page)).toEqual([]);
   await page.keyboard.press("Space");
   await expect(play).toHaveAttribute("aria-pressed", "false");
   await expect(clock).toHaveText(/^00:00:03:/);
-  await expect(word).toHaveAttribute("aria-pressed", "true");
+  await expect(word).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Delete");
   await page.keyboard.press("Space");
   await expect(panel.locator("[data-current]")).toHaveText("echo");
   await page.keyboard.press("Space");
   await expect(play).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".tl-clip.selected")).toHaveCount(1);
+  await expect(panel.locator(".word-cut")).toHaveCount(0);
 
+  await word.click();
   await word.click();
   await expect(word).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Space");

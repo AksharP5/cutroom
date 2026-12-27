@@ -1725,11 +1725,14 @@ for (const replacement of [false, true])
     page,
     request,
   }) => {
-    const { play, cut, picture, url } = await scriptCut(request, page);
+    const { play, cut, picture, panel, url } = await scriptCut(request, page);
     if (!replacement) {
       await play.click();
       expect(await play.getAttribute("aria-pressed")).toBe("true");
       await play.click();
+      const first = panel.getByRole("button", { name: "First", exact: true });
+      await expect(first).toHaveAttribute("aria-pressed", "false");
+      await first.click();
     }
     const original = await live(page);
     const hold = Promise.withResolvers<void>();
