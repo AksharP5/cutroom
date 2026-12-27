@@ -152,6 +152,7 @@ export function createMediaRoutes(
             part,
             c.req.raw.signal,
             (await media.soundFormat(project, path)) === "wav",
+            result.job,
           ).catch(() => null));
         if (samples)
           return c.body(samples, 206, {

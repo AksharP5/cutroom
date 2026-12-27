@@ -155,17 +155,19 @@ export function mediaClock(raw: string) {
   return { av, format, ...mediaClockOrigin(av, format?.format_name) };
 }
 
-/** Media time of a file's first decoded sound, after any priming the container trims. */
-export async function firstSoundTime(
+export async function firstSoundFrames(
   probe: (args: string[]) => Promise<string>,
-  streams?: string,
 ) {
-  const { zero } = mediaClock(streams ?? (await probe(mediaStreamsArgs)));
-  const first = z
+  return z
     .object({
-      streams: z.tuple([z.object({ time_base: z.string() })]),
+      streams: z.tuple([
+        z.object({ time_base: z.string(), codec_name: z.string().optional() }),
+      ]),
       frames: z.array(
-        z.object({ best_effort_timestamp: z.coerce.bigint().optional() }),
+        z.object({
+          best_effort_timestamp: z.coerce.bigint().optional(),
+          nb_samples: z.number().int().nonnegative().optional(),
+        }),
       ),
     })
     .parse(
@@ -177,12 +179,21 @@ export async function firstSoundTime(
           "-read_intervals",
           "%+#8",
           "-show_entries",
-          "stream=time_base:frame=best_effort_timestamp",
+          "stream=time_base,codec_name:frame=best_effort_timestamp,nb_samples",
           "-of",
           "json",
         ]),
       ),
     );
+}
+
+/** Media time of a file's first decoded sound, after any priming the container trims. */
+export async function firstSoundTime(
+  probe: (args: string[]) => Promise<string>,
+  streams?: string,
+) {
+  const { zero } = mediaClock(streams ?? (await probe(mediaStreamsArgs)));
+  const first = await firstSoundFrames(probe);
   const [num, den] = first.streams[0].time_base.split("/").map(BigInt);
   const pts = first.frames.find(
     (frame) => frame.best_effort_timestamp !== undefined,

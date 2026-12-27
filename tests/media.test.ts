@@ -1150,6 +1150,86 @@ async function pcmOf(
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "the start and join of a temporary audio read match the finished recording",
+  async () => {
+    const fixture = await projectFixture();
+    const media = createMediaService();
+    try {
+      const project = await fixture.store.create({ name: "Cold audio" });
+      const picture = [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=size=32x18:rate=10:duration=7",
+      ];
+      const sound = [
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=color=pink:amplitude=0.4:duration=7:sample_rate=48000:seed=42",
+      ];
+      const shifted = ["-itsoffset", "4.25"];
+      for (const [name, args] of [
+        [
+          "speech.webm",
+          [...picture, ...sound, "-c:v", "libvpx", "-c:a", "libopus"],
+        ],
+        [
+          "late.mkv",
+          [
+            ...picture,
+            "-itsoffset",
+            "0.253",
+            ...sound,
+            "-c:v",
+            "libvpx",
+            "-c:a",
+            "aac",
+          ],
+        ],
+        [
+          "shifted.mov",
+          [
+            ...shifted,
+            ...picture,
+            ...shifted,
+            ...sound,
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "pcm_s16le",
+            "-avoid_negative_ts",
+            "disabled",
+          ],
+        ],
+        ["voice.mp3", [...sound, "-ar", "44100"]],
+        ["voice.wav", [...sound, "-ar", "44100"]],
+      ] as const) {
+        const path = join(project.path, name);
+        await ffmpeg([...args, path]);
+        const { bytes } = await pcmOf(media, project, name);
+        for (const start of [0, 524288]) {
+          const part = await decodeSoundPart(
+            path,
+            { start, length: 48000 },
+            new AbortController().signal,
+            false,
+          );
+          expect(
+            Buffer.from(part).equals(bytes.subarray(start, start + 48000)),
+            name + " at " + start,
+          ).toBe(true);
+        }
+      }
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "scrub audio puts source sample k at byte 2k, on the media clock with any late sound padded as silence",
   async () => {
     const fixture = await projectFixture();
