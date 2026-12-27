@@ -416,6 +416,35 @@ test("clicking a selected clip again clears it and its linked partners on releas
   expect(await read()).toEqual(initial);
 });
 
+test("a click as the timeline scrolls hits the visible clip body", async ({
+  page,
+  request,
+}) => {
+  const { timeline, initial, read } = await open(
+    page,
+    request,
+    "Pan and click",
+    true,
+  );
+  const shot = timeline.locator('[data-clip="shot-4"]');
+  const selected = timeline.locator("[data-clip].selected");
+  await shot.click();
+  await expect(selected).toHaveCount(2);
+
+  // Move the middle of the clip to its old trim handle before the scroll event fires.
+  await shot.evaluate((clip) => {
+    const scroller = clip.closest(".tl-scroll")!;
+    window.addEventListener(
+      "pointerdown",
+      () => scroller.scrollBy(clip.clientWidth / 2, 0),
+      { capture: true, once: true },
+    );
+  });
+  await shot.click({ position: { x: 2, y: 32 } });
+  await expect(selected).toHaveCount(0);
+  expect(await read()).toEqual(initial);
+});
+
 test("dragging a clip moves it along its track and onto another, one undo step each", async ({
   page,
   request,
