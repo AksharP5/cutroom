@@ -1794,7 +1794,7 @@ export function planDirectExport(
         if (runs.length === 1) placement = { ...placement, ...runs[0]!.at };
         else moves = runs.map(({ start, end, at }) => ({ start, end, ...at }));
       }
-      const clear = seeThrough({ placement, moves });
+      const clear = seeThrough({ placement, moves, clipMask: drawn.clipMask });
       // The dip animates the opacity of a see-through clip as well.
       if (dip && (drawn.blend || clear)) return dip;
       if (region && clip.punch)
@@ -1875,6 +1875,7 @@ export function planDirectExport(
           !layer.cutout &&
           !layer.still &&
           !layer.blend &&
+          !layer.clipMask &&
           (!placement ||
             (moves ?? [{}]).every((move) =>
               coversFrame(
@@ -2570,7 +2571,7 @@ export function pageColour(
 
 type PlacedPicture = Pick<
   SourceSegment,
-  "still" | "shape" | "placement" | "grade" | "cutout" | "blend"
+  "still" | "shape" | "placement" | "grade" | "cutout" | "blend" | "clipMask"
 >;
 
 /**
@@ -2632,10 +2633,11 @@ export function placedClip(
     return { reason: `${id} is not a file in the project` };
   if (seconds(attrs["data-media-start"] ?? "0") === null)
     return { reason: `${id} has an unreadable media start` };
-  const { blend, borderRadius, shadow, blur } = readElementStyle(
+  const { blend, mask, borderRadius, shadow, blur } = readElementStyle(
     attrs["style"],
   );
   if (blend && cutout) return { reason: `${id} is a blended cutout` };
+  if (mask && cutout) return { reason: `${id} is a masked cutout` };
   // The preview canvas and a cutout keep the browser's corners, shadow and blur.
   const decorated = !cutout && !frame.coverage;
   const radius = decorated && borderRadius ? { radius: borderRadius } : {};
@@ -2645,6 +2647,7 @@ export function placedClip(
   };
   const drawnApart = {
     ...(blend && { "mix-blend-mode": null }),
+    ...(mask && { mask: null }),
     ...(decorated && borderRadius !== undefined && { "border-radius": null }),
     ...(decorated && (shadow || blur !== undefined) && { filter: null }),
   };
@@ -2747,7 +2750,10 @@ export function placedClip(
   const fitted = shape && fit !== "fill" ? shape : undefined;
   if (fitted && shown && !cropSize(content, shown, fitted, placement))
     return { reason: `${id} crops part of a pixel` };
-  const mixed = blend && { blend };
+  const mixed = {
+    ...(blend && { blend }),
+    ...(mask && { clipMask: mask }),
+  };
   if (image) return { still: { fit }, placement, ...mixed, ...grade };
   const plain =
     placement.x === 0 &&
@@ -2761,7 +2767,7 @@ export function placedClip(
     !placement.shadow &&
     !placement.blur;
   const drawn = { ...(shape && { shape }), ...mixed, ...grade };
-  if (plain && !cutout && !fitted && !blend) return drawn;
+  if (plain && !cutout && !fitted && !blend && !mask) return drawn;
   if (!shown && !frame.previewBox) return { reason: `${id} is cropped away` };
   if (cutout) {
     if (placement.rotation || placement.opacity < 1)

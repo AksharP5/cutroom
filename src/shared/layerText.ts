@@ -37,6 +37,7 @@ const LOOKS = {
   height: "height",
   objectFit: "fit",
   blend: "blend",
+  mask: "mask",
   opacity: "opacity",
 } as const satisfies Record<StyleField | "opacity", string>;
 export type LookField = keyof typeof LOOKS;

@@ -66,6 +66,7 @@ import {
   sourceName,
 } from "../../../shared/timeline/labels";
 import { BlendRow } from "./BlendRow";
+import { MaskRows } from "./MaskRows";
 import { StyleSection } from "./StyleSection";
 import { editStyle } from "../../../shared/timeline/elementStyle";
 import { lookCss } from "../../../shared/timeline/transform";
@@ -1053,6 +1054,7 @@ export function Inspector({
                 disabled={
                   (clip.opacity === null &&
                     !clip.style.blend &&
+                    !clip.style.mask &&
                     !clip.background) ||
                   track?.track.locked
                 }
@@ -1062,7 +1064,12 @@ export function Inspector({
                       type: "setClip",
                       clipId: clip.id,
                       ...(clip.opacity !== null && { opacity: null }),
-                      ...(clip.style.blend && { style: { blend: null } }),
+                      ...((clip.style.blend || clip.style.mask) && {
+                        style: {
+                          ...(clip.style.blend && { blend: null }),
+                          ...(clip.style.mask && { mask: null }),
+                        },
+                      }),
                       ...(clip.background && { background: null }),
                     },
                   ])
@@ -1086,6 +1093,15 @@ export function Inspector({
                   ])
                 }
               />
+              {!titled && (
+                <MaskRows
+                  projectId={projectId}
+                  clip={clip}
+                  frame={view!.size}
+                  fps={timeline.fps}
+                  disabled={track?.track.locked ?? false}
+                />
+              )}
               {canRemoveBackground(clip) && (
                 <BackgroundRow
                   key={`${clip.id}:background`}

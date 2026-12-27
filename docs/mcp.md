@@ -489,6 +489,7 @@ A title is one text element marked `data-cutroom-title`. It must hold non-empty 
 | `width`, `height` | composition pixels                                                                                   | `width: 480px`                                                                    |
 | `objectFit`       | `contain`, `cover`, `fill`, `none`, `scale-down`                                                     | `object-fit: cover`                                                               |
 | `blend`           | a [blend mode](#blend-modes)                                                                         | `mix-blend-mode: screen`                                                          |
+| `mask`            | `{shape, box, feather}`, a [mask](#masks)                                                            | `mask:` and its gradients                                                         |
 
 `stroke` and `border` are set whole. A width of 0 hides a line the composition's styles draw, while `null` brings it back. Neither moves anything around it.
 
@@ -561,6 +562,33 @@ Text fields, `stroke` included, need a text element and `objectFit` a video or i
 ```
 
 Lower the clip's `opacity` to weaken the effect.
+
+#### Masks
+
+`mask` shows only a rectangle or ellipse of the clip. Set all three fields together. Use `null` to show the whole clip again. Titles do not take masks.
+
+- Set `shape` to `rectangle` or `ellipse` to fill the box.
+- Set `box` to `{x, y, width, height}` in fractions of the clip's size, measured from the top left before scaling and positioning. Keep the box inside the clip.
+- Set `feather` to the distance in pixels the edge fades inward. Use 0 for a hard edge.
+
+For a circle, make the box square in pixels. This example places a round camera at the bottom right of a 1920 × 1080 video.
+
+```json
+{
+  "type": "setClip",
+  "clipId": "camera",
+  "scale": 0.4,
+  "x": 640,
+  "y": 324,
+  "style": {
+    "mask": {
+      "shape": "ellipse",
+      "box": { "x": 0.275, "y": 0.1, "width": 0.45, "height": 0.8 },
+      "feather": 54
+    }
+  }
+}
+```
 
 Paint order is track order: a clip on a higher track draws over a lower one. Move a clip to another track to bring it forward or send it back.
 

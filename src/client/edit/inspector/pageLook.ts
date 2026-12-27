@@ -121,6 +121,15 @@ export function usePageLook(
   open: boolean,
 ): PageLook {
   const shown = usePictureLook((state) => (open ? state.shown : null));
+  return readPageLook(clipId, partId, shown);
+}
+
+/** A command can read the latest style without subscribing the inspector to style changes. */
+export function readPageLook(
+  clipId: string,
+  partId: string | null,
+  shown = usePictureLook.getState().shown,
+): PageLook {
   if (shown?.clipId !== clipId || shown.partId !== partId) return UNKNOWN;
   if (read?.css !== shown.look)
     read = { css: shown.look, look: pageLook(shown.look) };
