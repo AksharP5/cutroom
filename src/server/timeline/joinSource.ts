@@ -458,12 +458,19 @@ export function joinSourceCheck(
         return refuse(
           "the source must be adjacent, plain media elements in the same composition",
         );
-      const attrsOf = (element: SourceElement, clip: Clip) =>
-        Object.fromEntries(
+      const attrsOf = (element: SourceElement, clip: Clip) => {
+        const attrs = Object.fromEntries(
           Object.entries(withoutScenePlacement(element.attrs, clip)).filter(
             ([name]) => !joinWindow.has(name),
           ),
         );
+        // Compare the gain a preceding setClip will write. Keep untouched source attributes exact.
+        if (saved.get(clip.id)?.volume !== clip.volume) {
+          if (clip.volume === null) delete attrs["data-volume"];
+          else attrs["data-volume"] = String(clip.volume);
+        }
+        return attrs;
+      };
       if (!Bun.deepEquals(attrsOf(a, from), attrsOf(b, to)))
         return refuse(
           "the source elements have different classes, styles, or other attributes",
