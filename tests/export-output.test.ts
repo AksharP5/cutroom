@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -15,6 +15,71 @@ import { basename, join } from "node:path";
 import { z } from "zod";
 import { createApp } from "../src/server/app";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
+import { ExportJobSchema } from "../src/shared/export";
+
+test("a finished WAV keeps its job ID and original expiry across a server restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-receipts-"));
+  const folders = {
+    dataDir: join(root, "data"),
+    projectsDir: join(root, "projects"),
+    port: 4317,
+  };
+  let runtime = await createApp(folders);
+  const origin = `http://127.0.0.1:${folders.port}`;
+  const request = (path: string, init?: RequestInit) =>
+    runtime.app.request(`${origin}/api${path}`, init);
+  try {
+    const project = await runtime.projects.create({
+      name: "Interview",
+      duration: 2,
+    });
+    await Bun.$`ffmpeg -v error -f lavfi -i sine=duration=2 ${join(project.path, "voice.wav")}`;
+    await writeFile(
+      join(project.path, "index.html"),
+      '<main data-composition-id="main" data-fps="30" data-duration="2"><audio id="vo" src="voice.wav" data-track-index="0" data-start="0" data-duration="2"></audio></main>',
+    );
+    const latest = `/projects/${project.id}/export`;
+    const started = await request(latest, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ format: "wav" }),
+    });
+    const body = await started.json();
+    expect(started.ok, JSON.stringify(body)).toBe(true);
+    const { jobId } = z.object({ jobId: z.string() }).parse(body);
+    const status = `/render/${jobId}`;
+    const read = async (path: string) => {
+      const response = await request(path);
+      expect(response.status).toBe(200);
+      return ExportJobSchema.parse(await response.json());
+    };
+    let job = await read(status);
+    while (job.status === "rendering") {
+      await Bun.sleep(50);
+      job = await read(status);
+    }
+    expect(job.status, job.error ?? "").toBe("complete");
+    await runtime.dispose();
+    setSystemTime(job.finishedAt! + 4 * 60_000);
+    runtime = await createApp(folders);
+    expect(await read(status)).toEqual(job);
+    expect(await read(latest)).toEqual(job);
+    const file = await request(`${status}/download`);
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(
+      await readFile(job.outputPath),
+    );
+    expect((await request(`${status}/loudness`)).status).toBe(200);
+    expect(await (await request("/export-jobs")).json()).toEqual({ jobs: [] });
+    setSystemTime(job.finishedAt! + 5 * 60_000 + 1);
+    expect((await request(status)).status).toBe(404);
+    expect((await request(latest)).status).toBe(404);
+    expect(await Bun.file(job.outputPath).exists()).toBe(true);
+  } finally {
+    setSystemTime();
+    await runtime.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
 
 async function until(check: () => boolean) {
   const deadline = Date.now() + 3000;

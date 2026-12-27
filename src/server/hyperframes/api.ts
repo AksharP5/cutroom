@@ -117,9 +117,13 @@ import {
   thumbnailRendererVersion,
 } from "./thumbnails";
 import { LIBRARY_RELEASE } from "../library/registry";
-import { createRenderWorkers, heldCaptions } from "./jobs";
+import { createRenderWorkers, heldCaptions, receiptExpiry } from "./jobs";
 import { RENDER_STAGING_PREFIX } from "./ownedDirectories";
-import { createRenderIndex, projectOutputs } from "./renders";
+import {
+  createExportReceipts,
+  createRenderIndex,
+  projectOutputs,
+} from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
 import {
@@ -3621,6 +3625,16 @@ export function createHyperframesApi(
     encoder: job.encoder,
     gpuFailure: job.gpuFailure,
   });
+  const receipts = createExportReceipts(store.dataDir);
+  renders.subscribe((job) => {
+    if (job.packageLayer) return;
+    const expiry = receiptExpiry(job);
+    if (expiry !== null) receipts.save(snapshot(job), expiry);
+  });
+  const exportJob = async (id: string) => {
+    const job = renders.get(id);
+    return job ? snapshot(job) : receipts.find((saved) => saved.jobId === id);
+  };
   // Past renders: listed for the dialog and agents; only the editor can delete them.
   api.get("/projects/:id/exports", async (c) => {
     c.header("Cache-Control", "no-store");
@@ -3665,8 +3679,8 @@ export function createHyperframesApi(
   api.on(
     "GET",
     ["/render/:jobId/view", "/render/:jobId/download"],
-    (c, next) => {
-      const job = renders.get(c.req.param("jobId"));
+    async (c, next) => {
+      const job = await exportJob(c.req.param("jobId"));
       if (job?.format !== "wav") return next();
       if (job.status !== "complete")
         throw new HttpError(409, "The export has not finished.");
@@ -3696,19 +3710,22 @@ export function createHyperframesApi(
     const job = renders.active();
     return c.json({ jobs: job ? [snapshot(job)] : [] });
   });
-  api.get("/render/:jobId", (c) => {
+  api.get("/render/:jobId", async (c) => {
     c.header("Cache-Control", "no-store");
     const packageJob = resolveJobs.get(c.req.param("jobId"));
     if (packageJob) return c.json(packageJob.state);
-    const job = renders.get(c.req.param("jobId"));
+    const job = await exportJob(c.req.param("jobId"));
     if (!job) throw new HttpError(404, EXPIRED_EXPORT);
-    return c.json(snapshot(job));
+    return c.json(job);
   });
   api.get("/projects/:id/export", async (c) => {
     c.header("Cache-Control", "no-store");
     const { id } = await store.get(c.req.param("id"));
     const packageJob = resolveJobs.latest(id);
-    const job = renders.latest(id);
+    const live = renders.latest(id);
+    const job = live
+      ? snapshot(live)
+      : await receipts.find((saved) => saved.projectId === id);
     if (packageJob && !(job && job.startedAt > packageJob.state.startedAt))
       return c.json(packageJob.state);
     if (!job)
@@ -3716,15 +3733,16 @@ export function createHyperframesApi(
         404,
         "This project has no export running or finished in the last five minutes.",
       );
-    return c.json(snapshot(job));
+    return c.json(job);
   });
   // The sound an export wrote, measured with FFmpeg's EBU R128 meter.
   api.get("/render/:jobId/loudness", async (c) => {
-    const job = renders.get(c.req.param("jobId"));
+    const job = await exportJob(c.req.param("jobId"));
     if (!job) throw new HttpError(404, EXPIRED_EXPORT);
     if (job.status !== "complete")
       throw new HttpError(409, "The export has not finished.");
     c.header("Cache-Control", "no-store");
+    await requireRender(job.projectId, job.outputPath);
     return c.json(await measureLoudness(job.outputPath));
   });
   // The timeline's mix, rendered without pictures and measured with the EBU R128 meter.
@@ -3934,6 +3952,7 @@ export function createHyperframesApi(
       pendingSettles.clear();
       await resolveJobs.close();
       await renders.cancelAll();
+      await receipts.close();
       await thumbnails.close();
       await linter.close();
     },

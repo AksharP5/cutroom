@@ -15,13 +15,83 @@ import { writeFileAtomically } from "../atomicWrite";
 import { isMissing, projectStatePath } from "../projects/path";
 import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
-import { ExportFormatSchema } from "../../shared/export";
+import { ExportFormatSchema, ExportJobSchema } from "../../shared/export";
 import type { RenderFile } from "../../shared/export";
 
 const INDEX = ".cutroom/renders.json";
 const LEGACY_DIRECTORY = ".cutroom/renders";
 const RENDER = /\.(mp4|mov|webm|gif|wav)$/i;
 const LAYER = /^V\d+(?:-\d+)?\.mov$/;
+
+const Receipt = z.object({
+  expiry: z.number(),
+  job: ExportJobSchema.extend({
+    status: z.enum(["complete", "failed", "cancelled"]),
+    finishedAt: z.number(),
+  }),
+});
+
+/** A server update can land between the final export and its agent's next poll. */
+export function createExportReceipts(dataDir: string) {
+  const path = join(dataDir, "recent-exports.json");
+  const receipts = new Map<string, z.infer<typeof Receipt>>();
+  const write = async () => {
+    for (const [id, { expiry }] of receipts)
+      if (Date.now() > expiry) receipts.delete(id);
+    if (receipts.size)
+      await writeFileAtomically(
+        path,
+        JSON.stringify([...receipts.values()]),
+        0o600,
+      );
+    else
+      await unlink(path).catch((error: unknown) => {
+        if (!isMissing(error)) throw error;
+      });
+  };
+  let pending = readFile(path, "utf8")
+    .then(async (contents) => {
+      const saved = Receipt.array().parse(JSON.parse(contents));
+      for (const receipt of saved) receipts.set(receipt.job.jobId, receipt);
+      if (saved.some(({ expiry }) => Date.now() > expiry)) await write();
+    })
+    .catch((error: unknown) => {
+      if (!isMissing(error))
+        console.warn("Could not restore recent exports:", error);
+    });
+  return {
+    save(job: z.infer<typeof ExportJobSchema>, expiry: number) {
+      pending = pending
+        .then(async () => {
+          receipts.set(job.jobId, Receipt.parse({ job, expiry }));
+          await write();
+        })
+        .catch((error: unknown) =>
+          console.warn("Could not save the export receipt:", error),
+        );
+    },
+    async find(match: (job: z.infer<typeof ExportJobSchema>) => boolean) {
+      await pending;
+      // A video's checks can finish after a newer export has already saved.
+      let latest: z.infer<typeof Receipt>["job"] | undefined;
+      for (const { job, expiry } of receipts.values())
+        if (
+          Date.now() <= expiry &&
+          match(job) &&
+          (!latest || job.startedAt >= latest.startedAt)
+        )
+          latest = job;
+      return latest;
+    },
+    async close() {
+      await pending;
+      if ([...receipts.values()].some(({ expiry }) => Date.now() > expiry))
+        await write().catch((error: unknown) =>
+          console.warn("Could not clear expired export receipts:", error),
+        );
+    },
+  };
+}
 
 /** What a published file looked like, so a file replaced or edited since is no longer Cutroom's. */
 const IdentitySchema = z.object({

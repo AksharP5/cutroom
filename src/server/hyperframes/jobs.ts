@@ -127,8 +127,8 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   fps: RenderOptions["fps"];
   quality: "draft" | "standard" | "high";
   format: ExportFormat;
-  size: ExportRequest["size"] | null;
-  range: ExportOptions["range"];
+  size: NonNullable<ExportRequest["size"]> | null;
+  range: NonNullable<ExportOptions["range"]> | null;
   startedAt: number;
   finishedAt: number | null;
   /** Renders one layer of a Resolve package, whose own job is the export. */
@@ -151,6 +151,16 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   checkedAt?: number;
   cancel: () => Promise<void>;
 };
+export function receiptExpiry(job: RenderState) {
+  if (
+    job.finishedAt === null ||
+    job.checks?.status === "checking" ||
+    job.angles?.some((result) => result.checks?.status === "checking")
+  )
+    return null;
+  return (job.checkedAt ?? job.finishedAt) + 300_000;
+}
+
 const WorkerEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("progress"),
@@ -658,14 +668,10 @@ export function createRenderWorkers(configuration: {
   const startupTimeoutMs = configuration.startupTimeoutMs ?? 150_000;
   const subscribers = new Set<(job: RenderState) => void>();
   const prune = () => {
-    for (const [id, job] of jobs)
-      if (
-        job.finishedAt !== null &&
-        job.checks?.status !== "checking" &&
-        !job.angles?.some((result) => result.checks?.status === "checking") &&
-        Date.now() - (job.checkedAt ?? job.finishedAt) > 300_000
-      )
-        jobs.delete(id);
+    for (const [id, job] of jobs) {
+      const expiry = receiptExpiry(job);
+      if (expiry !== null && Date.now() > expiry) jobs.delete(id);
+    }
   };
   const active = () =>
     [...jobs.values()].find((job) => job.status === "rendering");
