@@ -1051,14 +1051,24 @@ test("the Look section says when a look is on and stays open across selections",
   expect(edit.ok(), await edit.text()).toBe(true);
   await expect(look.locator("summary")).toHaveText("LookOn");
 
-  await look.locator("summary").click();
-  await expect(look).toHaveAttribute("open");
+  const heading = look.locator("summary");
+  await heading.click();
+  const contrast = look.getByRole("slider", { name: "Contrast" });
+  await expect(contrast).toHaveValue("20");
+
+  // Closing before the keyboard save timer fires must keep the last step.
+  await contrast.press("ArrowRight");
+  await heading.click();
+  await expect(look).not.toHaveAttribute("open");
+  await heading.click();
+  await expect(contrast).toHaveValue("21");
   await page.locator('.tl-lanes [data-clip="a"]').click();
   await expect(look).toHaveCount(0);
   // A press on empty timeline clears the selection.
   const lanes = (await page.locator(".tl-lanes").boundingBox())!;
   await page.mouse.click(lanes.x + 20, lanes.y + lanes.height - 8);
   await expect(look).toHaveAttribute("open");
+  await expect(contrast).toHaveValue("21");
   await expect(
     look.getByRole("combobox", { name: "LUT", exact: true }),
   ).toBeVisible();
