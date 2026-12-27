@@ -121,7 +121,6 @@ async function parity(
   await ready(fresh);
   await fresh.locator('[data-clip="lower"]').click();
   for (const frame of frames) {
-    await page.locator('[data-clip="lower"]').click();
     await seekFrame(page, frame);
     await paint(page);
     await seekFrame(fresh, frame);
@@ -462,6 +461,7 @@ test("MCP title edits and history update both tabs through the same revisioned l
   await second.goto(`/#project/${project.id}`);
   await ready(second);
   await eligible(second);
+  await second.locator('[data-clip="lower"]').click();
   await seekFrame(second, 90);
   const originals = await Promise.all([live(page), live(second)]);
   const client = new Client({ name: "live-title-test", version: "1" });

@@ -364,7 +364,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   });
   /** The gap a press on an empty lane would select if it stays a click. */
   const pressedGap = useRef<Selection | null>(null);
-  /** A pressed clip that was already selected with others: a click without a drag selects it alone. */
+  /** Keep the selection for dragging. Only a click can narrow or clear it. */
   const kept = useRef<string | null>(null);
   /** Transforms as last written, so an unchanged clip is not restyled. */
   const written = useRef(new WeakMap<Element, string>());
@@ -1992,14 +1992,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
   }
 
   function finish(outcome: Outcome) {
-    const { selection, timeline, rows, onSelect, linkedSelection } =
-      latest.current;
+    const { selection, timeline, onSelect, linkedSelection } = latest.current;
     const active = drag.current;
     const bus = busDrop.current?.dataset.busDrop;
     busDrop.current?.removeAttribute("data-drop");
     busDrop.current = null;
     busTargets.current = null;
-    const alone = kept.current;
+    const pressed = kept.current;
     const edit = pointClick.current;
     drag.current = null;
     kept.current = null;
@@ -2026,17 +2025,22 @@ export function useLaneGestures(options: LaneGestureOptions) {
     }
     if (outcome === "click" && active.intent.kind !== "blade") {
       const offsets = clear();
-      if (alone)
-        onSelect(
-          clickSelection(
-            timeline,
-            rows.map((row) => row.track.index),
-            selection,
-            alone,
-            { toggle: false, range: false, alone: false },
-            linkedSelection,
-          ),
+      if (pressed && selection.ids.has(pressed)) {
+        const group = clickSelection(
+          timeline,
+          [],
+          selection,
+          pressed,
+          { toggle: false, range: false, alone: false },
+          linkedSelection,
         );
+        const repeat =
+          active.intent.kind === "move" &&
+          !selection.part &&
+          !selection.scene &&
+          sameIds(group.ids, selection.ids);
+        onSelect(repeat ? emptySelection : group);
+      }
       const root = latest.current.lanes.current;
       if (offsets.size && root)
         slideClips(
@@ -2462,7 +2466,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
       pressedGap.current = modified ? null : gapAtPointer(event);
       return;
     }
-    kept.current = keep && hit && selection.ids.size > 1 ? hit.clip.id : null;
+    kept.current =
+      keep &&
+      !selection.keyframes &&
+      (intent.kind === "move" || selection.ids.size > 1)
+        ? hit.clip.id
+        : null;
     const cursor = cursorForIntent(intent);
     if (
       cursor &&
