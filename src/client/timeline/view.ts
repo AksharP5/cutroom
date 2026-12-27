@@ -329,7 +329,13 @@ export function createViewport(
       };
       scroller.toggleAttribute("data-panning", true);
       scroller.addEventListener("pointermove", onPan, { signal });
-    } else if (event.button !== 0 || pan || !positions(event.target)) return;
+    } else {
+      if (pan || !positions(event.target)) return;
+      // A pan can be visible a frame before its scroll event. Use the position
+      // under the pointer before the lanes decide between a trim and a move.
+      onScroll();
+      if (event.button !== 0) return;
+    }
     pointer = event.pointerId;
     gesture(true);
   }
