@@ -723,7 +723,7 @@ test("Script follows Undo and Redo from the file change without downloading the 
   const scripts = `**${url}/transcripts`;
   const saved = page.waitForResponse(scripts);
   await word.click({ modifiers: ["Shift"] });
-  await (await saved).finished();
+  expect((await saved).status()).toBe(304);
   await expect(word).toHaveClass(/word-cut/);
 
   for (const redo of [false, true, false]) {
@@ -1149,8 +1149,8 @@ test("a Script answer held after the server read it never leaves a word cut that
   const released = new Promise<void>((resolve) => (release = resolve));
   let held = false;
   await page.route(`**${url}/transcripts`, async (route) => {
-    const response = await route.fetch();
-    if (response.status() === 304) return route.fulfill({ response });
+    // Ask for the body even when the edit reply already supplied these words.
+    const response = await route.fetch({ headers: { "if-none-match": "" } });
     const twoCut = z
       .object({
         transcripts: z.array(

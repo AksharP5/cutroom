@@ -64,7 +64,10 @@ import {
 import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
 import { exportFolder, nextExportName } from "../hyperframes/exportName";
-import { createTranscriptService } from "../transcript/service";
+import {
+  createTranscriptService,
+  serializeTranscripts,
+} from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { sweepLeftovers } from "./leftovers";
 import { listMedia } from "./media";
@@ -776,10 +779,9 @@ export function createProjectRoutes(
   api.get("/projects/:id/transcripts", async (c) => {
     // The Script panel reads again after every edit, and most edits leave its words where they
     // were. Tagging the whole answer lets the browser revalidate, and an unchanged one is a 304.
-    const body = JSON.stringify(
+    const { body, etag } = serializeTranscripts(
       await transcripts.list(await store.get(c.req.param("id"))),
     );
-    const etag = `"${Bun.hash(body).toString(36)}"`;
     c.header("etag", etag);
     c.header("cache-control", "private, no-cache");
     const known = c.req.header("if-none-match");

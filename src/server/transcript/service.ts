@@ -143,6 +143,11 @@ export async function transcriptionAvailability() {
   };
 }
 
+export function serializeTranscripts(list: TranscriptList) {
+  const body = JSON.stringify(list);
+  return { body, etag: `"${Bun.hash(body).toString(36)}"` };
+}
+
 export function createTranscriptService(
   store: ProjectStore,
   /** Script cuts and restores are timeline edits, made through the engine. */
@@ -474,22 +479,33 @@ export function createTranscriptService(
           after: Timeline,
           revision: string,
           notices?: string[],
-        ) => ({
-          revision,
-          ...((notices || left.length) && {
-            notices: [
-              ...(left.length ? [pausesLeft(left)] : []),
-              ...(notices ?? []),
-            ],
-          }),
-          ...(input.action === "tighten" && { left: left.length }),
-          ...transcriptView(transcript, after, sound),
-          removed: removed.map(({ from, to, also }) => ({
-            start: toSeconds(from, timeline.fps),
-            end: toSeconds(to, timeline.fps),
-            also,
-          })),
-        });
+        ) => {
+          const view = transcriptView(transcript, after, sound);
+          return {
+            revision,
+            ...((notices || left.length) && {
+              notices: [
+                ...(left.length ? [pausesLeft(left)] : []),
+                ...(notices ?? []),
+              ],
+            }),
+            ...(input.action === "tighten" && { left: left.length }),
+            ...view,
+            // With one script the edit already carries the whole list. The next
+            // read still verifies it in case an Undo or a waveform changed it.
+            ...(document.transcripts.length === 1 && {
+              transcriptsTag: serializeTranscripts({
+                transcripts: [view],
+                unreadable: [],
+              }).etag,
+            }),
+            removed: removed.map(({ from, to, also }) => ({
+              start: toSeconds(from, timeline.fps),
+              end: toSeconds(to, timeline.fps),
+              also,
+            })),
+          };
+        };
         tightened = removed.length;
         if (!commands.length)
           return result(

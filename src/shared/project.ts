@@ -135,6 +135,7 @@ export const TranscriptImportedSchema = TranscriptViewSchema.extend({
 });
 /** A Script cut's or restore's result: the script after it, and each stretch of the timeline a cut removed, in order. */
 export const TranscriptEditSchema = TranscriptViewSchema.extend({
+  transcriptsTag: z.string().optional(),
   revision: z.string().min(1),
   removed: z.array(
     z.object({

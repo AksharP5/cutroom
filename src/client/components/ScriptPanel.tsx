@@ -69,6 +69,7 @@ import {
   ApiError,
   api,
   json,
+  rememberRead,
   subscribeFileChanges,
   subscribeProjectEvents,
   timecode,
@@ -1655,23 +1656,38 @@ export const ScriptPanel = memo(function ScriptPanel({
         );
         let entry: string | null = null;
         const { fps, frame } = transport.use.getState();
-        const { removed, revision, notices, nearbyCaptions, ...view } =
-          await api(
-            `/projects/${projectId}/transcripts/${active.id}/cuts`,
-            TranscriptEditSchema,
-            json("POST", {
-              ...input,
-              ...(wordIds.length && { wordIds }),
-              expectedVersion: source.version,
-              captionTimes: [
-                frameTime(frame, fps),
-                word?.timelineStart ?? [],
-              ].flat(),
-            }),
-            (headers) => {
-              entry = headers.get(EDIT_HISTORY_HEADER);
-            },
+        const {
+          removed,
+          revision,
+          notices,
+          nearbyCaptions,
+          left: _left,
+          transcriptsTag,
+          ...view
+        } = await api(
+          `/projects/${projectId}/transcripts/${active.id}/cuts`,
+          TranscriptEditSchema,
+          json("POST", {
+            ...input,
+            ...(wordIds.length && { wordIds }),
+            expectedVersion: source.version,
+            captionTimes: [
+              frameTime(frame, fps),
+              word?.timelineStart ?? [],
+            ].flat(),
+          }),
+          (headers) => {
+            entry = headers.get(EDIT_HISTORY_HEADER);
+          },
+        );
+        if (transcriptsTag) {
+          rememberRead(
+            lastScripts.current,
+            `/projects/${projectId}/transcripts`,
+            transcriptsTag,
+            { transcripts: [view], unreadable: [] },
           );
+        }
         if (nearbyCaptions) keepCaptionLines(revision, nearbyCaptions);
         const middle =
           word && word.timelineStart !== null && word.timelineEnd !== null
