@@ -7946,6 +7946,18 @@ export function initSandboxRuntimeModular(): void {
     }
   };
 
+  // The preview adds layout, visibility and editor IDs to the copied markup.
+  // Rebuilding a graph for those would empty delays and cut off effect tails.
+  const soundSettings = (el: HTMLMediaElement) =>
+    JSON.stringify(
+      el.getAttributeNames()
+        .filter(
+          (name) => name !== "style" && name !== "data-hf-id" && name !== "data-hf-clip-hidden",
+        )
+        .sort()
+        .map((name) => [name, el.getAttribute(name)]),
+    );
+  const earlySettings = new WeakMap<HTMLMediaElement, string>();
   // Saved sounds join the mix: what sounds now keeps its element and graph, and only what is still
   // to come is scheduled again.
   const joinSounds = (update: SoundUpdate, steadySeconds: number | null): boolean => {
@@ -8051,6 +8063,15 @@ export function initSandboxRuntimeModular(): void {
     }
     for (const el of removed) el.remove();
     for (const { element, place } of added) {
+      const early = earlySettings.get(element);
+      earlySettings.delete(element);
+      if (
+        early &&
+        !element.paused &&
+        webAudio.routesMediaElement(element) &&
+        early === soundSettings(element)
+      )
+        sounding.add(element);
       place();
       if (!element.paused) joinInStep(element);
     }
@@ -8088,6 +8109,7 @@ export function initSandboxRuntimeModular(): void {
   window.__hf.soundTime = (el) => el.currentTime - playsAhead(el);
   window.__hf.hearSound = (el, heard) => {
     if (!heard) {
+      earlySettings.delete(el);
       webAudio.releaseScheduled(new Set([el]));
       webAudio.rollSilently(el);
       return;
@@ -8096,6 +8118,7 @@ export function initSandboxRuntimeModular(): void {
       return;
     const start = Number(el.dataset.start);
     const duration = Number(el.dataset.duration);
+    earlySettings.set(el, soundSettings(el));
     void webAudio
       .scheduleMediaElementPlayback(
         el,
