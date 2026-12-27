@@ -3147,6 +3147,14 @@ button.chat-steps[data-finished]:hover {
   background: var(--surface-panel);
   padding: 6px 0 12px;
 }
+/* The space kept clear for words is already occupied by these controls.
+   Tabbing across them should leave the transcript in place. */
+.script-layout :is(button, input) {
+  scroll-margin-top: calc(-1 * var(--pinned-height));
+}
+.script-selection-bar :is(button, input) {
+  scroll-margin-bottom: calc(-1 * var(--pinned-height));
+}
 .script-full-short {
   display: none;
 }

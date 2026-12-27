@@ -1566,6 +1566,45 @@ test("the script reads in timed sentences and marks the word under the playhead"
   await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
 });
 
+test("tabbing through the pinned Script controls keeps the selection in place", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => `conversation${i}`,
+    150,
+    0.2,
+  );
+  await waitForPreview(page);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const word = button("conversation70");
+  await word.click({ modifiers: ["Shift"] });
+  await expect(word).toHaveClass(/word-cut/);
+  await waitForPreview(page);
+  await word.click();
+  const position = await word.boundingBox();
+  await button("Clear").evaluate((el) => el.focus({ preventScroll: true }));
+  await page.keyboard.press("Tab");
+  await expect(button("Listen")).toBeFocused();
+  expect(await word.boundingBox()).toEqual(position);
+  await page.keyboard.press("Enter");
+  await expect(button("Stop")).toBeFocused();
+  expect(await word.boundingBox()).toEqual(position);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+f");
+  const field = panel.getByRole("searchbox", { name: "Find in script" });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(button("Done")).toBeFocused();
+  expect(await word.boundingBox()).toEqual(position);
+  await page.keyboard.press("Escape");
+  await expect(button("Find in script")).toBeFocused();
+  expect(await word.boundingBox()).toEqual(position);
+});
+
 test("extending a selection keeps the next word clear of Find and the action bar", async ({
   page,
   request,
