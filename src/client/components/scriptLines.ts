@@ -7,6 +7,13 @@ export type ScriptWord = TranscriptView["words"][number] & {
   replay?: boolean;
 };
 
+/** Imports can reuse word IDs. A timeline edit leaves the source text and times alone. */
+export function sameSourceWord(a: ScriptWord, b: ScriptWord) {
+  return (
+    a.id === b.id && a.text === b.text && a.start === b.start && a.end === b.end
+  );
+}
+
 export type ScriptLine = {
   clip?: TranscriptView["clips"][number];
   start: number | null;
@@ -105,11 +112,7 @@ export function keepWordRows(
   let edited = false;
   for (const word of next.words) {
     const prior = before.words[word.index]!;
-    if (
-      prior.id !== word.id ||
-      prior.text !== word.text ||
-      prior.replay !== word.replay
-    )
+    if (!sameSourceWord(prior, word) || prior.replay !== word.replay)
       return next;
     edited ||= prior.cut !== word.cut;
   }
