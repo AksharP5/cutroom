@@ -13,6 +13,7 @@ import { fingerprint } from "./previewTiming";
 const HEADER_LIMIT = 4096;
 const OPEN_RANGE = 4 * 1024 * 1024;
 const CHUNK = 512 * 1024;
+const PCM_SUBTYPE = Buffer.from("0100000000001000800000aa00389b71", "hex");
 
 const RATE = BigInt(AUDIO_SAMPLE_RATE);
 
@@ -147,25 +148,37 @@ async function openTrack(track: Offer, path: string, read: Read) {
   )
     return;
   const wav = await bytes(read, 0, HEADER_LIMIT - 1, size);
+  const channels = wav.readUInt16LE(22);
+  const stride = wav.readUInt16LE(32);
+  const bits = wav.readUInt16LE(34);
   if (
     stamp !== (await identity(path)) ||
     wav.toString("latin1", 0, 4) !== "RIFF" ||
     wav.readUInt32LE(4) + 8 !== size ||
     wav.toString("latin1", 8, 16) !== "WAVEfmt " ||
-    wav.readUInt32LE(16) !== 16 ||
-    wav.readUInt16LE(20) !== 1 ||
-    wav.readUInt16LE(34) !== 16
-  )
-    return;
-  const stride = wav.readUInt16LE(32);
-  if (
-    ![2, 4].includes(stride) ||
-    wav.readUInt16LE(22) * 2 !== stride ||
+    (channels !== 1 && channels !== 2) ||
+    (bits !== 16 && bits !== 24) ||
+    stride !== (bits / 8) * channels ||
     wav.readUInt32LE(24) !== AUDIO_SAMPLE_RATE ||
     wav.readUInt32LE(28) !== AUDIO_SAMPLE_RATE * stride
   )
     return;
-  let at = 36;
+  const format = wav.readUInt16LE(20);
+  const formatSize = wav.readUInt32LE(16);
+  // Cutroom's own 24-bit exports use WAVEFORMATEXTENSIBLE. Only accept
+  // packed integer PCM with the usual mono or stereo channel order.
+  if (format === 0xfffe) {
+    const mask = wav.readUInt32LE(40);
+    if (
+      formatSize !== 40 ||
+      wav.readUInt16LE(36) !== 22 ||
+      wav.readUInt16LE(38) !== bits ||
+      (mask !== 0 && mask !== (channels === 1 ? 4 : 3)) ||
+      !wav.subarray(44, 60).equals(PCM_SUBTYPE)
+    )
+      return;
+  } else if (format !== 1 || formatSize !== 16) return;
+  let at = 20 + formatSize;
   while (
     at + 8 <= wav.length &&
     wav.toString("latin1", at, at + 4) === "LIST"
@@ -180,6 +193,8 @@ async function openTrack(track: Offer, path: string, read: Read) {
     return;
   const total = offset + track.pieces.at(-1)!.end * stride;
   if (
+    // Odd-length mono data would need a RIFF pad byte.
+    total % 2 !== 0 ||
     total > 0xffffffff ||
     track.pieces.some(
       ({ from, end, start }) => offset + (from + end - start) * stride > size,
