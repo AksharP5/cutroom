@@ -3466,7 +3466,6 @@ function installPreviewBridge(
       }
       const cue =
         time < sound.start &&
-        followsRun(element, sound.start) &&
         sound.start - time <= CUE_LEAD &&
         element.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
       const at = cue ? sound.start : time;

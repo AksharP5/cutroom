@@ -35,6 +35,7 @@ async function open(
     silentChannel,
     busyAt,
     ntsc = false,
+    sampleRate = 48_000,
   }: {
     gpu?: boolean;
     speeds?: boolean;
@@ -42,6 +43,7 @@ async function open(
     silentChannel?: "left" | "right";
     busyAt?: number;
     ntsc?: boolean;
+    sampleRate?: number;
   } = {},
 ) {
   // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
@@ -159,7 +161,7 @@ async function open(
   await promisify(execFile)("ffmpeg", [
     ...["-v", "error", "-f", "lavfi"],
     ...["-i", `testsrc2=s=320x180:r=${fps}:d=${time(40)}`, "-f", "lavfi"],
-    ...["-i", `aevalsrc=${signal}:s=48000:d=${time(40)}`],
+    ...["-i", `aevalsrc=${signal}:s=${sampleRate}:d=${time(40)}`],
     ...["-map", "0:v", "-c:v", "libx264", "-preset", "ultrafast"],
     ...["-pix_fmt", "yuv420p", join(project.path, "picture.mp4")],
     ...["-map", "1:a", join(project.path, "tone.wav")],
@@ -425,29 +427,43 @@ for (const key of ["l", "/", "Space"]) {
   });
 }
 
-for (const saved of ["before", "after"]) {
-  test(`Undo keeps the saved WAV splice out of playback when the save finishes ${saved} the cut`, async ({
+for (const { saved, sampleRate, ntsc } of [
+  { saved: "before", sampleRate: 48_000 },
+  // At 30000/1001, frame 330 is 11.011 s. Dividing by a rounded rate misses the cue.
+  { saved: "after", sampleRate: 48_000, ntsc: true },
+  { saved: "after", sampleRate: 44_100 },
+]) {
+  test(`Undo plays the restored ${sampleRate / 1000} kHz WAV when the save finishes ${saved} the cut`, async ({
     page,
     request,
   }) => {
-    // At 30000/1001, frame 330 is 11.011 s. Dividing by a rounded rate misses the cue.
-    const ntsc = saved === "after";
     const { select, seek, playPast, heard, allowPages } = await open(
       page,
       request,
       {
         silentChannel: "right",
         busyAt: ntsc ? 11.011 : 11,
+        sampleRate,
         ntsc,
       },
     );
     await allowPages();
     await select("c");
     await page.keyboard.press("Delete");
-    // One WAV plays the saved edit, jumping from the end of b to the start of d.
-    await expect(
-      page.frameLocator("iframe[data-live]").locator("#a-sound"),
-    ).toHaveJSProperty("duration", ntsc ? 37.037 : 37);
+    const preview = page.frameLocator("iframe[data-live]");
+    if (sampleRate === 48_000) {
+      // One WAV plays the saved edit, jumping from the end of b to the start of d.
+      await expect(preview.locator("#a-sound")).toHaveJSProperty(
+        "duration",
+        ntsc ? 37.037 : 37,
+      );
+    } else {
+      // Other sample rates play each clip separately.
+      await expect(preview.locator("#d-sound")).toHaveAttribute(
+        "data-start",
+        "11",
+      );
+    }
     await seek("00001015");
     const save = Promise.withResolvers<void>();
     await page.route("**/history/undo", async (route) => {
