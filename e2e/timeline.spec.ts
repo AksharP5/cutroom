@@ -349,15 +349,23 @@ test("playback leaves a manual pan in place until the next play", async ({
   await page.keyboard.press("l");
   await expect(time).not.toHaveText("00:00:00:00");
   await page.mouse.move(ruler.x + 500, ruler.y + 12);
-  await page.mouse.down({ button: "middle" });
-  await page.mouse.move(ruler.x + 100, ruler.y + 12, { steps: 6 });
-  await page.mouse.up({ button: "middle" });
-  const released = await time.textContent();
-  await expect(time).not.toHaveText(released!);
-  expect(await left()).toBe(400);
-  await page.keyboard.press("k");
-  await page.keyboard.press("l");
-  await expect.poll(left).toBeLessThan(400);
+  for (const pan of ["drag", "wheel"]) {
+    const start = await left();
+    if (pan === "drag") {
+      await page.mouse.down({ button: "middle" });
+      await page.mouse.move(ruler.x + 100, ruler.y + 12, { steps: 6 });
+      await page.mouse.up({ button: "middle" });
+    } else {
+      await page.mouse.wheel(400, 0);
+    }
+    await expect.poll(left).toBe(start + 400);
+    const released = await time.textContent();
+    await expect(time).not.toHaveText(released!);
+    expect(await left()).toBe(start + 400);
+    await page.keyboard.press("k");
+    await page.keyboard.press("l");
+    await expect.poll(left).toBeLessThan(start + 400);
+  }
   await page.keyboard.press("k");
 });
 
