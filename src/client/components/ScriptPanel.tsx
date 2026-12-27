@@ -167,9 +167,33 @@ function lineTime(line: ScriptLine, index: number, lines: ScriptLine[]) {
 }
 
 type ScriptPause = { left: string; right: string; index: number; gap: number };
-type PauseMarker = { label: string; pressed: boolean };
+type PauseMarker = {
+  label: string;
+  pressed: boolean;
+  compact?: boolean;
+  cut?: boolean;
+};
 type PauseMarkers = ReadonlyMap<number, PauseMarker>;
 const noWords: ScriptWord[] = [];
+
+function scriptPauses(words: ScriptWord[], rate: number) {
+  const placed = words.filter((word) => !word.cut);
+  return placed.flatMap((word, index) => {
+    const next = placed[index + 1];
+    if (
+      !next ||
+      next.afterInsert ||
+      word.replay ||
+      next.replay ||
+      next.start < word.start
+    )
+      return [];
+    const gap = next.timelineStart! - word.timelineEnd!;
+    return tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0
+      ? [{ left: word.id, right: next.id, index: word.index, gap }]
+      : [];
+  });
+}
 
 const WordRun = memo(
   function WordRun({
@@ -205,17 +229,26 @@ const WordRun = memo(
                 data-word-index={word.index}
               >
                 {word.text}
-              </button>{" "}
+              </button>
+              {!marker?.compact && " "}
               {marker && (
                 <button
                   className="script-pause"
+                  data-compact={marker.compact || undefined}
+                  disabled={marker.cut}
+                  aria-hidden={marker.cut}
                   data-pause-after={word.index}
                   data-duration={marker.label}
                   aria-label={`Pause ${marker.label}`}
                   aria-pressed={marker.pressed}
-                  data-tip="Select this pause to shorten it"
+                  data-tip={
+                    marker.compact
+                      ? `Pause ${marker.label}. Select to shorten it`
+                      : "Select this pause to shorten it"
+                  }
                 />
               )}
+              {marker?.compact && " "}
             </Fragment>
           );
         })}
@@ -696,53 +729,53 @@ export const ScriptPanel = memo(function ScriptPanel({
   const quickEdit = useWorkspace((state) => state.scriptQuickEdit);
   const showCutWords = useWorkspace((state) => state.showCutWords);
   const hidden = useHiddenCuts(projectId, active);
-  const readingLayout = useRef<{
-    id: string;
-    createdAt: string;
-    layout: typeof layout;
-    script: ReturnType<typeof scriptLines>;
-  } | null>(null);
-  const script = useMemo(() => {
-    if (!active) return { lines: [], words: [], playing: 0 };
-    const next = scriptLines(active, layout, showCutWords);
-    const before = readingLayout.current;
-    return showCutWords &&
-      before?.id === active.id &&
-      before.createdAt === active.createdAt &&
-      before.layout === layout
-      ? keepWordRows(before.script, next, layout)
-      : next;
-  }, [active, layout, showCutWords]);
-  useLayoutEffect(() => {
-    readingLayout.current =
-      active && showCutWords
-        ? { id: active.id, createdAt: active.createdAt, layout, script }
-        : null;
-  }, [active, layout, script, showCutWords]);
-  const { lines, words, playing } = useMemo(
-    () => visibleScript(script, hidden.ids),
-    [script, hidden.ids],
-  );
   const rate = useFps();
   const leave = useWorkspace((state) => state.tightenLeave);
-  const pauses = useMemo(() => {
-    const placed = words.filter((word) => !word.cut);
-    return placed.flatMap((word, index) => {
-      const next = placed[index + 1];
-      if (
-        !next ||
-        next.afterInsert ||
-        word.replay ||
-        next.replay ||
-        next.start < word.start
-      )
-        return [];
-      const gap = next.timelineStart! - word.timelineEnd!;
-      return tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0
-        ? [{ left: word.id, right: next.id, index: word.index, gap }]
-        : [];
-    });
-  }, [words, rate]);
+  const readingLayout = useRef<{
+    view: TranscriptView;
+    layout: typeof layout;
+    script: ReturnType<typeof scriptLines>;
+    originalPauses: ScriptPause[];
+  } | null>(null);
+  const page = useMemo(() => {
+    if (!active) return null;
+    const next = scriptLines(active, layout, showCutWords);
+    const before = readingLayout.current;
+    const script =
+      showCutWords &&
+      before?.view.id === active.id &&
+      before.view.createdAt === active.createdAt &&
+      before.layout === layout
+        ? keepWordRows(
+            before.script,
+            next,
+            layout,
+            before.view.clips.length !== active.clips.length,
+          )
+        : next;
+    const pauses = scriptPauses(script.words, rate);
+    const originalPauses =
+      before && script !== next ? before.originalPauses : pauses;
+    return { view: active, layout, script, pauses, originalPauses };
+  }, [active, layout, showCutWords, rate]);
+  useLayoutEffect(() => {
+    readingLayout.current = showCutWords ? page : null;
+  }, [page, showCutWords]);
+  const { lines, words, playing, pauses } = useMemo(() => {
+    if (!page) return { lines: [], words: [], playing: 0, pauses: [] };
+    if (!hidden.ids.size) return { ...page.script, pauses: page.pauses };
+    const visible = visibleScript(page.script, hidden.ids);
+    return { ...visible, pauses: scriptPauses(visible.words, rate) };
+  }, [page, hidden.ids, rate]);
+  const originalPauses = page?.originalPauses;
+  const originalGaps = useMemo(() => {
+    if (!originalPauses || originalPauses === pauses) return null;
+    return new Map(
+      originalPauses
+        .filter(({ gap }) => tightenFrames(gap, leave, rate) > 0)
+        .map(({ left, gap }) => [left, gap]),
+    );
+  }, [originalPauses, pauses, rate, leave]);
   const selectedPause = Array.isArray(selection)
     ? undefined
     : pauses.find(
@@ -759,11 +792,26 @@ export const ScriptPanel = memo(function ScriptPanel({
         result.set(pause.index, {
           label: `${Number(pause.gap.toFixed(2))} s`,
           pressed,
+          compact: !!originalGaps && !originalGaps.has(pause.left),
         });
       }
     }
+    // Existing pause labels keep their place like cut words. New joins get a pause
+    // mark in the space between words so the following text never wraps around it.
+    if (originalGaps) {
+      for (const word of words) {
+        if (word.replay || result.has(word.index)) continue;
+        const gap = originalGaps.get(word.id);
+        if (gap !== undefined)
+          result.set(word.index, {
+            label: `${Number(gap.toFixed(2))} s`,
+            pressed: false,
+            cut: true,
+          });
+      }
+    }
     return result;
-  }, [pauses, selectedPause, leave, rate]);
+  }, [pauses, selectedPause, leave, rate, originalGaps, words]);
   const captioned = useMemo(
     () => (active ? captionedWords(active) : []),
     [active],

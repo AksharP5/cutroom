@@ -99,10 +99,10 @@ export function keepWordRows(
   before: Script,
   next: Script,
   layout: "Cuts" | "Paragraphs",
+  clipCountChanged: boolean,
 ): Script {
   if (before.words.length !== next.words.length) return next;
   let edited = false;
-  let recut = false;
   for (const word of next.words) {
     const prior = before.words[word.index]!;
     if (
@@ -112,10 +112,9 @@ export function keepWordRows(
     )
       return next;
     edited ||= prior.cut !== word.cut;
-    recut ||= prior.clipId !== word.clipId;
   }
-  if (!edited && (recut || next.lines.some((line) => !line.words.length)))
-    return next;
+  // A save can give the new clips permanent IDs. Only a new split or join changes the rows.
+  if (!edited && clipCountChanged) return next;
   const clips = new Map(next.lines.map(({ clip }) => [clip?.id, clip]));
   const lines: ScriptLine[] = [];
   for (const row of before.lines) {
@@ -147,7 +146,6 @@ export function visibleScript(
   script: Script,
   hidden: ReadonlySet<string>,
 ): Script {
-  if (!hidden.size) return script;
   const words: ScriptWord[] = [];
   const lines: ScriptLine[] = [];
   for (const line of script.lines) {

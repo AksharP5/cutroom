@@ -3282,6 +3282,23 @@ button.chat-steps[data-finished]:hover {
 .script-pause::after {
   content: "[" attr(data-duration) "]";
 }
+.transcript-words button.script-pause:disabled::after {
+  text-decoration: line-through;
+}
+.transcript-words button.script-pause[data-compact] {
+  position: absolute;
+  width: 6px;
+  height: 22px;
+  padding: 0;
+}
+.script-pause[data-compact]::after {
+  content: "";
+  display: block;
+  margin: auto;
+  width: 3px;
+  height: 9px;
+  border-inline: 1px solid;
+}
 .transcript-words button.script-pause[aria-pressed="true"] {
   color: var(--surface-ground);
   background: var(--text-primary);
