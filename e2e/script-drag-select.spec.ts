@@ -317,17 +317,24 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
   await expect(panel.getByText("9 words, 9.0 s")).toBeVisible();
   const clock = page.getByRole("button", { name: /^Current time/ });
   const at = await clock.textContent();
-  // Observe the buffers actually scheduled by Listen.
-  const played = await page.evaluateHandle(() => {
+  const starts = await page.evaluateHandle(() => [] as number[]);
+  const played = await page.evaluateHandle((starts) => {
     const runs: number[] = [];
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
-      if (this.buffer)
+      if (this.buffer) {
+        // A busy main thread can miss the first start. Web Audio then starts immediately.
+        if (!starts.length) {
+          const until = performance.now() + 36;
+          while (performance.now() < until);
+        }
+        starts.push(Math.max(this.context.currentTime, when ?? 0));
         runs.push(duration ?? this.buffer.duration - (offset ?? 0));
+      }
       start.call(this, when, offset, duration);
     };
     return runs;
-  });
+  }, starts);
   const controls = () =>
     panel.locator(".script-selection-bar button").evaluateAll((buttons) =>
       buttons.map((button) => {
@@ -353,9 +360,11 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
   await expect(button("Listen")).toBeVisible();
   expect(startedBeforeRetry).toBe(true);
   expect(await controls()).toEqual(before);
-  expect(
-    await played.evaluate((times) => times.reduce((a, b) => a + b, 0)),
-  ).toBeCloseTo(9, 4);
+  const durations = await played.jsonValue();
+  expect(durations.reduce((a, b) => a + b, 0)).toBeCloseTo(9, 4);
+  const times = await starts.jsonValue();
+  for (let i = 1; i < times.length; i++)
+    expect(times[i]).toBeCloseTo(times[i - 1]! + durations[i - 1]!, 5);
   await expect(clock).toHaveText(at!);
   await expect(panel.locator(".word-cut")).toHaveCount(9);
 
