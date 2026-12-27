@@ -1,3 +1,12 @@
+// Modified by Cutroom so the mixer does not apply a joined stream's clip levels twice.
+export const renderedClipLevels = new WeakSet<{ getAttribute(name: string): string | null }>();
+
+export function readPlaybackGain(el: HTMLMediaElement): number | null {
+  if (renderedClipLevels.has(el)) return 1;
+  const volume = Number.parseFloat(el.dataset.volume ?? "");
+  return Number.isFinite(volume) ? volume : null;
+}
+
 /**
  * Authoring gain for a media clip.
  *

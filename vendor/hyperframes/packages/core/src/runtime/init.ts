@@ -9,7 +9,7 @@
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
 // editing identity. Media sync leaves a shared owner the playhead follows at its authored rate.
-// The shared stream already includes the fades of its individual clips.
+// The shared stream already includes the gain and fades of its individual clips.
 // A Play from where nothing has played yet waits for the media there to have data before the
 // clock starts, however long the player sat idle before it. Saved sounds join a playing mix without
 // restarting it. The runtime shuts down when its page goes, not when leaving is only asked about.
@@ -20,7 +20,7 @@
 import { readMediaStart } from "./playbackRate";
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
-import { setFadesRendered } from "../audioFade.js";
+import { readPlaybackGain, renderedClipLevels } from "../audioGain.js";
 import { rememberSourceLength, sourceLengthOf } from "./sourceLength";
 import { restSceneAt, sceneRestingAt, takeSceneRedrawDue } from "./sceneRest";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
@@ -3089,8 +3089,8 @@ export function initSandboxRuntimeModular(): void {
   };
 
   const authoredMediaVolume = (el: HTMLMediaElement): number | null => {
-    const parsed = Number.parseFloat(el.dataset.volume ?? "");
-    return Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed)) : null;
+    const gain = readPlaybackGain(el);
+    return gain === null ? null : Math.max(0, Math.min(1, gain));
   };
 
   const bindMediaMetadataListeners = () => {
@@ -3755,9 +3755,9 @@ export function initSandboxRuntimeModular(): void {
   let ranSincePlaced = false;
   let audioRun: AudioRun | null = null;
   const updateAudioRun = (next: AudioRun | null) => {
-    if (audioRun) setFadesRendered(audioRun.owner, false);
+    if (audioRun) renderedClipLevels.delete(audioRun.owner);
     audioRun = next;
-    if (audioRun) setFadesRendered(audioRun.owner, true);
+    if (audioRun) renderedClipLevels.add(audioRun.owner);
     mediaClipIndex = null;
   };
   const playbackStart = (el: HTMLMediaElement) =>
@@ -7831,8 +7831,7 @@ export function initSandboxRuntimeModular(): void {
       const compStart = resolveAbsoluteMediaStartSeconds(rawEl);
       if (!Number.isFinite(compStart)) continue;
       const mediaStart = playbackStart(rawEl);
-      const volumeAttr = Number.parseFloat(rawEl.dataset.volume ?? "");
-      const vol = Number.isFinite(volumeAttr) ? volumeAttr : 1;
+      const vol = readPlaybackGain(rawEl) ?? 1;
       const durationAttr =
         audioRun?.owner === rawEl
           ? audioRun.end
@@ -8103,7 +8102,7 @@ export function initSandboxRuntimeModular(): void {
         start,
         playbackStart(el),
         clock.now(),
-        Number(el.dataset.volume ?? 1),
+        readPlaybackGain(el) ?? 1,
         webAudio.currentGeneration(),
         state.playbackRate,
         duration,

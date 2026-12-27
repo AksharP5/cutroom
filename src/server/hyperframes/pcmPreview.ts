@@ -72,7 +72,7 @@ type Piece = {
 export type PcmPlan = { key: string; pieces: Piece[] };
 type Track = { src: string; group: string; pieces: Piece[] };
 
-/** The first clip plays the whole track, so its own mixer gain must be unity. */
+/** Only contiguous pieces of one source can play through the same stream. */
 export function pcmTrack(timing: PreviewTiming, dependencies: string) {
   const tracks = new Map<string, Track | null>();
   for (const { id, html, values } of timing.clips) {
@@ -103,7 +103,6 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
       values["data-playback-start"] ||
       values["data-playback-rate"] ||
       !(gain >= 0 && gain <= MAX_AUDIO_GAIN) ||
-      (!track && gain !== 1) ||
       start !== (track?.pieces.at(-1)?.end ?? 0) ||
       !(end > start) ||
       (values["data-end"] && frame(values["data-end"]) !== end) ||
