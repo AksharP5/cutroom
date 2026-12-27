@@ -15,6 +15,7 @@ import "./select-menu.css";
 
 /** Space kept between the menu and the window's edge. */
 const MARGIN = 8;
+const ANCHOR_GAP = 2;
 
 interface OpenMenu {
   id: number;
@@ -35,6 +36,8 @@ interface OpenMenu {
 interface MenuOptions {
   /** The opener keeps its own shortcuts active and takes focus again after a pointer menu. */
   localKeys?: boolean;
+  /** A short selection the menu can clear without moving far from the opener. */
+  selection?: Pick<DOMRect, "top" | "bottom">;
   /** Names the search field for a list too long to read through. */
   search?: string;
   /** Runs once Esc has closed the menu and focus is back. */
@@ -93,8 +96,8 @@ export function openMenu(
     keyboard,
     {
       x: end ? box.right : box.left,
-      y: box.bottom + 2,
-      above: box.top - 2,
+      y: box.bottom + ANCHOR_GAP,
+      above: box.top - ANCHOR_GAP,
       end,
     },
     focused,
@@ -287,8 +290,21 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
       MARGIN,
       Math.min(menu.end ? menu.x - width : menu.x, innerWidth - width - MARGIN),
     );
-    const below = menu.y + height + MARGIN <= innerHeight;
-    const top = below ? menu.y : Math.max(MARGIN, menu.above - height);
+    let below = menu.y + height + MARGIN <= innerHeight;
+    let top = below ? menu.y : Math.max(MARGIN, menu.above - height);
+    const { selection } = menu.options;
+    if (selection) {
+      const after = selection.bottom + ANCHOR_GAP;
+      const before = selection.top - ANCHOR_GAP;
+      const down =
+        after + height + MARGIN <= innerHeight ? after - menu.y : Infinity;
+      const up = before - height >= MARGIN ? menu.above - before : Infinity;
+      // For a long selection keep the commands within a menu's reach of the clicked word.
+      if (Math.min(down, up) <= height) {
+        below = down <= up;
+        top = below ? after : before - height;
+      }
+    }
     element.style.left = `${left}px`;
     // A search above its opener keeps its field at that edge as the list gets shorter.
     if (!below && menu.options.search && height + MARGIN <= menu.above) {

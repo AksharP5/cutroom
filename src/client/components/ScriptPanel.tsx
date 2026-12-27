@@ -2214,10 +2214,18 @@ export const ScriptPanel = memo(function ScriptPanel({
               if (drag.current || busy) return;
               const word = words[index]!;
               event.target.focus({ preventScroll: true });
+              let selection;
               if (!selectedIds.has(word.id)) {
                 anchor.current = focus.current = word;
                 // The menu uses the same buttons as the shortcuts. Select without seeking first.
                 flushSync(() => setSelected([word]));
+              } else if (selectedWords.length > 1 && buttons.current) {
+                const first = buttons.current[selectedWords[0]!.index]!;
+                const last = buttons.current[selectedWords.at(-1)!.index]!;
+                selection = {
+                  top: first.getBoundingClientRect().top,
+                  bottom: last.getBoundingClientRect().bottom,
+                };
               }
               openMenu(
                 event.target,
@@ -2226,7 +2234,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 event.button < 0,
                 false,
                 event.target,
-                { localKeys: true },
+                { localKeys: true, selection },
               );
             }}
             onMouseDown={(event) => {
