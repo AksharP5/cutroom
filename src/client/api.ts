@@ -147,6 +147,19 @@ export type ReadCache<T> = {
   entries?: readonly { path: string; etag: string; value: T }[];
 };
 
+export function rememberRead<T>(
+  cache: ReadCache<T>,
+  path: string,
+  etag: string,
+  value: NoInfer<T>,
+) {
+  const other = cache.entries?.find(
+    (item) => item.path === path && item.etag !== etag,
+  );
+  const entry = { path, etag, value };
+  cache.entries = other ? [entry, other] : [entry];
+}
+
 /** `readAfter` holds the answer until it settles, as a key's save waits for its edit to be drawn. */
 export async function api<T>(
   path: string,
@@ -178,7 +191,7 @@ export async function api<T>(
   if (cache && previous && response.status === 304) {
     const hit = previous.find((item) => item.etag === etag);
     if (hit) {
-      cache.entries = [hit, ...previous.filter((item) => item !== hit)];
+      rememberRead(cache, path, hit.etag, hit.value);
       onHeaders?.(response.headers);
       return hit.value;
     }
@@ -209,9 +222,8 @@ export async function api<T>(
     );
   }
   if (cache) {
-    cache.entries = etag
-      ? [{ path, etag, value: parsed.data }, ...(previous?.slice(0, 1) ?? [])]
-      : undefined;
+    if (etag) rememberRead(cache, path, etag, parsed.data);
+    else cache.entries = undefined;
   }
   reportCommittedEntry(path, response.headers);
   onHeaders?.(response.headers);
