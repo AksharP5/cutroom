@@ -1652,12 +1652,18 @@ export function createTimelineRoutes(
 
   /**
    * Applies commands as one part of a larger edit, inside the caller's `store.mutate` window, so
-   * the whole edit is one undo step. The commands are built from the timeline as it is then.
+   * the whole edit is one undo step. Build commands from the current timeline or supply the
+   * revision they were built against.
    */
   const editInWindow = async (
     project: Project,
     composition: string,
-    commands: (timeline: Timeline) => CommandInput[],
+    edits:
+      | ((timeline: Timeline) => CommandInput[])
+      | Pick<
+          z.input<typeof CommandBatchSchema>,
+          "commands" | "expectedRevision"
+        >,
     /** Name the other tracks the edit cut or left a gap on, as an agent's edit does. */
     ripples: boolean,
     /** Clips a ripple range may take whole from a track that only follows through sync lock. */
@@ -1675,13 +1681,16 @@ export function createTimelineRoutes(
     copies?: ReadonlyMap<string, CopiedClips>,
   ) => {
     const current = await read(project, composition);
+    const batch =
+      typeof edits === "function"
+        ? {
+            expectedRevision: current.revision,
+            commands: edits(current.parsed.timeline),
+          }
+        : edits;
     const prepared = await prepareEdit(
       project,
-      CommandBatchSchema.parse({
-        composition,
-        expectedRevision: current.revision,
-        commands: commands(current.parsed.timeline),
-      }),
+      CommandBatchSchema.parse({ ...batch, composition }),
       ripples,
       undefined,
       current,

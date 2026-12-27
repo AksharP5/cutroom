@@ -507,14 +507,11 @@ export function createTranscriptService(
           };
         };
         tightened = removed.length;
-        if (!commands.length)
-          return result(
-            timeline,
-            revisionOf(
-              source.version,
-              document.timelines[sourceFile] ?? emptyTimelineSettings(),
-            ),
-          );
+        const expectedRevision = revisionOf(
+          source.version,
+          document.timelines[sourceFile] ?? emptyTimelineSettings(),
+        );
+        if (!commands.length) return result(timeline, expectedRevision);
         if (removed.length > MAX_REMOVE_RANGES)
           throw new HttpError(
             422,
@@ -535,7 +532,7 @@ export function createTranscriptService(
         const edited = await editInWindow(
           project,
           sourceFile,
-          () => commands,
+          { commands, expectedRevision },
           true,
           captionIds,
           keepAnimatedPieces,
