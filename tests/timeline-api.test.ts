@@ -3231,6 +3231,64 @@ test("join refuses source-only differences and boundaries rounded to the same fr
   }
 });
 
+test("a join sees the linked gain and volume points reset earlier in its batch", async () => {
+  const { request, project, files, close } = await timelineFixture();
+  const api = `/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(await (await request(`${api}/timeline`)).json());
+  const send = async (commands: CommandInput[]) =>
+    request(`${api}/commands`, "POST", {
+      expectedRevision: (await read()).revision,
+      commands,
+    });
+  try {
+    const path = join(project.path, "index.html");
+    const pieces = ["left", "right"].map((id, start) => {
+      const placement = `src="source.mp4" data-link="${id}-link" data-start="${start}" data-duration="1" data-media-start="${start}"`;
+      return {
+        video: `<video id="${id}" ${placement} muted style="position:absolute;inset:0" data-track-index="0"></video>`,
+        audio: `<audio id="mic-${id}" ${placement} data-track-index="1"></audio>`,
+      };
+    });
+    const html = `<main data-composition-id="main" data-duration="2" data-fps="30">${pieces.map(({ video }) => video).join("")}${pieces.map(({ audio }) => audio).join("")}</main>`;
+    await writeFile(path, html);
+    const change = await send([
+      {
+        type: "setClip",
+        clipId: "mic-right",
+        volume: 10 ** (3 / 20),
+        automation: {
+          volume: [
+            { frame: 0, gain: 1 },
+            { frame: 15, gain: 0.5 },
+          ],
+        },
+      },
+    ]);
+    expect(change.status, await change.text()).toBe(200);
+    const before = await files();
+    const joinCut = { type: "join", from: "left", to: "right" } as const;
+    const refused = await send([
+      { type: "setClip", clipId: "mic-right", automation: null },
+      joinCut,
+    ]);
+    expect(refused.status).toBe(422);
+    expect(await files()).toEqual(before);
+    const result = await send([
+      { type: "setClip", clipId: "mic-right", volume: null, automation: null },
+      joinCut,
+    ]);
+    expect(result.status, await result.text()).toBe(200);
+    const { timeline } = await read();
+    expect(timeline.clips).toMatchObject([
+      { id: "left", duration: 60 },
+      { id: "mic-left", duration: 60, volume: null, automation: null },
+    ]);
+  } finally {
+    await close();
+  }
+});
+
 test("joining a managed razor restores linked keyframes, gain points, and outer fades", async () => {
   const { request, store, review, app, close } = await projectFixture();
   app.route("/api/cutroom", createTimelineRoutes(store, review));
