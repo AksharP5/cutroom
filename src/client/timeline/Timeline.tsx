@@ -164,7 +164,7 @@ export interface TimelineClock {
   frame(): number;
   /** The way playback runs: 1 forward, -1 in reverse, 0 when stopped or scrubbing. */
   direction(): 1 | 0 | -1;
-  /** Only frame changes call the listener. Playback can start on the same frame. */
+  /** Frame changes and explicit seeks call the listener. Playback can start on the same frame. */
   subscribe(listener: () => void, onStart?: () => void): () => void;
 }
 export interface TimelinePin {
@@ -2098,12 +2098,11 @@ export function Timeline({
     [timeline.clips, layout.rows, agentSpanLabel],
   );
 
-  // Only mounted points on this or the previous frame get a DOM write.
+  // Speed handles change when the visible clips change. Playback only has to check
+  // those handles, including any that a drag has moved since the last render.
+  const speedHandles = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const markSpeedPlayhead = useCallback((frame: number) => {
-    const matches = lanes.current?.querySelectorAll<HTMLElement>(
-      `[data-speed-frame="${frame}"], [data-speed-frame][data-on]`,
-    );
-    for (const point of matches ?? [])
+    for (const point of speedHandles.current ?? [])
       point.toggleAttribute(
         "data-on",
         Number(point.dataset.speedFrame) === frame,
@@ -2111,6 +2110,8 @@ export function Timeline({
   }, []);
 
   useLayoutEffect(() => {
+    speedHandles.current =
+      lanes.current?.querySelectorAll<HTMLElement>("[data-speed-frame]");
     markSpeedPlayhead(clock.frame());
   }, [clock, timeline, mounted, speedShown, markSpeedPlayhead]);
 

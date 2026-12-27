@@ -559,10 +559,11 @@ export function createViewport(
         (frame === placed.playhead || frame === placed.frame);
       if (!held || frame === placed?.frame) placed = null;
       if (held) return;
-      const x = frame * ppf - scroll;
+      // A seek can arrive before the last pan's scroll event. Playback stays on the cached offset.
+      const x = frame * ppf - (direction ? scroll : scroller.scrollLeft);
       if (!direction) {
         pannedAway = false;
-        if (x < 0 || x > width) centre(frame);
+        if (x < 0 || x >= width) centre(frame);
         return;
       }
       const target = pageTarget(x, width, direction);
