@@ -166,6 +166,7 @@ export function librarySearch(query: string) {
   return (
     item: Pick<LibraryItem, "title" | "name" | "tags" | "description">,
   ) => {
+    if (!words.length) return true;
     const text =
       `${item.title} ${libraryTitle(item.title)} ${item.name} ${item.tags.join(" ")} ${item.description}`.toLowerCase();
     return words.every((word) => text.includes(word));
