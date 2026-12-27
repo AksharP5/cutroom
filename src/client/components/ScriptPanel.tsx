@@ -52,6 +52,7 @@ import {
   MAX_CORRECTED_WORDS,
 } from "../../shared/captions";
 import type { CaptionLayout, CaptionsView } from "../../shared/captions";
+import type { CutWords } from "../../shared/project";
 import { EDIT_HISTORY_HEADER } from "../../shared/timeline/schema";
 import { SelectMenu } from "./SelectMenu";
 import { ListenToCut } from "./ListenToCut";
@@ -524,7 +525,17 @@ export const ScriptPanel = memo(function ScriptPanel({
     transcriptId: string;
     change: CaptionLayout;
   }>();
-  const busy = panelBusy || !!pendingLayout;
+  const [saves, setSaves] = useState<
+    {
+      script: TranscriptView;
+      selection: typeof selection;
+      actionWords: ScriptWord[];
+      action: CutWords["action"];
+      wordIds: string[];
+    }[]
+  >([]);
+  const locked = panelBusy || !!pendingLayout;
+  const busy = locked || saves.length > 0;
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
   const [readError, setReadError] = useState("");
@@ -540,13 +551,15 @@ export const ScriptPanel = memo(function ScriptPanel({
   const focus = useRef<ScriptWord | null>(null);
   const focusedButton = useRef<HTMLElement | null>(null);
   const ignoreClick = useRef(false);
-  const drag = useRef<{ words: ScriptWord[]; stop: () => void } | null>(null);
-  const [wordEdit, setWordEdit] = useState<{
+  const drag = useRef<{
+    words: ScriptWord[];
+    followsSave: boolean;
+    stop: () => void;
+  } | null>(null);
+  const [stroke, setStroke] = useState<{
     action: "cut" | "restore";
     words: ScriptWord[];
-    savingFor?: { script: TranscriptView; selection: typeof selection };
   }>();
-  const stroke = wordEdit?.savingFor ? undefined : wordEdit;
   const pendingTranscript = useRef<string | null>(null);
 
   const refreshRequest = useRef<AbortController | null>(null);
@@ -600,7 +613,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     new Map<string, { last: Promise<void>; queued: Promise<void> | null }>(),
   );
   const lastScripts = useRef<ReadCache<TranscriptList>>({});
-  const savingWords = useRef<Promise<unknown> | null>(null);
+  const savingWords = useRef<Promise<{ view: TranscriptView }> | null>(null);
   const refresh = useCallback(
     (afterSave?: Promise<unknown> | null) => {
       const read = <T,>(
@@ -833,7 +846,8 @@ export const ScriptPanel = memo(function ScriptPanel({
     return { view: active, layout, script, pauses, originalPauses };
   }, [active, layout, showCutWords, rate, checking]);
   // Once someone starts editing, late waveform results belong between the words.
-  const keepPauses = !checking || !!wordEdit || selected.length > 0;
+  const keepPauses =
+    !checking || !!stroke || saves.length > 0 || selected.length > 0;
   useLayoutEffect(() => {
     if (showCutWords && page) readingLayout.current = { ...page, keepPauses };
     else if (
@@ -980,26 +994,34 @@ export const ScriptPanel = memo(function ScriptPanel({
       text: bareWord(captionText(times[0]!.map(({ text }) => text).join(" "))),
     };
   }, [active, activeCaptions, selectedWords, sourceOrder]);
-  const saving =
-    wordEdit?.savingFor &&
-    active &&
-    sameTranscript(wordEdit.savingFor.script, active)
-      ? wordEdit
-      : undefined;
+  // The last gesture on a word is what the reader sees, even before the first save lands.
+  const pending = useMemo(() => {
+    const result = new Map<string, "cut" | "restore">();
+    for (const { script, action, wordIds } of saves) {
+      if (!active || action === "tighten" || !sameTranscript(script, active))
+        continue;
+      for (const id of wordIds) result.set(id, action);
+    }
+    return result;
+  }, [active, saves]);
+  const canEditWords = !locked && (!saves.length || pending.size > 0);
+  const lastSave = saves.at(-1);
+  const savingSelection = lastSave?.selection === selection ? lastSave : null;
+  const canEditSelection = canEditWords && !savingSelection;
+  const isCut = useCallback(
+    (word: ScriptWord) => {
+      const action = pending.get(word.id);
+      return action ? action === "cut" : word.cut;
+    },
+    [pending],
+  );
   // A new selection sees the same cuts as the text under the pointer. The bar
   // that started the save keeps its controls until the edit is confirmed.
   const actionWords = useMemo(() => {
-    if (
-      !saving ||
-      !selectedWords.length ||
-      saving.savingFor?.selection === selection
-    )
-      return selectedWords;
-    const changing = new Set(saving.words.map((word) => word.id));
-    return selectedWords.map((word) =>
-      changing.has(word.id) ? { ...word, cut: saving.action === "cut" } : word,
-    );
-  }, [saving, selectedWords, selection]);
+    if (!pending.size) return selectedWords;
+    if (savingSelection) return savingSelection.actionWords;
+    return selectedWords.map((word) => ({ ...word, cut: isCut(word) }));
+  }, [pending, savingSelection, selectedWords, isCut]);
   const kept = actionWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
   const passages = useMemo(
@@ -1146,8 +1168,10 @@ export const ScriptPanel = memo(function ScriptPanel({
   useLayoutEffect(() => {
     const list = wordList.current;
     buttons.current = list?.querySelectorAll<HTMLElement>("[data-word-id]");
-    // A save can refresh the script mid-drag. Keep the gesture only if the words and timing still match.
-    const before = drag.current?.words;
+    // A preceding cut can move the times under a Shift-drag. Its target is the
+    // source words, which must still be in exactly the same order.
+    const gesture = drag.current;
+    const before = gesture?.words;
     if (
       before &&
       (before.length !== words.length ||
@@ -1155,11 +1179,12 @@ export const ScriptPanel = memo(function ScriptPanel({
           const next = words[i]!;
           return (
             !sameSourceWord(word, next) ||
-            word.cut !== next.cut ||
-            word.clipId !== next.clipId ||
-            word.timelineStart !== next.timelineStart ||
-            word.timelineEnd !== next.timelineEnd ||
-            word.cutAt !== next.cutAt
+            (!gesture.followsSave &&
+              (word.cut !== next.cut ||
+                word.clipId !== next.clipId ||
+                word.timelineStart !== next.timelineStart ||
+                word.timelineEnd !== next.timelineEnd ||
+                word.cutAt !== next.cutAt))
           );
         }))
     )
@@ -1224,9 +1249,9 @@ export const ScriptPanel = memo(function ScriptPanel({
   const marked = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
     // A word can play more than once. Mark every copy, but leave the shared part of a drag alone.
-    function buttonsFor(items: ScriptWord[]) {
+    function buttonsFor(ids: Iterable<string>) {
       const result = new Set<HTMLElement>();
-      for (const { id } of items) {
+      for (const id of ids) {
         for (const word of byId.get(id) ?? []) {
           const button = buttons.current?.[word.index];
           if (button) result.add(button);
@@ -1234,7 +1259,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       }
       return result;
     }
-    const next = buttonsFor(stroke?.words ?? selected);
+    const next = buttonsFor((stroke?.words ?? selected).map(({ id }) => id));
     for (const button of pressed.current) {
       if (!next.has(button)) button.ariaPressed = "false";
     }
@@ -1244,22 +1269,25 @@ export const ScriptPanel = memo(function ScriptPanel({
     pressed.current = next;
 
     // Keep the strike preview on the edited words while saving, even if the selection moves.
-    if (!wordEdit && !marked.current.size) return;
-    const editing = stroke ? next : buttonsFor(saving?.words ?? noWords);
+    if (!stroke && !pending.size && !marked.current.size) return;
+    const editing = buttonsFor(pending.keys());
+    if (stroke) for (const button of next) editing.add(button);
     for (const button of marked.current) {
       if (!editing.has(button)) delete button.dataset.stroke;
     }
-    if (wordEdit) {
-      for (const button of editing) {
-        if (button.dataset.stroke !== wordEdit.action)
-          button.dataset.stroke = wordEdit.action;
-      }
+    for (const button of editing) {
+      const action =
+        stroke && next.has(button)
+          ? stroke.action
+          : pending.get(button.dataset.wordId!);
+      if (action && button.dataset.stroke !== action)
+        button.dataset.stroke = action;
     }
     marked.current = editing;
-  }, [selected, byId, stroke, wordEdit, saving]);
+  }, [selected, byId, stroke, pending]);
   useLayoutEffect(
     () => () => drag.current?.stop(),
-    [active?.id, active?.wordsVersion, layout, visible, busy],
+    [active?.id, active?.wordsVersion, layout, visible, locked],
   );
   const findInput = useRef<HTMLInputElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
@@ -1689,118 +1717,131 @@ export const ScriptPanel = memo(function ScriptPanel({
       | { action: "cut" | "restore" }
       | { action: "tighten"; leave: number; edges: TightenEdges },
     direct?: ScriptWord[],
+    previous = savingWords.current,
   ) {
     const target = direct ?? selectedWords;
     const pause = input.action === "tighten" ? selectedPause : undefined;
     const changing = target.filter(
-      (word) => word.cut === (input.action === "restore"),
+      (word) => isCut(word) === (input.action === "restore"),
     );
     const wordIds = pause
       ? [pause.left.id, pause.right.id]
       : changing.map((word) => word.id);
+    const ready =
+      input.action === "tighten"
+        ? !busy
+        : direct
+          ? canEditWords
+          : canEditSelection;
     if (
       !active ||
-      busy ||
+      !ready ||
       (!wordIds.length && (input.action !== "tighten" || hasSelection))
     )
       return;
-    setBusy(true);
+    const change = {
+      action: input.action,
+      wordIds,
+      script: active,
+      selection,
+      actionWords,
+    };
+    setSaves((current) => [...current, change]);
     setError("");
     setNotice("");
     setLastCut(null);
-    if (input.action !== "tighten")
-      setWordEdit({
-        action: input.action,
-        words: changing,
-        savingFor: { script: active, selection },
-      });
-    try {
+    const first = input.action === "cut" ? changing[0] : undefined;
+    // Join the history queue at release, so an immediate Undo follows every click.
+    const edit = queueNoteChange(projectId, async () => {
+      // A later gesture used the previous preview. Stop if it failed, and use
+      // the saved times when deciding which splice the playhead should follow.
+      const prior = previous && (await previous).view;
       const word =
-        input.action === "cut"
-          ? target.find((item) => item.timelineStart !== null)
-          : undefined;
-      // An Undo pressed before the reply waits for it, so it takes back this cut.
-      const edit = queueNoteChange(projectId, async () => {
-        const { source } = await readTimelineRevision(
-          projectId,
-          active.sourceFile,
-        );
-        let entry: string | null = null;
-        const { fps, frame } = transport.use.getState();
-        const {
-          removed,
-          revision,
-          notices,
-          nearbyCaptions,
-          left: _left,
+        prior && first
+          ? prior.words.find((item) => item.id === first.id)
+          : first;
+      const { source } = await readTimelineRevision(
+        projectId,
+        active.sourceFile,
+      );
+      let entry: string | null = null;
+      const { fps, frame } = transport.use.getState();
+      const {
+        removed,
+        revision,
+        notices,
+        nearbyCaptions,
+        left: _left,
+        transcriptsTag,
+        ...view
+      } = await api(
+        `/projects/${projectId}/transcripts/${active.id}/cuts`,
+        TranscriptEditSchema,
+        json("POST", {
+          ...input,
+          ...(wordIds.length && { wordIds }),
+          expectedVersion: source,
+          expectedWordsVersion: active.wordsVersion,
+          captionTimes: [
+            frameTime(frame, fps),
+            word?.timelineStart ?? [],
+          ].flat(),
+        }),
+        (headers) => {
+          entry = headers.get(EDIT_HISTORY_HEADER);
+        },
+      );
+      if (transcriptsTag) {
+        rememberRead(
+          lastScripts.current,
+          `/projects/${projectId}/transcripts`,
           transcriptsTag,
-          ...view
-        } = await api(
-          `/projects/${projectId}/transcripts/${active.id}/cuts`,
-          TranscriptEditSchema,
-          json("POST", {
-            ...input,
-            ...(wordIds.length && { wordIds }),
-            expectedVersion: source,
-            expectedWordsVersion: active.wordsVersion,
-            captionTimes: [
-              frameTime(frame, fps),
-              word?.timelineStart ?? [],
-            ].flat(),
-          }),
-          (headers) => {
-            entry = headers.get(EDIT_HISTORY_HEADER);
-          },
+          { transcripts: [view], unreadable: [] },
         );
-        if (transcriptsTag) {
-          rememberRead(
-            lastScripts.current,
-            `/projects/${projectId}/transcripts`,
-            transcriptsTag,
-            { transcripts: [view], unreadable: [] },
-          );
-        }
-        if (nearbyCaptions) keepCaptionLines(revision, nearbyCaptions);
-        const middle =
-          word && word.timelineStart !== null && word.timelineEnd !== null
-            ? (word.timelineStart + word.timelineEnd) / 2
-            : null;
-        // Ranges are in the old timeline. Each splice moves by the cuts before it,
-        // including copies the script doesn't show, such as a cold open.
-        let closed = 0;
-        let splice = pause ? removed[0]?.start : undefined;
-        const also: string[] = [];
-        for (const range of removed) {
-          const at = range.start - closed;
-          closed += range.end - range.start;
-          if (range.also) also.push(timecode(at));
-          if (middle !== null && range.start <= middle && middle < range.end)
-            splice = at;
-        }
-        if (input.action === "restore") {
-          const restored = view.words.find((item) => item.id === wordIds[0]);
-          splice = restored?.timelineStart ?? undefined;
-        }
-        const saved =
-          splice !== undefined && entry
-            ? { splice, entry, revision }
-            : input.action === "restore" || removed.length > 0;
-        return { view, also, saved, notices };
-      });
-      savingWords.current = edit;
+      }
+      if (nearbyCaptions) keepCaptionLines(revision, nearbyCaptions);
+      const middle =
+        word && word.timelineStart !== null && word.timelineEnd !== null
+          ? (word.timelineStart + word.timelineEnd) / 2
+          : null;
+      // Ranges are in the old timeline. Each splice moves by the cuts before it,
+      // including copies the script doesn't show, such as a cold open.
+      let closed = 0;
+      let splice = pause ? removed[0]?.start : undefined;
+      const also: string[] = [];
+      for (const range of removed) {
+        const at = range.start - closed;
+        closed += range.end - range.start;
+        if (range.also) also.push(timecode(at));
+        if (middle !== null && range.start <= middle && middle < range.end)
+          splice = at;
+      }
+      if (input.action === "restore") {
+        const restored = view.words.find((item) => item.id === wordIds[0]);
+        splice = restored?.timelineStart ?? undefined;
+      }
+      const saved =
+        splice !== undefined && entry
+          ? { splice, entry, revision }
+          : input.action === "restore" || removed.length > 0;
+      return { view, also, saved, notices };
+    });
+    savingWords.current = edit;
+    try {
       const follow = () =>
         scriptEdits.setState({
           projectId,
           composition: active.sourceFile,
           cutAt:
-            input.action === "restore" || pause || (word && target.length > 1)
+            input.action === "restore" || pause || (first && target.length > 1)
               ? "selection"
               : direct
                 ? "word"
-                : word?.timelineStart,
+                : first?.timelineStart,
           saved: edit.then(
             ({ saved }) => saved,
             (error: unknown) =>
+              !previous &&
               error instanceof ApiError &&
               error.status >= 400 &&
               error.status < 500
@@ -1850,12 +1891,13 @@ export const ScriptPanel = memo(function ScriptPanel({
         else setNotice(message);
       }
     } catch (error) {
+      if (savingWords.current !== edit) return;
+      if (drag.current?.followsSave) drag.current.stop();
       if (error instanceof ApiError && error.status === 409) void refresh();
       setError(error instanceof Error ? error.message : String(error));
     } finally {
-      savingWords.current = null;
-      setWordEdit(undefined);
-      setBusy(false);
+      if (savingWords.current === edit) savingWords.current = null;
+      setSaves((current) => current.filter((item) => item !== change));
     }
   }
 
@@ -1938,14 +1980,25 @@ export const ScriptPanel = memo(function ScriptPanel({
     [importScript],
   );
 
+  const hintedWord = useRef<HTMLElement | null>(null);
   const showTime = (target: EventTarget) => {
     const index = wordAt(target);
     if (index === null || !(target instanceof HTMLElement)) return;
+    hintedWord.current = target;
     const word = words[index]!;
     const time = word.timelineStart;
-    const where = time === null ? "Cut from the timeline" : timecode(time);
-    target.title = `${where} · Right-click for actions · Shift-click to ${word.cut ? "restore" : "cut"}`;
+    const where = pending.has(word.id)
+      ? "Saving"
+      : time === null
+        ? "Cut from the timeline"
+        : timecode(time);
+    target.title = `${where} · Right-click for actions · Shift-click to ${isCut(word) ? "restore" : "cut"}`;
   };
+  useLayoutEffect(() => {
+    const target = hintedWord.current;
+    if (target?.isConnected) showTime(target);
+    else hintedWord.current = null;
+  }, [pending, words]);
   return (
     <section
       className="script-panel"
@@ -2475,10 +2528,14 @@ export const ScriptPanel = memo(function ScriptPanel({
               const direct = event.shiftKey && !extend && !event.altKey;
               drag.current?.stop();
               ignoreClick.current = direct;
-              if (direct && busy) return;
+              if (direct && !canEditWords) return;
+              // A save can finish between press and release. Keep the word times
+              // for the new splice relative to that edit even on a long press.
+              const previous = savingWords.current;
               const first = words[start]!;
               const from = { x: event.clientX, y: event.clientY };
-              const action = first.cut ? "restore" : "cut";
+              const restore = isCut(first);
+              const action = restore ? "restore" : "cut";
               let over: number | null = null;
               let target = [first];
               const onText = (node: EventTarget | null) =>
@@ -2488,11 +2545,11 @@ export const ScriptPanel = memo(function ScriptPanel({
               let inside = true;
               if (direct) {
                 useWorkspace.setState({ gesture: true });
-                setWordEdit({ action, words: target });
+                setStroke({ action, words: target });
               }
               const pointAt = (node: EventTarget | null) => {
                 if (direct && !onText(node)) {
-                  if (inside) setWordEdit(undefined);
+                  if (inside) setStroke(undefined);
                   inside = false;
                   return false;
                 }
@@ -2502,9 +2559,9 @@ export const ScriptPanel = memo(function ScriptPanel({
                 if (direct) {
                   // The first word sets the intent for the entire stroke, in either direction.
                   target = wordRange(words, start, word).filter(
-                    (w) => w.cut === first.cut,
+                    (w) => isCut(w) === restore,
                   );
-                  setWordEdit({ action, words: target });
+                  setStroke({ action, words: target });
                 } else {
                   if (over === null && (!extend || !anchor.current))
                     anchor.current = first;
@@ -2530,7 +2587,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 if (direct) {
                   if (onScript) {
                     if (hasSelection) setSelected([]);
-                    void cut({ action }, target);
+                    void cut({ action }, target, previous);
                   }
                 } else if (over !== null) {
                   ignoreClick.current = true;
@@ -2549,14 +2606,14 @@ export const ScriptPanel = memo(function ScriptPanel({
                 scroll.stop();
                 if (direct) {
                   useWorkspace.setState({ gesture: false });
-                  setWordEdit(undefined);
+                  setStroke(undefined);
                 }
                 window.removeEventListener("mousemove", move);
                 window.removeEventListener("mouseup", release);
                 window.removeEventListener("blur", stop);
                 window.removeEventListener("keydown", escape, true);
               };
-              drag.current = { words, stop };
+              drag.current = { words, followsSave: direct && !!previous, stop };
               window.addEventListener("mousemove", move);
               window.addEventListener("mouseup", release);
               window.addEventListener("blur", stop);
@@ -2694,7 +2751,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               {kept > 0 && (
                 <button
                   className="text-button"
-                  disabled={busy}
+                  disabled={!canEditSelection}
                   data-tip="Cut selected words"
                   aria-label={removed > 0 ? `Cut ${kept}` : "Cut"}
                   {...scriptKeys("cut")}
@@ -2752,7 +2809,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               {removed > 0 && (
                 <button
                   className="text-button"
-                  disabled={busy}
+                  disabled={!canEditSelection}
                   data-tip="Restore selected cut words"
                   {...scriptKeys("restore")}
                   onClick={() => void cut({ action: "restore" })}
