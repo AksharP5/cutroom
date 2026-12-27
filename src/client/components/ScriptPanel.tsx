@@ -2238,21 +2238,21 @@ export const ScriptPanel = memo(function ScriptPanel({
                 return true;
               };
               const scroll = followWordDrag(list, from.y, pointAt);
+              const dragging = (at: MouseEvent) =>
+                over !== null ||
+                Math.hypot(at.clientX - from.x, at.clientY - from.y) >=
+                  DRAG_THRESHOLD;
               const move = (moved: MouseEvent) => {
                 if (!(moved.buttons & 1)) return stop();
-                if (
-                  over === null &&
-                  Math.hypot(moved.clientX - from.x, moved.clientY - from.y) <
-                    DRAG_THRESHOLD
-                )
-                  return;
-                scroll.move(moved);
+                if (dragging(moved)) scroll.move(moved);
               };
               const release = (up: MouseEvent) => {
                 if (up.button !== 0) return;
+                const onScript = onText(up.target);
+                if (onScript && dragging(up)) scroll.move(up);
                 stop();
                 if (direct) {
-                  if (onText(up.target)) {
+                  if (onScript) {
                     if (hasSelection) setSelected([]);
                     void cut({ action }, target);
                   }

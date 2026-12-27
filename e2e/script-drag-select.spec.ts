@@ -814,6 +814,44 @@ test("a drag starts a fresh selection and Shift-drag accepts the end of a line",
   await expect(panel.locator(".word-cut")).toHaveText(["echo", "foxtrot"]);
 });
 
+test("a fast drag ends on the released word even if the last move fell short", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  // Playwright's mouse.up always reuses the last move's coordinates.
+  const cdp = await page.context().newCDPSession(page);
+  const mouse = async (
+    type: "mousePressed" | "mouseMoved" | "mouseReleased",
+    word: string,
+    shift = false,
+  ) =>
+    cdp.send("Input.dispatchMouseEvent", {
+      type,
+      ...(await centre(page, word)),
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      modifiers: shift ? 8 : 0,
+      clickCount: type === "mouseMoved" ? 0 : 1,
+    });
+  await mouse("mousePressed", "charlie");
+  await mouse("mouseReleased", "echo");
+  expect(await selectedWords(page)).toEqual(["charlie", "delta", "echo"]);
+
+  const cut = panel.locator(".word-cut");
+  await mouse("mousePressed", "golf", true);
+  await mouse("mouseMoved", "echo", true);
+  await mouse("mouseReleased", "charlie", true);
+  await expect(cut).toHaveText(["charlie", "delta", "echo", "foxtrot", "golf"]);
+  await waitForPreview(page);
+  await mouse("mousePressed", "charlie", true);
+  await mouse("mouseMoved", "foxtrot", true);
+  await mouse("mouseReleased", "golf", true);
+  await expect(cut).toHaveCount(0);
+  await cdp.detach();
+});
+
 test("Escape cancels a Shift-click before the open note", async ({
   page,
   request,
@@ -1345,7 +1383,7 @@ test(
       await page.mouse.down();
       // Real input drives the press; the moves are timed in the page, each from its event to
       // the end of the layout it causes.
-      const times = await page.evaluate(async (first) => {
+      const { times, x, y } = await page.evaluate(async (first) => {
         const tick = () =>
           new Promise<void>((resolve) => {
             const channel = new MessageChannel();
@@ -1360,11 +1398,13 @@ test(
           ".transcript-words [data-word-id]",
         );
         const times: number[] = [];
+        let x = 0;
+        let y = 0;
         for (let index = first + 1; index <= first + 24; index++) {
           const word = words[index]!;
           const box = word.getBoundingClientRect();
-          const x = box.x + box.width / 2;
-          const y = box.y + box.height / 2;
+          x = box.x + box.width / 2;
+          y = box.y + box.height / 2;
           await frame();
           const began = performance.now();
           document.elementFromPoint(x, y)!.dispatchEvent(
@@ -1380,8 +1420,11 @@ test(
           void document.body.offsetHeight;
           times.push(performance.now() - began);
         }
-        return times;
+        return { times, x, y };
       }, first);
+      expect.soft(await selectedWords(page)).toHaveLength(25);
+      // Dispatched moves don't move the real pointer. Release at the measured endpoint.
+      await page.mouse.move(x, y);
       await page.mouse.up();
       expect.soft(await selectedWords(page)).toHaveLength(25);
       const sorted = times.toSorted((a, b) => a - b);

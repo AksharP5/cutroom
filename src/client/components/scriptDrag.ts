@@ -55,7 +55,7 @@ export function followWordDrag(
       x = event.clientX;
       y = event.clientY;
       if (!visit(event.target, y)) return stop();
-      if (frame) return;
+      if (frame || event.type === "mouseup") return;
       last = 0;
       frame = requestAnimationFrame(step);
     },
