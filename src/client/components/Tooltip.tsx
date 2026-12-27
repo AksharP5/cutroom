@@ -11,7 +11,7 @@ const EDGE = 8;
 /**
  * Names every element with `data-tip` (and its key, from `data-tip-keys`) in one popover. The
  * first tooltip waits --delay-tooltip, so a pointer passing by shows nothing; once one is up, or
- * just after, the next opens at once. Only a mouse opens one; a press, a key or a scroll removes it.
+ * just after, the next opens at once. Keyboard focus shows it immediately.
  */
 export function Tooltip() {
   const ref = useRef<HTMLSpanElement>(null);
@@ -39,7 +39,9 @@ export function Tooltip() {
         Math.max(centre - width / 2, EDGE),
         innerWidth - EDGE - width,
       );
-      const below = box.bottom + GAP + height <= innerHeight - EDGE;
+      const above =
+        box.top - GAP - height >= EDGE && trigger.closest("[data-tip-above]");
+      const below = !above && box.bottom + GAP + height <= innerHeight - EDGE;
       const top = below ? box.bottom + GAP : box.top - GAP - height;
       tip.style.left = `${left}px`;
       tip.style.top = `${Math.max(top, EDGE)}px`;

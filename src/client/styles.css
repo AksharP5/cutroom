@@ -1154,16 +1154,13 @@ option {
   display: flex;
   flex-direction: column;
 }
-/* Panels and tabs fade in; they appear instantly when motion is reduced to a fade. */
+/* Keep the first targets in place when switching workspace tabs. */
 :is(.chat-panel, .notebook-content > div) {
-  transition:
-    opacity var(--duration-panel-in) var(--ease-fade),
-    transform var(--duration-panel-in) var(--ease-out);
+  transition: opacity var(--duration-panel-in) var(--ease-fade);
 }
 @starting-style {
   :is(.chat-panel, .notebook-content > div) {
     opacity: 0;
-    transform: translateY(var(--enter-offset));
   }
 }
 
