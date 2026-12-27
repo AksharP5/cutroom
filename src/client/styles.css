@@ -3388,7 +3388,7 @@ button.chat-steps[data-finished]:hover {
   grid-column: 1 / -1;
 }
 .script-selection-bar:has(.script-ends) {
-  grid-template-columns: minmax(0, max-content) minmax(108px, 1fr);
+  grid-template-columns: minmax(0, max-content) minmax(100px, 1fr);
 }
 .script-summary:has(+ .script-ends) {
   grid-column: 1;
@@ -3476,7 +3476,12 @@ button.chat-steps[data-finished]:hover {
   .script-ends label {
     gap: var(--space-1);
   }
-  .script-summary .script-hidden svg:first-child,
+  .script-summary:has(+ .script-ends) .text-button {
+    padding-inline: 3px;
+    gap: 2px;
+  }
+  .script-summary:has(+ .script-ends) .script-hidden span,
+  .script-summary:has(+ .script-ends) .text-button:not(.script-hidden) svg,
   .script-word-actions:has(+ .script-tighten) .text-button:only-child svg {
     display: none;
   }
