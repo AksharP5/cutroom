@@ -2893,16 +2893,15 @@ button.chat-steps[data-finished]:hover {
 .script-error {
   display: flex;
   align-items: flex-start;
+  gap: var(--space-1);
   width: 100%;
   max-height: min(160px, 25vh);
   overflow: auto;
 }
-.script-error .icon-button {
-  margin-left: auto;
-}
-.script-error .text-button {
-  display: flex;
-  padding-inline: 0;
+.script-error span {
+  margin-block: auto;
+  margin-right: auto;
+  text-wrap: balance;
 }
 .script-controls {
   display: flex;
