@@ -3519,7 +3519,6 @@ button.chat-steps[data-finished]:hover {
 }
 .script-ends {
   container: script-ends / inline-size;
-  grid-row: 1;
   grid-column: 2;
   display: flex;
   justify-content: end;
