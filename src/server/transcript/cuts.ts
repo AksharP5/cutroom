@@ -1,4 +1,5 @@
 import {
+  TIGHTEN_LEAVE,
   tightenFrames,
   type TightenEdges,
   type Transcript,
@@ -45,7 +46,7 @@ import { TimelineError } from "../../shared/timeline/errors";
 import { hasRamp } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { mixHides, mixSilences, trackMix } from "../../shared/timeline/tracks";
-import type { Levels } from "../media/levels";
+import type { Levels, Sound } from "../media/levels";
 import { CUT_FROM_ATTRIBUTE } from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
 import type { CutEdge, CutNote, CutTake } from "./cutNotes";
@@ -255,6 +256,14 @@ function speechClips(timeline: Timeline, ofFile: (clip: Clip) => boolean) {
             (clip.enabled || (!clip.hasAudio && !!clip.scene)),
         ),
   };
+}
+
+/** Only the file's own audio can verify a gap against its waveform. */
+export function takeAudible(transcript: PlayedTranscript, timeline: Timeline) {
+  return (
+    speechClips(timeline, (clip) => ofTranscriptFile(clip, transcript)).heard
+      .length > 0
+  );
 }
 
 /** Active timeline pieces playing `transcript`'s file, sorted by source start. */
@@ -559,10 +568,41 @@ export function cutMarks(
   });
 }
 
+/** Check only the audio still on the timeline. A gap can span several cuts or playback rates. */
+function pauseSound(pieces: readonly Placed[], levels: Levels, fps: Fps) {
+  const spans = createIntervalIndex(
+    pieces
+      .map((piece) => ({ from: piece.start, to: piece.end, piece }))
+      .sort((a, b) => a.from - b.from),
+  );
+  const rate = fps.num / fps.den;
+  return (start: number, end: number) => {
+    if (tightenFrames(end - start, TIGHTEN_LEAVE.min, rate) <= 0) return false;
+    // Allow the same word timing error that a cut can slide past. Always check the middle third.
+    const margin = Math.min(QUIET_REACH, (end - start) / 3);
+    const left = start + margin;
+    const right = end - margin;
+    let sound = false;
+    spans.forEachOverlap(left, right, ({ piece, from, to }) => {
+      if (sound) return;
+      const { line, loop } = piece.line;
+      const source = (time: number) =>
+        line.kind === "exact" && !loop
+          ? piece.from + (time - from) * secondsOf(line.rate)
+          : sourceSeconds(sourceAt(piece.line, decimalFraction(time)));
+      sound =
+        levels.peak(source(Math.max(left, from)), source(Math.min(right, to))) >
+        -40;
+    });
+    return sound;
+  };
+}
+
 /** A transcript's words as the timeline plays them, each at the place the script shows it. */
 export function transcriptView(
   transcript: PlayedTranscript,
   timeline: Timeline,
+  sound?: Sound,
 ) {
   const { pieces, audible, places, shown, cutAt, at, reach } = wordPlaces(
     transcript,
@@ -577,7 +617,12 @@ export function transcriptView(
     words: [],
   }));
   const byId = new Map(clips.map((clip) => [clip.id, clip]));
+  const hasSound =
+    audible && sound && "levels" in sound
+      ? pauseSound(pieces, sound.levels, timeline.fps)
+      : undefined;
   let previous: Placed | undefined;
+  let previousEnd = Infinity;
   const placed = (piece: Placed, word: TranscriptWord) => {
     const whole = reach(piece);
     const heard =
@@ -603,6 +648,10 @@ export function transcriptView(
         !!previous &&
         previous !== piece &&
         holdsInsert(reach(previous).end, reach(piece).start);
+      const position = placed(piece, word);
+      const soundBefore =
+        !afterInsert && hasSound?.(previousEnd, position.timelineStart);
+      previousEnd = position.timelineEnd;
       previous = piece;
       for (const play of places[index]!) {
         byId
@@ -614,8 +663,9 @@ export function transcriptView(
       return {
         ...word,
         cut: false,
-        ...placed(piece, word),
+        ...position,
         ...(afterInsert && { afterInsert }),
+        ...(soundBefore && { soundBefore }),
       };
     },
   );
@@ -667,6 +717,10 @@ export function transcriptView(
     start: clips[0]?.start ?? null,
     end: ordered.length ? reached : null,
     audible,
+    ...(audible &&
+      sound &&
+      "missing" in sound &&
+      sound.missing === "peaks building" && { checkingPauses: true }),
     words,
     duration: round(duration),
   };
@@ -1352,7 +1406,7 @@ export function uncuttableClips(
  * left within a frame, from its middle, so the silence it keeps sits evenly either side. With
  * `wordIds`, only the pauses between two of those words. Two words whose stretch holds the
  * midpoint of another word that plays, such as a sentence moved between them, have no pause, nor
- * do two with another clip between them.
+ * do two with another clip between them or audible sound in the middle of their gap.
  * Where the pause already has a cut in it, the stretch takes in that cut. Where an edge lands on
  * sound, the stretch slides whole to the quietest place in the pause. Tightening again changes nothing.
  * `uncuttable` gives the clips that stop a stretch from going, and `left` lists the pauses kept for one.
@@ -1375,7 +1429,10 @@ export function tightenCommands(
     shown,
     at,
     reach: playsThrough,
+    audible,
   } = wordPlaces(transcript, timeline);
+  const hasSound =
+    audible && levels ? pauseSound(pieces, levels, fps) : undefined;
   const holdsInsert = insertsBetween(timeline, pieces);
   const placed = transcript.words.flatMap((word, index) => {
     const piece = shown[index];
@@ -1457,7 +1514,12 @@ export function tightenCommands(
       continue;
     const pause = after.start - before.end;
     const over = tightenFrames(pause, leave, rate);
-    if (over <= 0 || holdsMidpoint(before.end, after.start)) continue;
+    if (
+      over <= 0 ||
+      holdsMidpoint(before.end, after.start) ||
+      hasSound?.(before.end, after.start)
+    )
+      continue;
     // Where the pause already has cuts in it, the stretch covers them, so none of the silence it
     // keeps flashes past as a clip of its own. One more frame still leaves `leave` within a frame.
     const firstCut = playsThrough(before.piece).end;

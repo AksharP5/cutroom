@@ -433,6 +433,62 @@ test("cutting a take's first word keeps the Script panel on the take", async ({
   );
 });
 
+test("only a quiet gap is offered and shortened across edits of the same length", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Two short gaps" },
+      })
+    ).json(),
+  );
+  const url = `/api/cutroom/projects/${project.id}`;
+  // Both gaps keep 80 ms before the join and 240 ms after it. The first tone
+  // still plays in the gap. The second was removed by the earlier edit.
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc='if(between(t,1.29,1.37)+between(t,1.9,2),0.4*sin(2*PI*440*t),0)':s=48000:d=3",
+    join(project.path, "voice.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-duration="2.2" data-fps="30" data-width="640" data-height="360">
+    <audio id="a" class="clip" src="voice.wav" data-start="0" data-duration="0.8" data-track-index="0"></audio>
+    <audio id="b" class="clip" src="voice.wav" data-start="0.8" data-media-start="1.2" data-duration="0.6" data-track-index="0"></audio>
+    <audio id="c" class="clip" src="voice.wav" data-start="1.4" data-media-start="2.2" data-duration="0.8" data-track-index="0"></audio></main>`,
+  );
+  const imported = await request.post(`${url}/transcripts/import`, {
+    data: {
+      mediaPath: "voice.wav",
+      words: [
+        { id: "one", text: "one", start: 0, end: 0.72 },
+        { id: "two", text: "two", start: 1.44, end: 1.72 },
+        { id: "three", text: "three", start: 2.44, end: 3 },
+      ],
+    },
+  });
+  expect(imported.ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const marker = panel.getByRole("button", { name: "Pause 0.32 s" });
+  await expect(marker).toHaveCount(1);
+  await expect(marker).toHaveAttribute("data-pause-after", "1");
+  await panel.getByRole("button", { name: "Tighten 1 pause" }).click();
+  await expect(marker).toHaveCount(0);
+  const [view] = TranscriptViewSchema.array().parse(
+    (await (await request.get(`${url}/transcripts`)).json()).transcripts,
+  );
+  expect(view!.words[1]!.timelineStart).toBeCloseTo(1.04, 5);
+  expect(view!.words[2]!.timelineStart).toBeCloseTo(1.64 - 2 / 30, 5);
+});
+
 test("Script prefers the voice, counts the chosen ends and previews a dragged cut", async ({
   page,
   request,

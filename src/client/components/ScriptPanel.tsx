@@ -62,6 +62,7 @@ import {
   editCaptions,
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
+import { fetchMediaReady, mediaAssetUrl } from "../mediaAsset";
 import { sameValue } from "../edit/anchors";
 import { openComposition } from "../edit/compositions";
 import { queueNoteChange, scriptEdits } from "../edit/noteStore";
@@ -189,6 +190,7 @@ function scriptPauses(words: ScriptWord[], rate: number) {
     if (
       !next ||
       next.afterInsert ||
+      next.soundBefore ||
       word.replay ||
       next.replay ||
       next.start < word.start
@@ -710,6 +712,21 @@ export const ScriptPanel = memo(function ScriptPanel({
   if (!selectedClipKey && selectedClip && preferred)
     setSelectedClipKey(clipKey(selectedClip));
   const active = selectedClip && scripts.get(clipKey(selectedClip));
+  const checking = active?.checkingPauses ? active.mediaPath : undefined;
+  useEffect(() => {
+    if (!visible || !checking) return;
+    const request = new AbortController();
+    const url = mediaAssetUrl(projectId, "peaks", checking);
+    void fetchMediaReady(url, request.signal, 250, "HEAD", 1500)
+      .then(() => {
+        if (!request.signal.aborted) void refresh();
+      })
+      .catch((error: unknown) => {
+        if (!request.signal.aborted)
+          setReadError(error instanceof Error ? error.message : String(error));
+      });
+    return () => request.abort();
+  }, [visible, checking, projectId, refresh]);
   // Its scripts are left out while its timeline can't be read, so transcribing it again would fail.
   const offline = unreadable.find(
     ({ sourceFile }) => sourceFile === selectedClip?.sourceFile,
@@ -758,11 +775,13 @@ export const ScriptPanel = memo(function ScriptPanel({
             before.view.clips.length !== active.clips.length,
           )
         : next;
-    const pauses = scriptPauses(script.words, rate);
+    const pauses = checking ? [] : scriptPauses(script.words, rate);
     const originalPauses =
-      before && script !== next ? before.originalPauses : pauses;
+      before && !before.view.checkingPauses && script !== next
+        ? before.originalPauses
+        : pauses;
     return { view: active, layout, script, pauses, originalPauses };
-  }, [active, layout, showCutWords, rate]);
+  }, [active, layout, showCutWords, rate, checking]);
   useLayoutEffect(() => {
     readingLayout.current = showCutWords ? page : null;
   }, [page, showCutWords]);
@@ -770,8 +789,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     if (!page) return { lines: [], words: [], playing: 0, pauses: [] };
     if (!hidden.ids.size) return { ...page.script, pauses: page.pauses };
     const visible = visibleScript(page.script, hidden.ids);
-    return { ...visible, pauses: scriptPauses(visible.words, rate) };
-  }, [page, hidden.ids, rate]);
+    return {
+      ...visible,
+      pauses: checking ? [] : scriptPauses(visible.words, rate),
+    };
+  }, [page, hidden.ids, rate, checking]);
   const originalPauses = page?.originalPauses;
   const originalGaps = useMemo(() => {
     if (!originalPauses || originalPauses === pauses) return null;
@@ -2400,7 +2422,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             pauses={pauses}
             selectedPause={selectedPause}
             selectedIds={selected.length ? selectedIds : null}
-            busy={busy}
+            busy={busy || !!checking}
             onTighten={(leave, edges) =>
               void cut({ action: "tighten", leave, edges })
             }
