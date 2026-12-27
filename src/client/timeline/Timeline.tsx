@@ -2214,13 +2214,9 @@ export function Timeline({
     onScrub(frame);
   }
   const scrollScrub = useEffectEvent(scrub);
-  const moveScrub = useEffectEvent((event: Event) => {
+  function pointScrub(event: globalThis.PointerEvent) {
     const drag = scrubbing.current;
-    if (
-      !(event instanceof globalThis.PointerEvent) ||
-      drag?.pointerId !== event.pointerId
-    )
-      return;
+    if (drag?.pointerId !== event.pointerId) return;
     const press = drag.press;
     if (
       press &&
@@ -2230,6 +2226,9 @@ export function Timeline({
       drag.press = null;
     drag.x = event.clientX;
     scrub();
+  }
+  const moveScrub = useEffectEvent((event: Event) => {
+    if (event instanceof globalThis.PointerEvent) pointScrub(event);
   });
   function endScrub(pointerId: number) {
     const drag = scrubbing.current;
@@ -2435,6 +2434,7 @@ export function Timeline({
               scrub();
             }}
             onPointerUp={(event) => {
+              pointScrub(event.nativeEvent);
               const press = endScrub(event.pointerId);
               if (press) onOpenAgentSpan?.(press.span);
             }}

@@ -226,30 +226,23 @@ export function ScrubTrack({
   children?: ReactNode;
 }) {
   const duration = player.use((state) => state.duration);
-  const bounds = useRef<DOMRectReadOnly | null>(null);
+  const drag = useRef<{ id: number; box: DOMRectReadOnly } | null>(null);
   const onScrubChangeRef = useRef(onScrubChange);
   onScrubChangeRef.current = onScrubChange;
   const scrub = (event: PointerEvent<HTMLDivElement>) => {
-    if (bounds.current)
-      player.scrub(
-        frameAtScrubPointer(event.clientX, bounds.current, duration),
-      );
+    const active = drag.current;
+    if (active?.id !== event.pointerId) return;
+    const frame = frameAtScrubPointer(event.clientX, active.box, duration);
+    if (frame !== player.use.getState().frame) player.scrub(frame);
   };
-  const release = () => {
-    if (!bounds.current) return;
-    bounds.current = null;
+  const release = (event?: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current || (event && drag.current.id !== event.pointerId)) return;
+    if (event?.type === "pointerup") scrub(event);
+    drag.current = null;
     onScrubChangeRef.current?.(false);
     player.release();
   };
-  useLayoutEffect(
-    () => () => {
-      if (!bounds.current) return;
-      bounds.current = null;
-      onScrubChangeRef.current?.(false);
-      player.release();
-    },
-    [player],
-  );
+  useLayoutEffect(() => () => release(), [player]);
   return (
     <div
       className="edit-scrub"
@@ -258,18 +251,15 @@ export function ScrubTrack({
       aria-valuemin={0}
       aria-valuemax={duration}
       onPointerDown={(event) => {
-        if (event.button !== 0 || !duration || bounds.current) return;
+        if (event.button !== 0 || !duration || drag.current) return;
         const box = event.currentTarget.getBoundingClientRect();
         if (!box.width) return;
-        bounds.current = box;
+        drag.current = { id: event.pointerId, box };
         onScrubChangeRef.current?.(true);
         event.currentTarget.setPointerCapture(event.pointerId);
-        scrub(event);
+        player.scrub(frameAtScrubPointer(event.clientX, box, duration));
       }}
-      onPointerMove={(event) => {
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          scrub(event);
-      }}
+      onPointerMove={scrub}
       onPointerUp={release}
       onPointerCancel={release}
       onLostPointerCapture={release}
