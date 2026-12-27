@@ -2890,6 +2890,20 @@ button.chat-steps[data-finished]:hover {
   color: var(--text-secondary);
   line-height: var(--leading-body);
 }
+.script-error {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  max-height: min(160px, 25vh);
+  overflow: auto;
+}
+.script-error .icon-button {
+  margin-left: auto;
+}
+.script-error .text-button {
+  display: flex;
+  padding-inline: 0;
+}
 .script-controls {
   display: flex;
   flex-direction: column;
@@ -3510,7 +3524,6 @@ button.chat-steps[data-finished]:hover {
 }
 .script-ends {
   container: script-ends / inline-size;
-  grid-row: 1;
   grid-column: 2;
   display: flex;
   justify-content: end;

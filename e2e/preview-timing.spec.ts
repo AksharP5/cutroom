@@ -2026,7 +2026,15 @@ test("Play after a Script cut whose reply is lost waits for the cut the server s
   page,
   request,
 }) => {
-  const { play, cut, picture, url } = await scriptCut(request, page);
+  // The imported words can already be on screen when the notebook reports the import.
+  const refresh = Promise.withResolvers<void>();
+  let opened = false;
+  await page.route("**/projects/*/notebook", async (route) => {
+    if (opened) await refresh.promise;
+    opened = true;
+    await route.continue();
+  });
+  const { play, cut, picture, url, panel } = await scriptCut(request, page);
   const original = await live(page);
   const hold = Promise.withResolvers<void>();
   await page.route("**/isolated-preview?*cutroom-timing=1*", (route) =>
@@ -2042,9 +2050,16 @@ test("Play after a Script cut whose reply is lost waits for the cut the server s
     await route.abort("connectionreset");
   });
   await cut.click();
-  await expect(page.getByText("Failed to fetch")).toBeVisible();
+  const error = panel.getByRole("alert");
+  await expect(error).toContainText("Couldn't confirm the edit");
+  const updated = page.waitForResponse("**/projects/*/notebook");
+  refresh.resolve();
+  await updated;
   await play.click();
   await page.waitForTimeout(1200);
+  await expect(error).toBeInViewport({ timeout: 1000 });
+  await error.getByRole("button", { name: "Dismiss Script error" }).click();
+  await expect(error).toHaveCount(0);
   expect(await play.getAttribute("aria-pressed")).toBe("false");
   await expect(play).toHaveAttribute("aria-busy", "true");
   hold.resolve();
