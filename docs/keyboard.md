@@ -316,7 +316,7 @@ Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click 
 
 In [Script](editing.md#script), click a word or drag across a passage to select it. Ctrl-click (Cmd-click on Mac) extends the selection through a word. Shift+Left and Shift+Right extend it one word at a time. Right-click a word or a selection for Cut, Hide, Restore and Listen when available. Shift-click or Shift-drag to cut words. Start on a struck word to restore instead. Esc cancels the edit. Select a pause length and press Delete or Backspace to shorten just that gap to the duration set by **Leave**. While words are selected, X cuts, R restores, H hides, `/` listens, T tightens pauses and Esc clears the selection. After you click Listen or Stop, those keys still act on the selected words. Ctrl+F finds words while Script has focus.
 
-Middle-drag the ruler to pan through time. Middle-drag over the tracks to pan in both directions. Ctrl+wheel, Alt+wheel and a trackpad pinch zoom around the playhead. Shift+wheel scrolls through time and the wheel scrolls tracks.
+Middle-drag the ruler to pan through time. Middle-drag over the tracks to pan in both directions. Ctrl+wheel, Alt+wheel and a trackpad pinch zoom around the playhead, or around the pointer while dragging a clip. Shift+wheel scrolls through time and the wheel scrolls tracks.
 
 Over the viewer's picture, Ctrl+wheel and a pinch zoom at the pointer, and Space-drag or a middle-button drag pans.
 

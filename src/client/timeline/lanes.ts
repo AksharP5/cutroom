@@ -28,7 +28,7 @@ import {
 } from "../../shared/timeline/speed";
 import { speedLineTitle, speedPath } from "./ClipSpeed";
 import { transport } from "../edit/transport";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DragEvent, PointerEvent, RefObject } from "react";
 import type {
   Clip,
@@ -154,6 +154,13 @@ export interface LaneGestureOptions {
 /** Pixels between a held edge and its readout; within `READOUT_FLIP` of the right side it flips left. */
 const READOUT_GAP = 8;
 const READOUT_FLIP = 160;
+
+// A shared name sticks to the visible start of its run. A horizontal transform
+// would move it twice once the browser pins it to the edge.
+function placeRun(element: HTMLElement, at: Offset | undefined) {
+  element.style.marginLeft = at ? `${at.x}px` : "";
+  element.style.transform = at?.y ? `translateY(${at.y}px)` : "";
+}
 
 const CLIP_TARGETS =
   "[data-clip], [data-clip-label], [data-clip-outline], [data-clip-mix], [data-clip-speed]";
@@ -337,6 +344,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   latest.current = options;
   const gesture = useRef<Gesture>(idle);
   const drag = useRef<Drag | null>(null);
+  const [moving, setMoving] = useState<Drag | null>(null);
   const preview = useRef<Preview | null>(null);
   /** Where the pointer last was on screen, so a scroll or zoom under it redraws the drag. */
   const pointer = useRef({ x: 0, y: 0, bypass: false });
@@ -653,6 +661,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
       for (const element of elements) {
         if ((written.current.get(element) ?? "") === move) continue;
         written.current.set(element, move);
+        if (element.dataset.run !== undefined) {
+          placeRun(element, at);
+          continue;
+        }
         element.style.transform = move;
         element.toggleAttribute("data-held", true);
         if (element.dataset.clipLabel === undefined)
@@ -673,8 +685,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
   ) {
     const { lanes, bodies, rows, tracks, timeline } = latest.current;
     const root = lanes.current;
-    const ppf = view()?.ppf;
-    if (!root || !ppf) return;
+    const visible = view();
+    if (!root || !visible?.ppf) return;
+    const { ppf, frames } = visible;
     bodies.current?.hold(null);
     const dest = destinationRow.current;
     const shownRows = dest
@@ -816,6 +829,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         const last = written.current.get(element) ?? "";
         if (last === held) return;
         written.current.set(element, held);
+        if (element.dataset.run !== undefined) return placeRun(element, at);
         const isLabel = element.dataset.clipLabel !== undefined;
         const isOutline = element.dataset.clipOutline !== undefined;
         element.style.transform = isLabel
@@ -881,9 +895,27 @@ export function useLaneGestures(options: LaneGestureOptions) {
         text.nodeValue = quiet ? value : lead + value;
       };
 
+      // The timeline keeps extra clips mounted for scrolling. A scroll redraws the drag.
+      // Leave those elements at rest when both positions are beyond the same edge.
+      const movingClips = drag.current?.intent.kind === "move";
+      const left = frames.from * ppf - 12;
+      const right = frames.to * ppf + 12;
       for (const [id, at] of next) {
-        for (const element of dom.byId.get(id) ?? [])
-          applyPlacement(element, id, at);
+        const elements = dom.byId.get(id);
+        if (!elements) continue;
+        const clip = before.get(id)!;
+        const x = clip.start * ppf;
+        const outside =
+          movingClips &&
+          ((x > right && x + at.x > right) ||
+            (x + clip.duration * ppf < left &&
+              x + at.x + at.duration * ppf < left));
+        for (const element of elements)
+          applyPlacement(
+            element,
+            id,
+            outside && element.dataset.run === undefined ? undefined : at,
+          );
       }
       if (placed.current.size) {
         for (const id of placed.current.keys()) {
@@ -2002,6 +2034,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const pressed = kept.current;
     const edit = pointClick.current;
     drag.current = null;
+    setMoving(null);
     kept.current = null;
     pointClick.current = null;
     latest.current.onGesture(false);
@@ -3057,6 +3090,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   }
 
   return {
+    moving,
     handlers: {
       onPointerDownCapture: (event: PointerEvent<HTMLDivElement>) => {
         if (
@@ -3115,6 +3149,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
         rehover();
         return;
       }
+      if (drag.current?.intent.kind === "move" && drag.current !== moving)
+        setMoving(drag.current);
       if (hovered.current)
         hoverClip(
           clipsById(latest.current.timeline.clips).get(hovered.current) ?? null,

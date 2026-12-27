@@ -391,6 +391,7 @@ test(
     );
     await expect(outline("talk-4")).toHaveCount(1);
     await expect(outline("voice-4")).toHaveCount(1);
+    await expect(lanes).not.toHaveAttribute("data-sliding");
     await page.mouse.click(pickAt.x, pickAt.y);
     await expect(timeline.locator("[data-clip-outline]")).toHaveCount(0);
 
@@ -484,6 +485,43 @@ test(
     await expect(timeline.locator('[data-clip-outline="talk-4"]')).toHaveCount(
       0,
     );
+
+    // Scroll well beyond the original set of mounted clips while holding a linked selection.
+    await page.keyboard.press("Control+a");
+    const grip = await point("talk-5");
+    await page.mouse.move(grip.x, grip.y);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 134, grip.y, { steps: 6 });
+    await expect(clip("talk-5")).toHaveAttribute("data-held");
+    const held = (await outline("talk-5").boundingBox())!;
+    await timeline.locator(".tl-scroll").evaluate((node) => {
+      node.scrollLeft = 8000;
+    });
+    await expect(clip("talk-168")).toBeAttached();
+    for (const id of ["talk-5", "voice-5"]) {
+      await expect(outline(id)).toBeInViewport();
+      expect(
+        Math.abs((await outline(id).boundingBox())!.x - held.x),
+      ).toBeLessThan(2);
+    }
+    const label = (await run.locator(".tl-name").boundingBox())!;
+    const firstClip = (await clip("talk-0").boundingBox())!;
+    expect(Math.abs(label.x - firstClip.x)).toBeLessThan(2);
+
+    // The playhead is off screen. Zooming must keep this destination under the pointer.
+    const previous = await zoom();
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -20);
+    await page.keyboard.up("Control");
+    await expect.poll(zoom).toBeGreaterThan(previous);
+    const zoomedGrip = (await outline("talk-5").boundingBox())!;
+    expect(
+      Math.abs(zoomedGrip.x + zoomedGrip.width / 2 - (grip.x + 134)),
+    ).toBeLessThan(2);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(clip("talk-5")).toHaveCount(0);
+    await expect(clip("talk-174")).toBeInViewport();
   },
 );
 
