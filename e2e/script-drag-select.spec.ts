@@ -1277,6 +1277,7 @@ test("Find steps through whole words, then selects every one to cut in one edit"
   await panel.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(panel.locator(".word-cut")).toHaveText(["Um,", "um", "um."]);
   await expect(panel.getByText("5 words, 3 cut")).toBeVisible();
+  await expect(panel.locator(".word-found")).toHaveText(["Um,", "um", "um."]);
   await field.press("Escape");
   await expect(field).toHaveCount(0);
   await page.keyboard.press("Control+z");
@@ -1552,8 +1553,19 @@ test("extending a selection keeps the next word clear of Find and the action bar
     0.2,
   );
   await waitForPreview(page);
-  await panel.getByRole("button", { name: "Find in script" }).click();
   const word = (i: number) => panel.locator(`[data-word-id="w${i}"]`);
+  await word(70).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const find = panel.getByRole("button", { name: "Find in script" });
+  await find.click();
+  const field = panel.getByRole("searchbox", { name: "Find in script" });
+  const position = await field.boundingBox();
+  await field.fill("conversation");
+  await field.press("Enter");
+  await expect(word(0)).toHaveAttribute("aria-pressed", "true");
+  expect(await field.boundingBox()).toEqual(position);
+  await field.press("Shift+Enter");
+  await expect(word(149)).toHaveAttribute("aria-pressed", "true");
+  expect(await field.boundingBox()).toEqual(position);
   for (const direction of [1, -1]) {
     const start = direction > 0 ? 70 : 80;
     await word(start).click();
@@ -1583,6 +1595,9 @@ test("extending a selection keeps the next word clear of Find and the action bar
     expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
     expect(box.y + box.height).toBeLessThanOrEqual(actions.y);
   }
+  await panel.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(find).toBeFocused();
+  await expect(panel.locator(".word-found")).toHaveCount(0);
 });
 
 test("the script keeps the word under the playhead in view, unless you scroll away while it plays", async ({

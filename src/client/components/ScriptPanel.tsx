@@ -102,7 +102,7 @@ import {
 } from "./scriptLines";
 import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
-import { findInScript, timesSaid } from "./scriptFind";
+import { scriptSearch, timesSaid } from "./scriptFind";
 import { findRepeats } from "../../shared/repeats";
 
 function readJob(projectId: string) {
@@ -1129,10 +1129,15 @@ export const ScriptPanel = memo(function ScriptPanel({
     () => (query === "" ? findRepeats(words.filter((word) => !word.cut)) : []),
     [words, query],
   );
+  const finding = query !== null;
+  const lookup = useMemo(
+    () => (finding ? scriptSearch(words) : null),
+    [words, finding],
+  );
   const matches = useMemo(() => {
-    if (query === null) return [];
-    return showRepeats ? repeats : findInScript(words, query);
-  }, [words, query, showRepeats, repeats]);
+    if (!lookup || query === null) return [];
+    return showRepeats ? repeats : lookup(query);
+  }, [lookup, query, showRepeats, repeats]);
   const foundAt = matches.findIndex(
     (match) =>
       match.length === selectedWords.length &&
@@ -1140,17 +1145,19 @@ export const ScriptPanel = memo(function ScriptPanel({
   );
   const showWord = (word: ScriptWord) =>
     buttons.current?.[word.index]?.scrollIntoView({ block: "center" });
+  const revealFirst = useRef(false);
   function find(text: string) {
     setQuery(text);
     setShowRepeats(false);
     lastFound.current = null;
-    const first = findInScript(words, text)[0]?.[0];
-    if (first) showWord(first);
+    revealFirst.current = true;
   }
   function closeFind() {
-    setQuery(null);
-    setShowRepeats(false);
-    findButton.current?.focus();
+    flushSync(() => {
+      setQuery(null);
+      setShowRepeats(false);
+    });
+    findButton.current?.focus({ preventScroll: true });
   }
   function stepFound(step: 1 | -1) {
     const last = lastFound.current;
@@ -1178,16 +1185,30 @@ export const ScriptPanel = memo(function ScriptPanel({
     setSelected([...new Map(found.map((word) => [word.id, word])).values()]);
   }
   useEffect(() => {
-    if (query !== null) findInput.current?.focus();
-  }, [query === null]);
+    if (finding) findInput.current?.focus({ preventScroll: true });
+  }, [finding]);
+  const highlighted = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
-    const found = matches.flatMap((match) =>
-      match.flatMap((word) => buttons.current?.[word.index] ?? []),
-    );
-    for (const button of found) button.classList.add("word-found");
-    return () => {
-      for (const button of found) button.classList.remove("word-found");
-    };
+    const next = new Set<HTMLElement>();
+    for (const match of matches) {
+      for (const word of match) {
+        const button = buttons.current?.[word.index];
+        if (button) next.add(button);
+      }
+    }
+    for (const button of highlighted.current) {
+      if (!next.has(button)) button.classList.remove("word-found");
+    }
+    for (const button of next) {
+      if (!button.classList.contains("word-found"))
+        button.classList.add("word-found");
+    }
+    highlighted.current = next;
+    if (revealFirst.current) {
+      revealFirst.current = false;
+      const first = matches[0]?.[0];
+      if (first) showWord(first);
+    }
   }, [matches]);
   /** Where the playhead was when Script last showed it. */
   const followed = useRef<{ script: string; frame: number } | null>(null);
@@ -1734,6 +1755,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   return (
     <section
       className="script-panel"
+      data-finding={(!!active && finding) || undefined}
       aria-label="Script editor"
       onKeyDown={(event) => {
         if (
@@ -1996,119 +2018,146 @@ export const ScriptPanel = memo(function ScriptPanel({
             run={run}
           />
           <div className="script-layout">
-            <div
-              className="panel-views"
-              role="group"
-              aria-label="Script layout"
-            >
-              {(["Cuts", "Paragraphs"] as const).map((choice) => (
-                <button
-                  key={choice}
-                  className="panel-view"
-                  aria-pressed={layout === choice}
-                  onClick={() => {
-                    if (layout === choice) return;
-                    rememberPosition();
-                    useWorkspace.setState({ scriptLayout: choice });
-                  }}
+            {query === null ? (
+              <>
+                <div
+                  className="panel-views"
+                  role="group"
+                  aria-label="Script layout"
                 >
-                  {choice}
-                </button>
-              ))}
-            </div>
-            <label className="script-full">
-              <input
-                type="checkbox"
-                aria-label="Show cut words"
-                checked={showCutWords}
-                onChange={(event) => {
-                  rememberPosition(
-                    event.target.checked ? undefined : (word) => word.cut,
-                  );
-                  useWorkspace.setState({ showCutWords: event.target.checked });
-                }}
-              />
-              <span className="script-full-detail">Show cut words</span>
-              <span className="script-full-short">Show cuts</span>
-            </label>
-            <button
-              ref={findButton}
-              className="icon-button"
-              aria-label="Find in script"
-              aria-keyshortcuts="Control+F"
-              data-tip="Find in script"
-              aria-expanded={query !== null}
-              aria-pressed={query !== null}
-              onClick={() => (query === null ? setQuery("") : closeFind())}
-            >
-              <MagnifyingGlass />
-            </button>
-            {query !== null && (
-              <div className="script-find" role="search">
-                <input
-                  ref={findInput}
-                  type="search"
-                  aria-label="Find in script"
-                  placeholder="Find"
-                  spellCheck={false}
-                  autoComplete="off"
-                  value={query}
-                  onChange={(event) => find(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter" && event.key !== "Escape") return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (event.key === "Escape") closeFind();
-                    else stepFound(event.shiftKey ? -1 : 1);
-                  }}
-                />
-                {(repeats.length > 0 || showRepeats) && (
-                  <button
-                    className="text-button"
-                    aria-pressed={showRepeats}
-                    data-tip="Words said twice in a row"
-                    onClick={() => {
-                      setShowRepeats(!showRepeats);
-                      lastFound.current = null;
-                      const first = repeats[0]?.[0];
-                      if (!showRepeats && first) showWord(first);
+                  {(["Cuts", "Paragraphs"] as const).map((choice) => (
+                    <button
+                      key={choice}
+                      className="panel-view"
+                      aria-pressed={layout === choice}
+                      onClick={() => {
+                        if (layout === choice) return;
+                        rememberPosition();
+                        useWorkspace.setState({ scriptLayout: choice });
+                      }}
+                    >
+                      {choice}
+                    </button>
+                  ))}
+                </div>
+                <label className="script-full">
+                  <input
+                    type="checkbox"
+                    aria-label="Show cut words"
+                    checked={showCutWords}
+                    onChange={(event) => {
+                      rememberPosition(
+                        event.target.checked ? undefined : (word) => word.cut,
+                      );
+                      useWorkspace.setState({
+                        showCutWords: event.target.checked,
+                      });
                     }}
-                  >
-                    Repeats
-                  </button>
-                )}
-                {(query.trim() || showRepeats) && (
-                  <span role="status">
-                    {foundAt >= 0
-                      ? `${foundAt + 1} of ${matches.length}`
-                      : matches.length || "None"}
-                  </span>
-                )}
+                  />
+                  <span className="script-full-detail">Show cut words</span>
+                  <span className="script-full-short">Show cuts</span>
+                </label>
                 <button
+                  ref={findButton}
                   className="icon-button"
-                  aria-label="Previous match"
-                  data-tip="Previous match (Shift+Enter)"
-                  disabled={!matches.length}
-                  onClick={() => stepFound(-1)}
+                  aria-label="Find in script"
+                  aria-keyshortcuts="Control+F"
+                  data-tip="Find in script"
+                  onClick={() => setQuery("")}
                 >
-                  <CaretUp size={14} />
+                  <MagnifyingGlass />
                 </button>
-                <button
-                  className="icon-button"
-                  aria-label="Next match"
-                  data-tip="Next match (Enter)"
-                  disabled={!matches.length}
-                  onClick={() => stepFound(1)}
-                >
-                  <CaretDown size={14} />
-                </button>
+              </>
+            ) : (
+              <div
+                className="script-find"
+                role="search"
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape" || event.nativeEvent.isComposing)
+                    return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeFind();
+                }}
+              >
+                <div className="media-search">
+                  <MagnifyingGlass aria-hidden />
+                  <input
+                    ref={findInput}
+                    type="search"
+                    aria-label="Find in script"
+                    placeholder="Find in script"
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={query}
+                    onChange={(event) => find(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "Enter" ||
+                        event.nativeEvent.isComposing
+                      )
+                        return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      stepFound(event.shiftKey ? -1 : 1);
+                    }}
+                  />
+                </div>
                 <button
                   className="text-button"
-                  disabled={!matches.length}
-                  onClick={selectFound}
+                  aria-keyshortcuts="Escape"
+                  onClick={closeFind}
                 >
-                  Select all
+                  Done
                 </button>
+                <div className="script-find-actions">
+                  {(repeats.length > 0 || showRepeats) && (
+                    <button
+                      className="text-button"
+                      aria-pressed={showRepeats}
+                      data-tip="Words said twice in a row"
+                      onClick={() => {
+                        setShowRepeats(!showRepeats);
+                        lastFound.current = null;
+                        revealFirst.current = !showRepeats;
+                      }}
+                    >
+                      Repeats
+                    </button>
+                  )}
+                  {(query.trim() || showRepeats) && (
+                    <span role="status">
+                      {foundAt >= 0
+                        ? `${foundAt + 1} of ${matches.length}`
+                        : matches.length || "None"}
+                    </span>
+                  )}
+                  <button
+                    className="icon-button script-find-previous"
+                    aria-label="Previous match"
+                    data-tip="Previous match (Shift+Enter)"
+                    disabled={!matches.length}
+                    onClick={() => stepFound(-1)}
+                  >
+                    <CaretUp size={14} />
+                  </button>
+                  <button
+                    className="icon-button"
+                    aria-label="Next match"
+                    data-tip="Next match (Enter)"
+                    disabled={!matches.length}
+                    onClick={() => stepFound(1)}
+                  >
+                    <CaretDown size={14} />
+                  </button>
+                  <button
+                    className="text-button"
+                    disabled={!matches.length}
+                    onClick={selectFound}
+                  >
+                    Select all
+                  </button>
+                </div>
               </div>
             )}
           </div>

@@ -1,7 +1,7 @@
 import { plain } from "../../shared/repeats";
 import type { ScriptWord } from "./scriptLines";
 
-function matchesIn(words: readonly ScriptWord[], sought: string) {
+function indexWords(words: readonly ScriptWord[]) {
   let text = "";
   const wordAt: number[] = [];
   words.forEach((word, index) => {
@@ -9,6 +9,13 @@ function matchesIn(words: readonly ScriptWord[], sought: string) {
     text += letters;
     for (let at = 0; at < letters.length; at++) wordAt.push(index);
   });
+  return { words, text, wordAt };
+}
+
+function matchesIn(
+  { words, text, wordAt }: ReturnType<typeof indexWords>,
+  sought: string,
+) {
   const matches: { words: ScriptWord[]; whole: boolean }[] = [];
   let from = text.indexOf(sought);
   while (from >= 0) {
@@ -64,24 +71,27 @@ export function timesSaid<Word extends { text: string }>(
  * "um" finds "Um," but not "umbrella", and "umbr" still finds "umbrella" as it is typed. A phrase
  * matches across words cut from the middle of it.
  */
-export function findInScript(words: readonly ScriptWord[], query: string) {
-  const sought = plain(query);
-  if (!sought) return [];
-  const found = new Map(
-    [
-      ...matchesIn(words, sought),
-      ...matchesIn(
-        words.filter((word) => !word.cut),
-        sought,
-      ),
-    ].map((match) => [
-      `${match.words[0]!.index}:${match.words.at(-1)!.index}`,
-      match,
-    ]),
-  );
-  const matches = [...found.values()].sort(
-    (a, b) => a.words[0]!.index - b.words[0]!.index,
-  );
-  const whole = matches.filter((match) => match.whole);
-  return (whole.length ? whole : matches).map((match) => match.words);
+export function scriptSearch(words: readonly ScriptWord[]) {
+  const full = indexWords(words);
+  const audible = words.some((word) => word.cut)
+    ? indexWords(words.filter((word) => !word.cut))
+    : null;
+  return (query: string) => {
+    const sought = plain(query);
+    if (!sought) return [];
+    let matches = matchesIn(full, sought);
+    if (audible) {
+      const found = new Map(
+        [...matches, ...matchesIn(audible, sought)].map((match) => [
+          `${match.words[0]!.index}:${match.words.at(-1)!.index}`,
+          match,
+        ]),
+      );
+      matches = [...found.values()].sort(
+        (a, b) => a.words[0]!.index - b.words[0]!.index,
+      );
+    }
+    const whole = matches.filter((match) => match.whole);
+    return (whole.length ? whole : matches).map((match) => match.words);
+  };
 }
