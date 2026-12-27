@@ -839,17 +839,22 @@ export function cameraNotices(
     return sceneSpans(clip)
       .filter(({ scene }) => scenes.includes(scene))
       .flatMap(({ scene, from, to }) =>
-        partners(clip, "camera").map((screen) => ({
-          scene,
-          head: angle.head ?? DEFAULT_HEAD,
-          size: angle.size,
-          upright: !!clip.portraitLayout,
-          start: toSeconds(Math.max(from, screen.start), timeline.fps),
-          end: toSeconds(
-            Math.min(to, screen.start + screen.duration),
-            timeline.fps,
-          ),
-        })),
+        partners(clip, "camera")
+          .filter(
+            (screen) =>
+              screen.start < to && screen.start + screen.duration > from,
+          )
+          .map((screen) => ({
+            scene,
+            head: angle.head ?? DEFAULT_HEAD,
+            size: angle.size,
+            upright: !!clip.portraitLayout,
+            start: toSeconds(Math.max(from, screen.start), timeline.fps),
+            end: toSeconds(
+              Math.min(to, screen.start + screen.duration),
+              timeline.fps,
+            ),
+          })),
       );
   });
   if (!spans.length) return [];

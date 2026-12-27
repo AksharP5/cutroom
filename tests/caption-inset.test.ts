@@ -21,7 +21,7 @@ type Take = {
 
 /** A synced nine-second take with captions, as an agent reaches it. */
 async function withTake(
-  size: { width?: number; height?: number },
+  { phone, ...size }: { width?: number; height?: number; phone?: boolean },
   run: (take: Take) => Promise<void>,
 ) {
   const fixture = await projectFixture();
@@ -66,16 +66,28 @@ async function withTake(
         .object({ structuredContent: z.object({ result: z.unknown() }) })
         .parse(answer).structuredContent.result;
     };
-    const made = Bun.spawnSync([
-      "ffmpeg",
-      ...["-v", "error", "-f", "lavfi", "-i", "color=gray:s=64x36:r=30:d=9"],
-      join(project.path, "cam.mp4"),
-    ]);
-    expect(made.exitCode, made.stderr.toString()).toBe(0);
-    await Bun.write(
-      join(project.path, "scr.mp4"),
-      Bun.file(join(project.path, "cam.mp4")),
-    );
+    const film = (name: string, shape: string) => {
+      const made = Bun.spawnSync([
+        "ffmpeg",
+        ...[
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          `color=gray:s=${shape}:r=30:d=9`,
+        ],
+        join(project.path, name),
+      ]);
+      expect(made.exitCode, made.stderr.toString()).toBe(0);
+    };
+    film("cam.mp4", phone ? "36x64" : "64x36");
+    if (phone) film("scr.mp4", "64x36");
+    else
+      await Bun.write(
+        join(project.path, "scr.mp4"),
+        Bun.file(join(project.path, "cam.mp4")),
+      );
     const video = (id: string, track: number) =>
       `<video id="${id}" muted src="${id}.mp4" data-link="g" data-start="0" data-duration="9" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>`;
     const page = Bun.file(join(project.path, "index.html"));
@@ -183,4 +195,27 @@ test.skipIf(!ready)(
         (await captions({ action: "layout", bottom: 82 })).notices,
       ).toBeUndefined();
     }),
+);
+
+test.skipIf(!ready)(
+  "caption notices follow the face after a phone camera is cropped to the bottom half",
+  () =>
+    withTake(
+      { width: 1080, height: 1920, phone: true },
+      async ({ edit, captions }) => {
+        await edit(
+          {
+            type: "setSource",
+            src: "cam.mp4",
+            head: { x: 0.35, y: 0.6, width: 0.25, height: 0.25 },
+          },
+          { type: "setScene", from: 0, to: 270, scene: "side" },
+        );
+        const overlap = await captions({ action: "layout", bottom: 32 });
+        expect(overlap.notices?.[0]).toContain("speaker's face");
+        expect(
+          (await captions({ action: "layout", bottom: 50 })).notices,
+        ).toBeUndefined();
+      },
+    ),
 );

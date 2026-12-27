@@ -1,4 +1,15 @@
 import { expect, test } from "bun:test";
+import { applyAll } from "../src/shared/timeline/apply";
+import {
+  CommandSchema,
+  emptyTimelineSettings,
+} from "../src/shared/timeline/schema";
+import {
+  parseComposition,
+  patchComposition,
+  settingsOf,
+  timelineReadbackMatches,
+} from "../src/server/timeline/composition";
 import {
   DEFAULT_HEAD,
   sceneName,
@@ -87,6 +98,74 @@ test("a camera filmed upright shows the part of its height around the head", () 
   const camera = drawn("side", "camera", portrait, portrait, head)!;
   expect(camera.box).toEqual([0, 960, 1080, 1920]);
   expect(camera.head).toEqual([324, 1152, 756, 1728]);
+});
+
+test("a phone camera keeps its chosen head box above the bottom edge even when whole-pixel crop steps are far apart", () => {
+  const camera = drawn(
+    "side",
+    "camera",
+    { width: 750, height: 1334 },
+    portrait,
+    { x: 0.35, y: 0.6, width: 0.25, height: 0.25 },
+  )!;
+  expect(camera.box).toEqual([0, 960, 1080, 1920]);
+  expect(camera.head[1]).toBe(1200);
+  expect(camera.head[3]).toBe(1680);
+});
+
+test("a portrait edit saved before stacked layouts keeps its holds through other edits", () => {
+  const steps = '[{"frame":0,"value":"screen"},{"frame":45,"value":"side"}]';
+  const angle = (id: string, track: number, keys: string) =>
+    `<video id="${id}" muted src="${id}.mp4" data-link="take" data-start="0" data-duration="3" data-track-index="${track}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" data-cutroom-scene-steps='${steps}' data-cutroom-keyframes="${keys}"></video>`;
+  const html = `<main id="main" data-composition-id="main" data-fps="30" data-duration="3" data-width="1080" data-height="1920">
+${angle("screen", 0, "position 0 0 0 hold, 1.5 -180 0 hold; scale 0 1 1 hold, 1.5 0.6667 0.6667 hold; crop 0 656.25 0 656.25 0 hold, 1.5 656.25 0 656.25 0 hold")}
+${angle("camera", 1, "position 0 0 0 hold, 1.5 360 0 hold; scale 0 1 1 hold, 1.5 3.1605 3.1605 hold; crop 0 1920 0 0 0 hold, 1.5 656.25 483.05 656.25 483.05 hold")}
+</main>`;
+  const source = parseComposition(html, {
+    ...emptyTimelineSettings(),
+    sources: {
+      "screen.mp4": { role: "screen", size: wide },
+      "camera.mp4": { role: "camera", size: wide },
+    },
+  });
+  const save = (before: typeof source, command: unknown) => {
+    const next = applyAll(before.timeline, [CommandSchema.parse(command)], {
+      frameSize: portrait,
+    });
+    const written = patchComposition(before, next, new Map());
+    const after = parseComposition(written, settingsOf(next));
+    expect(timelineReadbackMatches(after.timeline, next)).toBe(true);
+    return { after, written };
+  };
+  const { after, written } = save(source, {
+    type: "setClip",
+    clipId: "screen",
+    opacity: 0.9,
+  });
+  expect(
+    after.timeline.clips.map((clip) => clip.sceneSteps?.map((s) => s.value)),
+  ).toEqual([
+    ["screen", "side"],
+    ["screen", "side"],
+  ]);
+  expect(written).toContain("1.5 360 0 hold");
+  const modern = save(after, {
+    type: "setScene",
+    from: 0,
+    to: 90,
+    scene: "side",
+  }).after;
+  expect(modern.timeline.clips[1]?.y).toBeCloseTo(480, 1);
+  const held = save(modern, {
+    type: "setScene",
+    from: 0,
+    to: 45,
+    scene: "screen",
+  }).after;
+  expect(held.timeline.clips[1]?.sceneSteps?.map((s) => s.value)).toEqual([
+    "screen",
+    "side",
+  ]);
 });
 
 test("portrait layouts crop on whole pixels, so an export draws them from their sources", () => {

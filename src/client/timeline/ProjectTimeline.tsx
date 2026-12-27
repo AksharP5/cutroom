@@ -251,6 +251,7 @@ export function ProjectTimeline({
         // The store's selection, not this render's: a click just before the key has not rendered.
         const {
           composition,
+          view,
           selection: { ids, transition, gap, editPoint, scene },
           linkedSelection: linked,
           trimKeys,
@@ -263,6 +264,7 @@ export function ProjectTimeline({
           scene,
           linked,
           told: tracksTold(composition),
+          frameSize: view?.size,
           ...(tool === "trim" && { trim: trimKeys }),
           frame: clock.frame(),
         };

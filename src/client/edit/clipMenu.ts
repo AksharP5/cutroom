@@ -138,7 +138,12 @@ export function clipMenuItems({
   const matteable = clips.filter(canRemoveBackground);
   const removing = matteable.some((clip) => !clip.background);
   const versioned = clicked ?? (clips.length === 1 ? clips[0] : undefined);
-  const { scenes } = selectedScenes(timeline, clips);
+  const { scenes, previous, optionsSize } = selectedScenes(
+    timeline,
+    clips,
+    undefined,
+    size,
+  );
   const versionClip = versioned && versionOwner(timeline.clips, versioned);
   const bed = sound.find((clip) => clip.id === clicked?.id) ?? sound[0];
   const bedBeats = (bed && beats?.(bed)) ?? [];
@@ -234,9 +239,9 @@ export function clipMenuItems({
       items: scenes.size
         ? sceneRows.map(([action, scene]) => ({
             action,
-            ...(scene && { label: `${sceneName(scene, size)} scene` }),
+            ...(scene && { label: `${sceneName(scene, optionsSize)} scene` }),
             radio: true,
-            checked: scenes.size === 1 && scenes.has(scene),
+            checked: !previous && scenes.size === 1 && scenes.has(scene),
           }))
         : [],
     },

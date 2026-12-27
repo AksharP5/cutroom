@@ -506,6 +506,19 @@ test("scene keys paint forward from the playhead like a switcher, or set the sel
     expect(commands.length).toBeLessThanOrEqual(1);
     return apply(timeline, commands);
   };
+  // Pressing 5 again can update an entire older portrait shot without reframing a partial selection.
+  const original = tap(take, "cutroomSceneSide", 0);
+  const upright = { width: 1080, height: 1920 };
+  const target = { selection: new Set(["cam"]), frame: 0, frameSize: upright };
+  expect(editKeys.cutroomSceneSide.commands(original, target)).toEqual([
+    { type: "setScene", from: 0, to: 300, scene: "side" },
+  ]);
+  expect(
+    editKeys.cutroomSceneSide.commands(original, {
+      ...target,
+      scene: { from: 30, to: 90 },
+    }),
+  ).toEqual([]);
   const cameraScenes = (timeline: Timeline) =>
     timeline.clips
       .filter((item) => item.src === "camera.mp4" && item.kind === "video")

@@ -392,6 +392,9 @@ const PORTRAIT_LAYOUT: Partial<typeof SCENE_LAYOUT> = {
   half: { camera: STACKED_CAMERA, screen: null },
 };
 
+export const portraitScene = (scene: Scene | null, frame?: Size) =>
+  !!(scene && frame && portrait(frame) && PORTRAIT_LAYOUT[scene]);
+
 export const sceneLayout = (scene: Scene, upright: boolean) =>
   (upright && PORTRAIT_LAYOUT[scene]) || SCENE_LAYOUT[scene];
 
