@@ -1202,6 +1202,18 @@ input.edit-now {
 .fs-rail > .edit-scrub {
   width: 100%;
 }
+.fs-rail > .edit-scrub:focus-visible {
+  outline: none;
+}
+.fs-rail > .edit-scrub:focus-visible::before {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  border-radius: var(--radius-clip);
+}
+.fs-rail .edit-scrub-head {
+  top: round(calc((100% - var(--size-programme-mark)) / 2), 1px);
+  width: var(--stroke-rail);
+  height: var(--size-programme-mark);
+}
 .fs-rail .programme-rail-inline {
   position: relative;
   width: 100%;

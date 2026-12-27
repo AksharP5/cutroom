@@ -162,6 +162,8 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 
 L and J double the speed on each press, up to 8x. The other direction drops back to 1x, and Shift starts at 4x. Hold L or J and let go to return to the speed and direction from before the press; to keep the new speed instead, turn off **Hold L or J for a momentary speed** in **Settings > Playback**. Hold K and tap L or J to step one frame, or hold K with L or J to play at half speed. K alone stops. Every speed plays sound, and reverse plays it backwards, whether or not audio scrubbing is on.
 
+Tab to the playhead below the picture. Left or Down steps back one frame. Right or Up steps forward one frame. Page Up moves forward one second, Page Down moves back one second, and Home and End go to the first and last frames. These keys also work in Source and fullscreen. After a mouse drag, Up and Down jump between edits again.
+
 Shift+S turns audio scrubbing on or off. It is off by default, so dragging the playhead and stepping frames are silent. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
 
 Space on the last frame plays from the start, or from In with Loop on. Pressed while a project is still opening, it plays the project once it has opened, and pressing it again before then takes that back.

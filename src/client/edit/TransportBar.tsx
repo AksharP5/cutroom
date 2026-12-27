@@ -42,6 +42,7 @@ import {
 } from "../../shared/timeline/timecode";
 import { MonitorVolume } from "./MonitorVolume";
 import { frameAtScrubPointer, transport } from "./transport";
+import { playheadSlider, writePlayheadValue } from "./playheadSlider";
 import { ProgrammeRail } from "./ProgrammeRail";
 import { LOADING_FRAME } from "./viewerHandoff";
 import { TimecodeText } from "../components/TimecodeText";
@@ -189,12 +190,19 @@ function Timecode({
 }
 
 /** The marked range, bracketed at each mark, and the playhead across a size container's width. */
-export function ScrubMarks({ player }: { player: Transport }) {
+export function ScrubMarks({
+  player,
+  slider,
+}: {
+  player: Transport;
+  slider?: RefObject<HTMLDivElement | null>;
+}) {
   const playhead = useRef<HTMLSpanElement>(null);
   const { duration, range } = player.use(
     useShallow(({ duration, range }) => ({ duration, range })),
   );
-  useFrameText(player, ({ frame, duration }) => {
+  useFrameText(player, ({ frame, fps, duration }) => {
+    if (slider?.current) writePlayheadValue(slider.current, frame, fps);
     if (playhead.current)
       playhead.current.style.transform = `translateX(${(frame / Math.max(1, duration)) * 100}cqw)`;
   });
@@ -225,6 +233,7 @@ export function ScrubTrack({
   onScrubChange?(scrubbing: boolean): void;
   children?: ReactNode;
 }) {
+  const slider = useRef<HTMLDivElement>(null);
   const duration = player.use((state) => state.duration);
   const bounds = useRef<DOMRectReadOnly | null>(null);
   const onScrubChangeRef = useRef(onScrubChange);
@@ -253,10 +262,8 @@ export function ScrubTrack({
   return (
     <div
       className="edit-scrub"
-      role="slider"
-      aria-label="Playhead"
-      aria-valuemin={0}
-      aria-valuemax={duration}
+      ref={slider}
+      {...playheadSlider(duration)}
       onPointerDown={(event) => {
         if (event.button !== 0 || !duration || bounds.current) return;
         const box = event.currentTarget.getBoundingClientRect();
@@ -275,7 +282,7 @@ export function ScrubTrack({
       onLostPointerCapture={release}
     >
       {children}
-      <ScrubMarks player={player} />
+      <ScrubMarks player={player} slider={slider} />
     </div>
   );
 }
@@ -747,8 +754,8 @@ export function FullscreenControls({
         !!rootRef.current?.contains(event.target);
       if (inControls) {
         if (
-          event.target instanceof HTMLInputElement &&
-          event.target.type === "range" &&
+          event.target instanceof Element &&
+          event.target.matches('input[type="range"], [role="slider"]') &&
           !event.ctrlKey &&
           !event.metaKey &&
           !event.altKey &&
