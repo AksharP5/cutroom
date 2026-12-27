@@ -13,9 +13,13 @@
   touch-action: none;
 }
 
+.edit-page .programme-rail-slot:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring-width));
+  border-radius: var(--radius-control);
+}
+
 .programme-rail {
   --programme-line: var(--size-programme-line, 3px);
-  --programme-mark: 13px;
   --programme-half-tick: calc(var(--stroke-rail, 2px) / 2);
   --programme-hover-time: var(--duration-programme, 120ms);
   --programme-window-time: var(--duration-window, 160ms);
@@ -86,9 +90,9 @@
 
 .programme-tick,
 .programme-window-layer {
-  top: round(calc((100% - var(--programme-mark)) / 2), 1px);
+  top: round(calc((100% - var(--size-programme-mark)) / 2), 1px);
   left: 0;
-  height: var(--programme-mark);
+  height: var(--size-programme-mark);
 }
 
 .programme-tick {

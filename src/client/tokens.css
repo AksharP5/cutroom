@@ -344,6 +344,7 @@
   --size-zoom-slider: 48px;
   --stage-margin: 12px;
   --size-programme-zone: 24px; /* the rail's whole hit area, directly under the picture */
+  --size-programme-mark: 13px;
   --size-programme-line: 3px; /* thickens to 5px on hover by scaleY, never by height */
   --programme-hover-scale: 1.667;
   --size-programme-gap: 2px; /* between chapters */

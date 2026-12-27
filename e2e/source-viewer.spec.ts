@@ -229,6 +229,47 @@ test("a slow Source seek marks the clock as loading after 300 ms and clears it w
   await held.dispose();
 });
 
+test("the viewer, ruler and source seek to the release even without a final move", async ({
+  page,
+  request,
+}) => {
+  const { file, source, clock } = await open(page, request);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const cdp = await page.context().newCDPSession(page);
+  // page.mouse.move always delivers the move. Send the new position with the release alone.
+  const release = async (track: Locator, toStart: boolean) => {
+    const box = (await track.boundingBox())!;
+    const y = box.y + box.height / 2;
+    const x = Math.ceil(box.x + box.width / 4);
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      button: "left",
+      buttons: 1,
+      x,
+      y,
+      clickCount: 1,
+    });
+    await expect(clock).not.toHaveText("00:00:00:00");
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      button: "left",
+      x: toStart ? box.x : Math.ceil(box.x + box.width / 2),
+      y,
+      clickCount: 1,
+    });
+  };
+  for (const selector of [".programme-rail", ".tl-ruler"]) {
+    await release(page.locator(selector), true);
+    await expect(clock).toHaveText("00:00:00:00");
+  }
+  await (await file("talk.mp4")).dblclick();
+  await expect(page.locator(".edit-duration")).toHaveText("00:00:12:00");
+  await release(source.getByRole("slider", { name: "Playhead" }), false);
+  await expect(clock).toHaveText("00:00:06:00");
+  await expect.poll(() => colour(page, source.locator("video"))).toBe("blue");
+  await cdp.detach();
+});
+
 test("a part marked in the source viewer goes on the timeline by key, button and drag", async ({
   page,
   request,
