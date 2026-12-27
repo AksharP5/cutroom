@@ -207,7 +207,13 @@ type ScheduledSourceBase = {
   dipNode?: GainNode;
   dipping?: boolean;
   /** Opens and closes a routed element's sound at its clip's edges, in context time. */
-  gate?: { node: GainNode; opensAt: number | null; closesAt: number | null; paired?: boolean };
+  gate?: {
+    node: GainNode;
+    opensAt: number | null;
+    closesAt: number | null;
+    paired?: boolean;
+    splice?: { end: number; at: number };
+  };
   compositionStart: number;
   mediaStart: number;
   scheduledAt: number;
@@ -902,13 +908,28 @@ export class WebAudioTransport {
     const booked = book(gate.closesAt, closesIn === null ? null : closesIn - margin, gate.paired);
     // The playhead is smoothed between media clock readings. A fade booked on that
     // clock can still be audible after the source has reached the first deleted sample.
+    const ending = booked !== null && (!finishAtClose || opensIn === null);
     const sourceEnd =
-      booked !== null && !finishAtClose && !el.paused && !el.seeking && el.playbackRate > 0
+      ending && !el.paused && !el.seeking && el.playbackRate > 0
         ? trimmedSourceEnd(el)
         : undefined;
-    const latest = sourceEnd === undefined
-      ? Infinity
-      : now + (sourceEnd - el.currentTime) / el.playbackRate + this.heldBack(el) - GATE_RAMP_SECONDS;
+    let latest = Infinity;
+    if (sourceEnd !== undefined) {
+      const at = now + (sourceEnd - el.currentTime) / el.playbackRate + this.heldBack(el);
+      if (finishAtClose) {
+        // The audio clock can advance a block before the joined WAV reports its new
+        // position. A single late reading must not move the splice into the old edit.
+        const last = gate.splice;
+        gate.splice = { end: sourceEnd, at };
+        const cut =
+          last?.end === sourceEnd && Math.abs(last.at - at) < GATE_SETTLED_SECONDS
+            ? Math.min(last.at, at)
+            : at;
+        // Leave a render block when booking. Once the next sound shares that time,
+        // keep the pair together unless it would actually play beyond the splice.
+        latest = gate.paired && booked === gate.closesAt ? cut : cut - margin;
+      } else latest = at - GATE_RAMP_SECONDS;
+    }
     const closesAt = booked === null ? null : Math.min(booked, latest);
     const moved = (from: number | null, to: number | null) =>
       from === null || to === null ? from !== to : Math.abs(from - to) > 0.001;
