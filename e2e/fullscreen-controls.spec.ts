@@ -490,8 +490,23 @@ test("fullscreen keyboard focus retention and volume slider arrow keys", async (
   await expect(muteBtn).toBeFocused();
   await expect(controls).toHaveAttribute("data-visible");
 
+  // Tab reaches the playhead. Its step keys keep the controls up and the clock in sync.
+  await page.keyboard.press("Tab");
+  const rail = bar.getByRole("slider", { name: "Playhead" });
+  await expect(rail).toBeFocused();
+  await expect(rail).toHaveAttribute("aria-valuemax", "299");
+  await page.keyboard.press("PageUp");
+  await page.keyboard.press("ArrowDown");
+  await expect(rail).toHaveAttribute("aria-valuenow", "29");
+  await expect(rail).toHaveAttribute("aria-valuetext", "00:00:00:29");
+  await expect(bar.locator(".fs-time")).toHaveText("00:00:00:29");
+  await page.keyboard.press("End");
+  await expect(rail).toHaveAttribute("aria-valuenow", "299");
+  await expect(rail).toBeFocused();
+  await expect(controls).toHaveAttribute("data-visible");
+
   // Unbound keys (such as F9) must not hide the toolbar.
-  await muteBtn.blur();
+  await rail.blur();
   await page.mouse.move(720, 460);
   await expect(controls).toHaveAttribute("data-visible");
   await page.keyboard.press("F9");
@@ -512,6 +527,16 @@ test("exiting Source fullscreen mid-scrub releases transport so Play works on fi
     .getByText("clip.mp4")
     .dblclick();
   await expect(page.locator(".edit-source-media")).toBeVisible();
+
+  const source = page
+    .locator(".edit-source")
+    .getByRole("slider", { name: "Playhead" });
+  await source.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(source).toHaveAttribute("aria-valuetext", "00:00:00:01");
+  // The timeline stays loaded underneath Source. It must not take the keyboard.
+  await page.locator(".programme-rail-slot").focus();
+  await expect(source).toBeFocused();
 
   await page.keyboard.press("KeyP");
   await expect(page.locator(".edit-viewer:fullscreen")).toHaveAttribute(

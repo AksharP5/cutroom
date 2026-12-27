@@ -6,6 +6,7 @@ import { mergeRanges } from "../../shared/timeline/apply";
 import { agentSpans } from "../timeline/math";
 import { useTimeline } from "./timeline";
 import { frameAtScrubPointer, transport } from "./transport";
+import { playheadSlider, writePlayheadValue } from "./playheadSlider";
 import { programmeViewport } from "../timeline/programmeViewport";
 import { FramePreview } from "./FramePreview";
 import type { FramePreviewControl } from "./FramePreview";
@@ -127,11 +128,14 @@ export function ProgrammeRail({
   useLayoutEffect(() => {
     const fill = played.current;
     const head = tick.current;
-    if (!fill || !head) return;
+    const slider = slot.current;
+    if (!fill || !head || !slider) return;
     const write = ({
       frame,
+      fps,
       duration,
     }: ReturnType<typeof transport.use.getState>) => {
+      writePlayheadValue(slider, frame, fps);
       const fraction = share(frame, duration);
       fill.style.transform = `scaleX(${fraction})`;
       head.style.transform = `translateX(round(clamp(var(--programme-half-tick), ${fraction * 100}cqw, calc(100cqw - var(--programme-half-tick))), 1px))`;
@@ -140,6 +144,7 @@ export function ProgrammeRail({
     return transport.use.subscribe((state, previous) => {
       if (
         state.frame !== previous.frame ||
+        state.fps !== previous.fps ||
         state.duration !== previous.duration
       )
         write(state);
@@ -249,6 +254,7 @@ export function ProgrammeRail({
   return (
     <div
       ref={slot}
+      {...playheadSlider(duration)}
       className={
         inline
           ? "programme-rail-slot programme-rail-inline"

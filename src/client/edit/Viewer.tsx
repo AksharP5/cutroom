@@ -179,6 +179,7 @@ export function Viewer({
   const shownRevision = useRef(revision);
   shownRevision.current = revision;
   const stage = useRef<HTMLDivElement>(null);
+  const sourceShown = useSource((state) => state.shown);
   const editLabels = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const show = () => {
@@ -2655,6 +2656,7 @@ export function Viewer({
   return (
     <div
       ref={stage}
+      inert={sourceShown}
       className={
         fullscreen ? "edit-stage" : "edit-stage edit-stage-with-programme"
       }
