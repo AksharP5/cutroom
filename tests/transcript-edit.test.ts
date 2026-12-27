@@ -2351,6 +2351,28 @@ test("Script restores words a timeline range delete took, and words cut at the h
   }
 });
 
+test("restoring several words names the split clip once when joining would risk its layout", async () => {
+  const { service, fixture, edit, index, track } =
+    await wordsProject("Restore dialogue");
+  try {
+    const html = await readFile(index, "utf8");
+    await writeFile(
+      index,
+      html.replace(' style="position:absolute;inset:0"', ""),
+    );
+    await edit("cut", "w3", "w7", "w11");
+    const { value } = await edit("restore", "w3", "w7", "w11");
+    expect(value.words.some((word) => word.cut)).toBe(false);
+    expect(await track(0)).toHaveLength(4);
+    expect(value.notices).toEqual([
+      "footage.mp4 stays split to preserve the layout.",
+    ]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
 test("restoring a Script cut gives back the long pauses it took between two earlier cuts", async () => {
   const { fixture, service, edit, track } = await wordsProject("Break", "", [
     { id: "intro", text: "Intro", start: 0.1, end: 0.5 },
