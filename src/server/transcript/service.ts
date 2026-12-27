@@ -30,6 +30,7 @@ import {
 import type { CutMark, Timeline } from "../../shared/timeline/schema";
 import { TimelineError } from "../../shared/timeline/errors";
 import { readTimeline, revisionOf } from "../timeline/read";
+import { taggedJson } from "../revalidate";
 import { usedClipIds } from "../projects/ids";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { projectPath, readSource } from "../projects/store";
@@ -142,11 +143,6 @@ export async function transcriptionAvailability() {
     models: complete,
     model: complete[0]?.replace(/^ggml-/, "").replace(/\.bin$/, "") ?? null,
   };
-}
-
-export function serializeTranscripts(list: TranscriptList) {
-  const body = JSON.stringify(list);
-  return { body, etag: `"${Bun.hash(body).toString(36)}"` };
 }
 
 export function createTranscriptService(
@@ -503,10 +499,10 @@ export function createTranscriptService(
             // With one script the edit already carries the whole list. The next
             // read still verifies it in case an Undo or a waveform changed it.
             ...(document.transcripts.length === 1 && {
-              transcriptsTag: serializeTranscripts({
+              transcriptsTag: taggedJson({
                 transcripts: [view],
                 unreadable: [],
-              }).etag,
+              } satisfies TranscriptList).etag,
             }),
             removed: removed.map(({ from, to, also }) => ({
               start: toSeconds(from, timeline.fps),
@@ -516,14 +512,11 @@ export function createTranscriptService(
           };
         };
         tightened = removed.length;
-        if (!commands.length)
-          return result(
-            timeline,
-            revisionOf(
-              source.version,
-              document.timelines[sourceFile] ?? emptyTimelineSettings(),
-            ),
-          );
+        const expectedRevision = revisionOf(
+          source.version,
+          document.timelines[sourceFile] ?? emptyTimelineSettings(),
+        );
+        if (!commands.length) return result(timeline, expectedRevision);
         if (removed.length > MAX_REMOVE_RANGES)
           throw new HttpError(
             422,
@@ -544,7 +537,7 @@ export function createTranscriptService(
         const edited = await editInWindow(
           project,
           sourceFile,
-          () => commands,
+          { commands, expectedRevision },
           true,
           captionIds,
           keepAnimatedPieces,

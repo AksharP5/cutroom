@@ -57,7 +57,7 @@ import { SelectMenu } from "./SelectMenu";
 import { ListenToCut } from "./ListenToCut";
 import { useHiddenCuts } from "./hiddenCuts";
 import { MenuButton } from "./MenuButton";
-import { openMenu } from "./ContextMenu";
+import { openMenu, refreshMenu } from "./ContextMenu";
 import {
   CaptionControls,
   CaptionTransformFields,
@@ -544,7 +544,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const [wordEdit, setWordEdit] = useState<{
     action: "cut" | "restore";
     words: ScriptWord[];
-    savingFor?: TranscriptView;
+    savingFor?: { script: TranscriptView; selection: typeof selection };
   }>();
   const stroke = wordEdit?.savingFor ? undefined : wordEdit;
   const pendingTranscript = useRef<string | null>(null);
@@ -975,14 +975,34 @@ export const ScriptPanel = memo(function ScriptPanel({
       text: bareWord(captionText(times[0]!.map(({ text }) => text).join(" "))),
     };
   }, [active, activeCaptions, selectedWords, sourceOrder]);
-  const kept = selectedWords.filter((word) => !word.cut).length;
+  const saving =
+    wordEdit?.savingFor &&
+    active &&
+    sameTranscript(wordEdit.savingFor.script, active)
+      ? wordEdit
+      : undefined;
+  // A new selection sees the same cuts as the text under the pointer. The bar
+  // that started the save keeps its controls until the edit is confirmed.
+  const actionWords = useMemo(() => {
+    if (
+      !saving ||
+      !selectedWords.length ||
+      saving.savingFor?.selection === selection
+    )
+      return selectedWords;
+    const changing = new Set(saving.words.map((word) => word.id));
+    return selectedWords.map((word) =>
+      changing.has(word.id) ? { ...word, cut: saving.action === "cut" } : word,
+    );
+  }, [saving, selectedWords, selection]);
+  const kept = actionWords.filter((word) => !word.cut).length;
   const removed = selectedWords.length - kept;
   const passages = useMemo(
-    () => (removed ? selectedPassages(selectedWords, sourceOrder) : []),
-    [removed, selectedWords, sourceOrder],
+    () => (removed ? selectedPassages(actionWords, sourceOrder) : []),
+    [removed, actionWords, sourceOrder],
   );
   const count = selectedWords.length || playing;
-  const timed = kept ? selectedPassages(selectedWords) : passages;
+  const timed = kept ? selectedPassages(actionWords) : passages;
   const length = timed.reduce((sum, { start, end }) => sum + (end - start), 0);
   const onTimeClick = useCallback(
     (line: ScriptLine) => {
@@ -1028,6 +1048,13 @@ export const ScriptPanel = memo(function ScriptPanel({
     return { rows, timeWidth };
   }, [lines, onTimeClick, markers, layout, active, hidden.ids]);
   const wordList = useRef<HTMLDivElement>(null);
+  // A right-click can select the next word before the last cut finishes saving.
+  useLayoutEffect(() => {
+    refreshMenu(SCRIPT_WORD_MENU, () => {
+      const panel = wordList.current?.closest(".script-panel");
+      return visible && panel ? scriptWordMenu(panel) : [];
+    });
+  }, [busy, selectedWords, visible]);
   // Native focus and scrollIntoView must stop before the sticky controls, including Find.
   useLayoutEffect(() => {
     const list = wordList.current;
@@ -1187,15 +1214,7 @@ export const ScriptPanel = memo(function ScriptPanel({
 
     // Keep the strike preview on the edited words while saving, even if the selection moves.
     if (!wordEdit && !marked.current.size) return;
-    const editing = stroke
-      ? next
-      : buttonsFor(
-          wordEdit?.savingFor &&
-            active &&
-            sameTranscript(wordEdit.savingFor, active)
-            ? wordEdit.words
-            : noWords,
-        );
+    const editing = stroke ? next : buttonsFor(saving?.words ?? noWords);
     for (const button of marked.current) {
       if (!editing.has(button)) delete button.dataset.stroke;
     }
@@ -1206,7 +1225,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       }
     }
     marked.current = editing;
-  }, [selected, byId, stroke, wordEdit, active]);
+  }, [selected, byId, stroke, wordEdit, saving]);
   useLayoutEffect(
     () => () => drag.current?.stop(),
     [active?.id, active?.wordsVersion, layout, visible, busy],
@@ -1659,7 +1678,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     setNotice("");
     setLastCut(null);
     if (input.action !== "tighten")
-      setWordEdit({ action: input.action, words: changing, savingFor: active });
+      setWordEdit({
+        action: input.action,
+        words: changing,
+        savingFor: { script: active, selection },
+      });
     try {
       const word =
         input.action === "cut"
@@ -2375,15 +2398,19 @@ export const ScriptPanel = memo(function ScriptPanel({
               if (index === null || !(event.target instanceof HTMLElement))
                 return;
               event.preventDefault();
-              if (drag.current || busy) return;
+              if (drag.current || (busy && !savingWords.current)) return;
               const word = words[index]!;
               event.target.focus({ preventScroll: true });
+              const inSelection = selectedIds.has(word.id);
+              if (!inSelection) anchor.current = focus.current = word;
+              // The menu reads the bar's buttons. Renew a selection made during a save
+              // so the completion of the old edit cannot clear it.
+              if (!inSelection || busy)
+                flushSync(() =>
+                  setSelected(inSelection ? [...selectedWords] : [word]),
+                );
               let selection;
-              if (!selectedIds.has(word.id)) {
-                anchor.current = focus.current = word;
-                // The menu uses the same buttons as the shortcuts. Select without seeking first.
-                flushSync(() => setSelected([word]));
-              } else if (selectedWords.length > 1 && buttons.current) {
+              if (inSelection && selectedWords.length > 1 && buttons.current) {
                 const first = buttons.current[selectedWords[0]!.index]!;
                 const last = buttons.current[selectedWords.at(-1)!.index]!;
                 selection = {

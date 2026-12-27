@@ -64,10 +64,8 @@ import {
 import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
 import { exportFolder, nextExportName } from "../hyperframes/exportName";
-import {
-  createTranscriptService,
-  serializeTranscripts,
-} from "../transcript/service";
+import { revalidatedJson } from "../revalidate";
+import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { sweepLeftovers } from "./leftovers";
 import { listMedia } from "./media";
@@ -777,17 +775,8 @@ export function createProjectRoutes(
     c.json(await transcripts.availability()),
   );
   api.get("/projects/:id/transcripts", async (c) => {
-    // The Script panel reads again after every edit, and most edits leave its words where they
-    // were. Tagging the whole answer lets the browser revalidate, and an unchanged one is a 304.
-    const { body, etag } = serializeTranscripts(
-      await transcripts.list(await store.get(c.req.param("id"))),
-    );
-    c.header("etag", etag);
-    c.header("cache-control", "private, no-cache");
-    const known = c.req.header("if-none-match");
-    if (known?.split(",").some((tag) => tag.trim() === etag))
-      return c.body(null, 304);
-    return c.body(body, 200, { "content-type": "application/json" });
+    const project = await store.get(c.req.param("id"));
+    return revalidatedJson(c, await transcripts.list(project));
   });
   api.post("/projects/:id/transcripts/import", async (c) => {
     const project = await store.get(c.req.param("id"));
