@@ -1,6 +1,6 @@
 {
   "name": "cutroom",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "private": true,
   "description": "A local video studio with native agents, visual review, and script editing.",
   "type": "module",
