@@ -28,6 +28,7 @@ const START_WAIT_MS = 1000;
 type StartWait = (
   quick: boolean,
 ) => Promise<void> | { required: Promise<boolean> } | null;
+type Pass = { first: number; end: number; back: number };
 type Hold = false | "saving" | "saved";
 const doubled: Record<Speed, Speed> = { 0.5: 1, 1: 2, 2: 4, 4: 8, 8: 8 };
 
@@ -172,23 +173,20 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let origin = { frame: 0, at: 0 };
   let lastVolume = 1;
   /** One pass of Play Around: plays `first` to `end`, then the playhead goes back to `back`. */
-  let around: { first: number; end: number; back: number } | null = null;
+  let around: Pass | null = null;
   /** What Play from rest waits for, such as an edit the picture is still taking. */
   let ready: StartWait | null = null;
   /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
-  let waiting = 0;
-  let starts = 0;
+  let waiting: { next: TransportState; pass?: Pass } | null = null;
   /** Set while the timeline is still being read. Placing the playhead then keeps a waiting start. */
   let opening: object | null = null;
-  /** The speed a waiting start will use, including repeated presses of L. */
-  let startsInto = stopped;
   let observer: ((now: number, stall?: string) => void) | null = null;
   let lastTick = 0;
   let waitingSince = 0;
   let retried = false;
 
   const endWait = () => {
-    waiting = 0;
+    waiting = null;
     if (get().starting) set({ starting: false });
   };
   const cancelStart = () => {
@@ -306,7 +304,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   ) {
     const { state: previous, duration, frame: shown, blocked } = get();
     if (!duration || (blocked && velocity(next))) return endWait();
-    waiting = 0;
+    waiting = null;
     // Read the runtime before pausing: its last clock message can trail the picture.
     let frame = shown;
     if (previous.kind === "playing" && player) {
@@ -355,11 +353,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   }
 
   /** Space can wait briefly for a refresh. Every start needs a playable edit. */
-  function start(
-    next: TransportState,
-    quick: boolean,
-    pass?: NonNullable<typeof around>,
-  ) {
+  function start(next: TransportState, quick: boolean, pass?: Pass) {
     const play = () => {
       if (pass) {
         park(clamp(pass.first));
@@ -370,8 +364,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     const wait = ready?.(quick);
     if (!wait || (quick && !("required" in wait))) return play();
     if (pass && get().state.kind !== "stopped") park(get().frame);
-    const id = (waiting = ++starts);
-    startsInto = next;
+    const pending = (waiting = { next, pass });
     set({ starting: true });
     const result =
       "required" in wait
@@ -381,7 +374,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
             new Promise<void>((resolve) => setTimeout(resolve, START_WAIT_MS)),
           ]);
     void result.then((allowed) => {
-      if (waiting !== id) return;
+      if (waiting !== pending) return;
       if (allowed === false) return endWait();
       play();
     });
@@ -391,7 +384,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     use,
     /** A held shuttle key can be released before the preview is ready. */
     get requestedState() {
-      return waiting ? startsInto : get().state;
+      return waiting?.next ?? get().state;
     },
     /** A pending jump must yield even to a seek while paused or Play waiting for an edit. */
     get commandId() {
@@ -436,13 +429,12 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       // Space again before a waiting start runs takes it back.
       if (waiting && event.type === "toggle") return endWait();
       if (opening && (event.type === "toggle" || event.type === "shuttle")) {
-        startsInto = transition(waiting ? startsInto : stopped, event);
-        waiting = ++starts;
+        waiting = { next: transition(waiting?.next ?? stopped, event) };
         set({ starting: true });
         return;
       }
       const { state, loop, range, span } = get();
-      const next = transition(waiting ? startsInto : state, event);
+      const next = transition(waiting?.next ?? state, event);
       const settlingMarkedLoop =
         state.kind === "playing" &&
         next.kind === "stopped" &&
@@ -461,6 +453,15 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     waitToStart(next: StartWait | null) {
       ready = next;
     },
+    /** A Script save supersedes both the current mix and a start waiting for an earlier edit. */
+    waitForEdit() {
+      if (opening) return;
+      if (waiting) return start(waiting.next, true, waiting.pass);
+      const { state } = get();
+      if (state.kind !== "playing") return;
+      run(stopped);
+      start(state, true);
+    },
     cancelStart,
     /**
      * A timeline is about to be read, so Play waits for it, and one already waiting still does.
@@ -472,8 +473,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         if (opening !== id) return;
         opening = null;
         if (!waiting) return;
-        if (startsInto.kind === "playing") return start(startsInto, false);
-        run(startsInto);
+        if (waiting.next.kind === "playing")
+          return start(waiting.next, false, waiting.pass);
+        run(waiting.next);
       };
     },
     /** The project is closing: nothing pressed in it plays in the next one. */

@@ -1780,6 +1780,60 @@ for (const replacement of [false, true])
       );
   });
 
+for (const pending of [false, true])
+  test(`a Script cut holds ${pending ? "a queued start" : "playback in progress"} until the edit can play`, async ({
+    page,
+    request,
+  }) => {
+    const { play, picture, panel, edit, url } = await scriptCut(request, page);
+    const save = Promise.withResolvers<void>();
+    const timing = Promise.withResolvers<void>();
+    const cuts = `**${url}/*/cuts`;
+    await page.route(cuts, async (route) => {
+      await save.promise;
+      await route.continue();
+    });
+    try {
+      if (pending) {
+        const refresh = "**/isolated-preview?*cutroom-timing=1*";
+        await page.route(
+          refresh,
+          async (route) => {
+            await timing.promise;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+        const updating = page.waitForRequest(refresh);
+        await edit([
+          { type: "move", clipIds: ["title"], by: 1, mode: "overwrite" },
+        ]);
+        await updating;
+      }
+      await play.click();
+      if (pending) await expect(play).toHaveAttribute("aria-busy", "true");
+      else await expect(play).toHaveAttribute("aria-pressed", "true");
+      const saving = page.waitForRequest(cuts);
+      await panel
+        .getByRole("button", { name: "First", exact: true })
+        .click({ modifiers: ["Shift"] });
+      await saving;
+      timing.resolve();
+      // Let the one-second limit on the earlier Play request expire.
+      if (pending) await page.waitForTimeout(1100);
+      expect(await play.getAttribute("aria-busy")).toBe("true");
+      expect(await play.getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      timing.resolve();
+      save.resolve();
+    }
+    await expect(play).toHaveAttribute("aria-pressed", "true");
+    await expect(picture.locator("#a1")).toHaveAttribute(
+      "data-media-start",
+      /^0\.[4-6]/,
+    );
+  });
+
 test("Play pressed right after each of two Script cuts keeps the document", async ({
   page,
   request,
