@@ -45,6 +45,7 @@ import {
   pausesLeft,
   restoreCommands,
   restoreTake,
+  takeAudible,
   takePlays,
   takenPlaces,
   tightenCommands,
@@ -163,11 +164,18 @@ export function createTranscriptService(
     Bun.file(join(store.dataDir, "script-checks", check));
   let disposed = false;
   const availability = dependencies.availability ?? transcriptionAvailability;
-  /** The file's levels if its peaks are made; a cut never waits for them. */
-  const quietLevels = async (project: Project, path: string) => {
-    if (!dependencies.media) return undefined;
-    const sound = await fileLevels(dependencies.media, project, path);
-    return "levels" in sound ? sound.levels : undefined;
+  /** Only a take that plays its own sound needs a waveform to show its pauses. */
+  const viewOf = async (
+    project: Project,
+    transcript: Transcript,
+    timeline: Timeline,
+  ) => {
+    const script = await playedTranscript(project, transcript, timeline.clips);
+    const sound =
+      dependencies.media && takeAudible(script, timeline)
+        ? await fileLevels(dependencies.media, project, script.mediaPath)
+        : undefined;
+    return transcriptView(script, timeline, sound);
   };
   /** The composition's timeline as the editor reads `html`; refused as the editor refuses it. */
   const played = (
@@ -276,10 +284,7 @@ export function createTranscriptService(
           document.transcripts.push(transcript);
           signal?.throwIfAborted();
           await store.writeDocument(project, document);
-          return transcriptView(
-            await playedTranscript(project, transcript, timeline.clips),
-            timeline,
-          );
+          return viewOf(project, transcript, timeline);
         }
         document.transcripts[document.transcripts.indexOf(existing)] =
           transcript;
@@ -320,10 +325,7 @@ export function createTranscriptService(
               ]
             : [],
         );
-        return transcriptView(
-          await playedTranscript(project, transcript, timeline.clips),
-          timeline,
-        );
+        return viewOf(project, transcript, timeline);
       },
       who,
       { relabel: label },
@@ -398,14 +400,24 @@ export function createTranscriptService(
           ...(await usedClipIds(project)),
           ...timeline.clips.map((clip) => clip.id),
         ]);
+        const sound = dependencies.media
+          ? await fileLevels(dependencies.media, project, transcript.mediaPath)
+          : undefined;
+        if (
+          input.action === "tighten" &&
+          sound &&
+          "missing" in sound &&
+          sound.missing === "peaks building" &&
+          takeAudible(transcript, timeline)
+        )
+          throw new HttpError(
+            409,
+            "Checking the waveform. Try Tighten again in a moment.",
+          );
+        const levels = sound && "levels" in sound ? sound.levels : undefined;
         const cut =
           input.action === "cut"
-            ? cutCommands(
-                transcript,
-                timeline,
-                wordIds,
-                await quietLevels(project, transcript.mediaPath),
-              )
+            ? cutCommands(transcript, timeline, wordIds, levels)
             : undefined;
         const newId = (base: string) => {
           const id = randomClipId(base, base, used);
@@ -429,7 +441,7 @@ export function createTranscriptService(
             wordIds,
             newId,
             { clips: saved.timeline.clips, places: take.places },
-            await quietLevels(project, transcript.mediaPath),
+            levels,
             notes[transcript.id],
           );
         const plan =
@@ -441,7 +453,7 @@ export function createTranscriptService(
                 timeline,
                 input.leave,
                 input.wordIds && wordIds,
-                await quietLevels(project, transcript.mediaPath),
+                levels,
                 input.edges,
                 uncuttableClips(parsed, transcript),
               )
@@ -451,7 +463,7 @@ export function createTranscriptService(
                   timeline,
                   wordIds,
                   newId,
-                  await quietLevels(project, transcript.mediaPath),
+                  levels,
                   notes[transcript.id],
                 ),
                 removed: [],
@@ -471,7 +483,7 @@ export function createTranscriptService(
             ],
           }),
           ...(input.action === "tighten" && { left: left.length }),
-          ...transcriptView(transcript, after),
+          ...transcriptView(transcript, after, sound),
           removed: removed.map(({ from, to, also }) => ({
             start: toSeconds(from, timeline.fps),
             end: toSeconds(to, timeline.fps),
@@ -979,10 +991,7 @@ export function createTranscriptService(
           const read = await timeline;
           return typeof read === "string"
             ? null
-            : transcriptView(
-                await playedTranscript(project, transcript, read.clips),
-                read,
-              );
+            : viewOf(project, transcript, read);
         }),
       );
       const unreadable: TranscriptList["unreadable"] = [];
