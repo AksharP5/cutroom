@@ -453,7 +453,7 @@ const { outputPath } = JSON.parse(body);
 const send = (event) => console.log("CUTROOM_RENDER:" + JSON.stringify(event));
 for (const [stage, total] of [["Starting browsers (0/2 ready)", 2], ["Starting browsers (0/1 ready)", 1]]) {
   send({ type: "progress", progress: 20, stage, stageProgress: { code: "start_browsers", done: 0, total } });
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await new Promise((resolve) => setTimeout(resolve, 1200));
 }
 await writeFile(outputPath, "video");
 send({ type: "complete" });
@@ -462,7 +462,7 @@ send({ type: "complete" });
   const workers = createRenderWorkers({
     scratchDir: join(directory, "scratch"),
     workerPath,
-    startupTimeoutMs: 450,
+    startupTimeoutMs: 2000,
   });
   try {
     const state = workers.start({
