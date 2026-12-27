@@ -172,14 +172,14 @@ export function createViewport(
   function zoom(
     target: number,
     source: "key" | "wheel" | "direct",
-    selectionCentre?: number,
+    focus?: { frame: number; pixel: number },
   ) {
     if (source !== "wheel") onZoomGesture?.();
     // Fit is the widest zoom asked for. An edit that shortened the timeline can leave the
     // view wider than that, and zooming out from there stays where it is.
     const next = clampPpf(target, Math.min(fit, ppf));
     fitted = next === fit;
-    const frame = selectionCentre ?? playhead();
+    const frame = focus?.frame ?? playhead();
     const at = scroller.scrollLeft;
     const x = frame * ppf - settledScroll(exact, at);
     const visible = x >= 0 && x < width;
@@ -187,7 +187,7 @@ export function createViewport(
       if (target > ppf && !visible) centre(frame);
       return;
     }
-    const anchor = selectionCentre === undefined && visible ? x : width / 2;
+    const anchor = focus?.pixel ?? (visible ? x : width / 2);
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
     const leaving =
       fittedScale ||
@@ -255,7 +255,11 @@ export function createViewport(
       if (!wheel) return;
       const target = ppf * wheel;
       wheel = null;
-      zoom(target, "wheel");
+      if (!gesturing || pan) return zoom(target, "wheel");
+      // Stay over the same frame even after the drag has scrolled past the playhead.
+      const pixel = Math.max(0, Math.min(width, event.clientX - laneOrigin));
+      const frame = (settledScroll(exact, scroller.scrollLeft) + pixel) / ppf;
+      zoom(target, "wheel", { frame, pixel });
     });
   }
   function onScroll() {
@@ -480,7 +484,7 @@ export function createViewport(
       const target = (width - 2 * RANGE_MARGIN) / (to - from);
       const middle = (from + to) / 2;
       if (clampPpf(target, Math.min(fit, ppf)) === ppf) centre(middle);
-      else zoom(target, "key", middle);
+      else zoom(target, "key", { frame: middle, pixel: width / 2 });
     },
     /** Keeps the zoom and scroll through the next change of width, so the frames stay put. */
     hold() {

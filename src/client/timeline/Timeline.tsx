@@ -667,12 +667,14 @@ const RefusalMarks = memo(function RefusalMarks({
 const RunLabel = memo(function RunLabel({
   run,
   row,
+  selected,
   showCount,
   offline,
   preparing,
 }: {
   run: ClipRun;
   row: Row;
+  selected: boolean;
   showCount: boolean;
   offline: boolean;
   /** As on a clip's label: its footage is being prepared, and the run says how far. */
@@ -682,6 +684,7 @@ const RunLabel = memo(function RunLabel({
     <div
       className={`tl-label run on-${row.track.kind}${row.track.locked ? " locked" : ""}${run.clips.some((clip) => clip.enabled) ? "" : " disabled"}${offline ? " offline" : ""}`}
       data-run={run.first.id}
+      data-clip-label={selected ? run.first.id : undefined}
       data-kind={run.first.kind}
       style={{ ...spanBox(run.start, run.end - run.start), top: 0 }}
     >
@@ -1848,6 +1851,7 @@ export function Timeline({
     onGesture,
     onTrackDrag: setTrackDrag,
   });
+  const { moving } = gestures;
   const refreshDrag = useRef(gestures.refresh);
   refreshDrag.current = gestures.refresh;
 
@@ -1906,7 +1910,8 @@ export function Timeline({
   ]);
   useLayoutEffect(() => {
     syncMotion(lanes.current);
-  }, [mounted, canvasClips, layout.rows, timeline, speedShown]);
+    if (moving) refreshDrag.current();
+  }, [mounted, canvasClips, layout.rows, timeline, speedShown, moving]);
 
   // The timeline shown, and where it was left when another project, a reload or a hidden window
   // takes it away. Declared before the viewport so its cleanup runs while the viewport exists.
@@ -2286,18 +2291,39 @@ export function Timeline({
     ghost === undefined
       ? rows
       : rows.filter((row) => row.track.index !== ghost);
+  // The destination can be several screens from the pressed clips. Query both
+  // windows without walking the track or mounting everything in between them.
+  const carried = useMemo(
+    () => moving && clipsByTrack(moving.carried),
+    [moving],
+  );
+  const span = mounted ? mounted.frames.to - mounted.frames.from : 0;
+  const held = moving && {
+    from: moving.origin - span,
+    to: moving.origin + span,
+  };
   const clips = mounted
     ? rows.flatMap((row) => {
         const track = tracks.get(row.track.index);
-        return track
-          ? clipsInRange(track, mounted.frames).map((clip) => ({
-              clip:
-                clipVisible(clip, mix) === clip.enabled
-                  ? clip
-                  : { ...clip, enabled: false },
-              row,
-            }))
-          : [];
+        if (!track) return [];
+        const visible = clipsInRange(track, mounted.frames);
+        const picked = carried?.get(row.track.index);
+        if (picked && held) {
+          for (const clip of clipsInRange(picked, held)) {
+            if (
+              clip.start >= mounted.frames.to ||
+              clip.start + clip.duration <= mounted.frames.from
+            )
+              visible.push(clip);
+          }
+        }
+        return visible.map((clip) => ({
+          clip:
+            clipVisible(clip, mix) === clip.enabled
+              ? clip
+              : { ...clip, enabled: false },
+          row,
+        }));
       })
     : [];
 
@@ -2861,8 +2887,12 @@ export function Timeline({
                         .get(row.track.index)
                         ?.filter(
                           (run) =>
-                            run.start < mounted.frames.to &&
-                            run.end > mounted.frames.from &&
+                            ((run.start < mounted.frames.to &&
+                              run.end > mounted.frames.from) ||
+                              (held &&
+                                run.start < held.to &&
+                                run.end > held.from &&
+                                selection.ids.has(run.first.id))) &&
                             zoom >=
                               CLIP_LABEL_MIN_WIDTH / (run.end - run.start) &&
                             !namedByPicture(run) &&
@@ -2872,6 +2902,9 @@ export function Timeline({
                           <RunLabel
                             key={run.first.id}
                             run={run}
+                            selected={run.clips.every((clip) =>
+                              selection.ids.has(clip.id),
+                            )}
                             row={row}
                             showCount={
                               zoom <
