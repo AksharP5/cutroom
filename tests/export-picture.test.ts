@@ -517,6 +517,31 @@ test.skipIf(!ready)(
 );
 
 test.skipIf(!ready)(
+  "a direct export joins square and nearly square pixels without dropping a picture",
+  async () => {
+    await fixture(async (root, render) => {
+      await source(join(root, "camera.mkv"), "30", 60, ["-vf", "setsar=1"]);
+      await source(join(root, "graphic.mp4"), "30", 30, [
+        "-vf",
+        "setsar=3801/3800:max=65535",
+      ]);
+      const page = html("camera.mkv", thirty, 60).replace(
+        /<video id="picture"[^>]*><\/video>/,
+        `<video id="camera" src="camera.mkv" muted data-start="0" data-duration="1" data-media-start="1" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+<video id="graphic" src="graphic.mp4" muted data-start="1" data-duration="1" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>`,
+      );
+      await render(
+        page,
+        thirty,
+        [...sequence(30, (i) => i + 30), ...sequence(30)],
+        "direct",
+      );
+    });
+  },
+  30_000,
+);
+
+test.skipIf(!ready)(
   "a mixed export that falls back to capture keeps every shot",
   async () => {
     await fixture(async (root, render) => {
