@@ -6,6 +6,7 @@ import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import type { Clip, Fps } from "../../shared/timeline/schema";
 import { TimelinePlaceSchema } from "../../shared/timeline/view";
+import { PreviewRevisionSchema } from "../../shared/preview";
 import type { ScenePlace } from "../../shared/preview";
 import { emptySelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
@@ -29,6 +30,17 @@ import { keepPlace, placeOf, readPlaces } from "../timeline/places";
 const levels = new Map<string, Selection>();
 const level = (projectId: string, composition: string) =>
   `${projectId}\n${composition}`;
+
+export const readTimelineRevision = (
+  projectId: string,
+  composition: string,
+  signal?: AbortSignal,
+) =>
+  api(
+    `/projects/${encodeURIComponent(projectId)}/timeline/revision?composition=${encodeURIComponent(composition)}`,
+    PreviewRevisionSchema,
+    { signal },
+  );
 
 /** A timeline picked while its project was still reading which timeline it reopens on. */
 let early: { projectId: string; composition: string } | null = null;

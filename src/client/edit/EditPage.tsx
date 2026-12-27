@@ -41,10 +41,8 @@ import {
 import type { FrameRange } from "../timeline/math";
 import { agentSpans } from "../timeline/math";
 import type { AgentSpan } from "../timeline/math";
-import { PreviewRevisionSchema } from "../../shared/preview";
 import {
   announceMissedChange,
-  api,
   subscribeProjectEvents,
   subscribePreviewChanges,
 } from "../api";
@@ -109,7 +107,11 @@ import {
 import { SourceViewer } from "./SourceViewer";
 import { CompositionPath } from "./CompositionPath";
 import { Divider } from "../components/Divider";
-import { lastTimeline, newTimeline } from "./compositions";
+import {
+  lastTimeline,
+  newTimeline,
+  readTimelineRevision,
+} from "./compositions";
 import { placeOf } from "../timeline/places";
 import { Toast } from "../components/Toast";
 import { createJog, jogKeyOf } from "./jog";
@@ -454,11 +456,7 @@ export function EditPage({
       "reconnected",
       () => {
         const { composition } = useTimeline.getState();
-        void api(
-          `/projects/${encodeURIComponent(projectId)}/timeline/revision?composition=${encodeURIComponent(composition)}`,
-          PreviewRevisionSchema,
-          { signal: closing.signal },
-        ).then(
+        void readTimelineRevision(projectId, composition, closing.signal).then(
           ({ source, timeline }) => {
             if (timeline !== shown && !closing.signal.aborted)
               announceMissedChange(projectId, composition, source);
