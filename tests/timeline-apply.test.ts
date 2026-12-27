@@ -2888,6 +2888,30 @@ test("a moving selection never overwrites itself, including mixed kinds changing
   ).toBe("unsupported");
 });
 
+test("moving spaced clips onto linked footage preserves the gaps and the continuous audio", () => {
+  const state = timeline([
+    clip("a", 0, 0, 30),
+    clip("b", 0, 60, 30),
+    clip("under", 1, 0, 150, { link: "bed" }),
+    clip("voice", 2, 0, 150, { kind: "audio", link: "bed" }),
+  ]);
+  const moved = run(state, {
+    type: "move",
+    clipIds: ["a", "b"],
+    by: 30,
+    trackBy: 1,
+  });
+  expect(positions(moved)).toEqual({
+    a: [1, 30, 30],
+    b: [1, 90, 30],
+    under: [1, 0, 30],
+    "under-3": [1, 60, 30],
+    "under-2": [1, 120, 30],
+    voice: [2, 0, 150],
+  });
+  expect(moved.clips.filter(({ link }) => link === "bed")).toHaveLength(4);
+});
+
 test("a batch never reuses an id, so every copy comes from original markup", () => {
   const origins = new Map<string, ClipOrigin>();
   const state = applyAll(
