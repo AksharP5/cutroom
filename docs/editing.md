@@ -606,6 +606,8 @@ Add a video or audio clip to the timeline, then choose its file in Script's Foot
 
 **Show cut words** keeps removed words in place, grey and struck through. Cutting and restoring words updates the times without changing the line breaks you are reading. Switch layouts or reopen the project to regroup the lines around the new cuts. Turn it off to read only what plays. The editor remembers this choice in both layouts. The count below the script shows how many words play, with cut words counted separately when shown.
 
+If you hide a passage that fills the panel, Script centres the join. Show the passage again to return to the line you were reading. If you scroll elsewhere first, Script keeps your new place.
+
 Opening Script leaves the transcript alone. If it covers only the edit, choose **Find missing words** beside Footage to check for sound between and beyond its words. [Local transcription](transcription.md) looks for missing speech in the background. **Cancel** stops the search without changing the script. If local transcription isn't available, expand **Audio without words** to see the times in the original recording, or dismiss it until the recording or transcript changes.
 
 Click a word to select it and see its frame. Click a struck word to move the playhead to the cut while keeping that word in view. Drag to select a passage in either direction. Hold the pointer near the top or bottom of the text to keep selecting as the script scrolls. Ctrl-click (Cmd-click on Mac) extends the selection through a word. Shift+Left and Shift+Right extend it one word at a time.

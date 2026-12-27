@@ -700,6 +700,51 @@ test("find a hidden passage by its last words or its source time without restori
   await expect(action("7 hidden")).toBeVisible();
 });
 
+test("hiding a passage that fills Script leaves the join in view", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => `word${i}${i % 10 === 9 ? "." : ""}`,
+    600,
+    0.1,
+  );
+  await waitForPreview(page);
+  const word = (i: number) => panel.locator(`[data-word-id="w${i}"]`);
+  const select = async () => {
+    await word(180).click();
+    await word(419).click({ modifiers: ["ControlOrMeta"] });
+  };
+  await select();
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  await expect(word(300)).toHaveClass(/word-cut/);
+  await waitForPreview(page);
+
+  await select();
+  await word(300).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const before = await word(300).boundingBox();
+  await panel.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(word(300)).toHaveCount(0);
+  await expect(word(179)).toBeInViewport({ ratio: 1 });
+  await expect(word(420)).toBeInViewport({ ratio: 1 });
+  await panel.getByRole("button", { name: "240 hidden" }).click();
+  await page.getByRole("menuitem", { name: "Show all hidden words" }).click();
+  await expect.poll(() => word(300).boundingBox()).toEqual(before);
+
+  const show = panel.getByRole("checkbox", { name: "Show cut words" });
+  await show.uncheck();
+  await expect(word(420)).toBeInViewport({ ratio: 1 });
+  await show.check();
+  await expect.poll(() => word(300).boundingBox()).toEqual(before);
+  await show.uncheck();
+  await word(96).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const moved = await word(96).boundingBox();
+  await show.check();
+  await expect.poll(() => word(96).boundingBox()).toEqual(moved);
+});
+
 test("hiding a cut keeps later rows lined up and selection skips the hidden word", async ({
   page,
   request,
