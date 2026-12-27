@@ -936,9 +936,17 @@ export function Viewer({
           const native =
             !usePipeline.getState().active && change.path === ROOT_COMPOSITION;
           const playing = kind === "playing" && native;
+          // A layout update can move the pictures already on the page, never add or remove clips.
+          const before = previousView.current;
+          const clipCountChanged =
+            before &&
+            lastSaved.current &&
+            preview?.saved?.timeline === before.revision &&
+            lastSaved.current.clips.length !== before.timeline.clips.length;
           if (
             preview &&
             (playing || (kind === "stopped" && native && !editPicture())) &&
+            !clipCountChanged &&
             !needsScriptPreview() &&
             documentCompositions.current.get(picture.gen) ===
               ROOT_COMPOSITION &&
@@ -1068,8 +1076,23 @@ export function Viewer({
               (/\.html?$/i.test(change.path) ||
                 change.path === PROJECT_DOCUMENT_PATH)
             ) {
-              // Read again: an outside edit can reach the disk before the timeline shows it.
-              const sounds = await preview.readSounds();
+              // The playing page can already be reading this save. An outside edit may
+              // have reached disk first, so only share the exact source we were sent.
+              const read = soundRead.current;
+              const saved =
+                change.path === ROOT_COMPOSITION &&
+                change.version &&
+                read?.preview === preview &&
+                read.revision === savedView()?.revision
+                  ? await read.sounds
+                  : null;
+              if (signal.aborted || !isLatest()) return;
+              const sounds =
+                saved &&
+                saved === preview.savedSounds &&
+                saved.version === change.version
+                  ? saved
+                  : await preview.readSounds();
               if (signal.aborted || !isLatest()) return;
               if (sounds?.mix) {
                 await joined;
