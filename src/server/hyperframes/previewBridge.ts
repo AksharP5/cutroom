@@ -3135,7 +3135,9 @@ function installPreviewBridge(
         end = same ? window.end : Math.min(window.end, window.start + cut);
         if (!same) break;
       }
-      if (!kept.length && !mayRestart) return false;
+      // The owner still points to the old mix. A restart can drop it only if
+      // the edit also replaces the element, or its baked gain plays twice.
+      if (!kept.length && (!mayRestart || next.has(run.owner))) return false;
       run = kept.length
         ? { ...run, followers: new Set(kept.slice(1)), end }
         : null;

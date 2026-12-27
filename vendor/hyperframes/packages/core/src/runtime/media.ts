@@ -34,7 +34,7 @@ import {
 } from "./playbackRate.js";
 import { rateAt, sourceTimeAt, timeAtSourceTime } from "../speedRamp.js";
 import type { RuntimeMediaClip } from "./types.js";
-import { clampAudioGain, clipGain, gainTimesLane } from "../audioGain.js";
+import { clampAudioGain, clipGain, gainTimesLane, readPlaybackGain } from "../audioGain.js";
 import { isSilencedByHidden } from "../audioGroups.js";
 import { findInjectedRenderFrame } from "./renderFrameSibling.js";
 import { ownsPausedVideoTime } from "./pausedVideoFrames";
@@ -195,7 +195,6 @@ export function refreshRuntimeMediaCache(params?: {
       ({ start, end } = kept);
       duration = end - start;
     }
-    const volumeRaw = Number.parseFloat(el.dataset.volume ?? "");
     const clip: RuntimeMediaClip = {
       el,
       start,
@@ -203,7 +202,7 @@ export function refreshRuntimeMediaCache(params?: {
       mediaStart,
       duration: Number.isFinite(end) ? duration : Number.POSITIVE_INFINITY,
       end,
-      volume: Number.isFinite(volumeRaw) ? volumeRaw : null,
+      volume: readPlaybackGain(el),
       playbackRate,
       rate,
       loop,
@@ -448,8 +447,8 @@ export function applyRuntimeUserVolume(el: HTMLMediaElement, userVolume: number)
   const userVol = clampVolume(userVolume);
   let faded = lastRuntimeFadedVolume.get(el);
   if (faded === undefined) {
-    const parsed = parseFloat(el.dataset.volume ?? "");
-    const author = Number.isFinite(parsed)
+    const parsed = readPlaybackGain(el);
+    const author = parsed !== null
       ? clampAudioGain(parsed)
       : (lastRuntimeScriptVolume.get(el) ?? clampVolume(el.volume));
     if (el.dataset.volume === undefined && !lastRuntimeScriptVolume.has(el))
@@ -486,8 +485,8 @@ export function evictMediaSyncState(el: HTMLMediaElement, skipVolumeRestore = fa
       if (lastRuntimeAppliedVolume.has(el)) {
         // Restore the unfaded baseline on eviction so re-entering the window does not
         // read a monitor-scaled or faded el.volume back as the authored baseline.
-        const parsed = parseFloat(el.dataset.volume ?? "");
-        const base = Number.isFinite(parsed)
+        const parsed = readPlaybackGain(el);
+        const base = parsed !== null
           ? clampAudioGain(parsed)
           : (lastRuntimeScriptVolume.get(el) ?? 1);
         setRuntimeVolume(el, clampVolume(base));

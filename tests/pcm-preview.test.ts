@@ -80,7 +80,7 @@ test("the preview joins kept stereo samples and a pending edit cannot invalidate
 
     await writeFile(
       entry,
-      html.replace('id="left"', 'id="left" data-volume="0.4"'),
+      html.replace('id="left"', 'id="left" data-playback-rate="0.75"'),
     );
     expect((await offer()).status).toBe(204);
     expect(Buffer.from(await (await read()).arrayBuffer())).toEqual(expected);
@@ -371,7 +371,7 @@ test("a 24-bit WAV preserves the split and applies clip fades and gain without c
       source.subarray(split - 13, split + 23),
     );
     await edit([
-      { type: "setClip", clipId: "voice", fadeOut: 3 },
+      { type: "setClip", clipId: "voice", volume: 0.5, fadeOut: 3 },
       { type: "setClip", clipId: pieces[1]!.id, fadeIn: 3, volume: 2 },
     ]);
     const { timing } = z
@@ -395,10 +395,10 @@ test("a 24-bit WAV preserves the split and applies clip fades and gain without c
     const bytes = Buffer.from(await part.arrayBuffer());
     expect(bytes.length).toBe(last - first + 1);
     // All five points land on the 400 Hz tone's positive peak. The right
-    // channel has opposite polarity. The second clip has twice the gain.
+    // channel has opposite polarity. The two clips play at half and double gain.
     for (const [frame, left, right] of [
-      [-4800, 0.75, -0.625],
-      [-2400, 0.375, -0.3125],
+      [-4800, 0.375, -0.3125],
+      [-2400, 0.1875, -0.15625],
       [0, 0, 0],
       [1200, 0.375, -0.3125],
       [4800, 1.5, -1.25],

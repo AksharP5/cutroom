@@ -18,7 +18,12 @@ declare global {
 }
 
 /** Opens twenty seconds of a tone, and listens at each document's speakers and to its meters. */
-async function openTone(page: Page, request: APIRequestContext, name: string) {
+async function openTone(
+  page: Page,
+  request: APIRequestContext,
+  name: string,
+  { linked = false } = {},
+) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -31,9 +36,26 @@ async function openTone(page: Page, request: APIRequestContext, name: string) {
     "sine=frequency=440:sample_rate=48000:duration=20,volume=4",
     join(project.path, "tone.wav"),
   ]);
+  let clips =
+    '<audio id="tone" src="tone.wav" data-start="0" data-duration="20" data-track-index="1"></audio>';
+  if (linked) {
+    await promisify(execFile)("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=30:d=20"],
+      "-preset",
+      "ultrafast",
+      join(project.path, "camera.mp4"),
+    ]);
+    clips = ["first", "second"]
+      .map((id, index) => {
+        const timing = `data-link="pair-${id}" data-start="${index * 10}" data-media-start="${index * 10}" data-duration="10"`;
+        return `<video id="camera-${id}" class="clip" muted src="camera.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-track-index="0" ${timing}></video>
+              <audio id="${id}" src="tone.wav" data-track-index="1" data-volume="${index ? 1.25 : 0.5}" ${timing}></audio>`;
+      })
+      .join("");
+  }
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><body><main data-composition-id="main" data-no-timeline data-width="1280" data-height="720" data-fps="30" data-duration="20"><audio id="tone" src="tone.wav" data-start="0" data-duration="20" data-track-index="1"></audio></main></body></html>`,
+    `<!doctype html><html><body><main data-composition-id="main" data-no-timeline data-width="1280" data-height="720" data-fps="30" data-duration="20">${clips}</main></body></html>`,
   );
   await page.addInitScript(() => {
     window.heard = [];
@@ -58,6 +80,7 @@ async function openTone(page: Page, request: APIRequestContext, name: string) {
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
   const path = `/api/cutroom/projects/${project.id}`;
   return {
+    path,
     /** Everything a volume change must leave alone. */
     saved: async () => ({
       timeline: TimelineViewSchema.parse(
@@ -145,6 +168,41 @@ test("the volume beside Fit changes what is heard while the meters, the project 
   await expect(slider).toHaveValue(level);
 
   expect(await saved()).toEqual(before);
+});
+
+test("a joined track applies the first clip's gain only once, including after a live change", async ({
+  page,
+  request,
+}) => {
+  const { path, saved } = await openTone(page, request, "Clip levels", {
+    linked: true,
+  });
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  const first = page.frameLocator("iframe[data-live]").locator("audio#first");
+  await expect(first).toHaveAttribute("src", /cutroom-pcm=/);
+  const { play } = controls(page);
+  const { timeline } = await saved();
+  await play.click();
+  // The source peaks at 0.5. Changing the first gain must not scale the rest of the stream.
+  await expect.poll(() => heard(page)).toBeCloseTo(0.25, 1);
+  const result = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: timeline.revision,
+      commands: [{ type: "setClip", clipId: "first", volume: 0.75 }],
+    },
+  });
+  expect(result.ok()).toBe(true);
+  await expect(first).toHaveAttribute("data-volume", "0.75");
+  await expect.poll(() => heard(page)).toBeCloseTo(0.375, 1);
+  await page.keyboard.press("Space");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await seekFrame(page, 360);
+  await expect(first).toHaveAttribute("src", /cutroom-pcm=/);
+  await play.click();
+  await expect.poll(() => heard(page)).toBeCloseTo(0.625, 1);
 });
 
 test("the wheel and the arrow keys set the volume, and the speaker mutes it, without moving the playhead", async ({
