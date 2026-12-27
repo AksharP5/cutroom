@@ -2720,6 +2720,7 @@ export function createHyperframesApi(
                 media,
                 project,
                 relative(project.path, canonical),
+                c.req.header("Range"),
               )
             : null;
         if (sound) {

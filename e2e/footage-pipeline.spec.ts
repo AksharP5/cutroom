@@ -1895,6 +1895,68 @@ test("a clip the pipeline cannot draw plays in HyperFrames on top while the pipe
   await parity(browser, created, 30, [10, 30, 40, 59, 60, 70]);
 });
 
+test("Play after a cut never waits for footage on a track that is off, which shows once the track is on", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) => `
+      <video id="shown" src="a.mp4" muted data-start="0" data-duration="${seconds(110)}" data-track-index="0" style="${fill}"></video>
+      <video id="off" src="off.mp4" muted data-start="0" data-duration="${seconds(60)}" data-media-start="1" data-track-index="1" style="${fill}"></video>
+      <video id="tinted" class="tinted" src="off.mp4" muted data-start="${seconds(60)}" data-duration="${seconds(50)}" data-media-start="3" data-track-index="1" style="${fill}"></video>`,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await numbered(join(created.path, "off.mp4"), "30");
+  await edit(request, created, [
+    { type: "setTrack", index: 1, enabled: false },
+  ]);
+
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/isolated/**/off.mp4*", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await pictures(page, created, 30, [20], true);
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    const clock = page.getByRole("button", { name: /^Current time/ });
+    for (const _ of [1, 2]) {
+      await typeFrame(page, 20, 30);
+      await page.keyboard.press("q");
+      await expect(clock).toHaveText("00:00:00:00");
+      await page.keyboard.press("Space");
+      await expect(play).toHaveAttribute("aria-pressed", "true");
+      await expect(clock).toHaveText(/^00:00:01:/, { timeout: 4_000 });
+      await page.keyboard.press("Space");
+      await expect(play).toHaveAttribute("aria-pressed", "false");
+    }
+  } finally {
+    release.resolve();
+  }
+
+  await page.locator(".tl-head", { hasText: "V2" }).hover();
+  await page.getByRole("button", { name: "Enable V2", exact: true }).click();
+  // Each Q took 20 frames off the start: `off` plays from its frame 70 and `tinted` from 90 at 20.
+  for (const [frame, number] of [
+    [10, 80],
+    [30, 100],
+  ] as const) {
+    await typeFrame(page, frame, 30);
+    await expect
+      .poll(async () => {
+        const shot = await settledShot(page);
+        return (await compare(page, [shot], [shot]))[0]?.numbers[0];
+      })
+      .toBe(number);
+  }
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+});
+
 test("an older drawable plan cannot turn the footage pipeline back on", async ({
   page,
   request,

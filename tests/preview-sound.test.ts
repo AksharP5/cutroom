@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { parseHTML } from "linkedom";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { soundResponse } from "../src/server/hyperframes/soundPreview";
 import { createProjectStore } from "../src/server/projects/store";
 import { createReviewService } from "../src/server/projects/review";
 import { PreviewSoundsSchema } from "../src/shared/preview";
@@ -477,4 +478,47 @@ test("a paused update the page may not have taken leaves its own sounds readable
   const timing = await app.request(`${loaded.url}&cutroom-timing=1`);
   expect(timing.status).toBe(200);
   expect(await played(await read())).toEqual((await load("fresh")).sounds);
+});
+
+test("a clip's sound arrives in short replies that add up to the file, so none holds a connection open", async () => {
+  const project = await store.create({ name: "Long sound" });
+  const artifact = join(root, "long.wav");
+  const bytes = Buffer.alloc(2_500_000, "cutroom sound");
+  await writeFile(artifact, bytes);
+  const state = { status: "done", progress: 1 } as const;
+  const media = { sound: async () => ({ artifact, format: "wav", state }) };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request) =>
+      (await soundResponse(
+        media,
+        project,
+        "take.mp4",
+        request.headers.get("range") ?? undefined,
+      ))!,
+  });
+  try {
+    const parts: Buffer[] = [];
+    for (let read = 0; read < bytes.length;) {
+      const reply = await fetch(server.url, {
+        headers: { range: `bytes=${read}-` },
+      });
+      const part = Buffer.from(await reply.arrayBuffer());
+      expect(reply.status).toBe(206);
+      expect(reply.headers.get("content-range")).toBe(
+        `bytes ${read}-${read + part.length - 1}/${bytes.length}`,
+      );
+      expect(part.length).toBeLessThanOrEqual(1024 * 1024);
+      parts.push(part);
+      read += part.length;
+    }
+    expect(Buffer.concat(parts).equals(bytes)).toBe(true);
+    const past = await fetch(server.url, {
+      headers: { range: `bytes=${bytes.length}-` },
+    });
+    expect(past.status).toBe(416);
+  } finally {
+    await server.stop(true);
+  }
 });
