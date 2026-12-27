@@ -98,6 +98,7 @@ import {
   emptySelection,
   gapSelection,
   marqueeSelection,
+  pruneSelection,
 } from "./selection";
 import type { Selection } from "./selection";
 import type { TimelineViewport } from "./view";
@@ -356,7 +357,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const pointClick = useRef<{ hit: Hit; x: number } | null>(null);
   /** What the last drawn preview was made from; the same input draws nothing again. */
   const drawn = useRef("");
-  const marqueeBase = useRef<Selection>(emptySelection);
+  const marqueeStart = useRef({
+    selection: emptySelection,
+    additive: false,
+    frame: 0,
+  });
   /** The gap a press on an empty lane would select if it stays a click. */
   const pressedGap = useRef<Selection | null>(null);
   /** A pressed clip that was already selected with others: a click without a drag selects it alone. */
@@ -1737,7 +1742,9 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (current.phase !== "dragging" || !box || !ppf) return;
     const { timeline, rows, selection, onSelect, linkedSelection } =
       latest.current;
-    const { origin, point } = current;
+    const { frame, selection: original, additive } = marqueeStart.current;
+    const origin = { x: frame * ppf, y: current.origin.y };
+    const point = local(pointer.current.x, pointer.current.y);
     const left = Math.min(point.x, origin.x);
     const top = Math.min(point.y, origin.y);
     const right = Math.max(point.x, origin.x);
@@ -1751,37 +1758,22 @@ export function useLaneGestures(options: LaneGestureOptions) {
       timeline,
       rowsBetween(rows, top, bottom).map((row) => row.track.index),
       { from: left / ppf, to: right / ppf },
-      marqueeBase.current,
+      additive ? original : emptySelection,
       linkedSelection,
     );
-    if (!sameIds(next.ids, selection.ids)) onSelect(next);
+    // A marquee selects clips, even when their IDs match a selection of keyframes or a gap.
+    if (selection === original || !sameIds(next.ids, selection.ids))
+      onSelect(next);
   }
 
   /** Draws the drag as the pointer stands: after a pointer move, a scroll, or a zoom under it. */
   function update() {
     const current = gesture.current;
-    let active = drag.current;
+    const active = drag.current;
     const ppf = view()?.ppf;
     if (current.phase !== "dragging" || !ppf) return;
     if (current.intent.kind === "marquee") return drawMarquee();
     if (!active) return;
-    if (
-      (active.intent.kind === "gain" || active.intent.kind === "speedLine") &&
-      current.intent.kind === "move"
-    ) {
-      active = beginDrag(
-        active.timeline,
-        current.intent,
-        new Set(active.named.map((clip) => clip.id)),
-        active.origin,
-        latest.current.playhead(),
-        latest.current.beats,
-      );
-      drag.current = active;
-      gain.current = null;
-      speedHeld.current = null;
-      latest.current.lanes.current?.setAttribute("data-cursor", "move");
-    }
     if (preview.current && refuseChanged(active.timeline, preview.current)) {
       end("cancel");
       return;
@@ -2018,10 +2010,12 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (!active) {
       // A marquee: a click on an empty lane without a modifier selects the gap there or clears the selection.
       clear();
-      if (outcome === "click" && marqueeBase.current === emptySelection) {
+      const { selection: original, additive } = marqueeStart.current;
+      if (outcome === "cancel" && selection !== original)
+        onSelect(pruneSelection(timeline, original));
+      if (outcome === "click" && !additive) {
         if (pressedGap.current) onSelect(pressedGap.current);
-        else if (selection.ids.size || selection.gap || selection.editPoint)
-          onSelect(emptySelection);
+        else if (selection !== emptySelection) onSelect(emptySelection);
       }
       return;
     }
@@ -2460,7 +2454,11 @@ export function useLaneGestures(options: LaneGestureOptions) {
     onGesture(true);
     if (intent.kind === "marquee") {
       const modified = toggle || event.shiftKey;
-      marqueeBase.current = modified ? selection : emptySelection;
+      marqueeStart.current = {
+        selection,
+        additive: modified,
+        frame: exactFrameAt(event.clientX),
+      };
       pressedGap.current = modified ? null : gapAtPointer(event);
       return;
     }
@@ -2630,19 +2628,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
       shiftKey: event.shiftKey,
       toggle: event.ctrlKey || event.metaKey,
     };
-    movePointer(event);
-    const next = step(previous, {
-      type: "move",
-      point: local(event.clientX, event.clientY),
-    }).gesture;
-    gesture.current = next;
+    const next = movePointer(event);
     if (
       previous.phase === "armed" &&
       previous.intent.kind === "move" &&
       next.phase === "dragging"
     )
       event.currentTarget.dataset.cursor = "move";
-    aimBus(event.clientX, event.clientY);
     // Moves can arrive faster than frames; the drag is drawn once per frame, from the last.
     pending.current ||= requestAnimationFrame(() => {
       pending.current = 0;
@@ -2690,6 +2682,33 @@ export function useLaneGestures(options: LaneGestureOptions) {
       y: event.clientY,
       bypass: event.ctrlKey || event.metaKey,
     };
+    const current = step(gesture.current, {
+      type: "move",
+      point: local(event.clientX, event.clientY),
+    }).gesture;
+    gesture.current = current;
+    // The pointer can be released before the preview draws its first frame.
+    const active = drag.current;
+    if (
+      active &&
+      current.phase === "dragging" &&
+      (active.intent.kind === "gain" || active.intent.kind === "speedLine") &&
+      current.intent.kind === "move"
+    ) {
+      drag.current = beginDrag(
+        active.timeline,
+        current.intent,
+        new Set(active.named.map((clip) => clip.id)),
+        active.origin,
+        latest.current.playhead(),
+        latest.current.beats,
+      );
+      gain.current = null;
+      speedHeld.current = null;
+      latest.current.lanes.current?.setAttribute("data-cursor", "move");
+    }
+    aimBus(event.clientX, event.clientY);
+    return current;
   }
 
   function end(type: "release" | "cancel", at = 0) {
@@ -3049,7 +3068,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
           shiftKey: event.shiftKey,
           toggle: event.ctrlKey || event.metaKey,
         };
-        movePointer(event);
+        if (gesture.current.phase === "idle") return;
+        const current = movePointer(event);
+        if (current.phase === "dragging" && current.intent.kind === "marquee")
+          drawMarquee();
         end("release", event.timeStamp);
       },
       onPointerCancel: () => end("cancel"),
