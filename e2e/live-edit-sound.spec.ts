@@ -288,7 +288,29 @@ test("a ripple delete during Play leaves its sound out before a new preview arri
     )
       soundReads.push(url.href);
   });
-  await page.keyboard.press("Delete");
+  const save = Promise.withResolvers<void>();
+  await page.route("**/commands", async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  const reloaded = await page
+    .frameLocator("iframe[data-live]")
+    .locator("#b-sound")
+    .evaluateHandle((clip) => {
+      const events: string[] = [];
+      clip.addEventListener("seeking", () => events.push(clip.id));
+      return events;
+    });
+  try {
+    await page.keyboard.press("Delete");
+    await playPast(8.5);
+    expect(await reloaded.jsonValue(), "the deleted sound stays idle").toEqual(
+      [],
+    );
+  } finally {
+    save.resolve();
+    await reloaded.dispose();
+  }
   await playPast(10);
   expect(soundReads.length).toBeLessThanOrEqual(1);
   const edited = await heard();

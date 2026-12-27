@@ -3411,6 +3411,7 @@ function installPreviewBridge(
     from: number;
     until: number;
     audio: HTMLAudioElement[];
+    silenced?: ReadonlySet<HTMLAudioElement>;
     timer?: number;
   } | null = null;
   const srcOf = (element: HTMLAudioElement | undefined) =>
@@ -3470,6 +3471,7 @@ function installPreviewBridge(
           !sounds.some((sound) => playsSound(placement(element), sound, time)),
       ),
     );
+    expected.silenced = gone;
     win.__hf?.silenceSounds?.(gone);
     for (const [id, element] of [...earlySounds, ...rollingSounds]) {
       const sound = sounds.find((sound) => sound.id === id);
@@ -3545,6 +3547,13 @@ function installPreviewBridge(
   };
   /** Stops what the shown timeline no longer plays, and gets what it plays instead ready. */
   const expectSounds = (line: ExpectedLine | undefined) => {
+    const run = audioRun;
+    const pending = expected?.silenced?.size;
+    prepareSounds(line);
+    // A new cut can shorten the joined stream. Undo can need its old players again.
+    if (run !== audioRun || pending) residentAudio(false);
+  };
+  const prepareSounds = (line: ExpectedLine | undefined) => {
     if (!line) {
       if (expected) forgetExpected();
       return;
@@ -3617,10 +3626,8 @@ function installPreviewBridge(
             { added: [], removed: [], covered: [], changed: [], run: next },
             0,
           )
-        ) {
+        )
           audioRun = next;
-          residentAudio(false);
-        }
       }
     }
     syncExpectedTimer();
@@ -3853,6 +3860,9 @@ function installPreviewBridge(
       if (!near) park(audio);
       // A moving playhead loads nothing new; it rests or plays soon enough.
       else if (!moving) {
+        // Don't make the replacement sound compete for a connection with
+        // the deleted clip or the old copy of the sound that moved.
+        if (expected?.silenced?.has(audio) && parked.has(audio)) continue;
         unpark(audio, true);
         if (under && clip && clip.end <= time && audio.paused)
           restBeneath(audio, under, time);
