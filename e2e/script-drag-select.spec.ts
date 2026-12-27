@@ -819,6 +819,37 @@ test("the word menu keeps a mixed selection and hides just its cut words", async
   await expect(word("echo")).toBeVisible();
 });
 
+test("a pending restore stays on the edited word and rolls back if saving fails", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const delta = panel.getByRole("button", { name: "delta", exact: true });
+  await delta.click({ modifiers: ["Shift"] });
+  await expect(delta).toHaveClass(/word-cut/);
+
+  const reject = Promise.withResolvers<void>();
+  const cuts = "**/transcripts/*/cuts";
+  await page.route(cuts, async (route) => {
+    await reject.promise;
+    await route.fulfill({ status: 409, json: { error: "The clip changed." } });
+  });
+  const saving = page.waitForRequest(cuts);
+  await delta.click({ modifiers: ["Shift"] });
+  await saving;
+  await expect(delta).toHaveCSS("text-decoration-line", "none");
+  const echo = panel.getByRole("button", { name: "echo", exact: true });
+  await echo.click();
+  await expect(echo).toHaveAttribute("aria-pressed", "true");
+  await expect(delta).toHaveCSS("text-decoration-line", "none");
+
+  reject.resolve();
+  await expect(panel.getByRole("alert")).toContainText("The clip changed.");
+  await expect(delta).toHaveCSS("text-decoration-line", "line-through");
+  await expect(echo).toHaveAttribute("aria-pressed", "true");
+});
+
 test("Shift-drag follows a cut in another timeline and waits for it before playing", async ({
   page,
   request,
@@ -856,6 +887,14 @@ test("Shift-drag follows a cut in another timeline and waits for it before playi
   await shiftDragWords(page, "delta", "echo");
   await page.mouse.up();
   await pending;
+  await expect(button("delta")).toHaveCSS(
+    "text-decoration-line",
+    "line-through",
+  );
+  await expect(button("echo")).toHaveCSS(
+    "text-decoration-line",
+    "line-through",
+  );
   await page.keyboard.press("Space");
   opening.resolve();
   await expect(page.locator('.tl-clip[data-clip="speech"]')).toBeVisible();

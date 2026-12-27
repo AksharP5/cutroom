@@ -531,10 +531,12 @@ export const ScriptPanel = memo(function ScriptPanel({
   const focusedButton = useRef<HTMLElement | null>(null);
   const ignoreClick = useRef(false);
   const drag = useRef<{ words: ScriptWord[]; stop: () => void } | null>(null);
-  const [stroke, setStroke] = useState<{
+  const [wordEdit, setWordEdit] = useState<{
     action: "cut" | "restore";
     words: ScriptWord[];
+    savingFor?: TranscriptView;
   }>();
+  const stroke = wordEdit?.savingFor ? undefined : wordEdit;
   const pendingTranscript = useRef<string | null>(null);
 
   const refreshRequest = useRef<AbortController | null>(null);
@@ -1123,15 +1125,20 @@ export const ScriptPanel = memo(function ScriptPanel({
     };
   }, [locate, selectedWords, positions, hidden.ids, words.length, finding]);
   const pressed = useRef(new Set<HTMLElement>());
+  const marked = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
     // A word can play more than once. Mark every copy, but leave the shared part of a drag alone.
-    const next = new Set<HTMLElement>();
-    for (const { id } of stroke?.words ?? selected) {
-      for (const word of byId.get(id) ?? []) {
-        const button = buttons.current?.[word.index];
-        if (button) next.add(button);
+    function buttonsFor(items: ScriptWord[]) {
+      const result = new Set<HTMLElement>();
+      for (const { id } of items) {
+        for (const word of byId.get(id) ?? []) {
+          const button = buttons.current?.[word.index];
+          if (button) result.add(button);
+        }
       }
+      return result;
     }
+    const next = buttonsFor(stroke?.words ?? selected);
     for (const button of pressed.current) {
       if (!next.has(button)) button.ariaPressed = "false";
     }
@@ -1139,7 +1146,25 @@ export const ScriptPanel = memo(function ScriptPanel({
       if (!pressed.current.has(button)) button.ariaPressed = "true";
     }
     pressed.current = next;
-  }, [selected, byId, stroke]);
+
+    // Keep the strike preview on the edited words while saving, even if the selection moves.
+    if (!wordEdit && !marked.current.size) return;
+    const editing = stroke
+      ? next
+      : buttonsFor(
+          wordEdit && wordEdit.savingFor === active ? wordEdit.words : noWords,
+        );
+    for (const button of marked.current) {
+      if (!editing.has(button)) delete button.dataset.stroke;
+    }
+    if (wordEdit) {
+      for (const button of editing) {
+        if (button.dataset.stroke !== wordEdit.action)
+          button.dataset.stroke = wordEdit.action;
+      }
+    }
+    marked.current = editing;
+  }, [selected, byId, stroke, wordEdit, active]);
   useLayoutEffect(
     () => () => drag.current?.stop(),
     [active?.id, active?.createdAt, layout, visible, busy],
@@ -1557,11 +1582,12 @@ export const ScriptPanel = memo(function ScriptPanel({
   ) {
     const target = direct ?? selectedWords;
     const pause = input.action === "tighten" ? selectedPause : undefined;
+    const changing = target.filter(
+      (word) => word.cut === (input.action === "restore"),
+    );
     const wordIds = pause
       ? [pause.left.id, pause.right.id]
-      : target
-          .filter((word) => word.cut === (input.action === "restore"))
-          .map((word) => word.id);
+      : changing.map((word) => word.id);
     if (
       !active ||
       busy ||
@@ -1572,6 +1598,8 @@ export const ScriptPanel = memo(function ScriptPanel({
     setError("");
     setNotice("");
     setLastCut(null);
+    if (input.action !== "tighten")
+      setWordEdit({ action: input.action, words: changing, savingFor: active });
     try {
       const word =
         input.action === "cut"
@@ -1691,6 +1719,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
+      setWordEdit(undefined);
       setBusy(false);
     }
   }
@@ -2188,7 +2217,6 @@ export const ScriptPanel = memo(function ScriptPanel({
             style={{ "--time-width": `${timeWidth}ch` }}
             aria-label="Transcript words"
             data-selecting={hasSelection || !!stroke || undefined}
-            data-stroke={stroke?.action}
             aria-busy={busy}
             onMouseOver={(event) => showTime(event.target)}
             onFocus={(event) => {
@@ -2321,11 +2349,11 @@ export const ScriptPanel = memo(function ScriptPanel({
               let inside = true;
               if (direct) {
                 useWorkspace.setState({ gesture: true });
-                setStroke({ action, words: target });
+                setWordEdit({ action, words: target });
               }
               const pointAt = (node: EventTarget | null) => {
                 if (direct && !onText(node)) {
-                  if (inside) setStroke(undefined);
+                  if (inside) setWordEdit(undefined);
                   inside = false;
                   return false;
                 }
@@ -2337,7 +2365,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                   target = wordRange(words, start, word).filter(
                     (w) => w.cut === first.cut,
                   );
-                  setStroke({ action, words: target });
+                  setWordEdit({ action, words: target });
                 } else {
                   if (over === null && (!extend || !anchor.current))
                     anchor.current = first;
@@ -2382,7 +2410,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 scroll.stop();
                 if (direct) {
                   useWorkspace.setState({ gesture: false });
-                  setStroke(undefined);
+                  setWordEdit(undefined);
                 }
                 window.removeEventListener("mousemove", move);
                 window.removeEventListener("mouseup", release);

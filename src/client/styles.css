@@ -3339,20 +3339,15 @@ button.chat-steps[data-finished]:hover {
   --word-background: var(--text-primary);
   color: var(--surface-ground);
 }
-.transcript-words button.word-cut[aria-pressed="false"] {
-  color: var(--text-tertiary);
-}
-.transcript-words button.word-cut {
+.transcript-words button.word-cut:not([data-stroke]),
+.transcript-words button[data-stroke="cut"] {
   text-decoration: line-through;
   text-decoration-color: currentColor;
   text-decoration-thickness: 1px;
-}
-.transcript-words[data-stroke="cut"] button[data-word-id][aria-pressed="true"] {
-  text-decoration: line-through;
-}
-.transcript-words[data-stroke="restore"]
-  button[data-word-id][aria-pressed="true"] {
-  text-decoration: none;
+
+  &[aria-pressed="false"] {
+    color: var(--text-tertiary);
+  }
 }
 .script-selection-bar {
   position: sticky;
