@@ -1,6 +1,7 @@
 import { PROJECT_DOCUMENT_PATH } from "../../shared/project";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -440,6 +441,11 @@ export function Viewer({
     typeof Promise.withResolvers<boolean>
   > | null>(null);
   const scriptReady = useRef(0);
+  // A Script edit holds Play for the whole saved preview. A separate audio
+  // read or a scene-only update can't satisfy it.
+  const needsScriptPreview = useEffectEvent(
+    () => scriptRevision === "saving" || scriptRevision > scriptReady.current,
+  );
   const failedRevision = useRef(0);
   const timelineError = useWorkspace((state) => state.editorErrors.timeline);
   // Readiness follows acknowledgments and painted pixels without rendering React per frame.
@@ -933,6 +939,7 @@ export function Viewer({
           if (
             preview &&
             (playing || (kind === "stopped" && native && !editPicture())) &&
+            !needsScriptPreview() &&
             documentCompositions.current.get(picture.gen) ===
               ROOT_COMPOSITION &&
             !owner.current.retained
@@ -1614,6 +1621,7 @@ export function Viewer({
       if (!edited || !usePipeline.getState().active) return;
       // Paused, the whole update shows the edit. Play may not wait for it to end.
       if (useTransport.getState().state.kind !== "playing") {
+        if (needsScriptPreview()) return;
         const shown = shownPreview();
         if (shown) void readSavedSounds(shown.preview);
       }
@@ -1676,7 +1684,7 @@ export function Viewer({
   useLayoutEffect(() => {
     const closing = new AbortController();
     transport.waitToStart((quick) => {
-      if (scriptRevision === "saving" || scriptRevision > scriptReady.current) {
+      if (needsScriptPreview()) {
         if (
           failedRevision.current === shownRevision.current &&
           scriptRevision !== "saving"

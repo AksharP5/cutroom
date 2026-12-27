@@ -1824,6 +1824,10 @@ for (const replacement of [false, true])
         await route.continue();
       });
     }
+    let soundReads = 0;
+    page.on("request", (request) => {
+      if (request.url().includes("cutroom-sound-timing=")) soundReads++;
+    });
     const saved = replacement && page.waitForResponse(`**${url}/*/cuts`);
     await cut.click();
     if (replacement) await saved;
@@ -1841,6 +1845,7 @@ for (const replacement of [false, true])
     }
     await expect(play).toHaveAttribute("aria-pressed", "true");
     expect((await live(page)) !== original).toBe(replacement);
+    expect(soundReads).toBe(0);
     for (const id of ["a1", "v1"])
       await expect(picture.locator(`#${id}`)).toHaveAttribute(
         "data-media-start",
