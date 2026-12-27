@@ -1902,6 +1902,44 @@ for (const pending of [false, true])
     );
   });
 
+test("Play waits for both quick Script cuts before using the new audio", async ({
+  page,
+  request,
+}) => {
+  const { panel, cut, play, picture, url } = await scriptCut(request, page);
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const cuts = `**${url}/*/cuts`;
+  let count = 0;
+  await page.route(cuts, async (route) => {
+    await (count++ ? second : first).promise;
+    await route.continue();
+  });
+  try {
+    const saving = page.waitForRequest(cuts);
+    await cut.click();
+    await saving;
+    await panel
+      .getByRole("button", { name: "Second" })
+      .click({ modifiers: ["Shift"] });
+    await play.click();
+    const next = page.waitForRequest(cuts);
+    first.resolve();
+    await next;
+    await expect(panel.locator(".word-cut")).toHaveText(["First"]);
+    await expect(play).toHaveAttribute("aria-busy", "true");
+    await expect(play).toHaveAttribute("aria-pressed", "false");
+  } finally {
+    first.resolve();
+    second.resolve();
+  }
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(picture.locator("#a1")).toHaveAttribute(
+    "data-media-start",
+    /^(0\.9|1)/,
+  );
+});
+
 test("Play pressed right after each of two Script cuts keeps the document", async ({
   page,
   request,

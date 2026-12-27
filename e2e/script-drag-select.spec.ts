@@ -883,23 +883,32 @@ test("right-clicking during a cut keeps the next word's menu ready", async ({
   await saving;
   const menu = page.getByRole("menu", { name: "Script words" });
   await delta.click({ button: "right" });
-  await expect(menu.getByRole("menuitem", { name: "Restore" })).toBeDisabled();
+  await expect(menu.getByRole("menuitem", { name: "Restore" })).toBeEnabled();
+  await expect(menu.getByRole("menuitem", { name: "Hide" })).toBeDisabled();
   await page.keyboard.press("Escape");
 
   await echo.click({ button: "right" });
   const cut = menu.getByRole("menuitem", { name: "Cut" });
-  await expect(cut).toBeVisible();
-  await expect(cut).toBeDisabled();
+  await expect(cut).toBeEnabled();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Shift+F10");
-  await expect(cut).toBeVisible();
+  await expect(cut).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(echo).toHaveCSS("text-decoration-line", "line-through");
+  await echo.click({ button: "right" });
+  const hide = menu.getByRole("menuitem", { name: "Hide" });
+  await expect(hide).toBeDisabled();
+  await menu.evaluate((element) =>
+    Promise.all(element.getAnimations().map((animation) => animation.finished)),
+  );
   const before = await menu.boundingBox();
   save.resolve();
-  await expect(cut).toBeFocused();
+  await expect(hide).toBeEnabled();
   expect(await menu.boundingBox()).toEqual(before);
   await expect(echo).toHaveAttribute("aria-pressed", "true");
-  await page.keyboard.press("Enter");
   await expect(panel.locator(".word-cut")).toHaveText(["delta", "echo"]);
+  await menu.getByRole("menuitem", { name: "Restore" }).click();
+  await expect(panel.locator(".word-cut")).toHaveText(["delta"]);
 });
 
 test("the word menu keeps a mixed selection and hides just its cut words", async ({
@@ -953,6 +962,48 @@ test("the word menu keeps a mixed selection and hides just its cut words", async
   await expect(word("echo")).toBeVisible();
 });
 
+test("rapid Shift-clicks stay visible and each gets its own Undo", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const delta = panel.getByRole("button", { name: "delta", exact: true });
+  const hotel = panel.getByRole("button", { name: "hotel", exact: true });
+  const cuts = "**/transcripts/*/cuts";
+  const resume = Promise.withResolvers<void>();
+  await page.route(
+    cuts,
+    async (route) => {
+      await resume.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const saving = page.waitForRequest(cuts);
+  await delta.click({ modifiers: ["Shift"] });
+  await saving;
+  await hotel.click({ modifiers: ["Shift"] });
+  await expect(delta).toHaveCSS("text-decoration-line", "line-through");
+  await expect(hotel).toHaveCSS("text-decoration-line", "line-through");
+  await delta.click({ modifiers: ["Shift"] });
+  await expect(delta).toHaveCSS("text-decoration-line", "none");
+  await expect(hotel).toHaveCSS("text-decoration-line", "line-through");
+  resume.resolve();
+
+  const removed = panel.locator(".word-cut");
+  await expect(removed).toHaveText(["hotel"]);
+  await expect(delta).toHaveAttribute(
+    "title",
+    /^00:01\.50 .*Shift-click to cut$/,
+  );
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(removed).toHaveText(["delta", "hotel"]);
+  await expect(delta).toHaveAttribute("title", /Shift-click to restore$/);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(removed).toHaveText(["delta"]);
+});
+
 test("a pending restore stays on the edited word and rolls back if saving fails", async ({
   page,
   request,
@@ -981,6 +1032,10 @@ test("a pending restore stays on the edited word and rolls back if saving fails"
   await delta.click({ modifiers: ["Shift"] });
   const restore = await saving;
   await expect(delta).toHaveCSS("text-decoration-line", "none");
+  const hotel = panel.getByRole("button", { name: "hotel", exact: true });
+  await hotel.click();
+  await page.keyboard.press("x");
+  await expect(hotel).toHaveCSS("text-decoration-line", "line-through");
   const echo = panel.getByRole("button", { name: "echo", exact: true });
   await echo.click();
   await expect(echo).toHaveAttribute("aria-pressed", "true");
@@ -1003,6 +1058,7 @@ test("a pending restore stays on the edited word and rolls back if saving fails"
     "The composition changed.",
   );
   await expect(delta).toHaveCSS("text-decoration-line", "line-through");
+  await expect(hotel).toHaveCSS("text-decoration-line", "none");
   await expect(echo).toHaveAttribute("aria-pressed", "true");
   expect(downloads).toEqual([]);
 });
