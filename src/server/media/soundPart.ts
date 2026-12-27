@@ -1,4 +1,5 @@
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { PCM_CLOCK_FILTER } from "@hyperframes/parsers/media-streams";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
 import { localMediaInputOptions } from "./input";
 
@@ -20,6 +21,7 @@ export async function decodeSoundPart(
   path: string,
   { start, length }: { start: number; length: number },
   signal: AbortSignal,
+  wav: boolean,
 ) {
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg) throw new Error("FFmpeg is needed to play this sound.");
@@ -29,7 +31,12 @@ export async function decodeSoundPart(
       ...[ffmpeg, "-v", "error", "-nostdin", ...localMediaInputOptions],
       ...["-ss", seconds(start), "-i", path, "-map", "0:a:0", "-vn"],
       // Sound that starts late or has a gap keeps its place.
-      ...["-af", `aresample=${AUDIO_SAMPLE_RATE}:async=1:first_pts=0`],
+      "-af",
+      wav
+        ? PCM_CLOCK_FILTER
+        : `aresample=${AUDIO_SAMPLE_RATE}:async=1:first_pts=0`,
+      "-ar",
+      String(AUDIO_SAMPLE_RATE),
       ...["-t", seconds(length), "-ac", "1", "-f", "s16le", "pipe:1"],
     ],
     { stdout: "pipe", stderr: "pipe", signal },

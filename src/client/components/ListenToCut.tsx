@@ -1,22 +1,75 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, Stop } from "@phosphor-icons/react";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
+import { sourcePlayer } from "../edit/source";
 import { transport } from "../edit/transport";
+import { blurPointerButton } from "../keymap";
 import { loadChunk } from "../scrubAudio/chunks";
 import { CHUNK_SAMPLES } from "../scrubAudio/render";
+import { scriptKeys } from "./scriptKeys";
 
-/** Play the original recording around the selected word, independently of its edited timeline. */
+type Passage = { start: number; end: number };
+
+/** Read only the selected samples. Fill fixed-size buffers even for a selection spanning many takes. */
+async function* audioBuffers(
+  context: AudioContext,
+  projectId: string,
+  path: string,
+  passages: readonly Passage[],
+  signal: AbortSignal,
+) {
+  const source = { path, version: "" };
+  let cached: { index: number; samples: Int16Array } | undefined;
+  let buffer = context.createBuffer(1, CHUNK_SAMPLES, AUDIO_SAMPLE_RATE);
+  let samples = buffer.getChannelData(0);
+  let copied = 0;
+  for (const { start, end } of passages) {
+    const first = Math.max(0, Math.round(start * AUDIO_SAMPLE_RATE));
+    const last = Math.round(end * AUDIO_SAMPLE_RATE);
+    for (let at = first; at < last;) {
+      const index = Math.floor(at / CHUNK_SAMPLES);
+      if (cached?.index !== index) {
+        const part = await loadChunk(projectId, { source, index }, signal);
+        signal.throwIfAborted();
+        if (part.kind === "pending")
+          throw new Error("Audio is still being prepared. Try again shortly.");
+        if (part.kind === "silent")
+          throw new Error("The recording has no playable audio.");
+        cached = { index, samples: part.samples };
+      }
+      const offset = at % CHUNK_SAMPLES;
+      const count = Math.min(
+        last - at,
+        cached.samples.length - offset,
+        samples.length - copied,
+      );
+      if (count <= 0) break;
+      for (let i = 0; i < count; i++)
+        samples[copied++] = cached.samples[offset + i]! / 32768;
+      at += count;
+      if (copied === samples.length) {
+        yield { buffer, duration: buffer.duration };
+        buffer = context.createBuffer(1, CHUNK_SAMPLES, AUDIO_SAMPLE_RATE);
+        samples = buffer.getChannelData(0);
+        copied = 0;
+      }
+    }
+  }
+  if (copied) yield { buffer, duration: copied / AUDIO_SAMPLE_RATE };
+}
+
+/** Play the selected speech from the recording without moving the edited timeline. */
 export function ListenToCut({
   projectId,
   path,
-  start,
-  end,
+  passages,
+  single,
   onError,
 }: {
   projectId: string;
   path: string;
-  start: number;
-  end: number;
+  passages: readonly Passage[];
+  single: boolean;
   onError: (message: string) => void;
 }) {
   const [playing, setPlaying] = useState(false);
@@ -30,8 +83,6 @@ export function ListenToCut({
 
   async function listen() {
     if (current.current) return stop();
-    if (transport.use.getState().state.kind !== "stopped")
-      transport.dispatch({ type: "stop" });
     const session = new AbortController();
     current.current = session;
     const { signal } = session;
@@ -44,61 +95,69 @@ export function ListenToCut({
         const state = transport.use.getState();
         volume.gain.value = state.muted ? 0 : state.volume;
       };
+      // Listen and either viewer can take over from each other, even during a pending start.
+      for (const player of [transport, sourcePlayer]) {
+        const { state, starting } = player.use.getState();
+        if (starting || state.kind !== "stopped")
+          player.dispatch({ type: "stop" });
+        const unsubscribe = player.use.subscribe((next, before) => {
+          if (
+            next.starting ||
+            next.state.kind !== "stopped" ||
+            next.frame !== before.frame
+          )
+            stop();
+          else monitor();
+        });
+        signal.addEventListener("abort", unsubscribe, { once: true });
+      }
       monitor();
-      const unsubscribe = transport.use.subscribe((state, before) => {
-        if (state.state.kind !== "stopped" || state.frame !== before.frame)
-          stop();
-        else monitor();
-      });
       signal.addEventListener(
         "abort",
         () => {
-          unsubscribe();
           void context.close();
         },
         { once: true },
       );
       await context.resume();
       signal.throwIfAborted();
-      const first = Math.max(0, Math.floor((start - 0.75) * AUDIO_SAMPLE_RATE));
-      const last = Math.ceil(
-        (Math.min(end, start + 8) + 0.75) * AUDIO_SAMPLE_RATE,
-      );
-      const buffer = context.createBuffer(1, last - first, AUDIO_SAMPLE_RATE);
-      const samples = buffer.getChannelData(0);
-      let copied = 0;
-      for (
-        let index = Math.floor(first / CHUNK_SAMPLES);
-        index * CHUNK_SAMPLES < last;
-        index++
-      ) {
-        const part = await loadChunk(
-          projectId,
-          { source: { path, version: "" }, index },
-          signal,
-        );
+      const ranges = single
+        ? [{ start: passages[0]!.start - 0.75, end: passages[0]!.end + 0.75 }]
+        : passages;
+      volume.connect(context.destination);
+      // Keep just one buffer scheduled ahead, even when the selection spans hours.
+      let previous: Promise<void> | undefined;
+      let next = 0;
+      for await (const { buffer, duration } of audioBuffers(
+        context,
+        projectId,
+        path,
+        ranges,
+        signal,
+      )) {
         signal.throwIfAborted();
-        if (part.kind === "pending")
-          throw new Error("Audio is still being prepared. Try again shortly.");
-        if (part.kind === "silent")
-          throw new Error("The recording has no playable audio.");
-        for (
-          let i = Math.max(0, first - index * CHUNK_SAMPLES);
-          i < part.samples.length && copied < samples.length;
-          i++
-        )
-          samples[copied++] = part.samples[i]! / 32768;
-        if (part.samples.length < CHUNK_SAMPLES) break;
+        const node = context.createBufferSource();
+        node.buffer = buffer;
+        node.connect(volume);
+        const ended = new Promise<void>((resolve) => {
+          const finish = () => {
+            signal.removeEventListener("abort", finish);
+            resolve();
+          };
+          node.onended = finish;
+          signal.addEventListener("abort", finish, { once: true });
+        });
+        const at = Math.max(next, context.currentTime);
+        node.start(at, 0, duration);
+        next = at + duration;
+        await previous;
+        signal.throwIfAborted();
+        previous = ended;
       }
-      if (!copied)
-        throw new Error("The word is past the end of the recording.");
-      const node = context.createBufferSource();
-      node.buffer = buffer;
-      node.connect(volume).connect(context.destination);
-      node.onended = () => {
-        if (!signal.aborted) stop();
-      };
-      node.start(0, 0, copied / AUDIO_SAMPLE_RATE);
+      if (!previous)
+        throw new Error("The selection is past the end of the recording.");
+      await previous;
+      if (!signal.aborted) stop();
     } catch (error) {
       if (signal.aborted) return;
       stop();
@@ -107,16 +166,22 @@ export function ListenToCut({
   }
   return (
     <button
-      className="text-button"
-      onClick={() => void listen()}
+      className="text-button script-listen"
+      onClick={(event) => {
+        blurPointerButton(event);
+        void listen();
+      }}
       data-tip={
         playing
           ? "Stop listening"
-          : "Hear this word in the original recording with context"
+          : single
+            ? "Hear this word in the original recording with context"
+            : "Hear the selection in the original recording"
       }
+      {...scriptKeys("listen")}
     >
       {playing ? <Stop size={13} /> : <Play size={13} />}
-      {playing ? "Stop" : "Listen"}
+      <span>{playing ? "Stop" : "Listen"}</span>
     </button>
   );
 }

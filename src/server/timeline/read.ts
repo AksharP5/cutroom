@@ -90,6 +90,7 @@ export async function readTimeline(
     footageScenes,
     parsed: projectTimeline(markup, settings, {
       mediaLengths: facts.lengths,
+      mediaSizes: facts.sizes,
       silentMedia: facts.silent,
       mediaFiles: facts.files,
       footageScenes,

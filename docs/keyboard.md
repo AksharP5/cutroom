@@ -160,9 +160,9 @@ Some unlisted combinations show "Shortcut not yet supported". Tab, Shift+F10 and
 
 ## Playback
 
-L and J double the speed on each press, up to 8x. The other direction drops back to 1x, and Shift starts at 4x. Hold L or J and let go to return to the speed and direction from before the press; to keep the new speed instead, turn off **Hold L or J for a momentary speed** in **Settings > Playback**. Hold K and tap L or J to step one frame with its sound, or hold K with L or J to play at half speed. K alone stops. Every speed plays sound, and reverse plays it backwards.
+L and J double the speed on each press, up to 8x. The other direction drops back to 1x, and Shift starts at 4x. Hold L or J and let go to return to the speed and direction from before the press; to keep the new speed instead, turn off **Hold L or J for a momentary speed** in **Settings > Playback**. Hold K and tap L or J to step one frame, or hold K with L or J to play at half speed. K alone stops. Every speed plays sound, and reverse plays it backwards, whether or not audio scrubbing is on.
 
-Shift+S turns audio scrubbing on or off. It is on by default. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
+Shift+S turns audio scrubbing on or off. It is off by default, so dragging the playhead and stepping frames are silent. While it is on, dragging the playhead plays the sound under it and the arrow keys play the frame they land on.
 
 Space on the last frame plays from the start, or from In with Loop on. Pressed while a project is still opening, it plays the project once it has opened, and pressing it again before then takes that back.
 
@@ -172,7 +172,7 @@ Space on the last frame plays from the start, or from In with Loop on. Pressed w
 
 Shift+`/` does the same around the clip Q and W would act on, with its linked partners, whatever is selected. With no clip under the playhead it says so. In the source viewer it plays the whole source.
 
-Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom. Alt+Z fills the timeline with the selected clips or gap, or zooms in on the selected cut.
+Ctrl+Alt+; and Ctrl+Alt+' go to the previous and next gap on unlocked auto-select tracks. Home and End bring the playhead back into view even if it was already on the first or last frame. The zoom keys keep the playhead still when it is on screen. Shift+Z fits the whole timeline, and pressing it again returns to the last zoom. Alt+Z fills the timeline with the selected clips or gap, or zooms in on the selected cut.
 
 Ctrl+Alt+Shift+V starts recording a voiceover at the playhead, even with no track armed. Speak once it says Recording: until playback moves it says Starting, and stopping then saves nothing. While it records, that key, Space and K stop and save the take. While it records, playback keeps time with the microphone, so on a busy computer the picture skips ahead instead of waiting for a clip to load. If playback stands still for four seconds, the take stops and is saved. The take keeps everything you said. A take that runs past the end of the timeline keeps the rest in its file, and a notice says how much. Esc stops and asks before discarding it, even from a field.
 
@@ -308,9 +308,15 @@ With snapping on, a dragged edge jumps to a nearby clip edge, the playhead, a ma
 
 Linked picture and sound that have drifted apart, after an Alt-drag, an Alt+`,` or a slip of one part alone, show a red badge by the name with how many frames each plays its source late (+) or early (-) against the other. In a take synced by sound, each file's picture and sound measure against the camera, so a screen recording moved or slipped alone shows its offset too. Ctrl+Alt+L unlinks the selected clips, and links them again. Unlinked clips have no badge.
 
-Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click leaves linked clips out, and dragging from an empty lane draws a marquee. Click the empty time between two clips, or before a track's first clip, to select that gap. In Script, drag across words to select them, Shift-click to select through to a word, and Shift+Left and Shift+Right extend the selection a word at a time. Ctrl+F there finds words in the script instead of going fullscreen.
+Click a clip to select it and click it again to clear the selection. Linked clips count as one, so you can click any member to clear the group. If other clips are also selected, the first click narrows the selection to that clip and its linked partners.
 
-In the timeline, Ctrl+wheel, Alt+wheel and a trackpad pinch zoom at the pointer, Shift+wheel scrolls through time, and the wheel scrolls tracks. Over the viewer's picture, Ctrl+wheel and a pinch zoom at the pointer, and Space-drag or a middle-button drag pans.
+Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click leaves linked clips out, and dragging from an empty lane draws a marquee. It follows the pointer while the timeline scrolls. Press Esc before releasing to return to the previous selection. Click the empty time between two clips, or before a track's first clip, to select that gap.
+
+In [Script](editing.md#script), click a word or drag across a passage to select it. Ctrl-click (Cmd-click on Mac) extends the selection through a word. Shift+Left and Shift+Right extend it one word at a time. Right-click a word or a selection for Cut, Hide, Restore and Listen when available. Shift-click or Shift-drag to cut words. Start on a struck word to restore instead. Esc cancels the edit. Select a pause length and press Delete or Backspace to shorten just that gap to the duration set by **Leave**. While words are selected, X cuts, R restores, H hides, `/` listens, T tightens pauses and Esc clears the selection. Ctrl+F there finds words in the script instead of going fullscreen.
+
+Middle-drag the ruler to pan through time. Middle-drag over the tracks to pan in both directions. Ctrl+wheel, Alt+wheel and a trackpad pinch zoom around the playhead. Shift+wheel scrolls through time and the wheel scrolls tracks.
+
+Over the viewer's picture, Ctrl+wheel and a pinch zoom at the pointer, and Space-drag or a middle-button drag pans.
 
 On the picture, a Select click picks the topmost clip under the pointer, Alt-click the next one beneath, and Ctrl-click adds or removes a clip. Double-click a text clip to edit its words, or a part of a graphic or scene to [edit that part](editing.md#parts-of-a-graphic); a click then picks another part and Esc goes back to the clip. Drag a clip to move it, or any of several selected clips to move them together. Shift keeps one axis, and with snapping on it snaps to the frame, other clips, and the safe zones and grid while they show. Drag a corner handle to scale it (Shift for each axis alone, Alt to hold the opposite corner), or just outside a corner to rotate it (Shift for steps of 15°). Click a selected clip again to fill its handles: the arrow keys then nudge it 1 px, or 10 px with Shift.
 

@@ -236,6 +236,7 @@ export function attachPipeline(
   canvas: HTMLCanvasElement,
   /** Over the preview: cutouts above HyperFrames' layers, made on first use. */
   aboveCanvas: HTMLCanvasElement,
+  directCanvas: HTMLCanvasElement,
 ) {
   const closing = new AbortController();
   let compositor = createCompositor(canvas);
@@ -369,6 +370,8 @@ export function attachPipeline(
           ? [
               clip.scene,
               clip.sceneSteps,
+              clip.cameraCloseUp,
+              clip.portraitLayout,
               clip.enabled,
               clip.crop,
               clip.x,
@@ -376,7 +379,12 @@ export function attachPipeline(
               clip.scaleX,
               clip.scaleY,
             ]
-          : [clip.scene, clip.sceneSteps],
+          : [
+              clip.scene,
+              clip.sceneSteps,
+              clip.cameraCloseUp,
+              clip.portraitLayout,
+            ],
       );
     const before = new Map(
       planned.view.timeline.clips.map((clip) => [clip.id, layout(clip)]),
@@ -420,7 +428,9 @@ export function attachPipeline(
         (clip) =>
           (clip.scene || clip.sceneSteps) &&
           layout(clip) !== before.get(clip.id) &&
-          (loaded ||
+          // Only an existing angle can move on the loaded page. A restored piece
+          // can inherit its file's placement when the canvas draws both angles.
+          ((loaded && before.has(clip.id)) ||
             !placedAt(clip, clip.start) ||
             view.timeline.clips.some(
               (other) =>
@@ -981,26 +991,28 @@ export function attachPipeline(
   let wanted = false;
   // An unresolved upload owns the canvas buffers until it returns. Hand the picture
   // back to the preview while it waits, and never publish that late frame.
-  let waitingSince = 0;
-  let lastAdvance = 0;
   let blocked: (() => { stage: string; path?: string }) | undefined;
-  const checkDraw = (frame: number) => {
-    const now = performance.now();
-    if (now - lastAdvance > 1000) waitingSince = 0;
-    lastAdvance = now;
-    if (!blocked || document.hidden || !usePipeline.getState().active) {
-      waitingSince = 0;
-      return;
-    }
-    if (!waitingSince) waitingSince = now;
-    if (now - waitingSince < 1500) return;
-    const { stage, path } = blocked();
-    const reason = `Waiting for ${stage} for ${Math.round(now - waitingSince)} ms (last drawn ${canvas.dataset.frame}, playhead ${frame})`;
-    pictureStalled(reason);
-    if (path) retireFootage(path);
-    else footageGeneration++;
-    stop(reason);
+  let drawTimeout: number | undefined;
+  // A paused seek has no next playback tick. Watch the draw itself, only while visible.
+  const watchDraw = () => {
+    clearTimeout(drawTimeout);
+    if (!blocked || document.hidden || !usePipeline.getState().active) return;
+    const since = performance.now();
+    drawTimeout = window.setTimeout(() => {
+      if (!blocked || document.hidden || !usePipeline.getState().active) return;
+      const { stage, path } = blocked();
+      const elapsed = Math.round(performance.now() - since);
+      const reason = `Waiting for ${stage} for ${elapsed} ms (last drawn ${canvas.dataset.frame}, playhead ${useTransport.getState().frame})`;
+      pictureStalled(reason);
+      if (path) retireFootage(path);
+      else footageGeneration++;
+      wanted = true;
+      stop(reason);
+    }, 1500);
   };
+  document.addEventListener("visibilitychange", watchDraw, {
+    signal: closing.signal,
+  });
   /** Draws the playhead's frame; a newer request while drawing replaces the one waiting. */
   const draw = async () => {
     wanted = true;
@@ -1036,7 +1048,7 @@ export function attachPipeline(
           stop(error instanceof Error ? error.message : String(error));
         } finally {
           blocked = undefined;
-          waitingSince = 0;
+          clearTimeout(drawTimeout);
         }
       }
     } finally {
@@ -1344,13 +1356,15 @@ export function attachPipeline(
               },
       };
     });
-    blocked = () => {
+    const waitingForPicture = () => {
       for (const picture of pictures) {
         const wait = picture.waiting();
         if (wait) return wait;
       }
       return { stage: "picture" };
     };
+    blocked = waitingForPicture;
+    watchDraw();
     const paint = async (
       frames: Picture[],
       standIn: boolean,
@@ -1456,14 +1470,29 @@ export function attachPipeline(
             ])
           : undefined;
       blocked = () => ({ stage: "GPU upload" });
-      await target.draw(
-        keep(drawn.slice(0, lowerCount)),
-        drawingPlan.background ?? "#ffffff",
-        drawingPlan.width,
-        drawingPlan.height,
-        fused ? undefined : effects,
-        picture,
-      );
+      const direct =
+        playing &&
+        target.software &&
+        lowerCount === 1 &&
+        drawn.length === 1 &&
+        !effects?.length &&
+        drawn[0] &&
+        (await target.drawDirect(
+          directCanvas,
+          drawn[0],
+          drawingPlan.width,
+          drawingPlan.height,
+          canPaint,
+        ));
+      if (!direct && canPaint())
+        await target.draw(
+          keep(drawn.slice(0, lowerCount)),
+          drawingPlan.background ?? "#ffffff",
+          drawingPlan.width,
+          drawingPlan.height,
+          fused ? undefined : effects,
+          picture,
+        );
       // A lost or retired lower canvas must not start an upload above the preview.
       if (!canPaint()) return;
       const upper = keep(drawn.slice(lowerCount));
@@ -1484,6 +1513,7 @@ export function attachPipeline(
         aboveDrawn = upper.length > 0;
         aboveCanvas.hidden = !aboveDrawn;
       }
+      directCanvas.toggleAttribute("hidden", !direct);
       still =
         state.kind === "stopped" && !standIn
           ? { revision: view.revision, frame }
@@ -1524,8 +1554,9 @@ export function attachPipeline(
       canvas.dataset.frame = String(frame);
       pictureDrawn(frame);
       if (holding?.taking && plan === drawingPlan) holding.taking.commit();
+      const pictureCanvas = direct ? directCanvas : canvas;
       tapScopes(
-        aboveDrawn ? [canvas, aboveCanvas] : [canvas],
+        aboveDrawn ? [pictureCanvas, aboveCanvas] : [pictureCanvas],
         playing || state.kind === "shuttle",
       );
       // Which saved source this picture shows, when its plan describes the timeline drawn.
@@ -1602,6 +1633,12 @@ export function attachPipeline(
             ) {
               provisional = paint(ready, true).catch(() => {});
               await provisional;
+              // A stand-in can take over from the native preview. Its upload is
+              // finished, but the source decoder can still stall at this frame.
+              if (!arrived && !interrupted && isCurrent()) {
+                blocked = waitingForPicture;
+                watchDraw();
+              }
             }
           } finally {
             for (const { frame } of ready) frame.close();
@@ -2042,13 +2079,6 @@ export function attachPipeline(
     useTransport.subscribe((state, previous) => {
       if (state.frame === previous.frame && state.state === previous.state)
         return;
-      if (
-        state.state.kind === "playing" &&
-        state.frame !== previous.frame &&
-        drawing
-      )
-        checkDraw(state.frame);
-      else waitingSince = 0;
       void draw();
     }),
     useTimeline.subscribe((state, previous) => {
@@ -2250,10 +2280,12 @@ export function attachPipeline(
     },
     dispose() {
       closing.abort();
+      clearTimeout(drawTimeout);
       disposeAudition();
       compositor.dispose();
       aboveCompositor?.dispose();
       aboveCanvas.hidden = true;
+      directCanvas.hidden = true;
       grades.dispose();
       for (const stop of unsubscribe) stop();
       clearTimeout(resting);

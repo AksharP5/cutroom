@@ -99,7 +99,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
   await page.keyboard.press("a");
   await page.mouse.move(boxA.x + 2, boxA.y + boxA.height / 2);
   await expect(lanes).toHaveAttribute("data-cursor", "trim-start");
-  await expectSvgCursor(lanes, {
+  await expectSvgCursor(clipA, {
     hotspot: "12 12",
     fallback: "w-resize",
     pathSnippet: "M12 5v14M12 5h3M12 19h3M3 12h6",
@@ -116,7 +116,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
 
   await page.mouse.move(boxB.x + boxB.width - 2, boxB.y + boxB.height / 2);
   await expect(lanes).toHaveAttribute("data-cursor", "trim-end");
-  await expectSvgCursor(lanes, {
+  await expectSvgCursor(clipB, {
     hotspot: "12 12",
     fallback: "e-resize",
     pathSnippet: "M12 5v14M12 5H9M12 19H9M15 12h6",
@@ -125,7 +125,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
   // Switching to Trim tool (T) while resting on B's end edge immediately updates to ripple-end.
   await page.keyboard.press("t");
   await expect(lanes).toHaveAttribute("data-cursor", "ripple-end");
-  await expectSvgCursor(lanes, {
+  await expectSvgCursor(clipB, {
     hotspot: "14 12",
     fallback: "e-resize",
     pathSnippet: "M14 5v14M14 5h-3M14 19h-3M17 12h5",
@@ -134,7 +134,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
   // Trim tool on A's start edge -> ripple-start.
   await page.mouse.move(boxA.x + 2, boxA.y + boxA.height / 2);
   await expect(lanes).toHaveAttribute("data-cursor", "ripple-start");
-  await expectSvgCursor(lanes, {
+  await expectSvgCursor(clipA, {
     hotspot: "10 12",
     fallback: "w-resize",
     pathSnippet: "M10 5v14M10 5h3M10 19h3M2 12h5",
@@ -143,7 +143,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
   // Trim tool on cut between A and B -> roll.
   await page.mouse.move(boxB.x + 1, boxB.y + boxB.height / 2);
   await expect(lanes).toHaveAttribute("data-cursor", "roll");
-  await expectSvgCursor(lanes, {
+  await expectSvgCursor(clipB, {
     hotspot: "12 12",
     fallback: "col-resize",
     pathSnippet: "M10 5v14M14 5v14",
@@ -152,7 +152,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
   // Trim tool on B's body -> slip; on B's name strip -> slide.
   await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + boxB.height - 8);
   await expect(lanes).toHaveAttribute("data-cursor", "slip");
-  await expectSvgCursor(lanes, {
+  await expectSvgCursor(clipB, {
     hotspot: "12 12",
     fallback: "ew-resize",
     pathSnippet: "M5 6v12M19 6v12M8 12h8",
@@ -160,7 +160,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
 
   await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + 5);
   await expect(lanes).toHaveAttribute("data-cursor", "slide");
-  await expectSvgCursor(lanes, {
+  await expectSvgCursor(clipB, {
     hotspot: "12 12",
     fallback: "ew-resize",
     pathSnippet: "M9.5 7v10M14.5 7v10",
@@ -169,7 +169,7 @@ test("timeline and scrub surfaces show the exact cursor for every drag, tool, lo
   // Blade tool (B) -> blade cursor on clip, default on empty lane.
   await page.keyboard.press("b");
   await expect(lanes).toHaveAttribute("data-cursor", "blade");
-  await expectSvgCursor(lanes, {
+  await expectSvgCursor(clipB, {
     hotspot: "12 16",
     fallback: "crosshair",
     pathSnippet: "M12 9v13M9 2h6v5l-3 2-3-2z",
@@ -326,6 +326,7 @@ test("blade ignores empty pixel below clips, stationary hover clears on scroll/c
   await expect(lanes).toHaveAttribute("data-cursor", "trim-start");
   await page.keyboard.down("Shift");
   await expect(lanes).not.toHaveAttribute("data-cursor");
+  await expect(clipA).toHaveCSS("cursor", "auto");
   await page.keyboard.up("Shift");
   await expect(lanes).toHaveAttribute("data-cursor", "trim-start");
 

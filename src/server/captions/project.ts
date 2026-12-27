@@ -53,6 +53,7 @@ import {
   STACKED_CAMERA,
   angleOf,
   sceneLayout,
+  scenePlacement,
   scenePartners,
   sceneSpans,
 } from "../../shared/timeline/scene";
@@ -789,8 +790,14 @@ const CHARACTER_WIDTH = 0.5;
 const STACKED_CAPTION_BOTTOM = 82;
 
 /** The part of a scene's camera that captions should clear, with the way to clear it. */
-function cameraRegion(scene: Scene, head: Box, frame: Size) {
-  const camera = sceneLayout(scene, frame).camera;
+function cameraRegion(
+  scene: Scene,
+  head: Box,
+  frame: Size,
+  upright: boolean,
+  size?: Size,
+) {
+  const camera = sceneLayout(scene, upright).camera;
   if (scene === "inset" && camera)
     return {
       where: "the camera inset",
@@ -799,13 +806,23 @@ function cameraRegion(scene: Scene, head: Box, frame: Size) {
       /** How wide a centred line may be and still pass beside it. */
       room: 2 * (camera.x - 0.5),
     };
-  if (camera === STACKED_CAMERA)
-    return {
-      where: "the speaker's face",
-      y: camera.y + head.y * camera.height,
-      height: head.height * camera.height,
-      room: 0,
-    };
+  if (camera !== STACKED_CAMERA) return;
+  let height = camera.height;
+  let centre = camera.y + height / 2;
+  if (size) {
+    const placed = scenePlacement(scene, "camera", head, size, frame, upright);
+    const fit = Math.min(frame.width / size.width, frame.height / size.height);
+    height = (size.height * fit * (placed.scaleY ?? 1)) / frame.height;
+    centre = 0.5 + (placed.y ?? 0) / frame.height;
+  }
+  const y = centre + (head.y - 0.5) * height;
+  const top = Math.max(y, camera.y);
+  return {
+    where: "the speaker's face",
+    y: top,
+    height: Math.min(y + head.height * height, 1) - top,
+    room: 0,
+  };
 }
 
 /** What to tell an agent when caption lines run across the camera inset or the face under a screen, in the scenes given. */
@@ -825,6 +842,8 @@ export function cameraNotices(
         partners(clip, "camera").map((screen) => ({
           scene,
           head: angle.head ?? DEFAULT_HEAD,
+          size: angle.size,
+          upright: !!clip.portraitLayout,
           start: toSeconds(Math.max(from, screen.start), timeline.fps),
           end: toSeconds(
             Math.min(to, screen.start + screen.duration),
@@ -840,10 +859,12 @@ export function cameraNotices(
     const box = 1 - (2 * captionInset(frame).side) / 100;
     const character = (fontSize * CHARACTER_WIDTH) / frame.width;
     const base = 1 - bottom / 100;
-    const regions = spans.flatMap(({ scene, head, start, end }) => {
-      const region = cameraRegion(scene, head, frame);
-      return region ? [{ ...region, start, end }] : [];
-    });
+    const regions = spans.flatMap(
+      ({ scene, head, start, end, size, upright }) => {
+        const region = cameraRegion(scene, head, frame, upright, size);
+        return region ? [{ ...region, start, end }] : [];
+      },
+    );
     return transcriptCues(
       pieces.filter((piece) => piece.file === file),
     ).flatMap((line) => {

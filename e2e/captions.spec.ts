@@ -266,7 +266,7 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
   await expect(secondCue).toHaveAttribute("aria-pressed", "true");
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page
     .locator(".script-selection-bar")
     .getByRole("button", { name: "Cut", exact: true })
@@ -300,7 +300,7 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
   await secondCue.click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   const actions = page.locator(".script-selection-bar");
   await actions.getByRole("button", { name: "Restore", exact: true }).click();
   await shownAt(page, preview, 110, "Remove these [words]");
@@ -310,7 +310,7 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
 
   const spoken = page.locator(".transcript-words [data-word-id]");
   await spoken.first().click();
-  await spoken.last().click({ modifiers: ["Shift"] });
+  await spoken.last().click({ modifiers: ["ControlOrMeta"] });
   await actions.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(preview.locator(".caption-stage")).toHaveCount(1);
   await expect(preview.locator(".caption-group")).toHaveCount(0);
@@ -774,7 +774,7 @@ test("the captions lane shows where each line plays and follows cuts, a trim and
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page
     .locator(".script-selection-bar")
     .getByRole("button", { name: "Cut", exact: true })
@@ -794,7 +794,7 @@ test("the captions lane shows where each line plays and follows cuts, a trim and
   await page.locator(".transcript-words button", { hasText: /^Make/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^this/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page
     .locator(".script-selection-bar")
     .getByRole("button", { name: "Cut", exact: true })
@@ -1159,7 +1159,7 @@ test("the captions lane inside a scene follows a script cut there", async ({
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page
     .locator(".script-selection-bar")
     .getByRole("button", { name: "Cut", exact: true })
@@ -1370,7 +1370,7 @@ test("a script cut takes a linked picture and its sound out together, and undo p
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Delete");
   // "Cut these words" spans 2.5 s to 4 s: both lanes lose those 45 frames at the same cut.
   await expect.poll(lanes).toEqual([

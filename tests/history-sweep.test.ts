@@ -229,6 +229,54 @@ describe("projectHistory sweep and budget fixes", () => {
     expect(readFileSync(indexPath, "utf8")).toBe("aaaa");
   });
 
+  it("Undo does not read an unchanged recording again after a slow first scan", async () => {
+    const projectDir = tempDir("cutroom-undo-fresh-");
+    const historyRoot = tempDir("cutroom-undo-history-");
+    const index = join(projectDir, "index.html");
+    const camera = join(projectDir, "camera.mkv");
+    writeFileSync(index, "v1");
+    writeFileSync(camera, Buffer.alloc(2 * MiB, 1));
+
+    const realOpen = blobStoreModule.openBlobStore;
+    let reads = 0;
+    const openSpy = spyOn(blobStoreModule, "openBlobStore").mockImplementation(
+      async (dir) => {
+        const store = await realOpen(dir);
+        const reference = store.reference;
+        store.reference = async (path) => {
+          const hash = await reference(path);
+          // The first read of a large recording outlasts the filesystem timestamp tick.
+          if (++reads === 1) await Bun.sleep(2100);
+          return hash;
+        };
+        return store;
+      },
+    );
+    cleanups.push(() => openSpy.mockRestore());
+    const history = await open(projectDir, historyRoot);
+    const edit = await history.beginWindow(you, "Edit");
+    writeFileSync(index, "v2");
+    const entry = await edit.close();
+    await waitFor(
+      () => expect(history.peek(START)).toHaveProperty(["camera.mkv"]),
+      { timeout: 5_000 },
+    );
+
+    const beforeUndo = reads;
+    expect((await history.undo(entry!.id, { who: you })).ok).toBe(true);
+    expect(readFileSync(index, "utf8")).toBe("v1");
+    expect(reads).toBe(beforeUndo);
+
+    writeFileSync(camera, Buffer.alloc(2 * MiB, 2));
+    await history.checkpoint();
+    expect(
+      history
+        .list()
+        .at(-1)
+        ?.files.map((file) => file.path),
+    ).toEqual(["camera.mkv"]);
+  }, 10_000);
+
   it("uses fresh stat time when adopting queued media and catches writes during adoption", async () => {
     const projectDir = tempDir("cutroom-adopt-fresh-project-");
     const historyRoot = tempDir("cutroom-adopt-fresh-root-");

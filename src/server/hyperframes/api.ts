@@ -402,6 +402,8 @@ export function createHyperframesApi(
     "source" | "dependencies" | "mixStamp"
   > & {
     signature: string;
+    /** The mix apart from root faders, for a page updated without a compile. */
+    fixedMix?: string;
     layouts?: SceneLayouts | null;
   };
   type Placement = {
@@ -441,7 +443,20 @@ export function createHyperframesApi(
     prior?: SourceTiming;
     /** The sounds in `source`, read ahead of the first edit during Play. */
     sounds?: Promise<SoundRead | null>;
+    /** The updates last sent to the page without a compile, which it may not have taken. */
+    retimed?: SoundPage[];
   };
+  /** What tells which sounds a page plays. */
+  type SoundPage = Pick<
+    SourceTiming,
+    | "source"
+    | "dependencies"
+    | "mixStamp"
+    | "settings"
+    | "compiled"
+    | "mix"
+    | "sounds"
+  >;
   type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (
@@ -465,7 +480,7 @@ export function createHyperframesApi(
   /** The saved sounds a loaded page may take while it plays, or null when only a compile can say. */
   const playedSounds = async (
     project: Project,
-    page: SourceTiming,
+    page: SoundPage,
     /** Whether to read once more when a save lands during the read. */
     again = true,
   ): Promise<PreviewSounds | null> => {
@@ -2265,16 +2280,22 @@ export function createHyperframesApi(
       const signal = c.req.raw.signal;
       c.header("Cache-Control", "no-store");
       if (!pending?.length || signal.aborted) return c.json({ ready: false });
-      const aborted = Promise.withResolvers<boolean>();
-      const cancel = () => aborted.resolve(false);
+      // A replacement page will watch the remaining recordings. A failed copy
+      // must neither trigger a reload nor hide a later success.
+      const ready = Promise.withResolvers<boolean>();
+      const cancel = () => ready.resolve(false);
       signal.addEventListener("abort", cancel, { once: true });
+      let remaining = pending.length;
+      for (const job of pending) {
+        void job.then((done) => {
+          if (done || --remaining === 0) ready.resolve(done);
+        }, ready.reject);
+      }
       try {
-        const ready = await Promise.race([
-          aborted.promise,
-          Promise.all(pending).then((jobs) => jobs.some(Boolean)),
-        ]);
         return c.json({
-          ready: ready && timingDocuments.get(documentId ?? "") === record,
+          ready:
+            (await ready.promise) &&
+            timingDocuments.get(documentId ?? "") === record,
         });
       } finally {
         signal.removeEventListener("abort", cancel);
@@ -2319,11 +2340,14 @@ export function createHyperframesApi(
       c.header("Cache-Control", "no-store");
       const pageId = url.searchParams.get("cutroom-layout") ?? "";
       const held = sourceTimings.get(pageId);
-      const page = [held, held?.prior].find(
-        (timing) =>
-          timing?.mix.signature ===
-          url.searchParams.get("cutroom-sound-timing"),
-      );
+      const page = [held, held?.prior]
+        .flatMap((timing) =>
+          timing ? [timing, ...(timing.retimed ?? [])] : [],
+        )
+        .find(
+          ({ mix }) =>
+            mix.signature === url.searchParams.get("cutroom-sound-timing"),
+        );
       const record = timingDocuments.get(pageId);
       const answer =
         path === "preview" &&
@@ -2335,9 +2359,7 @@ export function createHyperframesApi(
         !url.searchParams.has(AUDITION_PARAM)
           ? await playedSounds(await store.get(projectId), page)
           : null;
-      return answer
-        ? c.json(answer)
-        : c.json({ error: "These sounds need a fresh document." }, 409);
+      return answer ? c.json(answer) : c.body(null, 204);
     }
     // An open page asks whether the edit only changes scene layouts, sooner than a compile
     // could answer. The page keeps its elements and their sound, and moves its pictures. Most
@@ -2447,11 +2469,21 @@ export function createHyperframesApi(
     const original = layoutId ? timingDocuments.get(layoutId) : undefined;
     const expected = appliedHint(url.searchParams.get("cutroom-applied"));
     url.searchParams.delete("cutroom-applied");
+    const checkingMix = url.searchParams.get("cutroom-mix") === "1";
+    const shownMix = url.searchParams.get("cutroom-shown");
+    const timed =
+      checkingMix && original?.projectId === projectId && indexPage
+        ? original.shown?.find(
+            (page) => page.fixedMix && page.signature === shownMix,
+          )
+        : undefined;
     const compare =
+      !timed &&
       !!original?.footage &&
       original.projectId === projectId &&
-      url.searchParams.get("cutroom-mix") === "1";
-    const observe = !!media && (compare || (navigation && indexPage));
+      checkingMix;
+    const observe =
+      !!timed || (!!media && (compare || (navigation && indexPage)));
     const entryRead =
       timingOnly || sourceTimingRequest || observe ? readEntry() : null;
     // An opened page reads its dependencies before compiling only when it has scenes.
@@ -2460,7 +2492,7 @@ export function createHyperframesApi(
     const [sourceBefore, dependenciesBefore, documentBefore] =
       await Promise.all([
         entryRead,
-        timingOnly
+        timingOnly || timed
           ? previewDependencies(project.path, "index.html")
           : observe && entryRead
             ? entryRead.then((entry) =>
@@ -2481,7 +2513,7 @@ export function createHyperframesApi(
       return c.body(null, 204);
     const mixStampBefore = documentBefore && trackMixStamp(documentBefore);
     /** Notes the source a timing reply takes this page to. The page may refuse it, so its last ones stay. */
-    const offerSource = (signature: string) => {
+    const offerSource = (signature: string, fixedMix?: string) => {
       if (
         !loaded ||
         !sourceBefore ||
@@ -2495,13 +2527,17 @@ export function createHyperframesApi(
           source: sourceBefore.content,
           dependencies: dependenciesBefore,
           mixStamp: mixStampBefore,
+          fixedMix,
           signature,
         },
       ];
     };
+    // A ramped video can have a separate, compiler-created sound. Moving
+    // just the authored video would leave that sound at its old start.
     if (
       timingOnly &&
       sourceTimingRequest &&
+      !loaded?.ramp &&
       prior &&
       sourceBefore &&
       dependenciesBefore !== null &&
@@ -2604,8 +2640,27 @@ export function createHyperframesApi(
           const mix =
             timing === prior.compiled
               ? prior.mix
-              : { ...prior.mix, signature: timing.revision };
-          offerSource(mix.signature);
+              : { ...prior.mix, signature: `timing:${timing.revision}` };
+          if (mix !== prior.mix)
+            prior.retimed = [
+              ...(prior.retimed ?? []).slice(-1),
+              {
+                source: sourceBefore.content,
+                dependencies: dependenciesBefore,
+                mixStamp: mixStampBefore,
+                settings:
+                  documentBefore?.timelines["index.html"] ??
+                  emptyTimelineSettings(),
+                compiled: timing,
+                mix,
+              },
+            ];
+          offerSource(
+            mix.signature,
+            mix !== prior.mix && documentBefore
+              ? trackMixStamp(documentBefore, "index.html")
+              : undefined,
+          );
           return c.json({
             version: sourceBefore.version,
             timing,
@@ -2695,6 +2750,7 @@ export function createHyperframesApi(
                 media,
                 project,
                 relative(project.path, canonical),
+                c.req.header("Range"),
               )
             : null;
         if (sound) {
@@ -2837,7 +2893,12 @@ export function createHyperframesApi(
       ? new Map()
       : undefined;
     const copied = new Set<string>();
-    const pendingAudio = [...(ramp?.pending ?? [])];
+    // Keep one refresh for a batch of ramp pieces, independent of MKV copies.
+    const pendingAudio: Promise<boolean>[] = [];
+    if (ramp?.pending.length)
+      pendingAudio.push(
+        Promise.all(ramp.pending).then((jobs) => jobs.some(Boolean)),
+      );
     const served =
       media && response.ok && !url.searchParams.has("hf-capture")
         ? await soundPreview(unsounded, url, prefix, project, media, {
@@ -2882,6 +2943,7 @@ export function createHyperframesApi(
         : undefined;
     const linked =
       observe &&
+      !timed &&
       settings &&
       sourceBefore &&
       dependenciesBefore !== null &&
@@ -2946,9 +3008,7 @@ export function createHyperframesApi(
             .catch(() => null)
         : null;
     const [dependencies, after, doc] = await Promise.all([
-      eligible &&
-      !ramp?.pending.length &&
-      (compare || url.searchParams.get("cutroom-mix") !== "1")
+      eligible && !ramp?.pending.length && (compare || timed || !checkingMix)
         ? previewDependencies(project.path, activeCompositionPath)
         : null,
       observe ? readEntry() : null,
@@ -3002,9 +3062,27 @@ export function createHyperframesApi(
         }
       }
     }
-    if (url.searchParams.get("cutroom-mix") === "1") {
+    if (checkingMix) {
       pins?.release();
       headers.set("Content-Type", "application/json");
+      // A timing update has no compiled mix signature. Check the exact source
+      // offered to this page, then use the compiler's current fader values.
+      if (
+        timed &&
+        saved &&
+        doc &&
+        sourceBefore &&
+        !audition &&
+        !ramp &&
+        dependencies === timed.dependencies &&
+        dependenciesBefore === dependencies &&
+        trackMixStamp(doc) === mixStampBefore &&
+        trackMixStamp(doc, "index.html") === timed.fixedMix &&
+        (timed.source === sourceBefore.content ||
+          trackGainPreview(timed.source).signature ===
+            trackGainPreview(sourceBefore.content).signature)
+      )
+        return c.json({ ...mix, signature: timed.signature });
       if (
         compare &&
         original?.allowed &&
@@ -3038,7 +3116,6 @@ export function createHyperframesApi(
       const shownPage = sourceTimings.get(
         url.searchParams.get("cutroom-layout") ?? "",
       );
-      const shownMix = url.searchParams.get("cutroom-shown");
       const shown = [shownPage?.layouts?.sent, shownPage?.layouts?.shown].find(
         (layouts) => layouts?.signature === shownMix,
       );
@@ -3131,15 +3208,13 @@ export function createHyperframesApi(
     if (timingOnly) {
       c.header("Cache-Control", "no-store");
       const sourceAfter = await readEntry();
-      if (
-        !response.ok ||
-        !sourceBefore ||
-        sourceBefore.version !== sourceAfter?.version
-      )
+      if (!response.ok || !sourceBefore || !sourceAfter)
         return c.json(
           { error: "The preview changed while reading timing." },
           409,
         );
+      if (sourceBefore.version !== sourceAfter.version)
+        return c.body(null, 204);
       if (!document.timing)
         return c.json({
           version: sourceBefore.version,
@@ -3206,7 +3281,12 @@ export function createHyperframesApi(
                 : undefined,
           },
           revision: saved,
-          footage: compiled && !checked ? footage : undefined,
+          // Mixer IDs now allow timing updates too. Keep the linked camera and
+          // screen binding that owns angle switches and the GPU-off handoff.
+          footage:
+            compiled && (!checked || checked.authored.pinned.size)
+              ? footage
+              : undefined,
           projectId,
           allowed: compiled !== null,
           pendingAudio,

@@ -34,6 +34,57 @@ import { z } from "zod";
 import { renderCaptions } from "../src/server/captions/captions";
 import { trackStackingStyle } from "../src/server/timeline/composition";
 import { transitionStyle } from "../src/server/timeline/transitions";
+import { projectFixture } from "./project-fixture";
+
+test("the first usable recording wakes the preview even if another copy is still queued", async () => {
+  const { store, app, review, close } = await projectFixture();
+  const media = createMediaService();
+  const slow = Promise.withResolvers<boolean>();
+  const editor = createHyperframesApi(store, review, {
+    ...media,
+    async sound(_project, path, options) {
+      options?.pending?.push(
+        path === "queued.mkv"
+          ? slow.promise
+          : Promise.resolve(path === "ready.mkv"),
+      );
+      return null;
+    },
+  });
+  app.route("/api", editor);
+  try {
+    const project = await store.create({
+      name: "Recordings",
+      width: 320,
+      height: 240,
+      duration: 3,
+    });
+    const clips = ["failed", "ready", "queued"].map(
+      (id, i) =>
+        `<audio id="${id}" src="${id}.mkv" data-start="${i}" data-duration="1" data-track-index="0"></audio>`,
+    );
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="3">${clips.join("")}</main>`,
+    );
+    const redirect = await app.request(
+      `/api/projects/${project.id}/isolated-preview?document=recordings`,
+    );
+    const url = redirect.headers.get("location")!;
+    const page = await app.request(url, {
+      headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+    });
+    expect(page.status).toBe(200);
+    const response = await app.request(`${url}&cutroom-audio-ready=1`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    expect(await response.json()).toEqual({ ready: true });
+  } finally {
+    slow.resolve(false);
+    await media.dispose();
+    await close();
+  }
+});
 
 test("concurrent timing readers share approval when the compiled cache cannot finalize", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shared-timing-"));
@@ -428,6 +479,28 @@ test("generated HF ids change nothing, and a referenced one is added again with 
       remove: ["v"],
       insert: [{ id: "v", after: null, before: "a" }],
     });
+  }
+});
+
+test("only stable, unreferenced media identities can update without compiling", () => {
+  const ids = new Set(["voice", "camera"]);
+  const group = 'data-audio-group="cutroom-main-track-1"';
+  const page = `<main data-composition-id="main" data-duration="3">
+    <video id="camera" muted data-hf-id="hf-abc1" data-start="0" data-duration="3" src="camera.mp4"></video>
+    <audio id="voice" ${group} data-hf-id="hf-abc2" data-start="0" data-duration="3" src="voice.wav"></audio>
+  </main>`;
+  const approved = timingWork.previewSourceTiming(page, ids);
+  expect(approved).not.toBeNull();
+  expect(
+    timingWork.previewSourceTiming(page.replace("hf-abc2", "hf-abc1"), ids),
+  ).toBeNull();
+  for (const changed of [
+    page.replace("hf-abc2", "hf-def1"),
+    page.replace(' data-hf-id="hf-abc2"', ""),
+    page.replace("<main ", '<main data-hf-id="hf-abc3" '),
+    `<style>[data-value="hf-abc1"]{opacity:0.5}</style>${page}`,
+  ]) {
+    expect(timingWork.previewSourceTiming(changed, ids, approved!)).toBeNull();
   }
 });
 
@@ -928,6 +1001,11 @@ test("a compile whose source changes after signing cannot approve the signed ver
       await app.request(`${loaded}&cutroom-timing=1`)
     ).json()) as { timing: unknown };
     expect(timing.timing).toBeNull();
+
+    // Undo can also land while the preview is reading timing for the preceding edit.
+    await writeFile(path, plain.replace("Words", "Edited"));
+    afterSignature = () => writeFile(path, plain);
+    expect((await app.request(`${loaded}&cutroom-timing=1`)).status).toBe(204);
   } finally {
     spy.mockRestore();
     await editor.dispose();
@@ -2429,12 +2507,13 @@ const fadeIn =
 
 for (const [kind, described] of [
   ["fades", "with a crossfade into the next piece"],
+  ["mixed", "with a crossfade on a mixed dialogue track"],
   ["scene", "with a crossfade beside a scene"],
   ["plain", "without fades"],
   ["unspaced", "whose first clip has no space before it"],
 ] as const)
   test(`a Script cut ${described} is answered without compiling, as a fresh preview reads it`, async () => {
-    const fades = kind === "fades" || kind === "scene";
+    const fades = kind === "fades" || kind === "scene" || kind === "mixed";
     const root = await mkdtemp(join(tmpdir(), "cutroom-fade-cut-"));
     const store = await createProjectStore({
       dataDir: root,
@@ -2474,6 +2553,15 @@ for (const [kind, described] of [
         "aac",
         join(project.path, "talk.mp4"),
       ]);
+      // A fader pins each routed clip's generated ID, including the new tail.
+      const mixed = kind === "mixed";
+      const bus = mixed
+        ? '<hf-audio-group id="cutroom-main-track-1" data-cutroom-track="1" data-volume="0.8"></hf-audio-group>'
+        : "";
+      const routing = (id: string) =>
+        mixed
+          ? ` data-audio-group="cutroom-main-track-1" data-hf-id="hf-abc${id === "0-cut" ? "3" : id}"`
+          : "";
       const pair = (
         id: string,
         link: string,
@@ -2484,9 +2572,9 @@ for (const [kind, described] of [
         video = "",
       ) =>
         `<video id="talk-${id}" class="clip" src="talk.mp4" muted data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="0"${video}></video>
-<audio id="voice-${id}" class="clip" src="talk.mp4" data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="1"${extra ? ` ${extra}` : ""}></audio>`;
+<audio id="voice-${id}"${routing(id)} class="clip" src="talk.mp4" data-link="${link}" data-start="${start}" data-media-start="${media}" data-duration="${duration}" data-track-index="1"${extra ? ` ${extra}` : ""}></audio>`;
       const page = (clips: string[]) =>
-        `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="6">${kind === "unspaced" ? "" : "\n"}${clips.join("\n")}
+        `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="6">${bus}${kind === "unspaced" ? "" : "\n"}${clips.join("\n")}
 </main></body></html>`;
       const scene = kind === "scene" ? ' data-cutroom-scene="camera"' : "";
       const original = page([
@@ -2557,6 +2645,16 @@ for (const [kind, described] of [
       signature.mockClear();
       await read(url);
       expect(signature).not.toHaveBeenCalled();
+
+      if (mixed) {
+        // Changing a fade and gain together must not restore the old level.
+        await writeFile(
+          path,
+          cut.replace('id="voice-0"', 'id="voice-0" data-volume="0.35"'),
+        );
+        const quieter = await read(url);
+        expect(markup(quieter).get("voice-0")?.get("data-volume")).toBe("0.35");
+      }
     } finally {
       signature.mockRestore();
       await media.dispose();

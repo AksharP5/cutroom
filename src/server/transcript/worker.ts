@@ -18,6 +18,7 @@ export async function runTranscription(
   process.on("SIGTERM", () => controller.abort());
   const engineTask = { dir: directory, model, language };
   try {
+    send({ type: "started" });
     if (gaps) setPriority(19);
     const words = gaps
       ? await missingWords(

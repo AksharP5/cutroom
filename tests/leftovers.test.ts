@@ -168,7 +168,9 @@ test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
           `${url}/cutroom/projects/${project.id}/media/scrub?path=long.mp4`,
         );
       void fetch(`${url}/projects/${project.id}/loudness`).catch(() => {});
-      await until("both jobs write", async () => {
+      await until("both jobs have scratch directories", async () => {
+        // Start the scrub job during playback so it has to pause as soon as it launches.
+        await post("/cutroom/media/viewer-active");
         await scrub();
         const names = await unfinished();
         return (
@@ -181,16 +183,17 @@ test.skipIf(!Bun.which("ffmpeg") || process.platform === "win32")(
         (name) => !name.startsWith("."),
       );
       expect(probes).toHaveLength(1);
-      // Playback pauses the scrub job, and a paused job has to end as well.
-      await post("/cutroom/media/viewer-active");
-      const all = await processes();
-      const below = (parent: number): typeof all =>
-        all
-          .filter((process) => process.parent === parent)
-          .flatMap((process) => [process, ...below(process.pid)]);
-      const started = below(server.pid);
-      jobs = started.map(({ pid }) => pid);
-      expect(started.some(({ state }) => state.startsWith("T"))).toBe(true);
+      await until("playback pauses the scrub job", async () => {
+        await post("/cutroom/media/viewer-active");
+        const all = await processes();
+        const below = (parent: number): typeof all =>
+          all
+            .filter((process) => process.parent === parent)
+            .flatMap((process) => [process, ...below(process.pid)]);
+        const started = below(server.pid);
+        jobs = started.map(({ pid }) => pid);
+        return started.some(({ state }) => state.startsWith("T"));
+      });
 
       server.kill("SIGKILL");
       await server.exited;

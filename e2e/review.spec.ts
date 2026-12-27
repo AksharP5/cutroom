@@ -12,6 +12,7 @@ import {
 import { ReviewItemSchema } from "../src/shared/review";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { historyStep, readRow } from "./menus";
+import { waitForPreview } from "./preview-ready";
 
 test("an invalid clip envelope keeps the picture, Review, and Undo usable", async ({
   page,
@@ -132,6 +133,59 @@ test("an invalid clip envelope keeps the picture, Review, and Undo usable", asyn
   await expect(
     page.getByText(/Clip voice has invalid audio automation/),
   ).toHaveCount(0);
+});
+
+test("a late review note lookup keeps a newer keyboard seek", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Shorter cut", duration: 6, fps: { num: 30, den: 1 } },
+      })
+    ).json(),
+  );
+  const base = `/api/cutroom/projects/${project.id}`;
+  const added = await request.post(base + "/review", {
+    data: { body: "Check the old ending", time: 9 },
+  });
+  expect(added.ok()).toBe(true);
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  await expect(page.locator(".note-seek")).toBeVisible();
+  const held = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === base + "/timeline",
+    async (route) => {
+      entered.resolve();
+      await held.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const read = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === base + "/timeline",
+  );
+  try {
+    await page.locator(".note-seek").click();
+    await entered.promise;
+    await page.keyboard.press("ArrowRight");
+    await expect(clock).toHaveText("00:00:00:01");
+  } finally {
+    held.resolve();
+  }
+  await (await read).finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(clock).toHaveText("00:00:00:01");
 });
 
 test("review notes stay grouped by state until the owner accepts, answers, or restores them", async ({

@@ -12,7 +12,12 @@ import { beatsIn } from "../../shared/timeline/beats";
 import { editBeats, useBeats } from "./beats";
 import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
-import { editTimeline, hasClipboard, stillOpen, useTimeline } from "./timeline";
+import {
+  editTimeline,
+  clipboardKind,
+  stillOpen,
+  useTimeline,
+} from "./timeline";
 import { copiedStyle, copyStyle, pasteStyle } from "./copyStyle";
 import { addClipVersion } from "./versions";
 import { useTransport } from "./transport";
@@ -222,7 +227,7 @@ export function openClipMenu(
       size: view.size,
       selection: selection.ids,
       frame: useTransport.getState().frame,
-      clipboard: hasClipboard(projectId),
+      clipboard: clipboardKind(projectId),
       copiedStyle: copiedStyle(projectId),
       inspector: useWorkspace.getState().inspector,
       onReveal: row && (() => row.focus()),

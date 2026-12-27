@@ -67,6 +67,9 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
+.tl-scroll[data-panning] {
+  cursor: grabbing;
+}
 .tl-grid {
   --ruler-height: calc(var(--size-ruler) + var(--stroke-hair));
   display: grid;
@@ -976,6 +979,12 @@ input.tl-track-gain {
 .tl-label.disabled {
   opacity: var(--clip-disabled-opacity);
 }
+/* Cursor changes stop before the full set of clip bodies and canvas descriptions.
+   Only the body under the pointer needs the lane cursor. */
+.tl-clip-row,
+.tl-bodies {
+  cursor: auto;
+}
 /* One canvas for every clip body in view, placed and sized by bodies.ts. */
 .tl-bodies {
   position: absolute;
@@ -1501,7 +1510,8 @@ input.tl-track-gain {
     calc(100% - var(--handle-width) - var(--handle-inset))
   );
 }
-.tl-lanes[data-cursor="fade"] {
+.tl-lanes[data-cursor="fade"],
+.tl-lanes[data-cursor="fade"] [data-cursor-target] {
   cursor: ew-resize;
 }
 
@@ -1941,7 +1951,8 @@ input.tl-track-gain {
   cursor: inherit;
   pointer-events: auto;
 }
-.tl-lanes[data-cursor="point"] {
+.tl-lanes[data-cursor="point"],
+.tl-lanes[data-cursor="point"] [data-cursor-target] {
   cursor: move;
 }
 /* A track with effects says so in its header; a click opens them. */
@@ -1994,7 +2005,8 @@ input.tl-track-gain {
 .tl-speed.locked .tl-gain {
   pointer-events: none;
 }
-.tl-lanes[data-cursor="speed"] {
+.tl-lanes[data-cursor="speed"],
+.tl-lanes[data-cursor="speed"] [data-cursor-target] {
   cursor: move;
 }
 .tl-lanes[data-tool]:not([data-tool="pointer"])

@@ -322,9 +322,7 @@ test("a live all-failed group finishing does not steal focus from the composer",
   await page.keyboard.press("Enter");
   await session.advance();
   await expect(summary).toHaveText("Reading 1 file");
-  const composer = page.getByPlaceholder(
-    "Ask for an edit, or draw on the picture",
-  );
+  const composer = page.getByRole("textbox", { name: "Message your agent" });
   await composer.focus();
   await page.keyboard.type("keep typing");
   await session.advance();

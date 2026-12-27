@@ -1214,7 +1214,7 @@ function pairedAngles() {
   return { size, parsed };
 }
 
-test("Camera exports a 1440p angle at 1:1 on a 1080p timeline, but still captures a half-pixel pan", () => {
+test("Camera exports the full 1440p angle at 1080p unless a head box frames it", () => {
   const { size, parsed } = pairedAngles();
   const camera = (head?: typeof DEFAULT_HEAD) => {
     const timeline = applyAll(
@@ -1245,7 +1245,11 @@ test("Camera exports a 1440p angle at 1:1 on a 1080p timeline, but still capture
       null,
     );
   };
-  expect(camera()).toMatchObject({
+  const full = camera();
+  expect(full).toMatchObject({ segments: [{ kind: "source", src: "v.mp4" }] });
+  if ("segments" in full)
+    expect(full.segments[0]).not.toHaveProperty("placement");
+  expect(camera(DEFAULT_HEAD)).toMatchObject({
     segments: [
       { kind: "source", src: "v.mp4", placement: { y: 108, scaleX: 1.3333 } },
     ],

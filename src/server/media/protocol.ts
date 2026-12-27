@@ -118,6 +118,7 @@ export const TranscribeTaskSchema = z.object({
 });
 export type TranscribeTask = z.infer<typeof TranscribeTaskSchema>;
 export const MediaEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("started") }),
   z.object({ type: z.literal("progress"), progress: z.number().min(0).max(1) }),
   z.object({ type: z.literal("status"), message: z.string() }),
   z.object({ type: z.literal("piece"), index: z.number().int().nonnegative() }),

@@ -297,6 +297,21 @@ export const PreviewSoundsSchema = z.object({
     }),
   ),
 });
+/** A sound the shown timeline plays, which its page may have elsewhere or not at all. Times in seconds. */
+export interface ExpectedSound {
+  id: string;
+  /** The clip as saved, or one that sounds the same, whose place in the page this one copies. */
+  like: string | undefined;
+  start: number;
+  duration: number;
+  mediaStart: number;
+  rate: number;
+}
+/** What the shown timeline plays near the playhead, up to a time in seconds. */
+export interface ExpectedLine {
+  sounds: readonly ExpectedSound[];
+  until: number;
+}
 /** The scene layouts that take a page to a saved timeline that changed nothing else. */
 export const PreviewScenesSchema = z.object({
   /** The saved source this was read from, and the mix signature of a page showing it. */

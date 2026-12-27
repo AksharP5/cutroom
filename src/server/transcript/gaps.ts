@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
 import type { TranscriptWord } from "../../shared/project";
-import { localMediaInputOptions } from "../media/input";
+import { speechInput } from "./audio";
 import type { Levels } from "../media/levels";
 import type { TranscribeTask } from "../media/protocol";
 
@@ -56,44 +54,13 @@ export async function missingWords(
       });
     }
   }
-  const metadata = await extractAudioMetadata(path);
   const seconds = windows.reduce((sum, { start, end }) => sum + end - start, 0);
-  const file = join(scratch, "speech.wav");
   const added: TranscriptWord[] = [];
   let elapsed = 0;
   for (const window of windows) {
     signal.throwIfAborted();
     const duration = window.end - window.start;
-    const read = exactAudioRead(window.start, duration, metadata);
-    const child = Bun.spawn(
-      [
-        "ffmpeg",
-        "-v",
-        "error",
-        "-nostdin",
-        "-y",
-        ...localMediaInputOptions,
-        ...read.input,
-        "-i",
-        path,
-        "-vn",
-        "-af",
-        read.filter,
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        file,
-      ],
-      { signal, stdout: "ignore", stderr: "pipe" },
-    );
-    const [error, code] = await Promise.all([
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    signal.throwIfAborted();
-    if (code !== 0)
-      throw new Error(`Could not read the recording: ${error.trim() || code}`);
+    const file = await speechInput(path, scratch, signal, window);
     const heard = await listen(
       file,
       // Adding the windows up in another order can round to just over the whole.

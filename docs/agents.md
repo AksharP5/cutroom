@@ -13,17 +13,19 @@ Cutroom adds a local `cutroom_studio` MCP connection for the running workspace. 
 
 Ask for an edit in your own words. The agent loads relevant installed HyperFrames skills on its own. To pick one yourself, type `$` in the composer. When two installed skills share a name, the picker shows both paths and remembers the one you choose. A name typed without choosing uses the first enabled match.
 
-The model control beside the attachment button lists each installed provider's models. **Default** uses the provider's default model. Where a model offers reasoning efforts, choose one under **Effort**, or **Auto** to use the provider's setting. Changing model or effort within a provider keeps the chat. If the new model lacks the previous effort, Cutroom returns to Auto.
+The model control beside Send lists each installed provider's models. **Default** uses the provider's default model. Where a model offers reasoning efforts, choose one under **Effort**, or **Auto** to use the provider's setting. Changing model or effort within a provider keeps the chat. If the new model lacks the previous effort, Cutroom returns to Auto.
 
-With the model control focused, press ↑, ↓, Enter or Space to open the menu on the current model. Use ↑ and ↓ to browse, then Enter to choose or Escape to return without changing models.
+With the model control focused, press ↑, ↓, Enter or Space to open the menu on the current model. Use ↑ and ↓ to browse models. Tab moves to Effort, where any arrow key moves between choices. Press Enter or Space to choose, or Escape to close the menu.
 
 Choosing a model from another provider opens a new chat. Cutroom remembers your last choice for each provider in the project and starts new chats with it. The model control locks while a chat is opening or working, and text you typed stays in the composer.
 
-Each project has its own chats. Select the chat title to switch, rename or delete a chat. The list marks chats that are working or waiting for you, and you can switch away while a run continues. Stop a working chat before deleting it. Deleting removes Cutroom's history for the chat; the provider keeps its own session. The plus button opens a new chat and shows up to five recent ones. Cutroom reopens the last chat you used in each project.
+Each project has its own chats. Select the chat title to switch, rename or delete a chat. The list marks chats that are working or waiting for you, and you can switch away while a run continues. Stop a working chat before deleting it. Deleting removes Cutroom's history for the chat; the provider keeps its own session. The **New chat** button opens a new chat and shows up to five recent ones. Cutroom reopens the last chat you used in each project.
 
 Use **Refresh agents** at the bottom of the chat list after installing a skill or signing in. When the chosen agent is not installed, the chat says why and offers **Refresh agents**, and the message box stays off until you refresh or pick another agent from the model menu. The chat must be idle to refresh or change the model or effort.
 
 ## Local context
+
+Use the paperclip to attach a file. Select an image thumbnail to inspect it before sending. Escape returns to the thumbnail. The × removes the attachment from the draft and leaves the file on disk.
 
 Each message carries a context block after your words: the project name and path, the playhead, the open composition, the selected clips (id, name, kind, start and end in seconds), the In and Out marks as `range` when either is set, and a digest of review notes. Attached file paths follow, and frames captured for new review notes go as images. Files you attach from outside the project are copied into `.cutroom/attachments/` first.
 
@@ -51,7 +53,7 @@ The loudness tool can measure or edit audio. **Measure** reads the mix or a save
 
 Cutroom only lets agents edit composition HTML, CSS, JavaScript, TypeScript, SVG and JSON. Hidden paths, agent instructions and tooling configuration are refused even after an approval; edit those outside Cutroom.
 
-Expand **Review → Agent edits** to see marks on the timeline ruler and the strip below the viewer. Collapse the list or switch panels to hide the marks and keep the edits. A thin grey line on the ruler marks each unbroken run of clips an agent changed. A ripple delete leaves a dot where the cut closed. Hover a cut mark for the edit's label and, for a range delete or Script cut, how much it removed and which words, such as `Cut every pause · 0.4 s · "um,"`. Even with the list closed, `Alt+'` and `Alt+;` jump to the next or previous change and briefly highlight it on the ruler.
+Expand **Review → Agent edits** to see marks on the timeline ruler and the strip below the viewer. Collapse the list or switch panels to hide the marks and keep the edits. A thin grey line on the ruler marks each unbroken run of clips an agent changed. A ripple delete leaves a dot where the cut closed. Select the dot to jump there and keep your clip selection. Nearby cuts share a dot when zoomed out. Select it to jump to the first cut in the group. Hover a cut mark for the edit's label and, for a range delete or Script cut, how much it removed and which words, such as `Cut every pause · 0.4 s · "um,"`. Even with the list closed, `Alt+'` and `Alt+;` jump to the next or previous change and briefly highlight it on the ruler.
 
 Agent edits take effect immediately. In Review, expand **Agent edits** to jump to a change or undo it. **Clear mark** removes its highlight and **Clear all marks** removes highlights across the project. Both keep the edits, Undo history and note statuses. Accepting a completed review note also clears the marks of edits made for that note.
 

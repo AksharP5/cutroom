@@ -1,3 +1,5 @@
+import { keyframeTarget } from "../timeline/keyframeGroup";
+import type { clipboardKind } from "./timeline";
 import { useSpeedShown } from "../timeline/ClipSpeed";
 import { hasRamp } from "../../shared/timeline/speed";
 import { resettable, selectedScenes } from "./keys";
@@ -73,8 +75,7 @@ export function clipMenuItems({
   selection: ReadonlySet<string>;
   /** The frame under the playhead. */
   frame: number;
-  /** Clips have been copied in this project. */
-  clipboard: boolean;
+  clipboard: ReturnType<typeof clipboardKind>;
   /** The sort of clip whose look was copied in this project: a title, or any other visual clip. */
   copiedStyle: "title" | "style" | null;
   inspector: boolean;
@@ -112,6 +113,9 @@ export function clipMenuItems({
 }): MenuItem[] {
   const clips = timeline.clips.filter((clip) => selection.has(clip.id));
   const none = clips.length === 0;
+  const canPaste =
+    clipboard === "clips" ||
+    (clipboard === "keyframes" && !!keyframeTarget(clips, frame));
   // A title carries its title settings; any other picture its inline style.
   const styled = clips.filter(
     (clip) => !isAudioKind(clip.kind) && (clip.title || !isTitle(clip)),
@@ -302,8 +306,8 @@ export function clipMenuItems({
             "separator" as const,
           ]
         : []),
-      { action: "editPaste", disabled: !clipboard },
-      { action: "editPasteInsert", disabled: !clipboard },
+      { action: "editPaste", disabled: !canPaste },
+      { action: "editPasteInsert", disabled: clipboard !== "clips" },
       "separator",
       { action: "editSelectClipsSelectTrackAfter" },
       { action: "cutroomAddTitle" },
@@ -313,9 +317,9 @@ export function clipMenuItems({
   return [
     { action: "editCut" },
     { action: "editCopy" },
-    { action: "editPaste", disabled: !clipboard },
-    { action: "editPasteAttributes", disabled: !clipboard },
-    { action: "editPasteInsert", disabled: !clipboard },
+    { action: "editPaste", disabled: !canPaste },
+    { action: "editPasteAttributes", disabled: clipboard !== "clips" },
+    { action: "editPasteInsert", disabled: clipboard !== "clips" },
     "separator",
     {
       action: "editM2SplitClip",

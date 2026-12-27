@@ -7,11 +7,8 @@ const STEPS: Record<string, number> = {
   ArrowDown: 1,
 };
 
-/**
- * Moves a radio group's choice with the arrows, Home and End, as native radios do, so the
- * timeline's arrow keys never see them.
- */
-export function moveRadio(event: KeyboardEvent<HTMLElement>) {
+/** Browse choices without committing a change until the user presses Space or Enter. */
+export function focusRadio(event: KeyboardEvent<HTMLElement>) {
   if (event.ctrlKey || event.altKey || event.metaKey) return;
   const radios = [
     ...event.currentTarget.querySelectorAll<HTMLElement>(
@@ -33,5 +30,10 @@ export function moveRadio(event: KeyboardEvent<HTMLElement>) {
   event.preventDefault();
   if (next === current) return;
   radios[next]!.focus();
-  radios[next]!.click();
+  return radios[next];
+}
+
+/** Like a native radio group, select the choice as focus moves. */
+export function moveRadio(event: KeyboardEvent<HTMLElement>) {
+  focusRadio(event)?.click();
 }

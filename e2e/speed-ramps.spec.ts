@@ -232,7 +232,6 @@ test("speed points, eases, presets and reset each edit as one undo step", async 
   await expect(points).toHaveCount(5);
 
   // A speed the source can't hold is refused with the most this point can take.
-  await page.locator('[data-clip="broll"]').click();
   await speed.fill("1000%");
   await speed.press("Enter");
   await expect(page.locator(".toast")).toContainText(

@@ -86,6 +86,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
   start: z.number().nullable(),
   end: z.number().nullable(),
   audible: z.boolean(),
+  checkingPauses: z.boolean().optional(),
   clips: z.array(
     z.object({
       id: z.string(),
@@ -116,6 +117,8 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
       scrap: z.boolean().optional(),
       /** Another clip, such as a title, plays between the word before and this one, so they have no pause to tighten. */
       afterInsert: z.boolean().optional(),
+      /** Sound in the middle of the gap rules it out as a pause. */
+      soundBefore: z.boolean().optional(),
       /** On the last word before the timeline cuts away from the file and back: where another clip with sound then starts. */
       cutAwayAt: z.number().optional(),
     }),

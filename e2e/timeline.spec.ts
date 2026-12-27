@@ -201,7 +201,167 @@ test("Fit returns a scrolled timeline to frame zero with whole ruler labels", as
     .toBe(0);
 });
 
-test("the new editor's timeline scrubs, selects clips, and zooms at the cursor", async ({
+test("middle-drag pans time on the ruler and time and tracks over clips", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Timeline pan" },
+      })
+    ).json(),
+  );
+  const clips = Array.from(
+    { length: 20 },
+    (_, i) =>
+      `<div id="shot-${i}" class="clip" data-track-index="${i}" data-start="0" data-duration="60">Shot ${i}</div>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-fps="30" data-duration="60">${clips.join("")}</main>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const scroller = page.locator(".tl-scroll");
+  const position = () =>
+    scroller.evaluate((el) => [el.scrollLeft, el.scrollTop]);
+  const time = page.getByRole("button", { name: /^Current time/ });
+  const ruler = (await page.locator(".tl-ruler").boundingBox())!;
+  const x = ruler.x + 360;
+  const y = ruler.y + 12;
+  await page.mouse.click(x, y + 60);
+  const selected = page.locator(".tl-clip.selected");
+  await expect(selected).toHaveCount(1);
+  const id = await selected.getAttribute("data-clip");
+
+  // Drag out of the ruler and release over the viewer. Only time moves.
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(x - 120, y - 70, { steps: 8 });
+  expect(await position()).toEqual([120, 0]);
+  await page.mouse.up({ button: "middle" });
+  await page.mouse.move(x, y + 60);
+  expect(await position()).toEqual([120, 0]);
+
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(x - 80, y + 24, { steps: 5 });
+  await page.mouse.up({ button: "middle" });
+  expect(await position()).toEqual([200, 36]);
+  await expect(selected).toHaveAttribute("data-clip", id!);
+  await expect(time).toHaveText("00:00:00:00");
+
+  // Zoom while holding the wheel. The next pixel of drag starts at the new zoom.
+  await page.mouse.down({ button: "middle" });
+  await page.keyboard.down("Alt");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Alt");
+  await expect.poll(position).toEqual([0, 36]);
+  await page.mouse.move(x - 81, y + 24);
+  await page.mouse.up({ button: "middle" });
+  expect(await position()).toEqual([1, 36]);
+  await expect(time).toHaveText("00:00:00:00");
+});
+
+test("dragging the playhead past either edge scrolls the timeline with it until release or the end", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Drag past the edge", duration: 60 },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const time = page.getByRole("button", { name: /^Current time/ });
+  const scroller = page.locator(".tl-scroll");
+  const left = () => scroller.evaluate((el) => el.scrollLeft);
+  const lanes = (await page.locator(".tl-ruler").boundingBox())!;
+  const edge = (await scroller.boundingBox())!;
+  const right = edge.x + edge.width;
+  const y = lanes.y + 12;
+  const playheadShows = async () => {
+    const { x, width } = (await page.locator(".tl-playhead").boundingBox())!;
+    expect(x + width / 2).toBeGreaterThanOrEqual(lanes.x - 1);
+    expect(x + width / 2).toBeLessThanOrEqual(right + 1);
+  };
+  await page.mouse.click((lanes.x + right) / 2, y);
+  await page.mouse.move(lanes.x + 200, y + 60);
+  await page.keyboard.down("Control");
+  for (let notch = 0; notch < 12; notch++) {
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up("Control");
+  await expect.poll(left).toBeGreaterThan(5000);
+
+  // Back, over the track headers. Letting go leaves the view where it got to.
+  await page.mouse.move((lanes.x + right) / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(lanes.x - 30, y, { steps: 6 });
+  const started = await left();
+  await expect.poll(left).toBeLessThan(started - 200);
+  await playheadShows();
+  await page.mouse.up();
+  await playheadShows();
+  const [rested, at] = [await left(), await time.textContent()];
+  expect(rested).toBeGreaterThan(0);
+  await page.waitForTimeout(200);
+  expect(await left()).toBe(rested);
+  await expect(time).toHaveText(at!);
+
+  // Held there, it runs to the start.
+  await page.mouse.move(lanes.x + 200, y);
+  await page.mouse.down();
+  await page.mouse.move(lanes.x - 100, y, { steps: 6 });
+  await expect(time).toHaveText("00:00:00:00");
+  await page.mouse.up();
+  expect(await left()).toBe(0);
+
+  // Forward the same way, from just inside the edge since the pointer may have no room past it.
+  await page.mouse.move((lanes.x + right) / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(right - 4, y, { steps: 6 });
+  await expect.poll(left).toBeGreaterThan(200);
+  await playheadShows();
+  await page.mouse.move(right + 200, y);
+  await expect(time).toHaveText(/^00:0(0:59:|1:00:00)/, { timeout: 15_000 });
+  await page.mouse.up();
+  await playheadShows();
+});
+
+test("playback leaves a manual pan in place until the next play", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Pan while playing" },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const ruler = (await page.locator(".tl-ruler").boundingBox())!;
+  const left = () => page.locator(".tl-scroll").evaluate((el) => el.scrollLeft);
+  const time = page.getByRole("button", { name: /^Current time/ });
+  await page.keyboard.press("l");
+  await expect(time).not.toHaveText("00:00:00:00");
+  await page.mouse.move(ruler.x + 500, ruler.y + 12);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(ruler.x + 100, ruler.y + 12, { steps: 6 });
+  await page.mouse.up({ button: "middle" });
+  const released = await time.textContent();
+  await expect(time).not.toHaveText(released!);
+  expect(await left()).toBe(400);
+  await page.keyboard.press("k");
+  await page.keyboard.press("l");
+  await expect.poll(left).toBeLessThan(400);
+  await page.keyboard.press("k");
+});
+
+test("the timeline scrubs, selects clips, and zooms at the playhead", async ({
   page,
   request,
 }) => {
@@ -327,10 +487,10 @@ test("the new editor's timeline scrubs, selects clips, and zooms at the cursor",
   await expect(timeline.getByText("V3", { exact: true })).toBeVisible();
   await expect(timeline.getByText("A1", { exact: true })).toBeVisible();
 
-  // Ctrl+wheel zooms around the cursor: the frame under it stays put while the ruler spreads.
+  // The wheel is over four seconds. The playhead stays at eight as the ruler spreads.
   const before = await tick("0:08");
   const apart = before.x - (await tick("0:06")).x;
-  await page.mouse.move(before.x, before.y + 80);
+  await page.mouse.move((await tick("0:04")).x, before.y + 80);
   await page.keyboard.down("Control");
   for (let notch = 0; notch < 3; notch++) await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
@@ -747,3 +907,37 @@ for (const [width, height] of [
           .toBe(true);
       });
   });
+
+test("Home and End reveal the playhead even when it is already on that frame", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Reveal playhead", duration: 60 },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const scroller = page.locator(".tl-scroll");
+  const { x: left } = (await page.locator(".tl-ruler").boundingBox())!;
+  const { x, width } = (await scroller.boundingBox())!;
+  const visible = async () => {
+    const box = (await page.locator(".tl-playhead").boundingBox())!;
+    const centre = box.x + box.width / 2;
+    return centre >= left - 1 && centre < x + width;
+  };
+  await page.keyboard.press("Control+4");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Control+=");
+  for (const key of ["Home", "End"]) {
+    await page.keyboard.press(key);
+    await expect.poll(visible).toBe(true);
+    await scroller.evaluate((el, first) => {
+      el.scrollLeft = first ? el.scrollWidth : 0;
+    }, key === "Home");
+    await expect.poll(visible).toBe(false);
+    await page.keyboard.press(key);
+    await expect.poll(visible).toBe(true);
+  }
+});

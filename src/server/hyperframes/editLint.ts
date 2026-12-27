@@ -102,6 +102,7 @@ export function lintEdit(
       angle.head,
       angle.size,
       frame,
+      !!angle.clip.portraitLayout,
     );
     if (!enabled) continue;
     const fit = Math.min(
@@ -163,7 +164,7 @@ export function lintEdit(
     warn(
       "scene_head_cropped",
       first.clip,
-      `${sceneName(first.scene, frame)} crops the head in ${first.src} on ${count} piece${count === 1 ? "" : "s"}, first at ${at(first.from)}.`,
+      `${sceneName(first.scene, first.clip.portraitLayout ? frame : undefined)} crops the head in ${first.src} on ${count} piece${count === 1 ? "" : "s"}, first at ${at(first.from)}.`,
       "Check the source's head box or use a scene with a wider camera box.",
     );
   }
@@ -174,7 +175,7 @@ export function lintEdit(
     warn(
       "scene_flash",
       clip,
-      `${sceneName(scene, frame)} shows for ${frames} frame${frames === 1 ? "" : "s"} beside the cut at ${at(cut)}.`,
+      `${sceneName(scene, clip.portraitLayout ? frame : undefined)} shows for ${frames} frame${frames === 1 ? "" : "s"} beside the cut at ${at(cut)}.`,
       `Set the scene change on the cut, frame ${cut}.`,
     );
   }

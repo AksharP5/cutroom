@@ -12,7 +12,7 @@ import "./scene.css";
 
 export const SCENE_HEIGHT = 20;
 
-type Piece = { track: number; scene: Scene };
+type Piece = { track: number; scene: Scene; portraitLayout?: true };
 type Run = FrameRange & Piece;
 
 export function sceneRuns(timeline: Timeline) {
@@ -23,7 +23,11 @@ export function sceneRuns(timeline: Timeline) {
     if (!role) return [];
     const active = role === "camera" ? cameras : screens;
     return sceneSpans(clip).flatMap(({ from, to, scene }) => {
-      const piece = { track: clip.track, scene };
+      const piece = {
+        track: clip.track,
+        scene,
+        ...(clip.portraitLayout && { portraitLayout: clip.portraitLayout }),
+      };
       return [
         { frame: from, active, piece, start: true },
         { frame: to, active, piece, start: false },
@@ -43,6 +47,7 @@ export function sceneRuns(timeline: Timeline) {
     const last = runs.at(-1);
     if (
       last?.scene === lead.scene &&
+      last.portraitLayout === lead.portraitLayout &&
       last.track === lead.track &&
       last.to === from
     )
@@ -83,7 +88,7 @@ export const SceneStrip = memo(function SceneStrip({
         {runs.map((run, index) => (
           <button
             key={`${run.track}:${run.from}`}
-            aria-label={`${sceneName(run.scene, frame)}, ${formatTimecode(run.from, timeline.fps)} to ${formatTimecode(run.to, timeline.fps)}`}
+            aria-label={`${sceneName(run.scene, run.portraitLayout ? frame : undefined)}, ${formatTimecode(run.from, timeline.fps)} to ${formatTimecode(run.to, timeline.fps)}`}
             aria-pressed={
               !!selected && selected.from <= run.from && run.to <= selected.to
             }
@@ -107,7 +112,9 @@ export const SceneStrip = memo(function SceneStrip({
               });
             }}
           >
-            <span>{sceneName(run.scene, frame)}</span>
+            <span>
+              {sceneName(run.scene, run.portraitLayout ? frame : undefined)}
+            </span>
           </button>
         ))}
         {selected && (

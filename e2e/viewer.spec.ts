@@ -114,6 +114,7 @@ test("queued preview state cannot undo a seek before playback commands arrive", 
           source: "cutroom-preview",
           id: document.documentElement.dataset.firstHeldPlayback,
           probe: "stale-playback",
+          error: "The preview did not draw the frame in time.",
           state: {
             ready: true,
             root: true,
@@ -131,6 +132,7 @@ test("queued preview state cannot undo a seek before playback commands arrive", 
     const shown = await received.evaluate(({ received }) => received);
     await received.dispose();
     expect(shown).toEqual(["00:00:03:15", "00:00:03:15"]);
+    await expect(page.locator(".editor-error")).toHaveCount(0);
   } finally {
     await frame.evaluate(() =>
       window.dispatchEvent(new Event("test-release-playback")),

@@ -23,7 +23,12 @@ import { gradeDefaults, mergeGrade } from "../../shared/timeline/grade";
 import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
-import type { PreviewSound, PreviewTiming } from "../../shared/preview";
+import type {
+  ExpectedLine,
+  ExpectedSound,
+  PreviewSound,
+  PreviewTiming,
+} from "../../shared/preview";
 import type { PcmPlan } from "./pcmPreview";
 import { safeMediaStyles } from "./rampPreview";
 import {
@@ -97,6 +102,10 @@ interface PreviewWindow extends DiagnosticWindow {
     setAudioRun?: (run: AudioRun | null) => void;
     /** Captures a sound for the mix and plays it unheard until it joins. */
     rollSound?: (element: HTMLAudioElement) => boolean;
+    /** Only these sounds of the mix are not heard, until the next call. */
+    silenceSounds?: (elements: ReadonlySet<HTMLAudioElement>) => void;
+    /** Lets a rolling sound be heard in the mix before it joins, or stops that. */
+    hearSound?: (element: HTMLAudioElement, heard: boolean) => void;
     joinSounds?: (
       update: {
         removed: HTMLAudioElement[];
@@ -2331,7 +2340,7 @@ function installPreviewBridge(
       sourceSeeks.delete(video);
       if (preload === null) video.removeAttribute("preload");
       else video.setAttribute("preload", preload);
-      if (pipelineActive && drawnByPipeline(video)) park(video);
+      if (pipelineActive && needsNoFile(video)) park(video);
     }
     editPreloads.clear();
   };
@@ -2513,6 +2522,9 @@ function installPreviewBridge(
     media.getAttribute("data-hf-id");
   const drawnByPipeline = (media: HTMLMediaElement) =>
     pipelineDrawn.has(clipId(media) ?? "");
+  /** A video on a track that is off shows nothing, so Play must not wait for its file either. */
+  const needsNoFile = (video: HTMLVideoElement) =>
+    drawnByPipeline(video) || video.hasAttribute("data-hidden");
   const writePipelineSheet = () => {
     // Ids reach the selector escaped, as CSS strings.
     const drawn = [...pipelineDrawn].flatMap((id) => [
@@ -2917,20 +2929,31 @@ function installPreviewBridge(
   const spareSounds = new Map<string, HTMLAudioElement>();
   /** Sounds rolling unheard until they join, which nothing else may seek. */
   let rollingSounds: ReadonlyMap<string, HTMLAudioElement> = new Map();
-  const parseSound = ({ id, values, html }: PreviewSound) => {
+  /** Those already rolling for an edit the timeline shows, before its save says how they play. */
+  let earlySounds = new Map<string, HTMLAudioElement>();
+  /** Rolling sounds that are heard already, in place of what the edit took away. */
+  const heardEarly = new Set<HTMLAudioElement>();
+  const quietEarly = (audio: HTMLAudioElement) => {
+    if (heardEarly.delete(audio)) win.__hf?.hearSound?.(audio, false);
+  };
+  /** A sound's element in a document of its own, where it loads nothing. */
+  const parseMarkup = ({ id, values, html }: PreviewSound) => {
     const template = document.createElement("template");
     template.innerHTML = html;
-    const parsed = template.content.firstElementChild;
-    const made = parsed && document.importNode(parsed, true);
+    const made = template.content.firstElementChild;
     if (
-      !(made instanceof HTMLAudioElement) ||
+      made?.localName !== "audio" ||
       template.content.childNodes.length !== 1 ||
-      clipId(made) !== id
+      clipId(made as HTMLAudioElement) !== id
     )
       return null;
     for (const [name, value] of Object.entries(values))
       if (value !== null) made.setAttribute(name, value);
-    return made;
+    return made as HTMLAudioElement;
+  };
+  const parseSound = (sound: PreviewSound) => {
+    const parsed = parseMarkup(sound);
+    return parsed && document.importNode(parsed, true);
   };
   const playedSounds = (names: readonly string[]): PreviewSound[] =>
     [...rootMedia("audio")].map((element) => ({
@@ -3166,6 +3189,7 @@ function installPreviewBridge(
   const unload = (loaded: ReadonlyMap<string, HTMLAudioElement>) => {
     for (const audio of loaded.values()) {
       if (audio.isConnected) continue;
+      quietEarly(audio);
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
@@ -3213,8 +3237,14 @@ function installPreviewBridge(
     unload(loaded);
     return null;
   };
-  /** How far ahead of playback a restart's sounds first rest, which gives them time to load. */
+  /** How far ahead of playback a sound rests before it starts, which gives a loaded one time to seek. */
+  const ROLL_LEAD = 0.05;
+  /** The same for one that missed its start, and how soon a coming sound has to be ready. */
   const RESTART_LEAD = 0.3;
+  /** How far a rolling sound may be off the playhead when it joins. */
+  const IN_STEP = 0.03;
+  /** The same while it is brought closer, heard already: a gap is far easier to hear than this. */
+  const HEARD_STEP = 0.1;
   /** How long playback may run on while a restart's sounds load, before the fresh page takes over. */
   const RESTART_LIMIT = 5;
   /**
@@ -3222,8 +3252,11 @@ function installPreviewBridge(
    * heard now play along, unheard, so the restart never waits for them. Null when they never do or a
    * newer request arrives.
    */
-  const loadMovedSounds = async (sounds: readonly PreviewSound[]) => {
-    const request = soundRequest;
+  const loadMovedSounds = async (
+    sounds: readonly PreviewSound[],
+    latest: () => boolean,
+    loaded = new Map<string, HTMLAudioElement>(),
+  ) => {
     const time = () => win.__player?.getTime() ?? 0;
     const began = time();
     const current = new Map(
@@ -3249,10 +3282,15 @@ function installPreviewBridge(
         ? []
         : [{ sound, start, end }];
     });
-    const loaded = new Map<string, HTMLAudioElement>();
-    rollingSounds = loaded;
     // Each load holds one of the browser's few connections, so only what is about to play loads.
     const load = (sound: PreviewSound, at: number) => {
+      const early =
+        loaded !== earlySounds && takeEarlySound(sound, earlySounds);
+      if (early) {
+        early.preload = "auto";
+        loaded.set(sound.id, early);
+        return early;
+      }
       const audio = spareSounds.get(sound.id) ?? parseSound(sound);
       if (!audio || !win.__hf?.rollSound?.(audio)) return null;
       spareSounds.delete(sound.id);
@@ -3261,11 +3299,12 @@ function installPreviewBridge(
       loaded.set(sound.id, audio);
       return audio;
     };
+    const placed = new Set<HTMLAudioElement>();
     const inPlace = ({ sound, start, end }: (typeof moved)[number]) => {
       const now = time();
       if (end <= now || start > now + STEADY_SECONDS + RESTART_LEAD)
         return true;
-      const audio = loaded.get(sound.id) ?? load(sound, now + RESTART_LEAD);
+      const audio = loaded.get(sound.id) ?? load(sound, now + ROLL_LEAD);
       if (!audio) return false;
       if (audio.error) return true;
       if (audio.seeking || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
@@ -3277,6 +3316,12 @@ function installPreviewBridge(
         start -
         (audio.currentTime - Number(sound.values["data-media-start"] ?? 0)) /
           rate;
+      // Loaded, a sound skips ahead much faster than its first part took to arrive.
+      if (audio.paused && Math.abs(late) > ROLL_LEAD && !placed.has(audio)) {
+        placed.add(audio);
+        restBeneath(audio, sound, now + ROLL_LEAD);
+        return false;
+      }
       if (Math.abs(late) > RESTART_LEAD * 2) {
         audio.pause();
         restBeneath(audio, sound, now + RESTART_LEAD);
@@ -3287,20 +3332,224 @@ function installPreviewBridge(
         return false;
       }
       audio.playbackRate = rate * Math.min(2, Math.max(0.5, 1 + late * 5));
-      return Math.abs(late) < 0.03;
+      return Math.abs(late) < IN_STEP;
     };
     while (
       !retired &&
       playRequested &&
-      request === soundRequest &&
+      latest() &&
       time() <= began + RESTART_LIMIT
     ) {
-      if (moved.map(inPlace).every(Boolean)) return loaded;
+      // An early sound is played for as long as its save takes, past the start of the next one too.
+      if (moved.map(inPlace).every(Boolean) && loaded !== earlySounds)
+        return loaded;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     unload(loaded);
-    if (rollingSounds === loaded) rollingSounds = new Map();
     return null;
+  };
+  /** A sound that rolls early, once its saved edit plays the same part of it there. */
+  const takeEarlySound = (
+    sound: PreviewSound,
+    rolling: Map<string, HTMLAudioElement>,
+  ) => {
+    const audio = rolling.get(sound.id);
+    const saved = audio && parseMarkup(sound);
+    if (
+      !saved ||
+      saved.getAttribute("src") !== audio.getAttribute("src") ||
+      ["data-start", "data-media-start", "data-playback-rate"].some(
+        (name) =>
+          Math.abs(
+            Number(saved.getAttribute(name)) - Number(audio.getAttribute(name)),
+          ) > SAME_PLACE,
+      )
+    )
+      return null;
+    rolling.delete(sound.id);
+    for (const { name } of [...audio.attributes])
+      if (!saved.hasAttribute(name)) audio.removeAttribute(name);
+    for (const { name, value } of saved.attributes)
+      if (audio.getAttribute(name) !== value) audio.setAttribute(name, value);
+    return audio;
+  };
+  /** How far apart two clips' times may be, in seconds, and still be the same. */
+  const SAME_PLACE = 0.01;
+  /** What the shown timeline plays near the playhead, from before its save until the page has it. */
+  let expected: {
+    sounds: (ExpectedSound & { src: string | null | undefined })[];
+    from: number;
+    until: number;
+    audio: HTMLAudioElement[];
+    timer?: number;
+  } | null = null;
+  const srcOf = (element: HTMLAudioElement | undefined) =>
+    element && audioRun?.owner === element
+      ? audioRun.src
+      : element?.getAttribute("src");
+  /** Whether an element plays the same moment of the same file as a sound of the shown timeline. */
+  const playsSound = (
+    element: HTMLAudioElement,
+    sound: NonNullable<typeof expected>["sounds"][number],
+    time: number,
+  ) => {
+    const start = Number(element.dataset.start);
+    const at = Math.max(time, start);
+    const rate = Number(element.dataset.playbackRate ?? 1);
+    const from = start - Number(element.dataset.mediaStart ?? 0) / rate;
+    return (
+      (sound.src
+        ? sound.src === srcOf(element)
+        : sound.id === clipId(element)) &&
+      sound.rate === rate &&
+      sound.start <= at + SAME_PLACE &&
+      at < sound.start + sound.duration &&
+      Math.abs(sound.start - sound.mediaStart / rate - from) < SAME_PLACE
+    );
+  };
+  /** Silences what plays only in the timeline before the edit, and lets what plays instead be heard. */
+  const silenceGone = () => {
+    if (!expected) return false;
+    const time = win.__player?.getTime() ?? 0;
+    if (
+      retired ||
+      !pipelineActive ||
+      time < expected.from ||
+      time > expected.until
+    ) {
+      forgetExpected();
+      return false;
+    }
+    const { sounds, audio } = expected;
+    const gone = new Set(
+      audio.filter(
+        (element) => !sounds.some((sound) => playsSound(element, sound, time)),
+      ),
+    );
+    win.__hf?.silenceSounds?.(gone);
+    for (const [id, element] of [...earlySounds, ...rollingSounds]) {
+      const sound = sounds.find((sound) => sound.id === id);
+      const heard =
+        !!sound &&
+        !!win.__player?.isPlaying() &&
+        !element.isConnected &&
+        !element.paused &&
+        !element.seeking &&
+        !element.hasAttribute("data-automation") &&
+        !element.hasAttribute("data-cutroom-version-owner") &&
+        time >= sound.start &&
+        time < sound.start + sound.duration &&
+        Math.abs(
+          (element.currentTime - sound.mediaStart) / sound.rate -
+            (time - sound.start),
+        ) < HEARD_STEP &&
+        !audio.some(
+          (playing) =>
+            time >= Number(playing.dataset.start) &&
+            time < endOfSound(playing) &&
+            playsSound(playing, sound, time),
+        );
+      if (!heard) quietEarly(element);
+      else if (!heardEarly.has(element)) {
+        heardEarly.add(element);
+        win.__hf?.hearSound?.(element, true);
+      }
+    }
+    return gone.size > 0;
+  };
+  /** When an element's sound ends, which for a run's owner is the end of the run. */
+  const endOfSound = (element: HTMLAudioElement) =>
+    element === audioRun?.owner
+      ? audioRun.end
+      : Number(element.dataset.start) + Number(element.dataset.duration);
+  /** The page's sounds near the playhead, whose place in the timeline alone says what they play. */
+  const placedSounds = (from: number, until: number) =>
+    [...rootMedia("audio")].filter(
+      (element) =>
+        Number(element.dataset.start) < until &&
+        endOfSound(element) > from &&
+        !element.hasAttribute("data-cutroom-version-owner") &&
+        !element.dataset.automation?.includes('"rate"'),
+    );
+  const forgetExpected = () => {
+    if (expected) clearInterval(expected.timer);
+    expected = null;
+    unload(earlySounds);
+    earlySounds = new Map();
+    win.__hf?.silenceSounds?.(new Set());
+  };
+  // A paused playhead cannot cross a cut. Keep the mute, but stop polling the audio graph.
+  const syncExpectedTimer = () => {
+    if (!expected) return;
+    if (playRequested && pipelineActive && !retired)
+      expected.timer ??= window.setInterval(silenceGone, 15);
+    else {
+      clearInterval(expected.timer);
+      expected.timer = undefined;
+      heardEarly.forEach(quietEarly);
+    }
+  };
+  /** Stops what the shown timeline no longer plays, and gets what it plays instead ready. */
+  const expectSounds = (sounds: readonly ExpectedSound[], until: number) => {
+    const rolling = earlySounds;
+    earlySounds = new Map();
+    forgetExpected();
+    const early = earlySounds;
+    if (!pipelineActive || retired || rampFiles.size) {
+      unload(rolling);
+      return;
+    }
+    const time = win.__player?.getTime() ?? 0;
+    const page = new Map(
+      [...rootMedia("audio")].map((element) => [clipId(element), element]),
+    );
+    const from = time - STEADY_SECONDS;
+    expected = {
+      sounds: sounds.map((sound) => ({
+        ...sound,
+        src: srcOf(page.get(sound.id) ?? page.get(sound.like ?? "")),
+      })),
+      from,
+      until,
+      audio: placedSounds(from, until),
+    };
+    silenceGone();
+    if (!expected) {
+      unload(rolling);
+      return;
+    }
+    syncExpectedTimer();
+    const ready = expected.sounds.flatMap(
+      ({ id, like, src, start, duration, mediaStart }): PreviewSound[] => {
+        const twin = page.get(like ?? "");
+        if (!twin || !src) return [];
+        const template = document.createElement("template");
+        template.innerHTML = twin.outerHTML;
+        const copy = template.content.firstElementChild!;
+        copy.id = id;
+        copy.setAttribute("src", src);
+        return [
+          {
+            id,
+            html: copy.outerHTML,
+            values: {
+              "data-start": String(start),
+              "data-duration": String(duration),
+              "data-end": String(start + duration),
+              "data-media-start": String(mediaStart),
+            } as PreviewSound["values"],
+          },
+        ];
+      },
+    );
+    // The save repeats what the edit showed, and what rolls for it already goes on.
+    for (const sound of ready) {
+      const audio = takeEarlySound(sound, rolling);
+      if (audio) early.set(sound.id, audio);
+    }
+    unload(rolling);
+    if (playRequested)
+      void loadMovedSounds(ready, () => early === earlySounds, early);
   };
   /** Takes the sounds a request names, or those an Undo goes back to; false when the page keeps its own. */
   const takeSounds = async (data: object, signature: unknown) => {
@@ -3344,13 +3593,27 @@ function installPreviewBridge(
       joinSounds(sounds, mayRestart, loaded);
     let applied = take(loaded, goesBack && !playRequested);
     if (!applied && sounds && playRequested && request === soundRequest) {
-      const moved = await loadMovedSounds(sounds);
+      const moved = new Map<string, HTMLAudioElement>();
+      rollingSounds = moved;
+      // From here on the saved edit says what to load.
+      const early = earlySounds;
+      earlySounds = new Map(early);
+      early.clear();
+      const rolls = await loadMovedSounds(
+        sounds,
+        () => request === soundRequest,
+        moved,
+      );
       if (request === soundRequest)
-        applied = take(moved ?? (goesBack ? loaded : null), true);
-      if (moved) {
-        unload(moved);
-        if (rollingSounds === moved) rollingSounds = new Map();
-      }
+        applied = take(rolls ?? (goesBack ? loaded : null), true);
+      if (applied) for (const audio of moved.values()) heardEarly.delete(audio);
+      unload(moved);
+      if (rollingSounds === moved) rollingSounds = new Map();
+    }
+    if (applied && expected) {
+      // A newer edit may wait behind this one.
+      expected.audio = placedSounds(expected.from, expected.until);
+      if (!silenceGone()) forgetExpected();
     }
     if (loaded) unload(loaded);
     if (applied) {
@@ -3417,7 +3680,8 @@ function installPreviewBridge(
     if (!beneath.size) return;
     const present = new Set([...rootMedia("audio")].map(clipId));
     for (const [id, sound] of beneath) {
-      if (present.has(id) || rollingSounds.has(id)) continue;
+      if (present.has(id) || rollingSounds.has(id) || earlySounds.has(id))
+        continue;
       let spare = spareSounds.get(id);
       if (!spare) {
         const made = parseSound(sound);
@@ -3455,6 +3719,7 @@ function installPreviewBridge(
   };
   let residency: number | undefined;
   const syncAudioResidency = () => {
+    syncExpectedTimer();
     if (pipelineActive && playRequested && !retired) {
       residency ??= window.setInterval(() => residentAudio(false), 1000);
     } else {
@@ -3473,7 +3738,7 @@ function installPreviewBridge(
         if (
           node instanceof HTMLVideoElement &&
           node.isConnected &&
-          drawnByPipeline(node)
+          needsNoFile(node)
         )
           park(node);
     }
@@ -3483,7 +3748,7 @@ function installPreviewBridge(
     if (!pipelineActive) return false;
     let released = false;
     for (const video of rootMedia("video"))
-      if (drawnByPipeline(video) && !editPreloads.has(video)) park(video);
+      if (needsNoFile(video) && !editPreloads.has(video)) park(video);
       else if (parked.has(video)) {
         unpark(video, false);
         released = true;
@@ -5384,6 +5649,7 @@ function installPreviewBridge(
   );
   addEventListener("pagehide", () => {
     retired = true;
+    forgetExpected();
     syncAudioResidency();
     seekMutations.disconnect();
     seekAttributes.clear();
@@ -5466,6 +5732,15 @@ function installPreviewBridge(
         data.scale <= 1
       )
         adjustment.resize(data.scale);
+      return;
+    }
+    // What the timeline shows comes in here, ahead of the messages that wait behind its drawing.
+    if (data.action === "line") {
+      const [line] = event.ports;
+      if (line)
+        line.onmessage = ({ data }: MessageEvent<ExpectedLine>) => {
+          if (!retired) expectSounds(data.sounds, data.until);
+        };
       return;
     }
     // A mixer fader on its way, or a mute or solo: heard now, before it is saved. It never moves
@@ -7692,6 +7967,7 @@ function installPreviewBridge(
           let rest = data.time;
           if ("stop" in data && isStop(data.stop)) {
             playRequested = false;
+            syncAudioResidency();
             const player = win.__player;
             // HyperFrames' own pause would first show the frame its clock is in, which can be
             // later than the last one shown.

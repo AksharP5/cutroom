@@ -236,6 +236,14 @@ test("the volume also sets how loud a scrub sounds", async ({
   request,
 }) => {
   await page.setViewportSize({ width: 1720, height: 1050 });
+  // Scrubbing is silent until it is turned on.
+  await page.addInitScript(() => {
+    if (
+      window === window.top &&
+      localStorage.getItem("cutroom.audioScrubbing") === null
+    )
+      localStorage.setItem("cutroom.audioScrubbing", "true");
+  });
   await openTone(page, request, "Scrub volume");
   await seekFrame(page, 200);
   await page.getByRole("region", { name: "Viewer" }).click();

@@ -287,7 +287,7 @@ try {
     await words.first().click();
     const selectStart = performance.now();
     await expect(words.last()).toHaveText("word9999");
-    await words.last().click({ modifiers: ["Shift"] });
+    await words.last().click({ modifiers: ["ControlOrMeta"] });
     await expect(page.locator(".word-selected")).toHaveCount(10_000);
     const selectAllMs = performance.now() - selectStart;
     phase = "typing";

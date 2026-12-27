@@ -51,6 +51,7 @@ function go(
   composition: string,
   parents: readonly string[],
   frame?: (fps: Fps) => number,
+  onPositioned?: () => void,
 ) {
   const state = useTimeline.getState();
   if (state.projectId !== projectId || state.composition === composition)
@@ -68,8 +69,9 @@ function go(
   transport.suspend();
   const seek = () => {
     const { composition: open, view } = useTimeline.getState();
-    if (open === composition && view)
-      transport.seek(frame?.(view.timeline.fps) ?? left ?? 0);
+    if (open !== composition || !view) return;
+    transport.seek(frame?.(view.timeline.fps) ?? left ?? 0);
+    onPositioned?.();
   };
   const reading = showComposition(
     projectId,
@@ -346,6 +348,7 @@ export function openComposition(
   projectId: string,
   composition: string,
   seconds?: number,
+  onPositioned?: () => void,
 ) {
   const frame =
     seconds === undefined ? undefined : (fps: Fps) => toFrames(seconds, fps);
@@ -361,12 +364,11 @@ export function openComposition(
     return;
   }
   const index = parents.indexOf(composition);
-  if (index >= 0)
-    return go(projectId, composition, parents.slice(0, index), frame);
-  go(
-    projectId,
-    composition,
-    isTimelinePath(composition) ? [] : [parents[0] ?? open],
-    frame,
-  );
+  const nextParents =
+    index >= 0
+      ? parents.slice(0, index)
+      : isTimelinePath(composition)
+        ? []
+        : [parents[0] ?? open];
+  go(projectId, composition, nextParents, frame, onPositioned);
 }

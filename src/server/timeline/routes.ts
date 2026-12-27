@@ -904,8 +904,11 @@ export function createTimelineRoutes(
           ),
     };
     // Each command reads and writes the source map at the clip’s current frame.
+    const frame = compositionSize(current.parsed.root);
     const edited = canonicalTimeline(
-      (plan && format && placeScenes(plan.timeline, format, sizes)) ??
+      (plan &&
+        format &&
+        placeScenes(plan.timeline, format, sizes, undefined, frame)) ??
         applyAll(timelineBefore, batch.commands, {
           ripples,
           allRipples,
@@ -1067,7 +1070,6 @@ export function createTimelineRoutes(
       throw new TimelineError("unsupported", [...notices].join(" "));
     // Captions follow where their words play now, in the same undo step. A Script edit names
     // the captions it may take whole, and they follow it whatever their track allows.
-    const frame = compositionSize(current.parsed.root);
     const size =
       format && (format.width !== frame.width || format.height !== frame.height)
         ? { width: format.width, height: format.height }
@@ -1150,6 +1152,7 @@ export function createTimelineRoutes(
       if (exported) freezeExports.set(src, sourceUrl(composition, exported));
     }
     const readBack = {
+      mediaSizes: sizes,
       mediaLengths: lengths,
       silentMedia: silent,
       mediaFiles: files,
@@ -1210,7 +1213,16 @@ export function createTimelineRoutes(
     const scenes = batch.commands.flatMap((command) =>
       command.type === "setScene" && command.scene ? [command.scene] : [],
     );
-    if (agent && !captionFiles.length && scenes.length)
+    if (
+      agent &&
+      !captionFiles.length &&
+      scenes.some(
+        (scene) =>
+          scene === "inset" ||
+          ((scene === "side" || scene === "half") &&
+            frame.height > frame.width),
+      )
+    )
       for (const notice of cameraNotices(
         await placedCaptions(project, composition, writtenSource),
         written,

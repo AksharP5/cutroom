@@ -59,12 +59,14 @@ test.skipIf(!Bun.which("ffmpeg"))(
         height: 240,
         duration: 2,
       });
-      const mono = join(project.path, "mic.wav");
+      const mono = join(project.path, "mic.mkv");
       const stereo = join(project.path, "music.wav");
       await Promise.all([
         run([
           "ffmpeg",
           ...["-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=1:r=48000"],
+          "-af",
+          "asetnsamples=n=480,aselect='not(between(n,50,51))'",
           ...["-c:a", "pcm_s24le", mono],
         ]),
         run([
@@ -83,7 +85,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       await writeFile(
         join(project.path, "index.html"),
         `<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="2">
-          <audio id="mic" src="mic.wav" data-start="0" data-duration="1" data-track-index="0" data-volume="0.5" data-fade-in="0.25"></audio>
+          <audio id="mic" src="mic.mkv" data-start="0" data-duration="1" data-track-index="0" data-volume="0.5" data-fade-in="0.25"></audio>
           <audio id="music" src="music.wav" data-start="1" data-duration="1" data-track-index="1"></audio>
         </main>`,
       );
@@ -110,18 +112,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 
       const samples = async (path: string) => {
         const child = Bun.spawn(
-          [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-i",
-            path,
-            "-t",
-            "0.02",
-            "-f",
-            "s32le",
-            "-",
-          ],
+          ["ffmpeg", "-v", "error", "-i", path, "-f", "s32le", "-"],
           { stdout: "pipe" },
         );
         const raw = await new Response(child.stdout).arrayBuffer();
@@ -132,9 +123,13 @@ test.skipIf(!Bun.which("ffmpeg"))(
         samples(mono),
         samples(join(sound, "mic sound.wav")),
       ]);
-      expect(source.length).toBe(960);
-      expect(copied.filter((_, index) => index % 2 === 0)).toEqual(source);
-      expect(copied.filter((_, index) => index % 2 === 1)).toEqual(source);
+      // The two missing 10 ms packets leave silence on both channels.
+      expect(copied.length).toBe(2 * 48000);
+      const expected = new Int32Array(48000);
+      expected.set(source.subarray(0, 24000));
+      expected.set(source.subarray(24000), 24960);
+      expect(copied.filter((_, index) => index % 2 === 0)).toEqual(expected);
+      expect(copied.filter((_, index) => index % 2 === 1)).toEqual(expected);
       if (Bun.which("python3"))
         await run([
           "python3",

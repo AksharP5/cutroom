@@ -164,8 +164,8 @@ export interface TimelineClock {
   frame(): number;
   /** The way playback runs: 1 forward, -1 in reverse, 0 when stopped or scrubbing. */
   direction(): 1 | 0 | -1;
-  /** Calls back when the frame changes and at no other time, at most once per displayed frame. */
-  subscribe(listener: () => void): () => void;
+  /** Frame changes and explicit seeks call the listener. Playback can start on the same frame. */
+  subscribe(listener: () => void, onStart?: () => void): () => void;
 }
 export interface TimelinePin {
   id: string;
@@ -198,7 +198,7 @@ export interface TimelineProps {
   /** Clips to highlight while inspecting agent edits. */
   agentChanges?: ReadonlySet<string>;
   agentMarks?: readonly AgentMark[];
-  /** An agent span was clicked: select its clips so Changes lists the work. */
+  /** Jump to a cut or select the changed clips. */
   onOpenAgentSpan?(span: AgentSpan): void;
   /** What the agent said of a span's work, for its tooltip. */
   agentSpanLabel?(span: AgentSpan): Promise<string | null>;
@@ -762,10 +762,10 @@ const Ruler = memo(function Ruler({
     setRevealed(reveal);
     setFlash(reveal?.quiet ? null : reveal);
   }
-  // Ticks closer than their own width draw as one. Clustered before the view is cut, so a cut
-  // keeps its company as the ruler scrolls.
+  // Leave a hit width between cut marks so the ruler stays usable when zoomed out.
+  // Group before culling to keep the same cuts together while scrolling.
   const drawn = useMemo(
-    () => (inspecting ? clusterMarks(spans, tickWidth / ppf) : spans),
+    () => (inspecting ? clusterMarks(spans, (2 * tickWidth) / ppf) : spans),
     [inspecting, spans, tickWidth, ppf],
   );
   // Outside Review, Show and the change shortcuts briefly reveal just their target.
@@ -785,7 +785,8 @@ const Ruler = memo(function Ruler({
             span.from <= frames.to &&
             (inspecting || highlighted(span)),
         );
-  const wide = (span: AgentSpan) => (span.to - span.from) * ppf >= tickWidth;
+  const wide = (span: AgentSpan) =>
+    span.clips.length > 0 && (span.to - span.from) * ppf >= tickWidth;
   const spanKey = (span: AgentSpan) =>
     span.clips.length ? span.clips.join(" ") : `frame:${span.from}`;
   const spanButton = (span: AgentSpan, tick: boolean) => (
@@ -1412,10 +1413,22 @@ export function Timeline({
     pointerId: number;
     moves: AbortController;
     frame: number | null;
+    /** Where the pointer went down and where it is now. */
+    pressedX: number;
+    x: number;
+    /** The next step of a drag held at an edge. */
+    step: number;
+    steppedAt: number | null;
     /** A press that began on an agent span opens it unless the pointer travels. */
     press: { span: AgentSpan; x: number; y: number } | null;
   } | null>(null);
-  useEffect(() => () => scrubbing.current?.moves.abort(), []);
+  useEffect(
+    () => () => {
+      scrubbing.current?.moves.abort();
+      cancelAnimationFrame(scrubbing.current?.step ?? 0);
+    },
+    [],
+  );
 
   const { fps } = timeline;
   const beatFiles = useBeats(({ files }) => files);
@@ -1927,6 +1940,7 @@ export function Timeline({
       scroller.current,
       grid.current,
       header.current,
+      clock.frame,
       (flush, zooming = false, stretching = false) => {
         const state = created.state();
         publishProgrammeViewport({
@@ -2024,7 +2038,7 @@ export function Timeline({
       programmeViewport.setState(null, true);
       viewport.current = null;
     };
-  }, [sizes]);
+  }, [sizes, clock]);
 
   // Each composition opens at the zoom and scroll it was left at, also after a reload. Kept
   // before the new timeline is measured, while the viewport still holds the one being left.
@@ -2087,12 +2101,11 @@ export function Timeline({
     [timeline.clips, layout.rows, agentSpanLabel],
   );
 
-  // Only mounted points on this or the previous frame get a DOM write.
+  // Speed handles change when the visible clips change. Playback only has to check
+  // those handles, including any that a drag has moved since the last render.
+  const speedHandles = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const markSpeedPlayhead = useCallback((frame: number) => {
-    const matches = lanes.current?.querySelectorAll<HTMLElement>(
-      `[data-speed-frame="${frame}"], [data-speed-frame][data-on]`,
-    );
-    for (const point of matches ?? [])
+    for (const point of speedHandles.current ?? [])
       point.toggleAttribute(
         "data-on",
         Number(point.dataset.speedFrame) === frame,
@@ -2100,6 +2113,8 @@ export function Timeline({
   }, []);
 
   useLayoutEffect(() => {
+    speedHandles.current =
+      lanes.current?.querySelectorAll<HTMLElement>("[data-speed-frame]");
     markSpeedPlayhead(clock.frame());
   }, [clock, timeline, mounted, speedShown, markSpeedPlayhead]);
 
@@ -2118,7 +2133,7 @@ export function Timeline({
         viewport.current?.follow(frame, clock.direction());
     };
     write();
-    return clock.subscribe(write);
+    return clock.subscribe(write, () => viewport.current?.resumeFollow());
   }, [clock, markSpeedPlayhead]);
 
   useEffect(() => {
@@ -2134,11 +2149,7 @@ export function Timeline({
   function zoomTo(position: number, animate: boolean) {
     const view = viewport.current;
     if (!view) return;
-    view.zoomTo(
-      sliderToZoom(position, view.state().fit),
-      clock.frame(),
-      animate,
-    );
+    view.zoomTo(sliderToZoom(position, view.state().fit), animate);
   }
   function sliderPosition(event: PointerEvent<HTMLDivElement>) {
     const track = event.currentTarget.getBoundingClientRect();
@@ -2148,12 +2159,12 @@ export function Timeline({
   }
   function stepZoom(factor: number) {
     const view = viewport.current;
-    view?.zoomTo(view.state().ppf * factor, clock.frame());
+    view?.zoomTo(view.state().ppf * factor);
   }
   useKeymap({
     viewZoomSubZoomIn: () => stepZoom(ZOOM_STEP),
     viewZoomSubZoomOut: () => stepZoom(1 / ZOOM_STEP),
-    viewZoomSubZoomToFit: () => viewport.current?.toggleFit(clock.frame()),
+    viewZoomSubZoomToFit: () => viewport.current?.toggleFit(),
     cutroomZoomToSelection: () => {
       const span = selectedSpan(timeline, selection);
       if (span) viewport.current?.zoomToRange(span);
@@ -2181,20 +2192,28 @@ export function Timeline({
     // The transport binds the same keys; on the slider they zoom and nothing else.
     event.preventDefault();
     event.stopPropagation();
-    view.zoomTo(target, clock.frame());
+    view.zoomTo(target);
   }
 
-  function scrub(clientX: number) {
+  function scrub(seconds = 0) {
     const drag = scrubbing.current;
-    if (!drag) return;
-    const frame = Math.min(
-      frames,
-      viewport.current?.frameAtClient(clientX) ?? 0,
-    );
+    const at = drag && viewport.current?.dragTo(drag.x, drag.pressedX, seconds);
+    if (!at) return;
+    if (at.scrolling && !drag.step) {
+      drag.step = requestAnimationFrame((now) => {
+        drag.step = 0;
+        // A stall scrolls no further than a tenth of a second, so the playhead never leaps.
+        const seconds = Math.min(0.1, (now - (drag.steppedAt ?? now)) / 1000);
+        drag.steppedAt = now;
+        scrollScrub(seconds);
+      });
+    } else if (!at.scrolling) drag.steppedAt = null;
+    const frame = Math.min(frames, at.frame);
     if (drag.frame === frame) return;
     drag.frame = frame;
     onScrub(frame);
   }
+  const scrollScrub = useEffectEvent(scrub);
   const moveScrub = useEffectEvent((event: Event) => {
     const drag = scrubbing.current;
     if (
@@ -2209,13 +2228,15 @@ export function Timeline({
         SPAN_CLICK_SLOP
     )
       drag.press = null;
-    scrub(event.clientX);
+    drag.x = event.clientX;
+    scrub();
   });
   function endScrub(pointerId: number) {
     const drag = scrubbing.current;
     if (drag?.pointerId !== pointerId) return;
     scrubbing.current = null;
     drag.moves.abort();
+    cancelAnimationFrame(drag.step);
     onScrubEnd();
     return drag.press;
   }
@@ -2330,7 +2351,7 @@ export function Timeline({
                   if (event.currentTarget.hasPointerCapture(event.pointerId))
                     zoomTo(sliderPosition(event), false);
                 }}
-                onDoubleClick={() => viewport.current?.fit(clock.frame())}
+                onDoubleClick={() => viewport.current?.fit()}
                 onKeyDown={zoomKey}
               >
                 <i ref={zoomThumb} className="tl-zoom-thumb" />
@@ -2341,7 +2362,7 @@ export function Timeline({
           <div
             className="tl-ruler"
             ref={ruler}
-            title="Click or drag to move the playhead"
+            title="Click or drag to move the playhead. Middle-drag to pan."
             onPointerEnter={(event) => {
               if (
                 event.pointerType === "touch" ||
@@ -2394,6 +2415,10 @@ export function Timeline({
                 pointerId,
                 moves,
                 frame: null,
+                pressedX: event.clientX,
+                x: event.clientX,
+                step: 0,
+                steppedAt: null,
                 press: span
                   ? { span, x: event.clientX, y: event.clientY }
                   : null,
@@ -2407,7 +2432,7 @@ export function Timeline({
                 moveScrub,
                 { passive: true, signal: moves.signal },
               );
-              scrub(event.clientX);
+              scrub();
             }}
             onPointerUp={(event) => {
               const press = endScrub(event.pointerId);
@@ -2597,7 +2622,15 @@ export function Timeline({
               <div className="tl-scaled">
                 {rows.map((row) => (
                   <div
-                    className="tl-row"
+                    className="tl-row tl-clip-row"
+                    onPointerOver={(event) => {
+                      if (event.target instanceof HTMLElement)
+                        event.target.setAttribute("data-cursor-target", "");
+                    }}
+                    onPointerOut={(event) => {
+                      if (event.target instanceof HTMLElement)
+                        event.target.removeAttribute("data-cursor-target");
+                    }}
                     key={row.track.index}
                     data-row={row.track.index}
                     style={{ top: row.top, height: row.height }}

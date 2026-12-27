@@ -54,8 +54,10 @@ function withValues(clip: Clip, values: Steps): Clip {
   const first = sceneSteps[0]!.value;
   if (sceneSteps.length === 1) {
     if (typeof first === "string") return { ...rest, scene: first };
-    if (!clip.hasAudio || first.enabled === clip.enabled)
-      return { ...rest, ...first };
+    if (!clip.hasAudio || first.enabled === clip.enabled) {
+      const { portraitLayout: _layout, ...free } = withoutCloseUp(rest);
+      return { ...free, ...first };
+    }
   }
   return {
     ...rest,
@@ -82,7 +84,11 @@ export function released(clip: Clip, frame: Size): Clip {
   );
   const crop = (p: Placement) =>
     p.enabled ? (p.crop ?? null) : { ...NO_CROP, top: frame.height };
-  const { sceneSteps: _, ...rest } = clip;
+  const {
+    sceneSteps: _,
+    portraitLayout: _layout,
+    ...rest
+  } = withoutCloseUp(clip);
   if (placements.length === 1) {
     const only = placements[0]!.value;
     return { ...rest, ...only, enabled: rest.enabled, crop: crop(only) };
@@ -210,9 +216,10 @@ export function sceneRuns(
         const placement = scenePlacement(
           effective,
           angle.role,
-          angle.head ?? DEFAULT_HEAD,
+          angle.head ?? (clip.cameraCloseUp ? DEFAULT_HEAD : undefined),
           size,
           frame,
+          !!clip.portraitLayout,
         );
         return {
           frame: local,
@@ -269,13 +276,24 @@ export function paintScene(
   to: number,
   scene: Scene | null,
   runs: ReturnType<typeof sceneRuns> | undefined,
+  frame: Size | undefined,
 ): Clip {
   if (!scene && !clip.scene && !clip.sceneSteps) return clip;
   const start = Math.max(0, from - clip.start);
   const end = Math.min(clip.duration, to - clip.start);
+  // A partial edit on an old portrait clip must not reframe the untouched part.
+  if (
+    scene &&
+    frame &&
+    portrait(frame) &&
+    ((!clip.scene && !clip.sceneSteps) || (!start && end === clip.duration))
+  )
+    clip = { ...clip, portraitLayout: true };
   if (!clip.sceneSteps && !start && end === clip.duration) {
-    const { scene: _, ...rest } = clip;
-    return scene ? { ...rest, scene } : rest;
+    const { scene: _, ...rest } = withoutCloseUp(clip);
+    if (scene) return { ...rest, scene };
+    const { portraitLayout: _layout, ...free } = rest;
+    return free;
   }
   const steps = values(clip);
   const changes: Steps = [];
@@ -295,14 +313,17 @@ export function paintScene(
       if (run.frame > start && run.frame < end)
         changes.push({ frame: run.frame, value: run.placement });
   }
-  return withValues(clip, [
-    ...steps.filter((s) => s.frame < start),
-    ...changes,
-    ...(end < clip.duration || steps.some((s) => s.frame >= end)
-      ? [{ frame: end, value: valueAt(steps, end) }]
-      : []),
-    ...steps.filter((s) => s.frame > end),
-  ]);
+  return withValues(
+    scene && !start && end === clip.duration ? withoutCloseUp(clip) : clip,
+    [
+      ...steps.filter((s) => s.frame < start),
+      ...changes,
+      ...(end < clip.duration || steps.some((s) => s.frame >= end)
+        ? [{ frame: end, value: valueAt(steps, end) }]
+        : []),
+      ...steps.filter((s) => s.frame > end),
+    ],
+  );
 }
 export const SCENE_NAMES: Record<Scene, string> = {
   camera: "Camera",
@@ -371,8 +392,8 @@ const PORTRAIT_LAYOUT: Partial<typeof SCENE_LAYOUT> = {
   half: { camera: STACKED_CAMERA, screen: null },
 };
 
-export const sceneLayout = (scene: Scene, frame: Size) =>
-  (portrait(frame) && PORTRAIT_LAYOUT[scene]) || SCENE_LAYOUT[scene];
+export const sceneLayout = (scene: Scene, upright: boolean) =>
+  (upright && PORTRAIT_LAYOUT[scene]) || SCENE_LAYOUT[scene];
 
 /** The head box keeps this much room around it when the camera is raised toward 1:1. */
 const HEAD_ROOM = 1.1;
@@ -398,13 +419,15 @@ export type Placement = Pick<Clip, "enabled"> &
 export function scenePlacement(
   scene: Scene,
   role: Role,
-  head: Box,
+  head: Box | undefined,
   source: Size,
   frame: Size,
+  upright = portrait(frame),
 ): Placement {
-  const box = sceneLayout(scene, frame)[role];
+  const box = sceneLayout(scene, upright)[role];
   if (!box) return { enabled: false };
-  const upright = portrait(frame);
+  // A full-frame camera without a chosen subject needs no push-in, even on a smaller timeline.
+  head ??= scene === "camera" ? FULL : DEFAULT_HEAD;
   const fit = Math.min(
     frame.width / source.width,
     frame.height / source.height,
@@ -486,12 +509,16 @@ export function scenePlacement(
       const placed = start
         ? round(start - middle - scaled(before), PIXEL_DECIMALS)
         : offset;
-      const end = middle + (frameLength - placed - middle) / scale;
-      return {
-        offset: placed || null,
-        before,
-        after: inside(frameLength - end),
-      };
+      // Phone dimensions can share only one or two whole-pixel steps with the fitted picture.
+      // Keep the intended framing when snapping the divider would move the subject.
+      if (Math.abs(placed - offset) <= 1) {
+        const end = middle + (frameLength - placed - middle) / scale;
+        return {
+          offset: placed || null,
+          before,
+          after: inside(frameLength - end),
+        };
+      }
     }
     return {
       offset: offset || null,
@@ -671,7 +698,7 @@ export function sceneFlashes(timeline: Pick<Timeline, "clips" | "sources">) {
   });
 }
 
-function samePlacement(clip: Placement, placed: Placement): boolean {
+export function samePlacement(clip: Placement, placed: Placement): boolean {
   if (clip.enabled !== placed.enabled) return false;
   if (!placed.enabled) return true;
   if (
@@ -693,6 +720,57 @@ function samePlacement(clip: Placement, placed: Placement): boolean {
   );
 }
 
+/** A file's old automatic Camera placement, only when visibly different from today's. */
+export function cameraCloseUps(
+  sources: Timeline["sources"],
+  frame: Size,
+  measured?: ReadonlyMap<string, Size>,
+) {
+  const byFile = new Map<string, Placement | null>();
+  return (src: string | null, upright = false) => {
+    if (!src) return;
+    const key = upright ? `portrait\0${src}` : src;
+    const known = byFile.get(key);
+    if (known !== undefined) return known;
+    const source = sources?.[src];
+    if (source?.role !== "camera" || source.head) return;
+    const size = source.size ?? measured?.get(src);
+    if (!size) return;
+    const close = scenePlacement(
+      "camera",
+      "camera",
+      DEFAULT_HEAD,
+      size,
+      frame,
+      upright,
+    );
+    const wide = scenePlacement(
+      "camera",
+      "camera",
+      undefined,
+      size,
+      frame,
+      upright,
+    );
+    const placement = samePlacement(close, wide) ? null : close;
+    byFile.set(key, placement);
+    return placement;
+  };
+}
+
+function withoutCloseUp(clip: Clip): Clip {
+  if (!clip.cameraCloseUp) return clip;
+  const { cameraCloseUp: _, ...rest } = clip;
+  return rest;
+}
+
+/** Setting or resetting a head box replaces the framing of every Camera shot from that source. */
+export function resetCameraFraming(clips: Clip[], src: string) {
+  return clips.some((clip) => clip.cameraCloseUp && clip.src === src)
+    ? clips.map((clip) => (clip.src === src ? withoutCloseUp(clip) : clip))
+    : clips;
+}
+
 /**
  * Writes every scene's fields into its clips. A piece without an overlapping linked angle
  * shows the angle it has, full frame. A source's stored size wins over `sizes`, measured by the
@@ -704,6 +782,7 @@ export function placeScenes(
   frame?: Size,
   sizes?: ReadonlyMap<string, Size>,
   before?: Timeline,
+  previousFrame?: Size,
 ): Timeline {
   const { sources, clips } = timeline;
   if (!frame) return timeline;
@@ -717,6 +796,7 @@ export function placeScenes(
   if (!hasScene) return timeline;
   const partners = scenePartners(timeline);
   const placements = new Map<string, Placement>();
+  const closeUp = cameraCloseUps(sources, frame, sizes);
   let runs: ReturnType<typeof sceneRuns> | undefined;
   // A layout that shows an angle hidden with its own sound keeps that sound off by muting it.
   const shown = (clip: Clip): Clip =>
@@ -748,7 +828,14 @@ export function placeScenes(
         !!size &&
         samePlacement(
           other,
-          scenePlacement("side", "screen", DEFAULT_HEAD, size, frame),
+          scenePlacement(
+            "side",
+            "screen",
+            DEFAULT_HEAD,
+            size,
+            frame,
+            !!other.portraitLayout,
+          ),
         )
       );
     }) &&
@@ -759,7 +846,35 @@ export function placeScenes(
     nextClips[i] = clip;
   };
   for (let i = 0; i < clips.length; i++) {
-    const clip = clips[i]!;
+    let clip = clips[i]!;
+    if (
+      previousFrame &&
+      portrait(previousFrame) !== portrait(frame) &&
+      (clip.scene || clip.sceneSteps)
+    ) {
+      const { portraitLayout: _, ...rest } = clip;
+      clip = portrait(frame) ? { ...rest, portraitLayout: true } : rest;
+      replace(i, clip);
+    }
+    // A split or trim can leave only the other layouts on a piece. The close-up belongs
+    // to the saved picture, so it must not follow a piece that no longer shows it.
+    if (clip.cameraCloseUp) {
+      const close = closeUp(clip.src, clip.portraitLayout);
+      if (
+        !close ||
+        (clip.scene !== "camera" &&
+          !(runs ??= sceneRuns(timeline, frame, sizes))(clip).some(
+            ({ frame: local, value, placement }) =>
+              local >= 0 &&
+              local < clip.duration &&
+              typeof value === "string" &&
+              samePlacement(placement, close),
+          ))
+      ) {
+        clip = withoutCloseUp(clip);
+        replace(i, clip);
+      }
+    }
     // A layout held as one scene goes back to the scene itself once nothing needs it held.
     const kept = clip.sceneSteps && compact(clip.sceneSteps);
     const only =
@@ -795,15 +910,19 @@ export function placeScenes(
     }
     const { sceneSteps: _, ...rest } = clip;
     const scalar = only ? { ...rest, scene: only } : clip;
-    const cacheKey = `${scene}\0${clip.src}`;
-    let placed = placements.get(cacheKey);
+    const cacheKey = `${scene}\0${clip.portraitLayout ?? false}\0${clip.src}`;
+    let placed =
+      clip.cameraCloseUp && scene === "camera"
+        ? closeUp(clip.src, clip.portraitLayout)
+        : placements.get(cacheKey);
     if (!placed) {
       placed = scenePlacement(
         scene,
         role,
-        source.head ?? DEFAULT_HEAD,
+        source.head,
         size,
         frame,
+        !!clip.portraitLayout,
       );
       placements.set(cacheKey, placed);
     }

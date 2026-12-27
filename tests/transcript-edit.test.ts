@@ -28,6 +28,7 @@ import { encodePeaks, peakSampleRate } from "../src/server/media/peaks";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
 import { cutMarks } from "../src/server/transcript/cuts";
+import { speechInput } from "../src/server/transcript/audio";
 import { missingWords } from "../src/server/transcript/gaps";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { listMedia } from "../src/server/projects/media";
@@ -396,6 +397,60 @@ test("words a cut took with their whole clip come back before the next piece of 
     await fixture.close();
   }
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "Whisper and Find missing words hear the same gap on the recording's clock",
+  async () => {
+    const fixture = await projectFixture();
+    try {
+      const path = join(fixture.directory, "talk.mkv");
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.25:s=48000:d=2",
+        "-af",
+        "asetnsamples=n=480,aselect='not(between(n,100,101))'",
+        "-c:a",
+        "pcm_s24le",
+        path,
+      ]);
+      const signal = new AbortController().signal;
+      const samples = async (window?: { start: number; end: number }) => {
+        const input = await speechInput(
+          path,
+          fixture.directory,
+          signal,
+          window,
+        );
+        return execFileSync("ffmpeg", [
+          "-v",
+          "error",
+          "-i",
+          input,
+          "-f",
+          "s16le",
+          "-",
+        ]);
+      };
+      const full = await samples();
+      const bytesPerSecond = 16000 * 2;
+      const at = (seconds: number) =>
+        full.readInt16LE(Math.round(seconds * bytesPerSecond));
+      expect(full.byteLength).toBe(2 * bytesPerSecond);
+      expect(at(0.99)).toBe(8192);
+      expect(at(1.01)).toBe(0);
+      expect(at(1.03)).toBe(8192);
+      expect(await samples({ start: 0.5, end: 1.5 })).toEqual(
+        full.subarray(0.5 * bytesPerSecond, 1.5 * bytesPerSecond),
+      );
+    } finally {
+      await fixture.close();
+    }
+  },
+);
 
 const localMedia = process.env.CUTROOM_TRANSCRIBE_TEST_MEDIA;
 test.skipIf(!localMedia)(

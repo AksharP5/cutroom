@@ -10,6 +10,7 @@ import { renameWithRetry } from "@hyperframes/core/rename-retry";
 import { removeScratch } from "@hyperframes/core/remove-scratch";
 import { join, dirname, isAbsolute, relative } from "path";
 import { parseHTML } from "@hyperframes/parsers/linkedom";
+import { audioClockFilter } from "@hyperframes/parsers/media-streams";
 import {
   extractAudioMetadata,
   ffmpegSeekSeconds,
@@ -760,7 +761,7 @@ export function exactAudioRead(
   file: Pick<
     AudioMetadata,
     "startSeconds" | "latestStreamLeadSeconds" | "roundedAudioStartSeconds"
-  >,
+  > & Partial<Pick<AudioMetadata, "audioCodec">>,
 ) {
   const time = (value: number) => String(Number(value.toFixed(6)));
   const seek = from - SEEK_PREROLL;
@@ -776,7 +777,7 @@ export function exactAudioRead(
         : [packetGridFilter(file.roundedAudioStartSeconds)]),
       `atrim=start=${time(at)}:end=${time(at + seconds)}`,
       `asetpts=PTS-${time(at)}/TB`,
-      "aresample=async=1:first_pts=0",
+      audioClockFilter(file.audioCodec),
     ].join(","),
   };
 }

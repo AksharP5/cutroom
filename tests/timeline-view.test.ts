@@ -260,7 +260,7 @@ test("a pixel maps to the frame under it and zoom holds the anchor frame still",
   expect(scrollForAnchor(5, 400, 8)).toBe(0);
 });
 
-test("zooming in from a wide fit keeps the frame under the cursor, though the scroller keeps whole pixels", () => {
+test("zooming in from a wide fit keeps the anchor frame still, though the scroller keeps whole pixels", () => {
   // Ten minutes fitted in 976px is 0.054 px per frame: one pixel of scroll is 18 frames.
   const anchor = 613;
   let ppf = fitPpf(18_000, 1_008, fps30);
@@ -1175,18 +1175,24 @@ test("viewport zoom skips duplicate scroll notifications while preserving anchor
 
   try {
     let changes = 0;
-    const view = createViewport(scroller, grid, header, () => {
-      changes++;
-    });
+    const anchorFrame = 7_425;
+    const view = createViewport(
+      scroller,
+      grid,
+      header,
+      () => anchorFrame,
+      () => {
+        changes++;
+      },
+    );
     view.measure({ frames: 18_000, fps: fps30, footage: true });
     expect(changes).toBe(1);
 
-    // Zooming in around x=400 keeps that frame pinned and ignores the browser's matching scroll event.
-    const anchor = 400;
-    const anchorFrame = view.frameAtClient(120 + anchor);
+    // Keep the playhead pinned and ignore the browser's matching scroll event.
+    const anchor = anchorFrame * view.state().ppf;
     changes = 0;
     for (let step = 0; step < 6; step++) {
-      view.zoomBy(1.27, anchor);
+      view.zoomTo(view.state().ppf * 1.27, false);
       emit("scroll");
     }
     expect(changes).toBe(6);
@@ -1194,8 +1200,7 @@ test("viewport zoom skips duplicate scroll notifications while preserving anchor
     const afterZoom = view.state();
     expect(
       Math.abs(
-        (view.placement().scroll + anchor) / afterZoom.ppf -
-          anchor / fitPpf(18_000, 1000, fps30),
+        (view.placement().scroll + anchor) / afterZoom.ppf - anchorFrame,
       ),
     ).toBeLessThan(1e-6);
     expect(
@@ -1207,15 +1212,33 @@ test("viewport zoom skips duplicate scroll notifications while preserving anchor
     // Zooming back out to Fit lands at scroll 0 without duplicate notifications.
     changes = 0;
     for (let step = 0; step < 8; step++) {
-      view.zoomBy(1 / 1.27, anchor);
+      view.zoomTo(view.state().ppf / 1.27, false);
       emit("scroll");
     }
     expect(view.state().frames.from).toBe(0);
     expect(changes).toBeLessThanOrEqual(6);
 
-    // Zoom in again and verify follow() still notifies when its scroll event arrives.
-    view.zoomBy(4, anchor);
+    // Pan the playhead off screen and zoom again before the scroll event arrives.
+    view.zoomTo(view.state().ppf * 4, false);
     emit("scroll");
+    scroller.scrollLeft = 0;
+    view.zoomTo(view.state().ppf * 1.5);
+    expect(anchorFrame * view.state().ppf - scroller.scrollLeft).toBeCloseTo(
+      500,
+      0,
+    );
+    emit("scroll");
+
+    // The playhead has not moved. A seek still needs to reveal it after a pan in this frame.
+    scroller.scrollLeft = 0;
+    view.follow(anchorFrame, 0);
+    expect(anchorFrame * view.state().ppf - scroller.scrollLeft).toBeCloseTo(
+      500,
+      0,
+    );
+    emit("scroll");
+
+    // Verify follow() still notifies when its scroll event arrives.
     const publishedAt = scroller.scrollLeft;
     changes = 0;
     view.follow(12_000, 0);

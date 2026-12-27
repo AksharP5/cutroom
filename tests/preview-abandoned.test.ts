@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { PREVIEW_FRAME_TIMEOUT } from "../src/shared/preview";
 
 type Listener = (event: { source: unknown; data: unknown }) => void;
 const listeners = new Set<Listener>();
@@ -138,6 +139,39 @@ test("late replies to abandoned requests stay quiet; current and unsolicited err
   deliver({ id: abandonedId, error: "dup" });
   expect(viewerError()).toBe("dup");
   preview.dispose();
+});
+
+test("a late seek cannot rewind the clock or put a timeout back after recovery", async () => {
+  const preview = connectPreview(frame, {
+    onUnload() {},
+    onRampFailure() {},
+    mixScope: { projectId: "take", composition: "index.html" },
+  });
+  try {
+    const activating = preview.activate();
+    deliver({ id: await answer("paint") });
+    await activating;
+    preview.present();
+    preview.player.seek(1);
+    const stale = await answer("seek");
+    preview.player.seek(2);
+    deliver({ id: await answer("seek"), error: PREVIEW_FRAME_TIMEOUT });
+    expect(useWorkspace.getState().editorErrors.previewFrame).toBe(
+      PREVIEW_FRAME_TIMEOUT,
+    );
+    preview.player.seek(3);
+    deliver({ id: await answer("seek"), state: { ...state, time: 3 } });
+    expect(useWorkspace.getState().editorErrors.previewFrame).toBeNull();
+    deliver({
+      id: stale,
+      error: PREVIEW_FRAME_TIMEOUT,
+      state: { ...state, time: 1 },
+    });
+    expect(preview.player.time()).toBe(3);
+    expect(viewerError()).not.toBe(PREVIEW_FRAME_TIMEOUT);
+  } finally {
+    preview.dispose();
+  }
 });
 
 test("an abandoned mix confirmation cannot replace the current playing level", async () => {

@@ -534,3 +534,44 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
   },
   60_000,
 );
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "a short gap in an MKV recording leaves the speech after it in sync",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gap-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "");
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.25|0.25:s=48000:d=1",
+        "-af",
+        "asetnsamples=n=480,aselect='not(between(n,50,51))'",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s24le",
+        join(dir, "gap.mkv"),
+      ]);
+      const pcm = await mixed(
+        dir,
+        "dropout",
+        [60, 1],
+        60,
+        audio("voice", "0", 'data-duration="1"', "0", "gap.mkv"),
+      );
+      expect(pcm[23999]).toBe(8192);
+      expect(pcm.subarray(24000, 24960).every((value) => value === 0)).toBe(
+        true,
+      );
+      expect(pcm[24960]).toBe(8192);
+      expect(pcm[47999]).toBe(8192);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);

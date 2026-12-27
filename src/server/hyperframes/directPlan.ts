@@ -40,6 +40,7 @@ import {
 } from "../../shared/timeline/regionStyle.ts";
 import {
   SCENE_ATTRIBUTE,
+  PORTRAIT_LAYOUT,
   STEPS,
   parseComposition,
   trackStackingStyle,

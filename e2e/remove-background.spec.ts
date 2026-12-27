@@ -334,6 +334,38 @@ test("removes a replacement take's background in the viewer and the MP4, and kee
     .toBe(false);
 });
 
+test("keeping one clip's background lets another timeline finish the same cutout", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithSubject(request);
+  const endpoint = `/api/cutroom/projects/${project.id}/mattes`;
+  const status = async () =>
+    MatteStatusSchema.parse(await (await request.get(endpoint)).json());
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await page.locator('.tl-clip[data-clip="subject"]').click();
+  const background = page.getByRole("radiogroup", { name: "Background" });
+  await background.getByRole("radio", { name: "Remove" }).click();
+  await expect(page.locator(".matte-status")).toContainText("Removing");
+
+  const timeline = await readFile(join(project.path, "index.html"), "utf8");
+  await writeFile(join(project.path, "promo.html"), timeline);
+  const promo = await request.post(endpoint + "/sync?composition=promo.html");
+  expect(promo.ok()).toBe(true);
+  const [job] = MatteStatusSchema.parse(await promo.json()).jobs;
+  expect(job?.status).toBe("running");
+  const released = page.waitForResponse((response) =>
+    response.url().includes(endpoint + "/sync"),
+  );
+  await background.getByRole("radio", { name: "Keep" }).click();
+  await expect(background.getByRole("radio", { name: "Keep" })).toBeChecked();
+  await released;
+  await expect
+    .poll(async () => (await status()).jobs, { timeout: 15_000 })
+    .toMatchObject([{ id: job!.id, status: "done", done: 120 }]);
+});
+
 test("a cutout shows when its job ends, even if its matte was listed first", async ({
   page,
   request,
@@ -824,7 +856,7 @@ test("Shrink and Soften draw while they move, save once, and match the MP4; Show
   await expect.poll(saved).toEqual({ shrink: 1, soften: 1 });
 
   // A drag let go where it began leaves no draft over the edge Redo brings back.
-  await page.locator('.tl-clip[data-clip="subject"]').click();
+  await expect(shrink).toHaveValue("1");
   await page.mouse.move(toward(1.5), track.y + track.height / 2);
   await page.mouse.down();
   await page.mouse.move(toward(4), track.y + track.height / 2, { steps: 4 });
@@ -834,13 +866,11 @@ test("Shrink and Soften draw while they move, save once, and match the MP4; Show
   await page.locator(".tl-scroll").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Control+Shift+z");
   await expect.poll(saved).toEqual({ shrink: dragged, soften: 1 });
-  await page.locator('.tl-clip[data-clip="subject"]').click();
   await expect(page.locator(".matte-slider output").first()).toHaveText(
     `${dragged} px`,
   );
 
   // Show matte draws the clip's matte in black and white until the selection moves.
-  await page.locator('.tl-clip[data-clip="subject"]').click();
   await page.getByRole("button", { name: "Show matte" }).click();
   await expect(
     page.getByRole("button", { name: "Show matte" }),

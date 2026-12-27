@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { parseHTML } from "linkedom";
+import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
+import { soundResponse } from "../src/server/hyperframes/soundPreview";
 import { createProjectStore } from "../src/server/projects/store";
 import { createReviewService } from "../src/server/projects/review";
 import { PreviewSoundsSchema } from "../src/shared/preview";
@@ -425,7 +427,7 @@ test.each<
 ])("%s leaves the sounds to a fresh page", async (...args) => {
   const [, before, after, files, saved] = args;
   const { response } = await readings(before, after, files, saved);
-  expect(response.status).toBe(409);
+  expect(response.status).toBe(204);
 });
 
 test("an Undo gives back the loaded page's own mix, and only the page that holds it", async () => {
@@ -437,7 +439,7 @@ test("an Undo gives back the loaded page's own mix, and only the page that holds
   const { signature } = PreviewSoundsSchema.parse(await undone.clone().json());
   expect(signature).toBe(loaded.signature);
   expect(await played(undone)).toEqual(loaded.sounds);
-  expect((await read("another page's mix")).status).toBe(409);
+  expect((await read("another page's mix")).status).toBe(204);
 });
 
 test("only an edit to sounds alone needs no other page", async () => {
@@ -477,4 +479,69 @@ test("a paused update the page may not have taken leaves its own sounds readable
   const timing = await app.request(`${loaded.url}&cutroom-timing=1`);
   expect(timing.status).toBe(200);
   expect(await played(await read())).toEqual((await load("fresh")).sounds);
+});
+
+test("a page moved in place by a paused cut can still take the next cut's sounds", async () => {
+  const cut = (at: number) =>
+    page([
+      sound("voice", 0, at),
+      sound("voice-2", at, 8 - at, { "media-start": at + 1 }),
+      sound("music", 0, 8 + at),
+    ]);
+  const { loaded, read, load, write } = await readings(
+    page([sound("voice", 0, 8), sound("music", 0, 8)]),
+    cut(4),
+  );
+  const timing = await app.request(`${loaded.url}&cutroom-timing=1`);
+  const { mix } = z
+    .object({ mix: z.object({ signature: z.string() }) })
+    .parse(await timing.json());
+  expect(mix.signature).not.toBe(loaded.signature);
+  await write({ "index.html": cut(3) });
+  expect(await played(await read(mix.signature))).toEqual(
+    (await load("fresh")).sounds,
+  );
+});
+
+test("a clip's sound arrives in short replies that add up to the file, so none holds a connection open", async () => {
+  const project = await store.create({ name: "Long sound" });
+  const artifact = join(root, "long.wav");
+  const bytes = Buffer.alloc(2_500_000, "cutroom sound");
+  await writeFile(artifact, bytes);
+  const state = { status: "done", progress: 1 } as const;
+  const media = { sound: async () => ({ artifact, format: "wav", state }) };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request) =>
+      (await soundResponse(
+        media,
+        project,
+        "take.mp4",
+        request.headers.get("range") ?? undefined,
+      ))!,
+  });
+  try {
+    const parts: Buffer[] = [];
+    for (let read = 0; read < bytes.length;) {
+      const reply = await fetch(server.url, {
+        headers: { range: `bytes=${read}-` },
+      });
+      const part = Buffer.from(await reply.arrayBuffer());
+      expect(reply.status).toBe(206);
+      expect(reply.headers.get("content-range")).toBe(
+        `bytes ${read}-${read + part.length - 1}/${bytes.length}`,
+      );
+      expect(part.length).toBeLessThanOrEqual(1024 * 1024);
+      parts.push(part);
+      read += part.length;
+    }
+    expect(Buffer.concat(parts).equals(bytes)).toBe(true);
+    const past = await fetch(server.url, {
+      headers: { range: `bytes=${bytes.length}-` },
+    });
+    expect(past.status).toBe(416);
+  } finally {
+    await server.stop(true);
+  }
 });

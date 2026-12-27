@@ -1,16 +1,12 @@
+import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { ProjectRateSchema } from "./projectFormat.ts";
 
 export const MediaInfoSchema = z.object({
   channels: z.number().int().positive().optional(),
   duration: z.number().positive().optional(),
-  /**
-   * The file a stream copy of a video's one sound track keeps every sample of, on the video's
-   * clock, which the preview plays alone: M4A for AAC or MP3 (it keeps their timestamps and
-   * priming trim) in MP4 or QuickTime, WAV for little-endian PCM starting at zero in MP4,
-   * QuickTime or Matroska.
-   */
-  soundCopy: z.enum(["m4a", "wav"]).optional(),
+  /** M4A keeps AAC/MP3 timestamps. WAV needs the source PCM codec to fill gaps with silence. */
+  soundCopy: z.union([z.literal("m4a"), z.enum(WAV_CODECS)]).optional(),
   video: z
     .object({
       width: z.number().int().positive(),

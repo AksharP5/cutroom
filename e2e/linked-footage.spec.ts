@@ -13,8 +13,9 @@ import { menuRow } from "./menus";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
 
-async function playingCamera(
-  page: Page,
+const roles = ["camera", "screen"] as const;
+
+async function linkedTake(
   request: APIRequestContext,
   baseURL: string | undefined,
 ) {
@@ -44,7 +45,6 @@ async function playingCamera(
     });
     await expect(result).toBeOK();
   };
-  const roles = ["camera", "screen"] as const;
   for (const role of roles)
     await promisify(execFile)("ffmpeg", [
       "-v",
@@ -99,6 +99,15 @@ async function playingCamera(
     { type: "setScene", from: 0, to: 390, scene: "screen" },
     { type: "setScene", from: 390, to: 540, scene: "camera" },
   ]);
+  return { id, read, edit };
+}
+
+async function playingCamera(
+  page: Page,
+  request: APIRequestContext,
+  baseURL: string | undefined,
+) {
+  const { id, read, edit } = await linkedTake(request, baseURL);
   await page.goto(`/#project/${id}`);
   await waitForPreview(page, { timing: true });
   const live = page.locator("iframe[data-live]");
@@ -363,4 +372,64 @@ test("a live Camera switch, track gain and combined restore keep one playing doc
   expect(await origin()).toBe(loaded);
   await edit([{ type: "setClip", clipId: "sound", volume: 0.6 }]);
   await expect.poll(origin).not.toBe(loaded);
+});
+
+test("restoring a linked scene in Script keeps the preview and plays the restored shot", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { id, edit } = await linkedTake(request, baseURL);
+  // Leave a two-second shot between two cuts. Removing its word removes all three linked clips.
+  await edit([
+    {
+      type: "removeRanges",
+      ripple: true,
+      ranges: [
+        { from: 60, to: 66 },
+        { from: 126, to: 132 },
+      ],
+    },
+  ]);
+  const imported = await request.post(
+    `/api/cutroom/projects/${id}/transcripts/import`,
+    {
+      headers: { origin: new URL(baseURL!).origin },
+      data: {
+        mediaPath: "sound.m4a",
+        words: [
+          { id: "one", text: "Before", start: 0.1, end: 1.9 },
+          { id: "two", text: "Detail", start: 2.2, end: 4.2 },
+          { id: "three", text: "After", start: 4.4, end: 5.8 },
+        ],
+      },
+    },
+  );
+  await expect(imported).toBeOK();
+  await page.goto(`/#project/${id}`);
+  await waitForPreview(page, { timing: true });
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const word = panel.getByRole("button", { name: "Detail", exact: true });
+  const stage = page.locator(".edit-stage");
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  const before = await stage.getAttribute("data-preview-ready");
+  await word.click({ modifiers: ["Shift"] });
+  await expect(word).toHaveClass(/word-cut/);
+  await waitForPreview(page, { timing: true, after: before });
+
+  const live = page.locator("iframe[data-live]");
+  const original = await live.getAttribute("src");
+  const shot = live
+    .contentFrame()
+    .locator(':is(video,audio)[data-start="2"][data-media-start="2.2"]');
+  await expect(shot).toHaveCount(0);
+  await word.click({ modifiers: ["Shift"] });
+  await expect(word).not.toHaveClass(/word-cut/);
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(shot).toHaveCount(3);
+  expect(await live.getAttribute("src")).toBe(original);
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
 });

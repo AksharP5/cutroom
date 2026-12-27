@@ -246,7 +246,8 @@ test("the clip menu acts on the selection through the same edits as the keys", a
   ).toBeFocused();
 
   // Sound alone has no speed to show or reset, so its Speed group is dimmed and the keys pass it.
-  await timeline.locator('[data-clip="picture"]').click();
+  await page.keyboard.press("Control+4");
+  await expect(timeline.locator("[data-clip].selected")).toHaveCount(2);
   await page.keyboard.press("Control+Alt+l");
   await expect
     .poll(async () => (await read()).clips.every((clip) => !clip.link))

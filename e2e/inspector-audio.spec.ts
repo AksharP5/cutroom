@@ -80,6 +80,7 @@ test("linked inspector audio edits, fades, undo, MCP marks and preview/export le
     "Picture",
   );
   await expect(gain).toHaveValue("0.0 dB");
+  await page.keyboard.press("Shift+A");
   await page.locator('[data-clip="sound"]').click();
   await expect(inspector.locator(".inspector-clip strong")).toHaveText(
     "Picture",
@@ -506,6 +507,7 @@ test("linked Changes has one row per history entry and keeps review and session 
     )
     .toBe(true);
   // Changes follows the audio controls and is open on the selected clip.
+  await page.keyboard.press("Shift+A");
   await page.locator('[data-clip="sound"]').click();
   await expect(history).toBeVisible();
   const [changesTop, audioTop] = await Promise.all([
