@@ -39,8 +39,13 @@ import {
 } from "../api";
 import { agentSpans, clipName, trackRows } from "../timeline/math";
 import type { FrameRange } from "../timeline/math";
-import { emptySelection, pruneSelection } from "../timeline/selection";
-import type { Selection } from "../timeline/selection";
+import { keyframeTarget, pickKeyframes } from "../timeline/keyframeGroup";
+import {
+  emptySelection,
+  keyframeKey,
+  pruneSelection,
+} from "../timeline/selection";
+import type { KeyframeKey, Selection } from "../timeline/selection";
 import { reportEditorError, showToast, useWorkspace } from "../workspace";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { pasteAttributes } from "./pasteAttributes";
@@ -77,6 +82,7 @@ import {
   heldKeyEpoch,
   showHudRefusal,
 } from "./hud";
+import { closingTime } from "./talk";
 import { transport, useTransport } from "./transport";
 import { keepCaptionLines } from "./nearbyCaptions";
 import { NearbyCaptionsSchema } from "../../shared/captionLines";
@@ -106,7 +112,8 @@ export const compositionName = (path: string) =>
     : (path.split("/").at(-1) ?? path).replace(/\.html?$/i, "");
 
 const clipboards = new Map<string, readonly Clip[]>();
-const clipboardIds = new Map<string, string>();
+type Clipboard = string | ReturnType<typeof pickKeyframes>;
+const clipboardByProject = new Map<string, Clipboard>();
 const clipboardSources = new Map<
   string,
   { id: string; fps: Timeline["fps"] }
@@ -514,6 +521,20 @@ export function savedView() {
     ? view
     : null;
 }
+/** Tracks a notice named for having their sound cut, by composition, while the project is open. */
+const toldTracks = new Map<string, Set<number>>();
+export const tracksTold = (composition: string): ReadonlySet<number> =>
+  toldTracks.get(composition) ?? new Set();
+
+/** Says what an accepted edit left out or cut, and remembers the tracks it names. */
+export function showEditNote(
+  composition: string,
+  notice: string,
+  tracks: readonly number[] = [],
+) {
+  toldTracks.set(composition, new Set([...tracksTold(composition), ...tracks]));
+  showToast(notice, null, { tone: "info", transient: true });
+}
 /** Only this tab's uninterrupted In/Out saves may carry a first-drop offer forward. */
 let rangeEdits: { from: string; to: string } | undefined;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */
@@ -913,6 +934,7 @@ export function openTimeline(
   confirmed = null;
   rangeEdits = undefined;
   answers.clear();
+  toldTracks.clear();
   historyPictures.clear();
   stepsShown = [];
   pending = [];
@@ -2648,8 +2670,24 @@ export function stepHistory(
   return run;
 }
 
-/** Whether clips have been copied in this project, so a paste has something to place. */
-export const hasClipboard = (projectId: string) => clipboardIds.has(projectId);
+export function clipboardKind(projectId: string) {
+  const item = clipboardByProject.get(projectId);
+  return typeof item === "string" ? "clips" : item ? "keyframes" : false;
+}
+
+/** Copy in press order, even if an earlier clip copy is still waiting on the server. */
+export function copyKeyframes(
+  projectId: string,
+  clip: Clip,
+  keys: ReadonlySet<KeyframeKey>,
+) {
+  const picked = pickKeyframes(clip, keys);
+  const first = Math.min(...picked.map(({ frame }) => frame));
+  const copied = picked.map((key) => ({ ...key, frame: key.frame - first }));
+  clipboardTask = clipboardTask.then(() => {
+    clipboardByProject.set(projectId, copied);
+  });
+}
 
 /** The last cut or paste, from its press until its edit is on screen or refused. */
 let clipboardEditing: { projectId: string; made: Promise<void> } | null = null;
@@ -2665,6 +2703,7 @@ export function clipboardEdit(
   const epoch = currentRefusalEpoch();
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
+  const afterEnd = !!seen?.duration && at === seen.duration;
   const made = Promise.withResolvers<void>();
   if (action !== "copy") {
     const editing = { projectId, made: made.promise };
@@ -2693,11 +2732,11 @@ export function clipboardEdit(
           return;
         }
         const targets = copyClips(seen, clipIds);
-        const remove = {
-          type: "remove",
-          clipIds,
-          ripple: action === "rippleCut",
-        } as const;
+        const { ripple, notice, tracks } =
+          action === "rippleCut"
+            ? closingTime(seen, clipIds, tracksTold(composition))
+            : { ripple: false };
+        const remove = { type: "remove", clipIds, ripple } as const;
         const cut = async () =>
           stillOpen(composition) &&
           edit(
@@ -2744,7 +2783,7 @@ export function clipboardEdit(
         });
         const keep = () => {
           clipboards.set(copied.id, copied.clips);
-          clipboardIds.set(projectId, copied.id);
+          clipboardByProject.set(projectId, copied.id);
           clipboardSources.set(copied.id, {
             id:
               selection.anchor && selection.ids.has(selection.anchor)
@@ -2760,17 +2799,87 @@ export function clipboardEdit(
           return;
         }
         // A cut the server refuses, say after an agent's edit, keeps the earlier clipboard too.
-        if (await cut()) keep();
+        if (!(await cut())) return;
+        keep();
+        if (notice && isOpen(projectId, composition))
+          showEditNote(composition, notice, tracks);
         return;
       }
-      const clipboardId = clipboardIds.get(projectId);
-      if (!clipboardId) {
+      const item = clipboardByProject.get(projectId);
+      if (!item) {
         showKeyRefusal(projectId, composition, "Copy clips before pasting.", {
           epoch,
         });
         return;
       }
       if (!stillOpen(composition)) return;
+      if (typeof item !== "string") {
+        if (action !== "overwrite") {
+          showKeyRefusal(
+            projectId,
+            composition,
+            action === "insert"
+              ? "Copy clips before inserting."
+              : "Copy a clip before pasting attributes.",
+            { epoch },
+          );
+          return;
+        }
+        // Clip paste appends from the last frame. Keyframes belong on that frame itself.
+        const frame = afterEnd ? at - 1 : at;
+        const clip =
+          seen &&
+          keyframeTarget(
+            seen.clips.filter((clip) => selection.ids.has(clip.id)),
+            frame,
+            selection.keyframes?.clip ?? selection.anchor,
+          );
+        if (!clip) {
+          showKeyRefusal(
+            projectId,
+            composition,
+            "Select a picture clip at the playhead to paste keyframes.",
+            { epoch },
+          );
+          return;
+        }
+        const pasted = item.map((key) => ({
+          ...key,
+          frame: key.frame + frame - clip.start,
+        }));
+        const keys = new Set(
+          pasted.map(({ property, frame }) => keyframeKey(property, frame)),
+        );
+        await edit(
+          projectId,
+          {
+            name:
+              keys.size === 1
+                ? "Paste keyframe"
+                : `Paste ${keys.size} keyframes`,
+          },
+          () =>
+            pasted.map((key) => ({
+              type: "setKeyframe",
+              clipId: clip.id,
+              ...key,
+            })),
+          seen,
+          () =>
+            useTimeline.setState({
+              keyframeRows: clip.id,
+              selection: {
+                ids: selection.ids,
+                anchor: clip.id,
+                keyframes: { clip: clip.id, keys },
+              },
+            }),
+          undefined,
+          { epoch, target: { clipIds: [clip.id] } },
+        );
+        return;
+      }
+      const clipboardId = item;
       if (action === "attributes") {
         const copied = clipboards.get(clipboardId);
         const source = clipboardSources.get(clipboardId);
@@ -2816,12 +2925,15 @@ export function clipboardEdit(
           );
         return;
       }
+      let saved = () => {};
       await edit(
         projectId,
         "Pasted clips",
         () => [{ type: "paste", clipboardId, at, mode: action }],
         undefined,
-        (_timeline, _commands, origins) => {
+        (timeline, _commands, origins) => {
+          // The playhead stays at the end, so another paste goes after this one.
+          if (afterEnd) saved = transport.follow(timeline.duration);
           // Destination heads and tails are new pieces too; select only the clipboard copies.
           const ids = new Set(
             [...origins].flatMap(([id, origin]) =>
@@ -2834,7 +2946,7 @@ export function clipboardEdit(
         },
         undefined,
         { epoch, target: { frame: at } },
-      );
+      ).finally(() => saved());
     })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);

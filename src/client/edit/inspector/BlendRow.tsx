@@ -2,26 +2,25 @@ import {
   BLEND_MODES,
   BLEND_NAMES,
 } from "../../../shared/timeline/elementStyle";
-import type { Clip } from "../../../shared/timeline/schema";
+import type { BlendMode } from "../../../shared/timeline/elementStyle";
 import { SelectMenu } from "../../components/SelectMenu";
-import { editTimeline } from "../timeline";
 import { Row } from "./TitleSection";
 
-/** Composite's Blend row: how the clip mixes with the picture on the tracks beneath it. */
+/** Composite's Blend row: how a clip, or a part of one, mixes with the picture beneath it. */
 export function BlendRow({
-  projectId,
-  clip,
+  value,
   disabled,
+  onChange,
 }: {
-  projectId: string;
-  clip: Clip;
+  value: BlendMode | undefined;
   disabled: boolean;
+  onChange(value: BlendMode | null): void;
 }) {
   return (
     <Row label="Blend">
       <SelectMenu
         label="Blend"
-        value={clip.style.blend ?? "normal"}
+        value={value ?? "normal"}
         disabled={disabled}
         options={[
           { value: "normal", label: "Normal" },
@@ -30,15 +29,7 @@ export function BlendRow({
             label: BLEND_MODES[value].label,
           })),
         ]}
-        onChange={(value) =>
-          void editTimeline(projectId, "Edit blend mode", () => [
-            {
-              type: "setClip",
-              clipId: clip.id,
-              style: { blend: value === "normal" ? null : value },
-            },
-          ])
-        }
+        onChange={(value) => onChange(value === "normal" ? null : value)}
       />
     </Row>
   );

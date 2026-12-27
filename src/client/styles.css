@@ -1110,8 +1110,7 @@ option {
   background: var(--surface-active);
   color: var(--text-primary);
 }
-/* Review's one number: the agent's work waiting on you on a chip, or your unsent notes in plain paper.
-   It sits on the tab's corner and takes no width, so the other tabs stay put as work arrives. */
+/* The count of answered or unsent notes takes no width, so the tabs stay put. */
 .note-count-slot {
   position: absolute;
   top: -4px;
@@ -1176,16 +1175,14 @@ option {
   --chat-type: var(--type-md);
   --chat-leading: 20px;
   anchor-name: --chat-panel;
-  container: chat / inline-size;
+  container: chat / size;
+  overflow-y: auto;
 }
 @container chat (width >= 400px) {
   .chat-panel > * {
     --chat-inset: 20px;
     --chat-type: 14px;
     --chat-leading: 23px;
-  }
-  .composer-area .composer textarea {
-    min-height: calc(var(--chat-leading) * 2 + var(--space-3));
   }
 }
 .chat-toolbar {
@@ -1195,17 +1192,16 @@ option {
   display: flex;
   align-items: center;
   gap: calc(var(--space-1) / 2);
-  height: 32px;
+  height: var(--size-panel-head);
   padding: 0 calc(var(--chat-inset) - 2 * var(--chat-list-inset)) 0
     calc(var(--chat-inset) - var(--chat-list-inset));
-  border-bottom: var(--stroke-hair) solid var(--line-subtle);
 }
 .chat-toolbar .chat-title {
   flex: 0 1 auto;
   height: var(--size-field);
   padding-inline: var(--chat-list-inset);
   color: var(--text-primary);
-  font-size: var(--type-sm);
+  font-size: var(--chat-type);
   font-weight: var(--weight-medium);
 }
 .chat-title svg {
@@ -1221,8 +1217,8 @@ option {
   margin-left: auto;
 }
 .chat-toolbar > .icon-button svg {
-  width: var(--icon-md);
-  height: var(--icon-md);
+  width: var(--icon-lg);
+  height: var(--icon-lg);
 }
 .chat-toolbar .chat-list {
   position-anchor: --chat-toolbar;
@@ -1237,7 +1233,7 @@ option {
     calc(var(--size-row) * 10 + var(--space-2)),
     calc(
       anchor-size(--chat-panel height) - anchor-size(--chat-composer height) -
-        32px - var(--space-2)
+        var(--size-panel-head) - var(--space-2)
     )
   );
   margin: calc(var(--space-1) / 2) 0 0;
@@ -1526,9 +1522,9 @@ option {
 /* Your words are a bubble at the right, the agent's are plain text at the left; each ask opens a turn with a wider gap above it. */
 .message-user {
   align-self: flex-end;
-  max-width: 88%;
-  padding: 9px 14px;
-  border-radius: 14px 14px 4px 14px;
+  max-width: 85%;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-chat);
   background: var(--surface-ask);
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
   color: var(--text-primary);
@@ -1538,62 +1534,6 @@ option {
 }
 .message-user:not(:first-child) {
   margin-top: var(--space-5);
-}
-/* What the latest reply left for you: a tactile secondary button to Review. */
-.chat-to-review {
-  position: relative;
-  flex: none;
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 40px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-panel);
-  background: var(--surface-raised);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-field);
-  color: var(--text-primary);
-  font-size: var(--type-sm);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  text-align: left;
-}
-.chat-to-review::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--overlay-hover);
-  opacity: 0;
-  transition: opacity var(--duration-hover) var(--ease-fade);
-  pointer-events: none;
-}
-.chat-to-review:hover::before {
-  opacity: 1;
-}
-.chat-to-review-mark {
-  flex: none;
-  width: var(--size-chat-mark);
-  height: var(--size-chat-mark);
-  border-radius: 1px;
-  background: var(--agent-hatch);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--agent);
-}
-.chat-to-review-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-to-review-arrow {
-  flex: none;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  color: var(--text-tertiary);
-}
-.chat-to-review:hover .chat-to-review-arrow {
-  color: var(--text-secondary);
 }
 .chat-worked {
   margin-top: calc(-1 * var(--space-2));
@@ -2036,9 +1976,6 @@ button.chat-steps[data-finished]:hover {
 .chat-t3-label {
   color: var(--text-secondary);
 }
-.chat-t3-label {
-  font-size: var(--type-sm);
-}
 .chat-notice-actions {
   display: flex;
   align-items: center;
@@ -2096,29 +2033,33 @@ button.chat-steps[data-finished]:hover {
 }
 .composer-area {
   anchor-name: --chat-composer;
-  flex: none;
+  display: flex;
+  flex-direction: column;
   position: relative;
   padding: 0 var(--space-3) var(--space-3);
 }
-/* A well with a quiet edge, on the turns' edges with their text column. Typing in it draws the paper ring. */
+/* Keep the text and controls in one surface. The edge changes without moving the draft. */
 .composer {
-  border-radius: 14px;
-  background: var(--surface-raised);
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
+  --composer-inset: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  border: var(--stroke-hair) solid var(--line);
+  border-radius: var(--radius-chat);
+  background: var(--surface-composer);
 }
 .composer:has(textarea:focus) {
-  box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
+  border-color: var(--line-strong);
 }
-/* Off until an agent is available: an outline where the well was. */
-.composer:has(textarea:disabled) {
-  background: none;
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line);
+@media (prefers-contrast: more), (forced-colors: active) {
+  .composer:has(textarea:focus) {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  }
 }
 .chat-review-notes {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: var(--space-2) 6px 0 var(--space-2);
+  padding: var(--space-3) var(--space-3) 0 var(--composer-inset);
   color: var(--text-secondary);
   font-size: var(--type-sm);
   white-space: nowrap;
@@ -2170,9 +2111,10 @@ button.chat-steps[data-finished]:hover {
   display: block;
   width: 100%;
   field-sizing: content;
-  min-height: calc(var(--chat-leading) + var(--space-3));
-  max-height: calc(var(--chat-leading) * 8 + var(--space-3));
-  padding: 13px 14px var(--space-1);
+  min-height: 2lh;
+  max-height: 8lh;
+  margin-block: var(--composer-inset) var(--space-2);
+  padding: 0 var(--composer-inset);
   border: 0;
   background: none;
   box-shadow: none;
@@ -2180,18 +2122,20 @@ button.chat-steps[data-finished]:hover {
   line-height: var(--chat-leading);
   resize: none;
 }
+.composer .attachment-list + textarea {
+  margin-top: var(--space-2);
+}
 .composer textarea:hover:not(:disabled) {
   box-shadow: none;
 }
 .composer textarea:focus-visible {
   outline: none;
 }
-/* Send sits 6px inside the well's corner; the attach glyph lines up with the text above. */
 .composer-footer {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: var(--space-1) var(--space-2) var(--space-2) var(--space-2);
+  gap: var(--space-2);
+  padding: 0 var(--space-2) var(--space-2);
 }
 .composer-footer > div {
   flex: 1;
@@ -2201,31 +2145,24 @@ button.chat-steps[data-finished]:hover {
   min-width: 0;
 }
 .composer-footer .icon-button {
-  flex: none;
+  width: var(--size-chat-action);
 }
-.composer-footer .icon-button svg {
-  width: var(--icon-md);
-  height: var(--icon-md);
+.chat-t3-label,
+.chat-model-trigger {
+  margin-left: auto;
+  padding-inline: var(--space-2);
+  font-size: var(--chat-type);
 }
-.composer-footer .select-label {
-  flex: 0 1 auto;
-  padding-inline: 6px;
-  color: var(--text-secondary);
-  font-size: var(--type-sm);
+.chat-model-trigger {
+  height: var(--size-icon-button);
+  gap: 6px;
 }
-.composer-footer .select-label svg {
-  color: var(--text-tertiary);
-}
-.composer-footer .select-label[aria-expanded="true"] {
+.chat-model-trigger[aria-expanded="true"] {
   background: var(--surface-active);
   color: var(--text-primary);
 }
-.composer-footer .select-label:disabled {
+.chat-model-trigger:disabled {
   opacity: 0.65;
-}
-.composer-footer > div > span.select-label {
-  display: flex;
-  align-items: center;
 }
 .chat-model-trigger > span {
   display: flex;
@@ -2240,9 +2177,39 @@ button.chat-steps[data-finished]:hover {
   color: var(--text-tertiary);
   font-style: normal;
 }
-.chat-model-trigger svg {
+.chat-model-trigger svg:first-child {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+.chat-model-trigger svg:last-child {
   width: var(--icon-xs);
   height: var(--icon-xs);
+}
+@container chat (width < 400px) {
+  .composer {
+    --composer-inset: var(--space-3);
+  }
+  .composer-footer {
+    gap: var(--space-1);
+  }
+  .composer-footer .icon-button {
+    width: var(--size-icon-button);
+  }
+  .chat-model-trigger {
+    padding-inline: var(--space-1);
+    gap: var(--space-1);
+  }
+  .chat-model-trigger:disabled em {
+    display: none;
+  }
+}
+.chat-model-trigger:disabled svg:last-child {
+  display: none;
+}
+@container chat (width < 356px) {
+  .chat-model-trigger em {
+    display: none;
+  }
 }
 .chat-model-menu.select-menu {
   --model-menu-width: min(280px, calc(100dvw - var(--space-4)));
@@ -2309,6 +2276,7 @@ button.chat-steps[data-finished]:hover {
 }
 .chat-efforts {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
   gap: 2px;
   padding: 2px var(--space-1);
 }
@@ -2334,25 +2302,26 @@ button.chat-steps[data-finished]:hover {
   flex: none;
   display: grid;
   place-items: center;
-  width: var(--size-field);
-  height: var(--size-field);
+  width: var(--size-chat-action);
+  height: var(--size-chat-action);
   border-radius: 50%;
 }
 .send-button {
-  background: var(--selection);
-  color: var(--on-selection);
+  background: var(--chat-send);
+  color: var(--text-primary);
+  box-shadow: inset 0 1px var(--edge-catch);
 }
 .send-button svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
+  width: var(--icon-lg);
+  height: var(--icon-lg);
 }
 .send-button:disabled {
+  box-shadow: none;
   opacity: 1;
   background: var(--surface-active);
   color: var(--text-tertiary);
 }
 .chat-stop {
-  margin-right: 2px;
   background: var(--surface-active);
   color: var(--text-primary);
 }
@@ -2368,6 +2337,43 @@ button.chat-steps[data-finished]:hover {
   align-items: center;
   gap: 6px;
   padding: var(--space-2) var(--space-2) 0;
+}
+.composer .attachment-list {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: var(--space-2);
+  flex: none;
+  padding: var(--composer-inset) var(--composer-inset) var(--space-1);
+  scrollbar-width: thin;
+}
+.composer .chat-attachment {
+  flex: none;
+  height: var(--size-icon-button);
+  font-size: var(--type-sm);
+  border-radius: var(--radius-chip);
+}
+.composer .chat-attachment[data-thumbnail] {
+  width: 64px;
+  height: 64px;
+}
+/* The split view can leave only 280px for the entire panel. */
+@container chat (height < 360px) {
+  .chat-messages {
+    padding-block: var(--space-2);
+  }
+  .composer {
+    --composer-inset: var(--space-2);
+  }
+  .composer textarea {
+    min-height: 1lh;
+    max-height: 3lh;
+  }
+  .composer .chat-attachment[data-thumbnail] {
+    height: 40px;
+  }
+  .chat-follow-ups ol {
+    max-height: calc(var(--size-field) + var(--space-1));
+  }
 }
 .chat-attachment {
   position: relative;
@@ -2388,8 +2394,6 @@ button.chat-steps[data-finished]:hover {
   white-space: nowrap;
 }
 .chat-attachment[data-thumbnail] {
-  width: var(--size-queue-thumb-w);
-  height: var(--size-queue-thumb-h);
   padding: 0;
 }
 .chat-attachment img {
@@ -2404,20 +2408,20 @@ button.chat-steps[data-finished]:hover {
   display: grid;
   place-items: center;
   color: var(--text-secondary);
+  width: var(--size-field);
+  height: var(--size-field);
+  border-radius: var(--radius-chip);
 }
 .chat-attachment[data-thumbnail] .chat-attachment-remove {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  width: var(--size-track-button-compact);
-  height: var(--size-track-button-compact);
-  border-radius: var(--radius-control);
-  background: var(--surface-float);
-  opacity: 0;
+  top: var(--space-1);
+  right: var(--space-1);
+  background: var(--surface-hud);
+  box-shadow: 0 0 0 var(--stroke-hair) var(--line-strong);
 }
-.chat-attachment:hover .chat-attachment-remove,
-.chat-attachment-remove:focus-visible {
-  opacity: 1;
+.composer .chat-attachment-open {
+  outline-offset: calc(-1 * var(--focus-ring-width));
+  cursor: zoom-in;
 }
 .chat-attachment-remove:hover {
   color: var(--text-primary);
@@ -2453,15 +2457,18 @@ button.chat-steps[data-finished]:hover {
   object-fit: contain;
 }
 .skill-picker {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: calc(100% - 4px);
-  z-index: var(--z-popover);
-  max-height: 300px;
+  position: fixed;
+  position-anchor: --chat-composer;
+  position-area: top;
+  inset: auto;
+  margin: 0 0 var(--space-1);
+  width: calc(anchor-size(width) - 2 * var(--space-3));
+  max-height: min(300px, 100%);
   overflow-y: auto;
-  padding: 4px;
+  padding: var(--space-1);
+  border: 0;
   border-radius: var(--radius-float);
+  color: var(--text-primary);
   background: var(--surface-float);
   box-shadow: var(--shadow-float);
 }
@@ -2526,7 +2533,16 @@ button.chat-steps[data-finished]:hover {
 .review-panel > .inline-error {
   margin: var(--space-2) var(--panel-edge);
 }
-/* The agent's passes in Review: the inspector's rows, with room to read what changed and act on it. */
+.agent-edits-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+.agent-edits-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
 .review-changes {
   margin: 0 var(--panel-edge) var(--space-2);
 }
@@ -2535,8 +2551,7 @@ button.chat-steps[data-finished]:hover {
   padding-right: 0;
 }
 .review-changes li + li,
-.review-row + .review-row,
-.review-changes + .review-row {
+.review-row + .review-row {
   border-top: var(--stroke-hair) solid var(--line-subtle);
 }
 .review-panel .review-changes .inspector-change {
@@ -2544,13 +2559,10 @@ button.chat-steps[data-finished]:hover {
   padding: 10px var(--space-2) 10px var(--space-3);
   line-height: var(--leading-body);
 }
-.review-changes :is(.inspector-undo, .inspector-accept) {
+.review-changes :is(.inspector-undo, .inspector-clear) {
   height: var(--size-field);
   padding: 0 10px;
   border-radius: var(--radius-control);
-}
-.review-changes .inspector-accept {
-  background: var(--surface-raised);
 }
 /* The panel is narrower than its words: a row wraps instead of cutting what it touched. */
 .review-changes :is(.inspector-change-text, .inspector-change-detail) {
@@ -2585,12 +2597,6 @@ button.chat-steps[data-finished]:hover {
   height: var(--size-field);
   padding: 0 10px;
   font-size: var(--type-xs);
-}
-/* Show stands in for the title, its words where the title's are. */
-.review-group-head h3 .text-button {
-  align-self: center;
-  margin-left: -10px;
-  font-size: inherit;
 }
 .review-group-head .text-button[aria-disabled="true"] {
   cursor: default;
@@ -3141,8 +3147,25 @@ button.chat-steps[data-finished]:hover {
   background: var(--surface-panel);
   padding: 6px 0 12px;
 }
+.script-full-short {
+  display: none;
+}
+@container left (width < 355px) {
+  .script-full-short {
+    display: inline;
+  }
+  .script-full-detail {
+    display: none;
+  }
+  .script-layout .panel-views .panel-view {
+    padding-inline: 4px;
+  }
+}
 .script-layout .script-full {
   margin-left: auto;
+}
+.script-layout .panel-view {
+  padding-inline: 6px;
 }
 .script-find {
   display: flex;
@@ -3175,7 +3198,7 @@ button.chat-steps[data-finished]:hover {
 }
 .transcript-sentence {
   display: grid;
-  grid-template-columns: var(--time-width) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 0 10px;
   padding-bottom: 10px;
   content-visibility: auto;
@@ -3184,6 +3207,8 @@ button.chat-steps[data-finished]:hover {
     calc(round(up, var(--characters) / 27, 1) * 24px + 10px);
 }
 .transcript-words .script-time {
+  width: var(--time-width);
+  white-space: nowrap;
   align-self: start;
   color: var(--text-tertiary);
   font-family: var(--font-num);
@@ -3229,6 +3254,38 @@ button.chat-steps[data-finished]:hover {
 .transcript-words button:focus-visible {
   outline-offset: calc(-1 * var(--focus-ring-width));
 }
+.transcript-words button.script-pause {
+  margin-right: 0.3em;
+  padding: 0 3px;
+  color: var(--text-secondary);
+  font-family: var(--font-num);
+  font-size: var(--type-xs);
+  font-variant-numeric: tabular-nums;
+}
+.script-pause::after {
+  content: "[" attr(data-duration) "]";
+}
+.transcript-words button.script-pause:disabled::after {
+  text-decoration: line-through;
+}
+.transcript-words button.script-pause[data-compact] {
+  position: absolute;
+  width: 6px;
+  height: 22px;
+  padding: 0;
+}
+.script-pause[data-compact]::after {
+  content: "";
+  display: block;
+  margin: auto;
+  width: 3px;
+  height: 9px;
+  border-inline: 1px solid;
+}
+.transcript-words button.script-pause[aria-pressed="true"] {
+  color: var(--surface-ground);
+  background: var(--text-primary);
+}
 .transcript-words button.word-selected {
   border-radius: 0;
   background: var(--text-primary);
@@ -3236,6 +3293,12 @@ button.chat-steps[data-finished]:hover {
     -0.2em 0 var(--text-primary),
     0.2em 0 var(--text-primary);
   color: var(--surface-ground);
+}
+/* Include the painted space between selected words in the click target. */
+.script-run:hover .word-selected::after {
+  content: "";
+  position: absolute;
+  inset: 0 -0.2em;
 }
 /* A paper ring would cover a narrow word on a paper band. */
 .transcript-words button.word-selected:focus-visible {
@@ -3247,10 +3310,15 @@ button.chat-steps[data-finished]:hover {
   box-shadow: inset 0 -2px var(--text-tertiary);
 }
 .transcript-words button[data-current]:not(.word-selected) {
-  background: var(--surface-active);
+  --word-background: var(--surface-active);
+  background: var(--word-background);
   box-shadow:
-    -0.2em 0 var(--surface-active),
-    0.2em 0 var(--surface-active);
+    -0.2em 0 var(--word-background),
+    0.2em 0 var(--word-background);
+}
+.transcript-words[data-playing]:not([data-selecting]) button[data-current] {
+  --word-background: var(--text-primary);
+  color: var(--surface-ground);
 }
 .transcript-words button.word-cut:not(.word-selected) {
   color: var(--text-tertiary);
@@ -3259,6 +3327,12 @@ button.chat-steps[data-finished]:hover {
   text-decoration: line-through;
   text-decoration-color: currentColor;
   text-decoration-thickness: 1px;
+}
+.transcript-words[data-stroke="cut"] button.word-selected {
+  text-decoration: line-through;
+}
+.transcript-words[data-stroke="restore"] button.word-selected {
+  text-decoration: none;
 }
 .script-selection-bar {
   position: sticky;
@@ -3272,12 +3346,34 @@ button.chat-steps[data-finished]:hover {
   border-top: var(--stroke-hair) solid var(--line-subtle);
   background: var(--surface-panel);
 }
+.script-stroke {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--panel-edge);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+}
+.script-stroke strong {
+  color: var(--text-primary);
+}
 .script-selection-bar > span {
   padding-right: 6px;
   color: var(--text-secondary);
   font-family: var(--font-num);
   font-size: var(--type-xs);
   font-variant-numeric: tabular-nums;
+}
+.script-selection-bar .text-button {
+  padding-inline: 5px;
+}
+/* Keep the icon, adjacent actions and line breaks still when Listen changes to Stop. */
+.script-listen span {
+  min-width: 3em;
+  text-align: left;
 }
 .script-selection-bar .icon-button {
   --size-icon-button: 24px;

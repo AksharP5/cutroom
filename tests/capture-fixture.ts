@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { reservePort } from "./reserve-port";
 
 async function waitForCaptureState(
   check: () => Promise<boolean>,
@@ -21,13 +22,7 @@ export async function captureFixture({ longTemp = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "cap-"));
   const root = longTemp ? join(directory, "temporary-".repeat(8)) : directory;
   if (longTemp) await mkdir(root);
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const baseUrl = probe.url.origin;
-  await probe.stop(true);
+  const baseUrl = `http://127.0.0.1:${await reservePort()}`;
   const profiles = async () =>
     (await readdir(root)).filter((name) =>
       /^(cutroom-capture-|puppeteer_dev_chrome_profile-)/.test(name),

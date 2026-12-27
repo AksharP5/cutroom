@@ -171,6 +171,47 @@ test("review: CSS backgrounds and composition script dependencies require remova
   }
 });
 
+test("a clip's image fill needs a file in the project, follows its rename, and warns before it is removed", async () => {
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  await writeFile(at("assets/paper.png"), "png");
+  await (await fixture.store.history(project)).checkpoint();
+  const timeline = async () =>
+    TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${project.id}/timeline`)).json(),
+    );
+  const fill = async (src: string) =>
+    fixture.request(`/projects/${project.id}/commands`, "POST", {
+      expectedRevision: (await timeline()).revision,
+      commands: [
+        { type: "setClip", clipId: "again", style: { fill: { src } } },
+      ],
+    });
+  const missing = await fill("assets/lost.png");
+  expect(missing.status).toBeGreaterThanOrEqual(400);
+  expect(await missing.text()).toContain("is not an image in this project");
+  expect((await fill("assets/paper.png")).status).toBe(200);
+  expect(
+    (await post("rename", { path: "assets/paper.png", name: "old (2).png" }))
+      .status,
+  ).toBe(200);
+  const saved = (await timeline()).timeline.clips.find(
+    ({ id }) => id === "again",
+  )!;
+  expect(saved.style.fill).toEqual({
+    src: "assets/old%20%282%29.png",
+    fit: "cover",
+    x: 50,
+    y: 50,
+    repeat: false,
+  });
+  const removal = await post("remove", { path: "assets/old (2).png" });
+  expect(removal.status).toBe(409);
+  expect(await removal.json()).toMatchObject({ uses: 1 });
+});
+
 test("review: saved source marks follow rename, undo and redo outside history", async () => {
   const from = "assets/my clip.mp4";
   const to = "assets/talk.mp4";

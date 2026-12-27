@@ -172,6 +172,50 @@ test("clipboard keys overwrite, lift and insert linked clips, each edit undoing 
   expect(await read()).toEqual(before);
 });
 
+test("after End, each paste goes after the last clip and cuts nothing", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Paste at the end" },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body><main data-composition-id="main" data-duration="4" data-width="1920" data-height="1080" data-fps="30">
+    <div id="first" class="clip" data-start="0" data-duration="1" data-track-index="0">First</div>
+    <div id="last" class="clip" data-start="1" data-duration="3" data-track-index="0">Last</div>
+  </main></body></html>`,
+  );
+  const spans = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    )
+      .timeline.clips.map(({ start, duration }) => [start, duration])
+      .toSorted((a, b) => a[0]! - b[0]!);
+  await page.goto(`/#project/${project.id}`);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await timeline.locator('[data-clip="first"]').click();
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("End");
+  const original = [
+    [0, 30],
+    [30, 90],
+  ];
+  await page.keyboard.press("Control+v");
+  await expect.poll(spans).toEqual([...original, [120, 30]]);
+  await expect(timeline.locator("[data-clip]")).toHaveCount(3);
+  await page.keyboard.press("Control+Shift+v");
+  await expect.poll(spans).toEqual([...original, [120, 30], [150, 30]]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(spans).toEqual([...original, [120, 30]]);
+});
+
 test("Paste Insert explains how to leave a restricted clip out of the ripple", async ({
   page,
   request,

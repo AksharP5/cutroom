@@ -114,7 +114,7 @@ type Piece = Picture &
   MediaInput & {
     /** Lookups for the clip's grade, and the adjustments above it when they follow at once. */
     cubes: string[];
-    /** Captured layer ids and cutouts, in track order. */
+    /** Captured layer ids, cutouts and stills, in track order. */
     overlays?: (string | Piece)[];
     foregrounds?: (TitleLayer | Piece)[];
     adjustmentCubes: string[];
@@ -122,6 +122,8 @@ type Piece = Picture &
     /** What draws the vignette over everything, and the one under the overlays. */
     mask?: Mask;
     underMask?: Mask;
+    /** What draws the clip's own vignette, in RGB. */
+    ownMask?: Mask;
     underFinish?: FinishStep[];
     finish?: FinishStep[];
     /** The pictures beneath this one that still show, bottom-up. */
@@ -510,13 +512,15 @@ export async function prepareDirectExport(
     }
     return drawn;
   };
-  const vignetted = async (vignette: Picture["vignette"]) => {
+  const vignetted = async (vignette: Picture["vignette"], rgb = false) => {
     if (!vignette) return;
-    const key = JSON.stringify(vignette);
+    const key = JSON.stringify([vignette, rgb]);
     const saved = vignettes.get(key);
     if (saved) return saved;
+    const levels = vignetteMask(plan.width, plan.height, vignette);
+    const channel = levels.subarray(0, plan.width * plan.height);
     const mask = await saveMask(
-      vignetteMask(plan.width, plan.height, vignette),
+      rgb ? Buffer.concat([channel, channel, channel]) : levels,
     );
     vignettes.set(key, mask);
     return mask;
@@ -525,10 +529,12 @@ export async function prepareDirectExport(
     const { cubes, adjustmentCubes, overTitleCubes } = stacksOf(segment);
     const mask = await vignetted(segment.vignette);
     const underMask = await vignetted(segment.underVignette);
+    const ownMask = await vignetted(segment.ownVignette, true);
     return {
       ...segment,
       ...(mask && { mask }),
       ...(underMask && { underMask }),
+      ...(ownMask && { ownMask }),
       ...sources.get(segment.src)!,
       cubes: await lookups(cubes),
       adjustmentCubes: await lookups(adjustmentCubes),
@@ -1297,6 +1303,21 @@ const fadeFrom = (
   return [`setpts=round(PTS+${into}/TB)`, fade, `setpts=round(PTS-${into}/TB)`];
 };
 
+/** A dissolve's opacity ramp on a picture with alpha, which can begin before this run. */
+const dissolveFade = (
+  dissolve: NonNullable<Piece["dissolve"]>,
+  start: number,
+  fps: Fps,
+) => [
+  "format=gbrap",
+  ...fadeFrom(
+    dissolve,
+    start,
+    fps,
+    `fade=t=${dissolve.edge}:st=0:d=${secondsOf(dissolve.frames, fps)}:alpha=1`,
+  ),
+];
+
 /** The half of a dip in which its picture shows, to or from black. It can end between frames. */
 const dipFade = (dip: NonNullable<Piece["dip"]>, start: number, fps: Fps) => {
   const half = secondsOf(dip.frames / 2, fps);
@@ -1314,10 +1335,29 @@ const dipFade = (dip: NonNullable<Piece["dip"]>, start: number, fps: Fps) => {
 
 /** The size a placed video is resampled to before it is cropped, and how that fits its box. */
 function fittedPicture(
-  { shape }: Piece,
+  { shape, video, moves }: Piece,
   placement: Placement,
   frame: { width: number; height: number },
 ) {
+  // A 1:1 punch-in needs only a crop. Shrinking it to the frame and enlarging
+  // it again would lose the detail the Camera scene zoomed in to keep.
+  if (
+    !shape &&
+    video &&
+    !moves &&
+    placement.scaleX > 1 &&
+    placement.scaleX === placement.scaleY &&
+    Object.values(placement.crop).every((edge) => edge === 0)
+  ) {
+    const target = wholePixels(
+      placement,
+      contentRect("fill", frame, frame),
+      frame,
+    );
+    const stored = displaySize(video.metadata);
+    if (target?.width === stored.width && target.height === stored.height)
+      return { fit: "fill" as const, picture: stored };
+  }
   if (!shape || shape.fit === "fill")
     return { fit: "fill" as const, picture: frame };
   const content = contentRect(shape.fit, shape, frame);
@@ -1341,6 +1381,7 @@ function yuvPlacement(piece: Piece, frame: { width: number; height: number }) {
     piece.cutout ||
     piece.blend ||
     piece.cubes.length ||
+    piece.ownMask ||
     piece.dip ||
     piece.moves ||
     placement.radius ||
@@ -1514,6 +1555,7 @@ async function encodePartAttempt(
   const openMask = (
     { path, digest }: Mask,
     { width, height }: { width: number; height: number },
+    rgb = false,
   ) => {
     const open = maskInputs.get(path);
     if (open) return open.index;
@@ -1522,11 +1564,9 @@ async function encodePartAttempt(
       "-f",
       "rawvideo",
       "-pixel_format",
-      "yuv420p",
-      "-colorspace",
-      "bt709",
-      "-color_range",
-      "tv",
+      ...(rgb
+        ? ["gbrp", "-color_range", "pc"]
+        : ["yuv420p", "-colorspace", "bt709", "-color_range", "tv"]),
       "-video_size",
       `${width}x${height}`,
       "-framerate",
@@ -1552,6 +1592,8 @@ async function encodePartAttempt(
     adjustments: string[],
     rgb: boolean,
     onto?: string,
+    /** Fades a still by its own dissolve, which the stack does for the pictures in it. */
+    fades = false,
   ) => {
     const frames = piece.end - piece.start;
     const graded = gradeFilters(piece.cubes, piece.cutout);
@@ -1578,6 +1620,9 @@ async function encodePartAttempt(
         "setpts=N/FRAME_RATE/TB",
         // An adjustment grades the dimmed picture.
         ...(dimmed.length ? [...dimmed, ...adjustments] : []),
+        ...(fades && piece.dissolve
+          ? dissolveFade(piece.dissolve, piece.start, fps)
+          : []),
       ];
       const early = onto || dimmed.length || moves;
       return placed({
@@ -1671,6 +1716,11 @@ async function encodePartAttempt(
         : []),
       ...(toneMap ?? sdrCanvasColourFilters(metadata)),
     ];
+    const shade = piece.ownMask
+      ? [
+          `null[own${index}];color=black:s=${width}x${height}:r=${rate},format=gbrp,trim=end_frame=1[own${index}k];[own${index}][own${index}k][${openMask(piece.ownMask, frame, true)}:v]maskedmerge`,
+        ]
+      : [];
     const sampleSize = piece.placement ? frame : size;
     if (
       fitted &&
@@ -1697,11 +1747,12 @@ async function encodePartAttempt(
         ? ["scale=flags=accurate_rnd+full_chroma_int", "format=gbrp"]
         : []),
       ...(resize ? [resize] : []),
+      ...shade,
       ...(piece.zoom ? [zoomFilter(piece, piece.zoom, frame)] : []),
       ...adjustments,
     ];
     const delivery =
-      adjustments.length || piece.zoom
+      adjustments.length || piece.zoom || shade.length
         ? [...composite, deliveryMatrix, deliveryFormat]
         : [deliveryMatrix, ...format];
     const yuv = !rgb && yuvPlacement(piece, frame);
@@ -1751,7 +1802,9 @@ async function encodePartAttempt(
         rate,
         after: [...finish, ...trim],
         before: layer,
-        grading: grade,
+        grading: shade.length
+          ? [...(grade.length ? grade : [decoded, "format=gbrp"]), ...shade]
+          : grade,
         adjustments,
         stream: source.stream,
         onto,
@@ -1831,14 +1884,14 @@ async function encodePartAttempt(
     const ungraded =
       !adjustments.length &&
       layers.every(({ piece }, order) => {
-        if (piece.cubes.length || piece.dissolve) return false;
+        if (piece.cubes.length || piece.ownMask || piece.dissolve) return false;
         if (!piece.placement) return !piece.still && !piece.zoom;
         const placed = yuvPlacement(piece, frame);
         return !!placed && (order > 0 || placed.covers);
       });
-    // Cutouts composite in RGB, and so do titles under a grade over any other picture. Otherwise a
-    // title blends in matching BT.709 YUV so fully clear title pixels leave the normalized source
-    // samples alone.
+    // Cutouts and stills over a title composite in RGB, and so do titles under a grade over any other
+    // picture. Otherwise a title blends in matching BT.709 YUV so fully clear title pixels leave the
+    // normalized source samples alone.
     const rgb =
       !!piece.foregrounds &&
       ((overTitle.length > 0 && !ungraded) ||
@@ -1855,15 +1908,7 @@ async function encodePartAttempt(
       // without it. The pictures above it open again for the second. The fade counts from the
       // dissolve's own start, which can come before this run's.
       const { dissolve } = fading.piece;
-      const ramp = [
-        "format=gbrap",
-        ...fadeFrom(
-          dissolve,
-          piece.start,
-          fps,
-          `fade=t=${dissolve.edge}:st=0:d=${secondsOf(dissolve.frames, fps)}:alpha=1`,
-        ),
-      ].join(",");
+      const ramp = dissolveFade(dissolve, piece.start, fps).join(",");
       const lower = stack(layers.slice(0, fade), [], true);
       const above = layers.slice(fade + 1);
       const covering = !fading.piece.placement && !fading.piece.still;
@@ -1938,8 +1983,8 @@ async function encodePartAttempt(
         ? `,${finish}[${page ? `graded${index}` : out}]`
         : `[s${index}_${order + 1}]`;
       if (!("overlay" in foreground)) {
-        const cutout = draw(foreground, layer, [], true, below);
-        chains.push(`${cutout}${above}`);
+        const picture = draw(foreground, layer, [], true, below, true);
+        chains.push(`${picture}${above}`);
         continue;
       }
       const offset = piece.start - foreground.start;

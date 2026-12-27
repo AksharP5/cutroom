@@ -96,7 +96,7 @@ test("Inspector, R, and MCP resize linked clips, ripple the cut, with undo for t
   ).toHaveValue("00:00:02:00");
   await undo();
 
-  await shot.click();
+  await expect(shot).toHaveClass(/\bselected\b/);
   await page.keyboard.press("r");
   await expect(speed).toBeFocused();
   await enterSpeed("200%");
@@ -258,6 +258,9 @@ test("slowing a clip in the Inspector and through MCP plays a bed under it on an
       "Set speed to 50% for take.mp4, left a gap on V2 in 1 place",
     );
     await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Agent edits", exact: true })
+      .click();
     const row = page
       .getByRole("list", { name: "Agent changes" })
       .getByRole("listitem")

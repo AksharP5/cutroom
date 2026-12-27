@@ -1,10 +1,9 @@
 import { join, dirname } from "node:path";
-import { FillTaskSchema } from "../../src/server/media/protocol";
-import { runFill } from "../../src/server/transcript/fillWorker";
-import { WordSchema } from "../../src/shared/project";
+import { TranscribeTaskSchema } from "../../src/server/media/protocol";
+import { runTranscription } from "../../src/server/transcript/worker";
 
-const task = FillTaskSchema.parse(await Bun.stdin.json());
-await runFill(task, async (options) => {
+const task = TranscribeTaskSchema.parse(await Bun.stdin.json());
+await runTranscription(task, async (options) => {
   const transcriptPath = join(task.directory, "transcript.json");
   const project = dirname(task.source);
   await Bun.write(join(project, "listening"), "ready");
@@ -13,7 +12,8 @@ await runFill(task, async (options) => {
     options.signal?.throwIfAborted();
     await Bun.sleep(10);
   }
-  const words = WordSchema.array().parse(await Bun.file(result).json());
+  const words: unknown = await Bun.file(result).json();
+  if (!Array.isArray(words)) throw new Error("Expected a list of words.");
   await Bun.write(transcriptPath, JSON.stringify(words));
   return {
     kind: "transcribed",

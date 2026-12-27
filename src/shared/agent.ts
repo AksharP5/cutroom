@@ -53,6 +53,8 @@ export const agentMessageSchema = z.object({
   status: z.enum(["streaming", "complete", "failed"]).default("complete"),
   attachments: z.array(agentAttachmentSchema).optional(),
   tool: z.string().optional(),
+  /** The result replaces the input, so keep whether audio_loudness measured or changed levels. */
+  loudnessAction: z.enum(["mix", "export", "normalize", "even"]).optional(),
   /** What a tool call acted on, such as a file path or command, kept after its result arrives. */
   target: z.string().optional(),
   /** What a finished edit did, in the editor's words; it replaces the verb and target. */

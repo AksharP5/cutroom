@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { CaretDown, Check } from "@phosphor-icons/react";
+import { CaretDown, Check, OpenAiLogo } from "@phosphor-icons/react";
 import { agentProviderSchema } from "../../../shared/agent";
 import type { AgentCapabilities, AgentProvider } from "../../../shared/agent";
 import { menuStep } from "../menu";
+import { focusRadio } from "../radioKeys";
 import { FailureDetail } from "./FailureDetail";
 import "../select-menu.css";
 
@@ -18,7 +19,9 @@ export function selectedModel(
 }
 
 const effortLabel = (effort: string) =>
-  effort.charAt(0).toUpperCase() + effort.slice(1);
+  effort === "xhigh"
+    ? "Extra High"
+    : effort.charAt(0).toUpperCase() + effort.slice(1);
 
 export function ModelMenu({
   catalog,
@@ -56,9 +59,10 @@ export function ModelMenu({
   const current = selectedModel(catalog[provider], model);
   const defaultChoice = !model || current?.isDefault;
   const modelName = current?.name ?? model;
-  const shortName = defaultChoice
-    ? providerNames[provider]
-    : modelName?.replace(/^GPT[- ]/i, "").replace(/^(\d+\.\d+)-/, "$1 ");
+  const shortName =
+    modelName && !/^(?:GPT )?default\b/i.test(modelName)
+      ? modelName.replace(/^GPT[- ]/i, "").replace(/^(\d+\.\d+)-/, "$1 ")
+      : providerNames[provider];
   const name = `Model: ${[
     providerNames[provider],
     modelName,
@@ -123,6 +127,7 @@ export function ModelMenu({
           show(true);
         }}
       >
+        {provider === "codex" && <OpenAiLogo aria-hidden="true" />}
         <span>
           <span>{shortName}</span>
           {effort && (
@@ -240,22 +245,7 @@ export function ModelMenu({
               className="chat-efforts"
               role="radiogroup"
               aria-labelledby={`${id}-effort`}
-              style={{
-                gridTemplateColumns: `repeat(${Math.min(6, efforts.length + 1)}, minmax(0, 1fr))`,
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
-                  return;
-                event.preventDefault();
-                const cells = Array.from(
-                  event.currentTarget.querySelectorAll("button"),
-                );
-                const index = cells.findIndex(
-                  (cell) => cell === document.activeElement,
-                );
-                const step = event.key === "ArrowRight" ? 1 : -1;
-                cells[(index + step + cells.length) % cells.length]?.focus();
-              }}
+              onKeyDown={focusRadio}
             >
               {[null, ...efforts].map((value) => {
                 const label = value === null ? "Auto" : effortLabel(value);

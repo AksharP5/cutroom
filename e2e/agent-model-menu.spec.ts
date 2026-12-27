@@ -17,7 +17,10 @@ async function mockModels(page: Page) {
         available: true,
         skills: [],
         models: claude
-          ? [{ id: "opus", name: "Opus", efforts: ["low", "high"] }]
+          ? [
+              { id: "default", name: "Default (recommended)", isDefault: true },
+              { id: "opus", name: "Opus", efforts: ["low", "high"] },
+            ]
           : [
               {
                 id: "default",
@@ -70,6 +73,11 @@ test("the model menu opens instantly by keyboard and fades in again by pointer",
   }
   await trigger.click();
   expect(await duration()).not.toBe("0s");
+  await menu
+    .getByRole("group", { name: "Claude Code" })
+    .getByRole("option", { name: "Default" })
+    .click();
+  await expect(trigger).toHaveText("Claude Code");
 });
 
 test("change model and effort on the open chat with the keyboard", async ({
@@ -132,6 +140,14 @@ test("change model and effort on the open chat with the keyboard", async ({
   const sol = menu.getByRole("option", { name: "GPT-6.2 Sol" });
   const astra = menu.getByRole("option", { name: "GPT-6.2 Astra" });
   await expect(sol).toBeFocused();
+  await sol.press("Tab");
+  await page.keyboard.press("ArrowUp");
+  await expect(effort.getByRole("radio", { name: "Medium" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    effort.getByRole("radio", { name: "High", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await sol.press("ArrowDown");
   await expect(astra).toBeFocused();
   await astra.press("Enter");

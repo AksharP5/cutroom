@@ -26,7 +26,7 @@ import {
   windowEnd,
 } from "../../shared/timeline/piece";
 import { authoredWindow } from "../../shared/timeline/placedMedia";
-import type { Fps } from "../../shared/timeline/schema";
+import type { Fps, Title } from "../../shared/timeline/schema";
 import { canonicalText } from "../../shared/timeline/schema";
 import {
   declaredFonts,
@@ -42,7 +42,7 @@ import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { trackStackingStyle } from "../timeline/composition";
 import { HIDDEN_AUDIO_RULE } from "../timeline/transitions";
 import { soundSrc } from "./soundPreview";
-import { hfReferences } from "./hfReferences";
+import { hfReferences, isGeneratedHfId } from "./hfReferences";
 import { z } from "zod";
 import type { Project } from "../../shared/project";
 import { CaptionsSchema } from "../../shared/captions";
@@ -111,15 +111,15 @@ function titleContract(
     const fps = parseFpsWithDefault(attribute(roots[0]!, "data-fps"));
     const declared = declaredFonts(html);
     const fonts = new Set(declared);
-    const usedFonts = new Set<string>();
+    const read: Title[] = [];
     for (const node of titles) {
       const attrs = Object.fromEntries(
         node.attrs.map(({ name, value }) => [name, value]),
       );
-      const read = fps.ok && readTitle(attrs, fps.value, fonts);
+      const result = fps.ok && readTitle(attrs, fps.value, fonts);
       if (
-        !read ||
-        !("title" in read) ||
+        !result ||
+        !("title" in result) ||
         attrs["data-cutroom-title"] !== "1" ||
         !attrs["data-hf-cutroom-clip-id"] ||
         attrs["data-composition-id"] !== undefined ||
@@ -155,19 +155,22 @@ function titleContract(
         )
       )
         break;
-      if (read.title.font) usedFonts.add(read.title.font);
+      read.push(result.title);
       // Keep the decoded strings from the actual saved/compiled document, including exact
       // seconds and text-node boundaries. Validation never regenerates or rounds a live value.
       titleData.set(node, {
-        attributes: titleAttributes(read.title, fps.value)
+        attributes: titleAttributes(result.title, fps.value)
           .filter(([name]) => name !== "data-cutroom-title")
           .map(([name]) => [name, attrs[name] ?? null]),
         text,
       });
     }
-    if (titleData.size === titles.length)
-      expectedStyles = [titleStyle(usedFonts, declared), titleStyle(usedFonts)];
-    else titleData.clear();
+    if (titleData.size === titles.length) {
+      const used = read.flatMap(({ font }) => font ?? []);
+      expectedStyles = [declared, []].map((declared) =>
+        titleStyle(used, declared, read),
+      );
+    } else titleData.clear();
   }
   return { titleData, expectedStyles, styles, elements };
 }
@@ -763,6 +766,7 @@ function shapeOf(node: DefaultTreeAdapterTypes.Element) {
       .filter(
         ({ name }) =>
           name !== "id" &&
+          name !== "data-hf-id" &&
           !labels.includes(name) &&
           !isTiming(name) &&
           !own(name),
@@ -819,6 +823,8 @@ export interface SourceTimingRead {
   timing: PreviewTiming;
   /** The page's clips by their shape. */
   shapes: ReadonlyMap<string, readonly string[]>;
+  /** IDs the mixer preserved on disk when it routed media to a track. */
+  pinned: ReadonlyMap<string, string>;
   /** Each sound's fades, for the sounds that have any. */
   fades: ReadonlyMap<string, string>;
   /**
@@ -844,7 +850,10 @@ export function previewSourceTiming(
   /** Whether the approved preview read its titles, which this must agree with. */
   titled = false,
 ): SourceTimingRead | null {
-  if (/\bdata-hf-id\s*=/i.test(html)) return null;
+  const stamps = html.match(/\bdata-hf-id\s*=/gi)?.length ?? 0;
+  const referenced = stamps ? hfReferences(html).mentioned() : null;
+  const pinned = new Map<string, string>();
+  const seen = new Set<string>();
   const document = parse(html);
   const attribute = attributeOf;
   const children = (node: DefaultTreeAdapterTypes.ParentNode) =>
@@ -875,6 +884,21 @@ export function previewSourceTiming(
     if (!scene) {
       const shape = shapeOf(node);
       const known = clipIds.has(id);
+      // A fader saves the clip's generated identity. A restored piece can have
+      // its own, but an existing clip must still name the same element.
+      const stamp = attribute(node, "data-hf-id")?.value;
+      if (known && approved && approved.pinned.get(id) !== stamp) return null;
+      if (stamp !== undefined) {
+        if (
+          (node.tagName !== "audio" && node.tagName !== "video") ||
+          !isGeneratedHfId(stamp) ||
+          referenced?.has(stamp) ||
+          seen.has(stamp)
+        )
+          return null;
+        seen.add(stamp);
+        pinned.set(id, stamp);
+      }
       if (known) {
         const same = shapes.get(shape);
         if (same) same.push(id);
@@ -892,16 +916,19 @@ export function previewSourceTiming(
           JSON.stringify(faded.map(({ name, value }) => [name, value])),
         );
       if (!known || (approved && approved.fades.get(id) !== fades.get(id))) {
-        const of = known ? [id] : approved?.shapes.get(shape);
+        const matches = approved?.shapes.get(shape);
+        // A fade edit can also change the clip's gain, media or routing.
+        if (known && !matches?.includes(id)) return null;
+        const of = known ? [id] : matches;
         // A piece with nested elements would share their HF ids with its source.
         if (
           of === undefined ||
           node.childNodes.some((child) => "tagName" in child)
         )
           continue;
-        const hfId = /\sdata-hf-id="([^"]+)"/.exec(
-          ensureHfIds(serializeOuter(node)),
-        )?.[1];
+        const hfId =
+          stamp ??
+          /\sdata-hf-id="([^"]+)"/.exec(ensureHfIds(serializeOuter(node)))?.[1];
         if (!hfId) continue;
         pieces.set(id, { of, hfId });
       }
@@ -912,7 +939,10 @@ export function previewSourceTiming(
     if (scene) continue;
     node.attrs.push({ name: "data-hf-cutroom-clip-id", value: id });
   }
+  // Stamps elsewhere in the document still need the compiler.
+  if (pinned.size !== stamps) return null;
   return {
+    pinned,
     timing: timingOf(document, html, "", sourceRegionCss(html), titled).timing,
     shapes,
     fades,
@@ -934,15 +964,13 @@ function servedPiece(
   hfId: string,
   document: string,
 ): TimingClip | null {
-  // A referenced HF id would make the piece's markup significant to the document.
   const title = piece.title;
   if (
     !authored.html ||
     !served.html ||
     !piece.html ||
     !authored.title !== !title ||
-    !served.title !== !title ||
-    document.includes(hfId)
+    !served.title !== !title
   )
     return null;
   const element = (html: string) => {
@@ -955,6 +983,13 @@ function servedPiece(
   // The piece takes its twin's compiled children, so the compiler must have left them alone.
   if (!source || !node || !own || serialize(source) !== serialize(node))
     return null;
+  // A fade can change on the original sound. Only that clip can keep an
+  // existing ID. A new piece must not take an ID the document already uses.
+  const keepsId =
+    served.id === piece.id &&
+    attributeOf(own, "data-hf-id")?.value === hfId &&
+    attributeOf(node, "data-hf-id")?.value === hfId;
+  if (!keepsId && document.includes(hfId)) return null;
   // A piece's settings are its own, read or not: a cut turns off the transition there.
   const setting = ownSettings(own);
   const written = new Map(source.attrs.map(({ name, value }) => [name, value]));
@@ -964,6 +999,10 @@ function servedPiece(
         !isTiming(name) &&
         written.get(name) !== value &&
         !compiledContext.has(name) &&
+        !(
+          name === "data-hf-group-render-id" &&
+          value === written.get("data-audio-group")
+        ) &&
         // The piece plays the sound copy its twin does.
         !(name === "src" && value === soundSrc(written.get(name) ?? "")),
     ) ||

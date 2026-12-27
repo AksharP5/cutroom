@@ -26,6 +26,40 @@ function matchesIn(words: readonly ScriptWord[], sought: string) {
 }
 
 /**
+ * Words that say one name one or more times, split into each time it is said, or null when they
+ * say anything else or a name longer than `most` words. "Cut Room", "cutroom" and "Cut room" are the same name.
+ */
+export function timesSaid<Word extends { text: string }>(
+  words: readonly Word[],
+  most: number,
+) {
+  for (let length = 1; length <= most; length++) {
+    const name = plain(
+      words
+        .slice(0, length)
+        .map(({ text }) => text)
+        .join(""),
+    );
+    if (!name || length > words.length) continue;
+    const times: Word[][] = [];
+    let said = name;
+    for (const word of words) {
+      const letters = plain(word.text);
+      if (letters && said === name) {
+        times.push([]);
+        said = "";
+      }
+      said += letters;
+      times.at(-1)?.push(word);
+      if (!name.startsWith(said)) break;
+    }
+    if (said === name && times.every(({ length }) => length <= most))
+      return times;
+  }
+  return null;
+}
+
+/**
  * Where a script says `query`, ignoring case, accents, punctuation and spacing. Whole words win:
  * "um" finds "Um," but not "umbrella", and "umbr" still finds "umbrella" as it is typed. A phrase
  * matches across words cut from the middle of it.

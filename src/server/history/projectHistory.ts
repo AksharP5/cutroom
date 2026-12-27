@@ -558,7 +558,8 @@ class Engine {
   quietTimer: NodeJS.Timeout | undefined;
   maxTimer: NodeJS.Timeout | undefined;
   notedTimer: NodeJS.Timeout | null = null;
-  trust: { timer: NodeJS.Timeout; paths: Set<string> } | undefined;
+  trust:
+    { timer: NodeJS.Timeout; paths: Set<string>; until: number } | undefined;
   listeners = new Set<(entry: HistoryEntry) => void>();
   tail: Promise<unknown> = Promise.resolve();
   stateDirty = true;
@@ -842,7 +843,7 @@ class Engine {
   async storeWithStat(
     path: string,
     onCapture?: () => void,
-  ): Promise<{ hash: string; size: number; stat: string } | null> {
+  ): Promise<(Tracked & { size: number; recheckAt?: number }) | null> {
     const abs = join(this.root, path);
     const statAt = Date.now();
     let before: Stats;
@@ -863,11 +864,12 @@ class Engine {
       after.size === before.size &&
       after.mtimeMs === before.mtimeMs &&
       after.ctimeMs === before.ctimeMs;
-    return {
-      hash,
-      size: before.size,
-      stat: unchanged ? statKey(before, statAt) : "",
-    };
+    const key = unchanged ? statKey(before, statAt) : "";
+    const recheckAt =
+      unchanged && !key && isUncopied(path, before.size)
+        ? trustedFrom(before, statAt)
+        : undefined;
+    return { hash, size: before.size, stat: key, recheckAt };
   }
 
   async adopt(path: string) {
@@ -876,7 +878,20 @@ class Engine {
       const read = this.storeWithStat(path, () => {
         this.staged = { path, read };
       });
-      const stored = await read;
+      let stored = await read;
+      // A long first read can outlast the timestamp tick. Confirm it here, outside
+      // the edit queue, so the next Undo doesn't read the whole recording again.
+      if (stored?.recheckAt !== undefined && stored.recheckAt <= Date.now()) {
+        if (!this.adopting.has(path) || this.whereFolder() !== "here") return;
+        const checked = await this.storeWithStat(path).catch((error) => {
+          this.options.onError?.(error);
+        });
+        // Keep the original baseline on a mismatch. The next sweep must see the outside edit.
+        stored =
+          checked?.hash === stored.hash
+            ? checked
+            : { ...stored, recheckAt: undefined };
+      }
       await this.queue(async () => {
         if (!this.adopting.has(path) || this.whereFolder() !== "here") return;
         // A prune that ran while this copy waited for the queue may have taken its bytes.
@@ -886,6 +901,8 @@ class Engine {
           isUncopied(path, stored.size);
         const adopted = kept ? stored : await this.storeWithStat(path);
         this.finishAdoption(path, adopted);
+        if (adopted?.recheckAt !== undefined)
+          this.sweepOnceTrusted(new Map([[path, adopted.recheckAt]]));
       });
     } catch (error) {
       if (!(error instanceof HistoryClosedError)) this.options.onError?.(error);
@@ -1044,6 +1061,7 @@ class Engine {
    */
   sweepOnceTrusted(racy: ReadonlyMap<string, number>): void {
     const paths = new Set([...(this.trust?.paths ?? []), ...racy.keys()]);
+    const until = Math.max(this.trust?.until ?? 0, ...racy.values());
     clearTimeout(this.trust?.timer);
     this.trust = undefined;
     if (this.closed) return;
@@ -1062,10 +1080,10 @@ class Engine {
           else await this.sweep();
         });
       },
-      Math.max(...racy.values()) - Date.now() + TRUST_MARGIN_MS,
+      Math.max(0, until - Date.now() + TRUST_MARGIN_MS),
     );
     timer.unref?.();
-    this.trust = { timer, paths };
+    this.trust = { timer, paths, until };
   }
 
   /**

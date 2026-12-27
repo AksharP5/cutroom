@@ -389,8 +389,10 @@ test(
     expect((await readTimeline(request, project.id)).clips).toEqual(
       model.clips,
     );
-    await pick("talk-4");
+    await expect(outline("talk-4")).toHaveCount(1);
     await expect(outline("voice-4")).toHaveCount(1);
+    await page.mouse.click(pickAt.x, pickAt.y);
+    await expect(timeline.locator("[data-clip-outline]")).toHaveCount(0);
 
     // A large ripple lands canvas-owned followers in one frame, so the next press picks a
     // follower where the edit put it.
@@ -511,6 +513,12 @@ test(
     await settle(page);
 
     const cdp = await page.context().newCDPSession(page);
+    // Moving across cuts should leave the canvas's hundreds of clip descriptions alone.
+    const hover = await measureWork(page, cdp, async () => {
+      await page.mouse.move(x + 24, y, { steps: 16 });
+      await page.mouse.move(x, y, { steps: 16 });
+    });
+    expect(hover.editor.styled).toBeLessThan(3000);
     const { editor } = await measureWork(page, cdp, () => page.mouse.down());
     await page.mouse.up();
     await cdp.detach();

@@ -263,19 +263,17 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
     .screenshot({ path: info.outputPath("before-cut.png") });
 
   // Cutting the second cue's words ripples the footage 1.5 s earlier; its captions follow.
-  await secondCue.click();
+  await expect(secondCue).toHaveAttribute("aria-pressed", "true");
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page
     .locator(".script-selection-bar")
     .getByRole("button", { name: "Cut", exact: true })
     .click();
   await shownAt(page, preview, 125, "Keep the [ending]");
   await expect(
-    page.getByText(
-      "The footage or format changed since these captions were made.",
-    ),
+    page.getByText("These captions don't match the footage or picture size."),
   ).toHaveCount(0);
 
   const [download] = await Promise.all([
@@ -302,7 +300,7 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
   await secondCue.click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   const actions = page.locator(".script-selection-bar");
   await actions.getByRole("button", { name: "Restore", exact: true }).click();
   await shownAt(page, preview, 110, "Remove these [words]");
@@ -312,7 +310,7 @@ test("a person imports subtitles, adds captions, restyles and corrects them, and
 
   const spoken = page.locator(".transcript-words [data-word-id]");
   await spoken.first().click();
-  await spoken.last().click({ modifiers: ["Shift"] });
+  await spoken.last().click({ modifiers: ["ControlOrMeta"] });
   await actions.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(preview.locator(".caption-stage")).toHaveCount(1);
   await expect(preview.locator(".caption-group")).toHaveCount(0);
@@ -453,6 +451,55 @@ test("a delayed caption face keeps the line visible and cannot undo a later font
   });
   await expect(line).toHaveCSS("font-family", /Oswald/);
   await expect(line).toHaveText("Cut these words");
+});
+
+test("Export offers to update captions that miss a word the footage says", async ({
+  page,
+  request,
+}, info) => {
+  const project = await footageProject(request, "Missing word");
+  const spoken = [
+    { id: "w0", text: "I", start: 1, end: 1.3 },
+    { id: "w1", text: "had", start: 1.4, end: 1.7 },
+    { id: "w2", text: "a", start: 1.72, end: 1.84 },
+    { id: "w3", text: "backup.", start: 1.9, end: 2.4 },
+  ];
+  const imported = await request.post(
+    `/api/cutroom/projects/${project.id}/transcripts/import`,
+    {
+      data: {
+        mediaPath: "talk.mp4",
+        words: spoken.filter(({ text }) => text !== "a"),
+      },
+    },
+  );
+  expect(imported.ok(), await imported.text()).toBe(true);
+  const { id } = z.object({ id: z.string() }).parse(await imported.json());
+  const added = await request.post(
+    `/api/cutroom/projects/${project.id}/captions`,
+    { data: { action: "generate", transcriptId: id } },
+  );
+  expect(added.ok(), await added.text()).toBe(true);
+  const metadata = join(project.path, "cutroom.json");
+  const saved = JSON.parse(await readFile(metadata, "utf8"));
+  saved.transcripts[0].words = spoken;
+  await writeFile(metadata, JSON.stringify(saved));
+
+  await page.goto(`/#project/${project.id}`);
+  const preview = page.frameLocator("iframe[data-live]");
+  await waitForPreview(page);
+  await shownAt(page, preview, 45, "I [had] backup.");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const notice = dialog.getByText(
+    "These captions don't match the footage or picture size.",
+  );
+  await expect(notice).toBeVisible();
+  await dialog.screenshot({ path: info.outputPath("export-notice.png") });
+  await dialog.getByRole("button", { name: "Update captions" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => shownLines(preview)).toBe("I [had] a backup.");
 });
 
 test("caption layout follows a drag, cancels with Escape and splits and joins at a word", async ({
@@ -727,7 +774,7 @@ test("the captions lane shows where each line plays and follows cuts, a trim and
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page
     .locator(".script-selection-bar")
     .getByRole("button", { name: "Cut", exact: true })
@@ -747,7 +794,7 @@ test("the captions lane shows where each line plays and follows cuts, a trim and
   await page.locator(".transcript-words button", { hasText: /^Make/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^this/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page
     .locator(".script-selection-bar")
     .getByRole("button", { name: "Cut", exact: true })
@@ -1112,7 +1159,7 @@ test("the captions lane inside a scene follows a script cut there", async ({
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page
     .locator(".script-selection-bar")
     .getByRole("button", { name: "Cut", exact: true })
@@ -1323,7 +1370,7 @@ test("a script cut takes a linked picture and its sound out together, and undo p
   await page.locator(".transcript-words button", { hasText: /^Cut/ }).click();
   await page
     .locator(".transcript-words button", { hasText: /^words/ })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Delete");
   // "Cut these words" spans 2.5 s to 4 s: both lanes lose those 45 frames at the same cut.
   await expect.poll(lanes).toEqual([

@@ -12,7 +12,7 @@ import type {
 import { parseGsapScriptAcornForWrite } from "@hyperframes/parsers/gsap-parser-acorn";
 
 type Argument = Expression | SpreadElement;
-type Path = readonly AnyNode[];
+export type Path = readonly AnyNode[];
 type Binding = {
   name: string;
   scope: AnyNode;
@@ -99,7 +99,7 @@ const STEADY_GSAP = new Set([
   "to",
   "utils",
 ]);
-const ITERATORS = new Set([
+export const ITERATORS = new Set([
   "each",
   "every",
   "filter",
@@ -193,14 +193,14 @@ const steadyOptions = (args: readonly Argument[]) =>
   );
 
 /** The name in `object.name`. */
-const memberName = (node: AnyNode | null | undefined) =>
+export const memberName = (node: AnyNode | null | undefined) =>
   node?.type === "MemberExpression" &&
   !node.computed &&
   node.property.type === "Identifier"
     ? node.property.name
     : null;
 
-const isFunction = (node: AnyNode) =>
+export const isFunction = (node: AnyNode) =>
   node.type === "FunctionDeclaration" ||
   node.type === "FunctionExpression" ||
   node.type === "ArrowFunctionExpression";
@@ -700,6 +700,8 @@ export function readMotionScript(
   };
 
   return {
+    ast,
+    bindings,
     code,
     start,
     timelines: [...timelines.values()],

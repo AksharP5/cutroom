@@ -19,7 +19,7 @@ const POINT_REACH = 8;
 /** Where the clip's centre would be with no Position, in composition pixels, while that is known. */
 export function pathOrigin(clipId: string): Point | null {
   const shown = pictureBox.current();
-  if (shown?.clipId !== clipId || !shown.box?.offset) return null;
+  if (shown?.clipId !== clipId || shown.part || !shown.box?.offset) return null;
   const { box } = shown;
   const centre = planeOf(box);
   return { x: centre.x - box.offset!.x, y: centre.y - box.offset!.y };

@@ -2,6 +2,7 @@ import type { Fps } from "../../shared/timeline/schema";
 import type { TimelinePlace } from "../../shared/timeline/view";
 import {
   clampPpf,
+  dragScrollSpeed,
   fitPpf,
   frameAt,
   pageTarget,
@@ -51,6 +52,7 @@ export function createViewport(
   scroller: HTMLElement,
   grid: HTMLElement,
   header: HTMLElement,
+  playhead: () => number,
   onChange: (flush: boolean, keyed?: boolean, stretching?: boolean) => void,
   onZoomGesture?: () => void,
 ) {
@@ -110,7 +112,7 @@ export function createViewport(
     if (!stretching) unstretch();
     onChange(flush, keyed, stretching);
   };
-  let wheel: { factor: number; x: number } | null = null;
+  let wheel: number | null = null;
   /** The zoom Shift+Z left, to return to on the next press. */
   let beforeFit: number | null = null;
   /**
@@ -166,27 +168,34 @@ export function createViewport(
     scroll = scroller.scrollLeft;
     exact = settledScroll(left, scroll);
   };
-  /** Zooms with `frame` under pixel `anchor` of the lanes, by default the frame there now. */
+  /** Keep the playhead still. Centre it if it is out of view, or centre an explicit selection. */
   function zoom(
     target: number,
-    anchor: number,
     source: "key" | "wheel" | "direct",
-    frame = (exact + anchor) / ppf,
+    selectionCentre?: number,
   ) {
     if (source !== "wheel") onZoomGesture?.();
     // Fit is the widest zoom asked for. An edit that shortened the timeline can leave the
     // view wider than that, and zooming out from there stays where it is.
     const next = clampPpf(target, Math.min(fit, ppf));
     fitted = next === fit;
-    if (next === ppf && (next !== fit || scroll === 0)) return;
+    const frame = selectionCentre ?? playhead();
     const at = scroller.scrollLeft;
+    const x = frame * ppf - settledScroll(exact, at);
+    const visible = x >= 0 && x < width;
+    if (next === ppf && (next !== fit || at === 0)) {
+      if (target > ppf && !visible) centre(frame);
+      return;
+    }
+    const anchor = selectionCentre === undefined && visible ? x : width / 2;
     const left = next === fit ? 0 : scrollForAnchor(frame, anchor, next);
     const leaving =
       fittedScale ||
       leftFit ||
       (source === "wheel" && !gesturing && next < ppf ? fit : 0);
     const keyed = source === "key";
-    const stretch = source === "wheel" && !gesturing ? stretchFrom() : null;
+    const stretch =
+      source === "wheel" && visible && !gesturing ? stretchFrom() : null;
     const scale = stretch && next / stretch.ppf;
     const stretching = !!scale && scale <= 1.5 && scale >= 0.8;
     write(next);
@@ -226,12 +235,6 @@ export function createViewport(
     owed = frame * ppf - scroll > width ? frame : null;
   }
 
-  /** The playhead when it is on screen, otherwise the middle of the view. */
-  const anchorNear = (frame: number) => {
-    const x = frame * ppf - scroll;
-    return x >= 0 && x <= width ? x : width / 2;
-  };
-
   function onWheel(event: WheelEvent) {
     if (!event.ctrlKey && !event.altKey) return;
     event.preventDefault();
@@ -243,17 +246,16 @@ export function createViewport(
       Math.min(WHEEL_STEP, event.deltaY || event.deltaX),
     );
     const factor = Math.exp(-delta / 100);
-    const x = event.clientX - laneOrigin;
     if (wheel) {
-      wheel = { factor: wheel.factor * factor, x };
+      wheel *= factor;
       return;
     }
-    wheel = { factor, x };
+    wheel = factor;
     requestAnimationFrame(() => {
       if (!wheel) return;
-      const { factor, x } = wheel;
+      const target = ppf * wheel;
       wheel = null;
-      zoom(ppf * factor, x, "wheel");
+      zoom(target, "wheel");
     });
   }
   function onScroll() {
@@ -282,6 +284,8 @@ export function createViewport(
   }
 
   let pointer: number | null = null;
+  let pan: { x: number; y: number | null; startLeft: number } | null = null;
+  let pannedAway = false;
   let dragging = false;
   let external = false;
   const positions = (target: EventTarget | null) =>
@@ -290,13 +294,47 @@ export function createViewport(
     event.dataTransfer?.types.some(
       (type) => type === MEDIA_DRAG_TYPE || type === "Files",
     );
+  function onPan(event: PointerEvent) {
+    if (!pan || pointer !== event.pointerId) return;
+    // Releasing the wheel while another button is down sends a move instead of pointerup.
+    if (!(event.buttons & 4)) {
+      scroller.releasePointerCapture(event.pointerId);
+      onPointerEnd(event);
+      return;
+    }
+    // Move from the current zoom and carry fractional pointer travel into the next move.
+    const dx = Math.round(pan.x - event.clientX);
+    const dy = pan.y === null ? 0 : Math.round(pan.y - event.clientY);
+    scroller.scrollBy(dx, dy);
+    pan.x -= dx;
+    if (pan.y !== null) pan.y -= dy;
+  }
   function onPointerDown(event: PointerEvent) {
-    if (event.button !== 0 || !positions(event.target)) return;
+    if (event.button === 1 && event.target instanceof Element) {
+      const surface = event.target.closest(".tl-ruler, .tl-scenes, .tl-lanes");
+      if (!surface || pointer !== null || dragging) return;
+      event.preventDefault();
+      event.stopPropagation();
+      scroller.setPointerCapture(event.pointerId);
+      pan = {
+        x: event.clientX,
+        y: surface.matches(".tl-lanes") ? event.clientY : null,
+        startLeft: scroller.scrollLeft,
+      };
+      scroller.toggleAttribute("data-panning", true);
+      scroller.addEventListener("pointermove", onPan, { signal });
+    } else if (event.button !== 0 || pan || !positions(event.target)) return;
     pointer = event.pointerId;
     gesture(true);
   }
   function onPointerEnd(event: PointerEvent) {
     if (pointer !== event.pointerId) return;
+    if (pan) {
+      if (scroller.scrollLeft !== pan.startLeft) pannedAway = true;
+      scroller.removeEventListener("pointermove", onPan);
+      scroller.removeAttribute("data-panning");
+      pan = null;
+    }
     pointer = null;
     gesture(dragging);
   }
@@ -425,26 +463,22 @@ export function createViewport(
   return {
     measure,
     reveal,
-    /** Multiplies the zoom around a pixel offset in the lanes, tracking the input directly. */
-    zoomBy: (factor: number, anchor: number) =>
-      zoom(ppf * factor, anchor, "direct"),
-    /** Zooms by key or slider, holding the playhead still when it is on screen. */
-    zoomTo: (target: number, playhead: number, keyed = true) =>
-      zoom(target, anchorNear(playhead), keyed ? "key" : "direct"),
-    fit: (playhead: number) => zoom(fit, anchorNear(playhead), "key"),
+    zoomTo: (target: number, keyed = true) =>
+      zoom(target, keyed ? "key" : "direct"),
+    fit: () => zoom(fit, "key"),
     /** Fits the whole timeline; pressed again while fitted, returns to the zoom it left. */
-    toggleFit(playhead: number) {
+    toggleFit() {
       if (!fitted) {
         beforeFit = ppf;
-        zoom(fit, anchorNear(playhead), "key");
-      } else if (beforeFit) zoom(beforeFit, anchorNear(playhead), "key");
+        zoom(fit, "key");
+      } else if (beforeFit) zoom(beforeFit, "key");
     },
     /** Fills the view with a range of frames, short of its edges, and centres it. */
     zoomToRange({ from, to }: FrameRange) {
       const target = (width - 2 * RANGE_MARGIN) / (to - from);
       const middle = (from + to) / 2;
       if (clampPpf(target, Math.min(fit, ppf)) === ppf) centre(middle);
-      else zoom(target, width / 2, "key", middle);
+      else zoom(target, "key", middle);
     },
     /** Keeps the zoom and scroll through the next change of width, so the frames stay put. */
     hold() {
@@ -461,6 +495,7 @@ export function createViewport(
       owed = null;
       due = null;
       beforeFit = null;
+      pannedAway = false;
       placed = placement && { playhead, frame: placement.frame };
       if (!placement || placement.fitted) {
         write(fit);
@@ -487,16 +522,35 @@ export function createViewport(
     }),
     frameAtClient: (clientX: number) =>
       frameAt(clientX - laneOrigin, scroll, ppf),
+    /**
+     * The frame a ruler drag is on, always one in view. A drag held at either edge first scrolls
+     * for the `seconds` since the last call, and says it wants another.
+     */
+    dragTo(clientX: number, pressedX: number, seconds: number) {
+      const x = clientX - laneOrigin;
+      const speed = dragScrollSpeed(x, pressedX - laneOrigin, width);
+      if (speed && seconds) scrollTo(exact + speed * seconds);
+      const first = Math.ceil(scroll / ppf);
+      const last = Math.floor((scroll + width - 1) / ppf);
+      return {
+        frame: Math.max(first, Math.min(last, frameAt(x, scroll, ppf))),
+        scrolling: speed !== 0,
+      };
+    },
     /** Cached screen geometry of the lanes at scroll 0 and the scroller's bottom-right corner. */
     bounds: () => ({
       lanes: { left: laneOrigin, top: laneTop },
       scroller: { right: scrollerRight, bottom: scrollerBottom },
     }),
+    resumeFollow() {
+      pannedAway = false;
+    },
     /**
      * Keeps the playhead on screen. Playback pages as `pageTarget` decides, in one frame. With
      * playback stopped (direction 0), a seek that lands off screen is centred.
      */
     follow(frame: number, direction: 1 | 0 | -1) {
+      if (pan) return;
       owed = null;
       due = null;
       const held =
@@ -505,16 +559,20 @@ export function createViewport(
         (frame === placed.playhead || frame === placed.frame);
       if (!held || frame === placed?.frame) placed = null;
       if (held) return;
-      const x = frame * ppf - scroll;
+      // A seek can arrive before the last pan's scroll event. Playback stays on the cached offset.
+      const x = frame * ppf - (direction ? scroll : scroller.scrollLeft);
       if (!direction) {
-        if (x < 0 || x > width) centre(frame);
+        pannedAway = false;
+        if (x < 0 || x >= width) centre(frame);
         return;
       }
       const target = pageTarget(x, width, direction);
-      if (target === null) return;
-      scrollTo(frame * ppf - target);
+      // After a pan, let playback reach the new view before paging it.
+      if (target === null) pannedAway = false;
+      else if (!pannedAway) scrollTo(frame * ppf - target);
     },
     destroy() {
+      if (pan) scroller.removeAttribute("data-panning");
       wheel = null;
       clearTimeout(resting);
       cancelAnimationFrame(handoff);

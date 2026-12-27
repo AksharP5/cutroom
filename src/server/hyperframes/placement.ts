@@ -19,7 +19,8 @@ import { sceneRuns } from "../../shared/timeline/scene";
 import type { Placement } from "../../shared/timeline/scene";
 import { transformStyle } from "../../shared/timeline/transform";
 import { mediaFingerprint } from "../media/cacheKeys";
-import type { MediaService, OriginalSounds } from "../media/service";
+import { canKeepSound } from "../media/service";
+import type { MediaService, SoundChecks } from "../media/service";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { attributeMarkup } from "../timeline/composition";
@@ -40,6 +41,7 @@ import { previewTimingPolicy } from "./previewTimingPolicy";
 import { isGeneratedHfId } from "./hfReferences";
 import type { SceneIdentities } from "./sceneLayouts";
 import { LAYOUT_ATTRIBUTES } from "./sceneLayouts";
+import { soundSrc } from "./soundPreview";
 
 type Span = { key: string; startOffset: number; endOffset: number };
 
@@ -273,6 +275,7 @@ export function clipProjection(
   shown: string,
   levelId: string,
   kept: string | null | undefined,
+  copied: ReadonlySet<string>,
   compiled = false,
 ) {
   const { html, root } = parsed;
@@ -334,7 +337,15 @@ export function clipProjection(
       return;
   } else if (!compiled) return;
   return {
-    clip: { id, hf, src, group, from, to, next: marker(to) },
+    clip: {
+      id,
+      hf,
+      src: copied.has(src) ? soundSrc(src) : src,
+      group,
+      from,
+      to,
+      next: marker(to),
+    },
     omit: [start, end] as [number, number],
     kept,
     restore: attr(kept),
@@ -352,7 +363,8 @@ export type PlacementCheck = (
 export async function preparePlacement(
   input: Input,
   { found, outside, composed, referenced }: SceneIdentities,
-  originals: OriginalSounds,
+  soundChecks: SoundChecks,
+  copied: ReadonlySet<string>,
   dependencies: string,
   mixStamp: string,
   store: ProjectStore,
@@ -366,14 +378,15 @@ export async function preparePlacement(
     facts.footageRefusals.size
   )
     return;
-  const sounds = new Set(
-    parsed.timeline.clips.flatMap((c) =>
-      c.kind === "audio" && c.src && mediaKind(c.src)?.kind === "video"
-        ? [c.src]
-        : [],
-    ),
-  );
-  if ([...sounds].some((path) => !originals.has(path))) return;
+  const sounds = new Set(copied);
+  for (const clip of parsed.timeline.clips)
+    if (
+      clip.kind === "audio" &&
+      clip.src &&
+      mediaKind(clip.src)?.kind === "video"
+    )
+      sounds.add(clip.src);
+  if ([...sounds].some((path) => !soundChecks.has(path))) return;
   const files = await mediaState(input);
   // A sub-composition's element ids are minted from its own file, so a clip in this one cannot
   // take or release them; only a mention elsewhere in the page could make one select the clip.
@@ -451,6 +464,7 @@ export async function preparePlacement(
             shown,
             id,
             level(id),
+            copied,
           )
         : undefined;
     if (!projection && (expected?.clip || shown !== base)) return false;
@@ -489,7 +503,8 @@ export async function preparePlacement(
     }
     if (!isDeepStrictEqual(await mediaState(target), files)) return false;
     for (const path of sounds)
-      if ((await media.soundFormat(project, path)) !== null) return false;
+      if (!canKeepSound(path, await media.soundFormat(project, path)))
+        return false;
     if (!(await current())) return false;
     return clip ?? true;
   };

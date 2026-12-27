@@ -40,6 +40,8 @@ import type { BeatsOf } from "../../shared/timeline/beats";
 import { transport } from "../edit/transport";
 
 export interface BodyScene {
+  /** A gesture shows provisional positions until the edit commits. */
+  preview?: boolean;
   rows: readonly Row[];
   tracks: ReadonlyMap<number, TrackClips>;
   fps: Fps;
@@ -246,6 +248,7 @@ export function createBodies(
   let wanted: { src: string; time: number }[] = [];
   /** Scene pictures the last paint could not show yet, for clips in view. */
   let wantedScenes = new Set<string>();
+  let partialScenes = false;
   let asking: ReturnType<typeof setTimeout> | undefined;
   let queued = 0;
   /** Set once the view has rested; a zoom or scroll clears it and stops frame requests. */
@@ -270,9 +273,14 @@ export function createBodies(
   function request() {
     media.wantFrames(wanted);
     clearTimeout(asking);
-    if (!wantedScenes.size) return;
+    if (scene?.preview || (!partialScenes && !wantedScenes.size)) {
+      media.wantScenes([]);
+      return;
+    }
     asking = setTimeout(() => {
       if (!settled || transport.use.getState().state.kind !== "stopped") return;
+      // A partial paint can leave the previous request for a trimmed or deleted scene behind.
+      if (partialScenes) paint();
       media.wantScenes([...wantedScenes]);
     }, SCENE_SETTLE_MS);
   }
@@ -1139,11 +1147,12 @@ export function createBodies(
     if (!columns) {
       wanted = missing;
       wantedScenes = missingScenes;
+      partialScenes = false;
       media.grades.endPaint();
       return;
     }
     ctx.restore();
-    wantedScenes = new Set([...missingScenes, ...wantedScenes]);
+    if (missingScenes.size || wantedScenes.size) partialScenes = true;
     wanted = [
       ...missing,
       ...wanted.filter(

@@ -1,3 +1,4 @@
+import { NO_CLIP } from "../../shared/preview";
 import type {
   PictureBox,
   PictureHit,
@@ -71,12 +72,29 @@ export function pickHit(
   hits: readonly PictureHit[],
   selected: string | null,
   cycle: boolean,
+  /** The selected part, when it is in no clip. */
+  part?: string,
 ): PictureHit | null {
   const targets = hits.filter((hit) => hit.painted || hit.clipId === selected);
   if (!cycle) return targets[0] ?? null;
   const painted = hits.filter((hit) => hit.painted);
-  const at = painted.findIndex((hit) => hit.clipId === selected);
+  const at = painted.findIndex((hit) =>
+    hit.clipId === NO_CLIP ? hit.part?.id === part : hit.clipId === selected,
+  );
   return painted[(at + 1) % painted.length] ?? null;
+}
+
+/** The box round several clips, which snaps when they move together. */
+export function boxAround(boxes: readonly PictureBox[]): PictureBox | null {
+  if (!boxes.length) return null;
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y));
+  return {
+    x,
+    y,
+    width: Math.max(...boxes.map((box) => box.x + box.width)) - x,
+    height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
+  };
 }
 
 /** Lines across the picture, in composition pixels: vertical ones at `x`, horizontal at `y`. */

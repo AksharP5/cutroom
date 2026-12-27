@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
+import {
+  PCM_CLOCK_FILTER,
+  WAV_CODECS,
+} from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { encodePeaks, peakSampleRate } from "./peaks";
 import {
@@ -21,7 +25,7 @@ import {
   proxySamplesFile,
   streamBoxes,
 } from "./pieces";
-import { MediaInfoSchema, mediaSettings } from "../../shared/media";
+import { MediaInfoSchema, makesProxy, mediaSettings } from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
@@ -48,6 +52,12 @@ import {
 } from "../../shared/timeline/piece";
 
 const task = MediaTaskSchema.parse(await Bun.stdin.json());
+// Match the zero-start PCM tracks prepared as WAV. Other formats can have irregular
+// packet times (DVD audio) or a separate lead that the scrub cache pads below.
+const alignPcm =
+  task.info?.soundCopy && task.info.soundCopy !== "m4a"
+    ? ["-af", PCM_CLOCK_FILTER]
+    : [];
 const abort = new AbortController();
 let cancelled = false;
 let child: ReturnType<typeof Bun.spawn> | undefined;
@@ -62,6 +72,7 @@ const emit = (event: z.infer<typeof MediaEventSchema>) =>
   (writing = writing.then(() =>
     Bun.stdout.write(`${JSON.stringify(event)}\n`),
   ));
+await emit({ type: "started" });
 /** Alpha in the pixels, or VP8/VP9's sidecar plane. */
 const transparent = (stream: {
   pix_fmt?: string;
@@ -280,14 +291,16 @@ try {
       declaredDuration > 0
         ? declaredDuration
         : (trackEnd ?? streamStart) - streamStart;
+    const containers = probe.format.format_name?.split(",");
+    const mp4 = containers?.includes("mp4");
     const copyable =
       !!video &&
       probe.streams.filter((stream) => stream.codec_type === "audio").length ===
-        1 &&
-      !!probe.format.format_name?.split(",").includes("mp4");
+        1;
     // WAV has no start time, and a RIFF header no size past 4 GiB. FFmpeg moves the copy by the
     // file's own start, so both must be zero.
     const wav =
+      (mp4 || containers?.includes("matroska")) &&
       Number(audio?.start_time) === 0 &&
       formatStart === 0 &&
       ((Number(audio?.bit_rate) || Infinity) * (duration || Infinity)) / 8 <
@@ -298,13 +311,10 @@ try {
       channels: audio?.channels,
       soundCopy: !copyable
         ? undefined
-        : ["aac", "mp3"].includes(audio?.codec_name ?? "")
+        : mp4 && ["aac", "mp3"].includes(audio?.codec_name ?? "")
           ? "m4a"
-          : wav &&
-              ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"].includes(
-                audio?.codec_name ?? "",
-              )
-            ? "wav"
+          : wav
+            ? WAV_CODECS.find((codec) => codec === audio?.codec_name)
             : undefined,
       video: video && {
         width: rotated ? video.height : video.width,
@@ -341,10 +351,9 @@ try {
     if (!result?.success)
       throw new Error(result?.stderr || "Could not prepare ramp audio.");
   } else if (task.kind === "sound") {
-    const format = task.info?.soundCopy;
-    if (!format) throw new Error("This media has no sound to copy.");
-    // The sound track alone, its packets and clock untouched, for the preview's `<audio>`: a
-    // seek then reads sound, not the picture's bytes around it.
+    const copy = task.info?.soundCopy;
+    if (!copy) throw new Error("This media has no sound to copy.");
+    // WAV discards packet times. Fill dropouts as the mixer does or later words play early.
     await run([
       ...ffmpeg,
       ...localMediaInputOptions,
@@ -352,11 +361,9 @@ try {
       task.source,
       "-map",
       "0:a:0",
-      "-c:a",
-      "copy",
-      ...(format === "m4a"
-        ? ["-movflags", "+faststart", "-f", "mp4"]
-        : ["-f", "wav"]),
+      ...(copy === "m4a"
+        ? ["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4"]
+        : ["-af", PCM_CLOCK_FILTER, "-c:a", copy, "-f", "wav"]),
       join(task.directory, mediaArtifacts.sound),
     ]);
   } else if (task.kind === "copy") {
@@ -393,6 +400,7 @@ try {
         "-map",
         "0:a:0",
         "-vn",
+        ...alignPcm,
         "-ar",
         String(peakSampleRate),
         "-c:a",
@@ -435,6 +443,7 @@ try {
         "-map",
         "0:a:0",
         "-vn",
+        ...alignPcm,
         "-ar",
         String(AUDIO_SAMPLE_RATE),
         "-ac",
@@ -546,6 +555,8 @@ try {
     } else if (task.kind === "proxy") {
       const step = task.proxy;
       if (!step) throw new Error("The editing proxy step is missing.");
+      // The video plays from its source meanwhile, so the editor goes first.
+      if (!makesProxy(video)) setPriority(19);
       const { pieces } = step;
       const sound = pieces.audio === "aac";
       const directory = join(task.directory, "pieces");

@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 
 test("ripple delete and Q/W keep a title editable as one attributed clip, with MCP parity and one-step undo", async ({
   page,
@@ -87,6 +87,7 @@ test("ripple delete and Q/W keep a title editable as one attributed clip, with M
     expect(attributed.isError).not.toBe(true);
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator('[data-clip="lower"]')).toBeVisible();
+    await openAgentEdits(page);
     await expect(page.locator('[data-agent-span~="lower"]')).toBeVisible();
     const before = await read();
     const seek = async () => {

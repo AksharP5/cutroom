@@ -54,6 +54,7 @@ export function FontMenu({
   value,
   fonts,
   unset,
+  shown,
   disabled,
   onChange,
 }: {
@@ -63,6 +64,8 @@ export function FontMenu({
   fonts: readonly string[];
   /** The label for no font of its own, such as Auto, where that is a choice. */
   unset?: string;
+  /** The family drawn while it has none of its own. */
+  shown?: string;
   disabled: boolean;
   onChange(font: string | null): void;
 }) {
@@ -72,6 +75,7 @@ export function FontMenu({
       <SelectMenu
         label={label}
         value={value ?? ""}
+        unset={shown}
         disabled={disabled}
         options={[
           ...(unset ? [{ value: "", label: unset }] : []),

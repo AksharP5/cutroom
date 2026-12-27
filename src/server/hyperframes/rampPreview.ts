@@ -140,6 +140,10 @@ export function safeMediaStyles(styles: string[], external: boolean) {
   return { audio, video };
 }
 
+/** Whether an element plays sound prepared for a speed change instead of its own file. */
+export const isRampSlice = (src: string | undefined) =>
+  !!src && /\/ramp-audio\/[a-f0-9]{64}-\d+-\d+\.wav$/.test(src);
+
 /** Project files and compiled Studio cache retain the authored source. */
 export async function prepareRampPreview(
   html: string,

@@ -1,3 +1,4 @@
+import type { Corners } from "../../shared/timeline/elementStyle.ts";
 import type { Placement, SourceLayer } from "./directSchema.ts";
 
 export type Size = { width: number; height: number };
@@ -186,14 +187,43 @@ export function coversFrame(placement: Placement, box: Rect, frame: Size) {
  * 255, as a `geq` expression.
  */
 export function roundedCorners(
-  radius: number,
+  corners: Corners,
   rect: Rect,
   size: Size,
   frame: Size,
 ) {
-  const r = Math.min(radius, frame.width / 2, frame.height / 2);
   const across = (rect.right - rect.left) / size.width;
   const down = (rect.bottom - rect.top) / size.height;
+  if (Array.isArray(corners)) {
+    const [topLeft, topRight, bottomRight, bottomLeft] = corners;
+    // Corners too large for an edge shrink together, as CSS has it.
+    const fit = Math.min(
+      1,
+      frame.width / Math.max(topLeft + topRight, bottomLeft + bottomRight),
+      frame.height / Math.max(topLeft + bottomLeft, topRight + bottomRight),
+    );
+    const left = `(X+0.5)*${across}+${rect.left}`;
+    const top = `(Y+0.5)*${down}+${rect.top}`;
+    const right = `${frame.width}-(${left})`;
+    const bottom = `${frame.height}-(${top})`;
+    const inside = (
+      [
+        [topLeft, left, top],
+        [topRight, right, top],
+        [bottomRight, right, bottom],
+        [bottomLeft, left, bottom],
+      ] as const
+    ).flatMap(([radius, x, y]) => {
+      const r = radius * fit;
+      return r
+        ? [
+            `if(lt(${x},${r})*lt(${y},${r}),clip(0.5-(hypot(${r}-(${x}),${r}-(${y}))-${r})/${Math.sqrt(across * down)},0,1),1)`,
+          ]
+        : [];
+    });
+    return `255*${inside.join("*")}`;
+  }
+  const r = Math.min(corners, frame.width / 2, frame.height / 2);
   const beyond = (at: string, from: number, step: number, length: number) =>
     `max(0,abs((${at}+0.5)*${step}+${from - length / 2})-${length / 2 - r})`;
   const x = beyond("X", rect.left, across, frame.width);

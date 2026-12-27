@@ -9,12 +9,14 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import {
   parseComposition,
   patchComposition,
+  rebaseClipboard,
   refreshGeneratedStyles,
   settingsOf,
   timelineContent,
 } from "../src/server/timeline/composition";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { editLabel } from "../src/shared/timeline/labels";
+import type { ElementStyle } from "../src/shared/timeline/elementStyle";
 import { countingIds } from "./clip-ids";
 
 const page = (body: string) =>
@@ -227,6 +229,186 @@ test("a video's fit, corners, shadow and blur keep the direct export", () => {
   expect(styled({ borderRadius: 40, blur: 4 })).toMatchObject({
     segments: [{ kind: "source", placement: { radius: 40, blur: 4 } }],
   });
+});
+
+test("a stroke, a border, italic and corners read back as set, and clear without a trace", () => {
+  const html = page(`${headline}\n${shape}`);
+  const letters = { stroke: { color: "#112233", width: 2.5 }, italic: true };
+  const box = {
+    border: { color: "#ffcc00", width: 6 },
+    borderRadius: [24, 0, 12, 0] as [number, number, number, number],
+  };
+  const output = edit(html, [
+    { type: "setClip", clipId: "headline", style: letters },
+    { type: "setClip", clipId: "badge", style: box },
+  ]);
+  // Twice the stroke's width under the letters leaves its outer half showing.
+  expect(tag(output, "headline")).toContain(
+    "font-style: italic; -webkit-text-stroke: 5px #112233; paint-order: stroke fill",
+  );
+  // The border takes no room, and hides one the page draws there.
+  expect(tag(output, "badge")).toContain(
+    "border-color: transparent; outline: 6px solid #ffcc00; outline-offset: -6px; border-radius: 24px 0px 12px 0px",
+  );
+  expect(clip(output, "headline").style).toEqual(letters);
+  expect(clip(output, "badge").style).toEqual(box);
+
+  const even = edit(output, [
+    {
+      type: "setClip",
+      clipId: "badge",
+      style: { borderRadius: [8, 8, 8, 8], border: null },
+    },
+    {
+      type: "setClip",
+      clipId: "headline",
+      style: { stroke: null, italic: false },
+    },
+  ]);
+  expect(clip(even, "badge").style).toEqual({ borderRadius: 8 });
+  expect(tag(even, "badge")).not.toMatch(/outline|border-color/);
+  expect(clip(even, "headline").style).toEqual({ italic: false });
+  expect(tag(even, "headline")).not.toMatch(/stroke/);
+  // An outline someone wrote by hand is not Cutroom's border.
+  expect(
+    clip(
+      page(
+        `<div id="badge" class="clip" style="outline: 6px solid #ffcc00" data-start="0" data-duration="5" data-track-index="1"></div>`,
+      ),
+      "badge",
+    ).style,
+  ).toEqual({});
+});
+
+test("a gradient of several colours reads back as set, and one of two from end to end keeps its short form", () => {
+  const html = page(shape);
+  const three = [
+    { color: "#ffffff80", position: 100 },
+    { color: "#ff0000", position: 0 },
+    { color: "#00ff00", position: 33.33 },
+  ];
+  const sorted = [three[1]!, three[2]!, three[0]!];
+  const filled = (fill: unknown) =>
+    edit(html, [
+      { type: "setClip", clipId: "badge", style: { fill } } as CommandInput,
+    ]);
+  const colours = "#ff0000 0%, #00ff00 33.33%, #ffffff80 100%";
+  for (const [fill, css, read] of [
+    [
+      { type: "linear", angle: 45, stops: three },
+      `linear-gradient(45deg, ${colours})`,
+      { type: "linear", angle: 45, repeat: false, stops: sorted },
+    ],
+    [
+      { type: "radial", shape: "circle", x: 20, repeat: true, stops: three },
+      `repeating-radial-gradient(circle farthest-corner at 20% 50%, ${colours})`,
+      {
+        type: "radial",
+        shape: "circle",
+        size: "farthest-corner",
+        x: 20,
+        y: 50,
+        repeat: true,
+        stops: sorted,
+      },
+    ],
+    [
+      { type: "conic", angle: 90, y: 0, stops: three },
+      `conic-gradient(from 90deg at 50% 0%, ${colours})`,
+      { type: "conic", angle: 90, x: 50, y: 0, repeat: false, stops: sorted },
+    ],
+    [
+      { type: "linear", angle: 90, stops: [three[0], three[1]] },
+      "linear-gradient(90deg, #ff0000, #ffffff80)",
+      { angle: 90, from: "#ff0000", to: "#ffffff80" },
+    ],
+  ] as const) {
+    const output = filled(fill);
+    expect(tag(output, "badge")).toContain(`style="background: ${css}"`);
+    expect(clip(output, "badge").style).toEqual({ fill: read } as ElementStyle);
+  }
+  for (const fill of [
+    { type: "linear", stops: [three[0]] },
+    { type: "radial", from: "#000000", to: "#ffffff", angle: 0 },
+    { type: "linear", stops: [three[0], { color: "red", position: 5 }] },
+    { type: "conic", stops: [three[0], { color: "#000000", position: 101 }] },
+  ])
+    expect(() => filled(fill)).toThrow();
+});
+
+test("an image fill reads back as set, keeps its path when pasted into another folder, and takes only project images", () => {
+  const html = page(shape);
+  const filled = (fill: unknown) =>
+    edit(html, [
+      { type: "setClip", clipId: "badge", style: { fill } } as CommandInput,
+    ]);
+  for (const [fill, css, read] of [
+    [
+      { src: "assets/paper (1).png" },
+      'url("assets/paper%20%281%29.png") 50% 50% / cover no-repeat',
+      { fit: "cover", x: 50, y: 50, repeat: false },
+    ],
+    [
+      { src: "assets/paper%20%281%29.png", fit: "fill", x: 0 },
+      'url("assets/paper%20%281%29.png") 0% 50% / 100% 100% no-repeat',
+      { fit: "fill", x: 0, y: 50, repeat: false },
+    ],
+    [
+      { src: "assets/paper (1).png", fit: "none", y: 12.5, repeat: true },
+      'url("assets/paper%20%281%29.png") 50% 12.5% / auto repeat',
+      { fit: "none", x: 50, y: 12.5, repeat: true },
+    ],
+  ] as const) {
+    const output = filled(fill);
+    expect(tag(output, "badge")).toContain(css.replaceAll('"', "&quot;"));
+    expect(clip(output, "badge").style).toEqual({
+      fill: { src: "assets/paper%20%281%29.png", ...read },
+    });
+    const pasted = rebaseClipboard(
+      parse(output),
+      "index.html",
+      "compositions/card.html",
+    ).timeline.clips.find(({ id }) => id === "badge")!;
+    expect(pasted.style).toEqual({
+      fill: { src: "../assets/paper%20%281%29.png", ...read },
+    });
+  }
+  for (const src of [
+    "https://example.com/paper.png",
+    "//example.com/paper.png",
+    "/etc/paper.png",
+    "data:image/png;base64,AAAA",
+    "assets/talk.mp4",
+    "assets/paper.png?x.png",
+    "",
+  ])
+    expect(() => filled({ src })).toThrow();
+  expect(() => filled({ src: "assets/paper.png", angle: 90 })).toThrow();
+});
+
+test("a video's four corners keep the direct export, and a border hands it to the browser", () => {
+  const html = page(shot).replace(
+    /<style>[^<]*<\/style>/,
+    "<style>body { margin: 0; background: #101010; }</style>",
+  );
+  const planned = (style: Record<string, unknown>) =>
+    planDirectExport(
+      edit(html, [
+        {
+          type: "setClip",
+          clipId: "shot",
+          style: { objectFit: "cover", ...style },
+        },
+      ]),
+      { num: 30, den: 1 },
+      null,
+    );
+  expect(planned({ borderRadius: [40, 0, 40, 0] })).toMatchObject({
+    segments: [{ kind: "source", placement: { radius: [40, 0, 40, 0] } }],
+  });
+  expect(
+    JSON.stringify(planned({ border: { color: "#ffffff", width: 8 } })),
+  ).not.toContain('"source"');
 });
 
 test("history names each style change in the inspector's words", () => {

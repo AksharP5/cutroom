@@ -5,6 +5,7 @@ import {
   previewMediaPath,
 } from "../../shared/media";
 import { waveformPeak } from "./math";
+import { subscribePreviewChanges } from "../api";
 import { fetchMediaReady } from "../mediaAsset";
 import { filmGrades } from "./filmGrades";
 import type { Grade } from "../../shared/timeline/grade";
@@ -138,8 +139,8 @@ export function createTimelineMedia(
   const project = `/api/cutroom/projects/${encodeURIComponent(projectId)}/media`;
   const closing = new AbortController();
   const grades = filmGrades(projectId, onLoad);
-  /** LUTs and scenes drawn, whose changes redraw what is held instead of replacing it. */
-  const redrawn = new Set<string>();
+  /** LUTs drawn, whose changes redraw what is held instead of replacing it. */
+  const luts = new Set<string>();
   // Every clip asks on every paint, so a source's path is resolved and encoded once.
   const paths = new Map<
     string,
@@ -295,14 +296,34 @@ export function createTimelineMedia(
     SCENE_BYTES,
   );
   /** The picture each scene showed last, which stays until a newer one arrives. */
-  const lastScenes = new Map<string, string>();
+  const lastScenes = new Map<string, { key: string; url: string }>();
+  // Images, stylesheets and nested scenes can change without touching the host HTML.
+  const revisions = new Map<string, number>();
+  let unwatch: (() => void) | undefined;
+  const watchScenes = () =>
+    subscribePreviewChanges(projectId, ({ affectedCompositions }) => {
+      let changed = false;
+      for (const path of affectedCompositions ?? revisions.keys()) {
+        const version = revisions.get(path);
+        if (version === undefined) continue;
+        revisions.set(path, version + 1);
+        changed = true;
+      }
+      if (!changed) return;
+      sceneAddresses = new WeakMap();
+      requestScenes([]);
+      onLoad();
+    });
   // Every scene clip asks on every paint, and an edit replaces the clips it changes.
   let sceneAddresses = new WeakMap<Clip, { url: string | null; key: string }>();
   function sceneAddress(clip: Clip, src: string, fps: Fps) {
     const known = sceneAddresses.get(clip);
     if (known) return known;
     const path = previewMediaPath(composition, src, versions);
-    if (path !== null) redrawn.add(path);
+    if (path && !revisions.has(path)) {
+      revisions.set(path, 0);
+      unwatch ??= watchScenes();
+    }
     // A third of the way in, a scene has usually finished arriving and not begun to leave.
     const time =
       (clip.mediaStart ?? 0) +
@@ -316,7 +337,7 @@ export function createTimelineMedia(
             format: "png",
             output: "preview",
             host: composition,
-            edited: versions[path] ?? "",
+            edited: String(revisions.get(path)),
             ...(clip.sceneValues && { variables: clip.sceneValues }),
           },
         )}`,
@@ -386,7 +407,7 @@ export function createTimelineMedia(
           (file !== null && (versions[file] ?? null) !== (next[file] ?? null))
         );
       });
-      const redraw = [...redrawn].some(
+      const redraw = [...luts].some(
         (path) => (next[path] ?? null) !== (versions[path] ?? null),
       );
       versions = next;
@@ -407,7 +428,7 @@ export function createTimelineMedia(
     grades,
     grade(grade: Grade) {
       const key = grades.identify(grade, composition, versions);
-      if (key?.lutPath) redrawn.add(key.lutPath);
+      if (key?.lutPath) luts.add(key.lutPath);
       return key;
     },
     /** A video's sprite sheets: one tile every `filmstripInterval` seconds. */
@@ -465,11 +486,15 @@ export function createTimelineMedia(
       if (url === null) return {};
       const picture = scenes.peek(url);
       if (picture) {
-        lastScenes.set(key, url);
+        if (lastScenes.get(clip.id)?.url !== url)
+          lastScenes.set(clip.id, { key, url });
         return { picture };
       }
-      const last = lastScenes.get(key);
-      return { picture: last ? scenes.peek(last) : undefined, missing: url };
+      const last = lastScenes.get(clip.id);
+      return {
+        picture: last?.key === key ? scenes.peek(last.url) : undefined,
+        missing: url,
+      };
     },
     /** As `wantFrames`, for the scene pictures `scene` reports missing. */
     wantScenes: requestScenes,
@@ -487,6 +512,7 @@ export function createTimelineMedia(
       return fetch ? peaks.get(url) : peaks.peek(url);
     },
     dispose() {
+      unwatch?.();
       closing.abort();
       grades.dispose();
       requestFrames([]);

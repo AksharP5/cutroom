@@ -461,3 +461,132 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
     await fixture.close();
   }
 });
+
+test("a WhisperX script and a ripple cut arrive in one undoable edit and never overwrite a script", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  const project = await fixture.store.create({ name: "WhisperX" });
+  const index = join(project.path, "index.html");
+  const html =
+    '<main data-composition-id="main" data-duration="6" data-fps="60"><video id="screen" src="screen.mp4" muted data-start="0" data-duration="6" data-link="pair" data-track-index="0"></video><audio id="mic" src="mic.wav" data-start="0" data-duration="6" data-link="pair" data-track-index="1" data-media-start="10"></audio></main>';
+  await writeFile(index, html);
+  for (const name of ["screen.mp4", "mic.wav"])
+    await writeFile(join(project.path, name), "media");
+  const tokens = [
+    { word: " First", start: 10.123, end: 10.5 },
+    { word: "missing" },
+    { word: "omit", start: 12.25, end: 12.9 },
+    { word: "last", start: 14.5, end: 14.7 },
+  ];
+  await writeFile(
+    join(project.path, "words.json"),
+    JSON.stringify({
+      word_segments: tokens,
+      segments: [{ words: tokens }],
+      language: "fr",
+    }),
+  );
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: createMcpHttpHandler({
+      fetch: (url, init) => fixture.app.request(url, init),
+    }),
+  });
+  const client = new Client({ name: "script", version: "1" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/mcp", server.url)),
+    );
+    const call = async (name: string, args: Record<string, unknown>) =>
+      z
+        .object({
+          isError: z.boolean().optional(),
+          content: z.unknown(),
+          structuredContent: z.object({ result: z.unknown() }).optional(),
+        })
+        .parse(
+          await client.callTool({
+            name,
+            arguments: { projectId: project.id, ...args },
+          }),
+        );
+    const read = async () =>
+      TimelineViewSchema.parse(
+        (await call("timeline_read", {})).structuredContent?.result,
+      );
+    const mediaPath = "mic.wav";
+    const transcript = { mediaPath, file: "words.json" };
+    const invalid = await call("transcript_import", {
+      mediaPath,
+      file: "../words.json",
+    });
+    expect(invalid.isError).toBe(true);
+    expect(JSON.stringify(invalid.content)).toContain("outside the project");
+    const edit = async () =>
+      call("timeline_edit", {
+        expectedRevision: (await read()).revision,
+        transcript,
+        commands: [
+          {
+            type: "removeRanges",
+            ranges: [{ from: 120, to: 240 }],
+            ripple: true,
+          },
+        ],
+      });
+    const first = await edit();
+    expect(first.isError, JSON.stringify(first.content)).not.toBe(true);
+    expect(
+      (await call("transcripts_list", { detail: "words" })).structuredContent
+        ?.result,
+    ).toMatchObject({
+      transcripts: [
+        {
+          mediaPath,
+          words: [
+            { text: "First", start: 10.123, cut: false },
+            { text: "omit", start: 12.25, cut: true },
+            { text: "last", start: 14.5, timelineStart: 2.5 },
+          ],
+        },
+      ],
+    });
+    expect((await read()).agentMarks?.[0]?.words).toBe("omit");
+    const saved = await readFile(index, "utf8");
+    expect(saved).not.toBe(html);
+    const repeated = await edit();
+    expect(repeated.isError).toBe(true);
+    expect(JSON.stringify(repeated.content)).toContain("already has a script");
+    expect(await readFile(index, "utf8")).toBe(saved);
+    const undo = await call("history_undo", {});
+    expect(undo.isError).not.toBe(true);
+    expect(await readFile(index, "utf8")).toBe(html);
+    expect((await fixture.store.document(project)).transcripts).toEqual([]);
+
+    const imported = await call("transcript_import", {
+      mediaPath,
+      whisperX: { segments: [{ words: tokens }] },
+    });
+    expect(imported.structuredContent?.result).toMatchObject({
+      wordCount: 3,
+      skippedWords: 1,
+    });
+    const compact = { mediaPath, words: [{ w: "second", s: 12, e: 13 }] };
+    expect((await call("transcript_import", compact)).isError).toBe(true);
+    expect(
+      (await call("transcript_import", { ...compact, replace: true }))
+        .structuredContent?.result,
+    ).toMatchObject({ wordCount: 1, replaced: true });
+    expect(
+      (await fixture.store.document(project)).transcripts[0]?.words,
+    ).toEqual([{ id: "word-1", text: "second", start: 12, end: 13 }]);
+  } finally {
+    await client.close();
+    server.stop(true);
+    await fixture.close();
+  }
+});

@@ -113,6 +113,7 @@ export const staticPaintProperties: ReadonlySet<string> = new Set([
   "outline-color",
   "outline-width",
   "outline-style",
+  "outline-offset",
   "border",
   "border-color",
   "border-style",
@@ -148,6 +149,7 @@ export function generatedTimelineStyles(parsed: ParsedComposition) {
     titleStyle(
       clips.flatMap((clip) => clip.title?.font ?? []),
       declaredFonts(parsed.html),
+      clips.flatMap(({ title }) => title ?? []),
     ),
     transitionStyle(),
     clipKeyframeStyle(

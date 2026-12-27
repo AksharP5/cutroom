@@ -202,7 +202,15 @@ export async function placeStills(
 function vectorSizes({ segments, width, height }: DirectPlan) {
   const sizes = new Map<string, VectorSize>();
   const layers = segments.flatMap((segment) =>
-    segment.kind === "source" ? [segment, ...(segment.under ?? [])] : [],
+    segment.kind === "source"
+      ? [
+          segment,
+          ...(segment.under ?? []),
+          ...(segment.overlays ?? []).filter(
+            (layer) => typeof layer !== "string",
+          ),
+        ]
+      : [],
   );
   for (const { src, still, placement, moves } of layers) {
     if (!still || !placement || !/\.svg$/i.test(src)) continue;
@@ -296,6 +304,16 @@ async function place(
         }
         beneath.push(sized);
       }
+      const overlays: NonNullable<typeof segment.overlays> = [];
+      for (const layer of segment.overlays ?? []) {
+        const sized =
+          typeof layer === "string" ? { layer } : await size(layer, false);
+        if (typeof sized === "string") {
+          refusal ??= sized;
+          break;
+        }
+        overlays.push(sized.layer);
+      }
       if (typeof top === "string") refusal = top;
       else if (!refusal) {
         const shown = top.covers
@@ -308,7 +326,11 @@ async function place(
                 ),
               )
               .map(({ layer }) => layer);
-        placed = shown.length ? { ...top.layer, under: shown } : top.layer;
+        placed = {
+          ...top.layer,
+          ...(shown.length && { under: shown }),
+          ...(overlays.length && { overlays }),
+        };
         // A grade over a see-through picture waits for the whole stack, which must cover the page.
         const clear = [...shown.slice(1), top.layer].find(seeThrough);
         if (

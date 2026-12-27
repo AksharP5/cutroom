@@ -375,6 +375,47 @@ for (const key of ["Alt+c", "Control", "Meta"]) {
   });
 }
 
+test("clicking a selected clip again clears it and its linked partners on release", async ({
+  page,
+  request,
+}) => {
+  const { timeline, at, drag, initial, read } = await open(
+    page,
+    request,
+    "Click again",
+    true,
+  );
+  const shot = timeline.locator('[data-clip="shot-4"]');
+  const single = timeline.locator('[data-clip="shot-2"]');
+  const selected = timeline.locator("[data-clip].selected");
+  await shot.click();
+  await expect(selected).toHaveCount(2);
+  const audio = await at(300, "A1");
+  await page.mouse.move(audio.x, audio.y);
+  await page.mouse.down();
+  await expect(selected).toHaveCount(2);
+  await page.mouse.up();
+  await expect(selected).toHaveCount(0);
+
+  await single.click();
+  await shot.click({ modifiers: ["ControlOrMeta"] });
+  await expect(selected).toHaveCount(3);
+  await shot.click();
+  await expect(selected).toHaveCount(2);
+  await drag(await at(300), await at(330), false);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(selected).toHaveCount(2);
+  await shot.click();
+  await expect(selected).toHaveCount(0);
+
+  await single.click();
+  await expect(single).toHaveClass(/selected/);
+  await single.click();
+  await expect(selected).toHaveCount(0);
+  expect(await read()).toEqual(initial);
+});
+
 test("dragging a clip moves it along its track and onto another, one undo step each", async ({
   page,
   request,
@@ -1129,4 +1170,65 @@ test("an external file drag holds the timeline while over it and releases on exi
   await dataTransfer.dispose();
   await expect(grid).not.toHaveAttribute("data-gesturing", "");
   expect(await scale()).toBe(before);
+});
+
+test("canceling a marquee restores the selection that Delete will act on", async ({
+  page,
+  request,
+}) => {
+  const { timeline, at, drag, read } = await open(
+    page,
+    request,
+    "Cancel marquee",
+  );
+  await timeline.locator('[data-clip="shot-1"]').click();
+  const selected = timeline.locator("[data-clip].selected");
+  await drag(await at(110, "V2"), await at(150), false);
+  await expect(selected).toHaveAttribute("data-clip", "shot-2");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(selected).toHaveAttribute("data-clip", "shot-1");
+  await page.keyboard.press("Backspace");
+  await expect
+    .poll(async () => (await read()).map(([id]) => id).sort())
+    .toEqual(["shot-2", "shot-3", "shot-4", "title"]);
+});
+
+test("a marquee follows a scroll and includes the last move before release", async ({
+  page,
+  request,
+}) => {
+  const { timeline, at, drag } = await open(page, request, "Marquee release");
+  await page.keyboard.press("Control+4");
+  await page.keyboard.press("Control+=");
+  await page.keyboard.press("Control+=");
+  const start = await at(110, "V2");
+  const end = await at(150);
+  const selected = timeline.locator("[data-clip].selected");
+  await drag(start, end, false);
+  await expect(selected).toHaveAttribute("data-clip", "shot-2");
+  const distance = end.x - start.x;
+  await timeline
+    .locator(".tl-scroll")
+    .evaluate((el, dx) => el.scrollBy(dx, 0), distance);
+  await expect(selected).toHaveCount(2);
+  // Deliver the last move and release in the same browser frame.
+  await timeline.locator(".tl-lanes").evaluate(
+    (lanes, { x, y }) => {
+      for (const type of ["pointermove", "pointerup"]) {
+        lanes.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            bubbles: true,
+            clientX: x,
+            clientY: y,
+            buttons: type === "pointermove" ? 1 : 0,
+          }),
+        );
+      }
+    },
+    { x: end.x - distance, y: end.y },
+  );
+  await page.mouse.up();
+  await expect(selected).toHaveAttribute("data-clip", "shot-2");
 });

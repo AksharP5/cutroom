@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
+import { readdir, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { hyperframesCacheDir } from "@hyperframes/core/cache-dir";
@@ -24,7 +24,6 @@ import { randomClipId, toSeconds } from "../../shared/timeline/apply";
 import { animationStayed } from "../../shared/timeline/labels";
 import {
   emptyTimelineSettings,
-  isAudioKind,
   MAX_BATCH_COMMANDS,
   MAX_REMOVE_RANGES,
 } from "../../shared/timeline/schema";
@@ -34,9 +33,9 @@ import { readTimeline, revisionOf } from "../timeline/read";
 import { usedClipIds } from "../projects/ids";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { projectPath, readSource } from "../projects/store";
-import { canonicalAssetPath, projectWritePath } from "../projects/path";
+import { projectWritePath } from "../projects/path";
 import type { ProjectStore } from "../projects/store";
-import { localMediaPath } from "../../shared/media";
+import { preparedScript, existingScript, transcriptMedia } from "./import";
 import { nearbyCaptions } from "../captions/nearby";
 import { followTranscript, placedCaptions } from "../captions/project";
 import {
@@ -46,6 +45,7 @@ import {
   pausesLeft,
   restoreCommands,
   restoreTake,
+  takeAudible,
   takePlays,
   takenPlaces,
   tightenCommands,
@@ -54,7 +54,11 @@ import {
 } from "./cuts";
 import { playedTranscript } from "./played";
 import { audibleGaps } from "./gaps";
-import { recognize, type Recognizer } from "./recognize";
+import { recognize, timedWords, type Recognizer } from "./recognize";
+import {
+  createOwnedDirectory,
+  sweepOwnedDirectories,
+} from "../hyperframes/ownedDirectories";
 import { startMediaWorker } from "../media/process";
 import {
   readCutNotes,
@@ -66,6 +70,10 @@ import { fileLevels } from "../media/levels";
 import { mediaFingerprint } from "../media/cacheKeys";
 import type { MediaService } from "../media/service";
 
+const SCRATCH = "cutroom-transcribe";
+/** Clears the work of transcriptions that ended with their Cutroom. */
+export const sweepTranscriptions = () =>
+  sweepOwnedDirectories(tmpdir(), SCRATCH);
 const NormalizedWordsSchema = z.array(WordSchema);
 export type TranscriptionJob = TranscriptJob;
 
@@ -142,7 +150,7 @@ export function createTranscriptService(
   dependencies: {
     availability?: typeof transcriptionAvailability;
     transcribe?: Recognizer;
-    fillWorkerUrl?: URL;
+    workerUrl?: URL;
     /** Where peaks come from, so a Script cut's edges land in quiet; without it they keep word times. */
     media?: MediaService;
   } = {},
@@ -156,11 +164,18 @@ export function createTranscriptService(
     Bun.file(join(store.dataDir, "script-checks", check));
   let disposed = false;
   const availability = dependencies.availability ?? transcriptionAvailability;
-  /** The file's levels if its peaks are made; a cut never waits for them. */
-  const quietLevels = async (project: Project, path: string) => {
-    if (!dependencies.media) return undefined;
-    const sound = await fileLevels(dependencies.media, project, path);
-    return "levels" in sound ? sound.levels : undefined;
+  /** Only a take that plays its own sound needs a waveform to show its pauses. */
+  const viewOf = async (
+    project: Project,
+    transcript: Transcript,
+    timeline: Timeline,
+  ) => {
+    const script = await playedTranscript(project, transcript, timeline.clips);
+    const sound =
+      dependencies.media && takeAudible(script, timeline)
+        ? await fileLevels(dependencies.media, project, script.mediaPath)
+        : undefined;
+    return transcriptView(script, timeline, sound);
   };
   /** The composition's timeline as the editor reads `html`; refused as the editor refuses it. */
   const played = (
@@ -191,13 +206,10 @@ export function createTranscriptService(
     input: Pick<TranscriptImport, "sourceFile" | "mediaPath">,
     document: ProjectDocument,
   ) => {
-    const [root, sourcePath, wanted] = await Promise.all([
+    const [root, sourcePath] = await Promise.all([
       realpath(project.path),
       projectPath(project, input.sourceFile),
-      canonicalAssetPath(project, input.mediaPath),
     ]);
-    if (!wanted)
-      throw new HttpError(404, `${input.mediaPath} is not a project file.`);
     const sourceFile = relative(root, sourcePath).split(sep).join("/");
     const source = await readSource(project, sourceFile);
     const { timeline } = await played(
@@ -206,32 +218,12 @@ export function createTranscriptService(
       source.content,
       document,
     );
-    const named = [
-      ...new Set(
-        timeline.clips.flatMap((clip) =>
-          (clip.kind === "video" || isAudioKind(clip.kind)) && clip.src
-            ? (localMediaPath(sourceFile, clip.src) ?? [])
-            : [],
-        ),
-      ),
-    ];
-    // By the file itself, so a link to it, or a name a URL would decode, finds the right one.
-    // Only the requested path is checked strictly. Another clip's path that can't be resolved,
-    // for whatever reason, is not this file.
-    const mediaPath = (
-      await Promise.all(
-        named.map(async (path) =>
-          (await canonicalAssetPath(project, path).catch(() => null)) === wanted
-            ? path
-            : null,
-        ),
-      )
-    ).find((path) => path !== null);
-    if (!mediaPath)
-      throw new HttpError(
-        422,
-        `No clip in ${sourceFile} plays ${input.mediaPath}.`,
-      );
+    const mediaPath = await transcriptMedia(
+      project,
+      sourceFile,
+      input.mediaPath,
+      timeline,
+    );
     return { sourceFile, mediaPath, source, timeline };
   };
   const importTranscript = async (
@@ -241,24 +233,14 @@ export function createTranscriptService(
       signal,
       who,
       transcribedSource,
+      replace = true,
     }: {
       signal?: AbortSignal;
       who?: HistoryWho;
       transcribedSource?: string;
+      replace?: boolean;
     } = {},
   ) => {
-    if (new Set(input.words.map((word) => word.id)).size !== input.words.length)
-      throw new HttpError(400, "Transcript word IDs must be unique.");
-    if (
-      input.words.some(
-        (word, index) =>
-          index > 0 && word.start < input.words[index - 1]!.start,
-      )
-    )
-      throw new HttpError(
-        400,
-        "Transcript words must be ordered by their source timestamps.",
-      );
     let cleared = 0;
     let handEdits: CaptionHandEdit[] = [];
     let replaced = false;
@@ -285,30 +267,14 @@ export function createTranscriptService(
           input,
           document,
         );
-        // One script per file per timeline: importing again replaces its words and keeps its id.
-        const existing = (
-          await Promise.all(
-            document.transcripts.map(async (transcript) => {
-              if (transcript.sourceFile !== sourceFile) return null;
-              const played = await playedTranscript(
-                project,
-                transcript,
-                timeline.clips,
-              );
-              return played.files.get(mediaPath) === played.mediaPath
-                ? transcript
-                : null;
-            }),
-          )
-        ).find((transcript) => transcript !== null);
-        const transcript = {
-          id: existing?.id ?? randomUUID(),
-          mediaPath,
-          sourceFile,
-          language: input.language,
-          words: input.words,
-          createdAt: existing?.createdAt ?? new Date().toISOString(),
-        };
+        const target = { ...input, mediaPath, sourceFile };
+        const existing = await existingScript(
+          project,
+          target,
+          document.transcripts,
+          replace,
+        );
+        const transcript = preparedScript(target, existing);
         if (transcribedSource)
           await Bun.write(
             outcome(scriptVersion(transcript, transcribedSource)),
@@ -318,10 +284,7 @@ export function createTranscriptService(
           document.transcripts.push(transcript);
           signal?.throwIfAborted();
           await store.writeDocument(project, document);
-          return transcriptView(
-            await playedTranscript(project, transcript, timeline.clips),
-            timeline,
-          );
+          return viewOf(project, transcript, timeline);
         }
         document.transcripts[document.transcripts.indexOf(existing)] =
           transcript;
@@ -362,10 +325,7 @@ export function createTranscriptService(
               ]
             : [],
         );
-        return transcriptView(
-          await playedTranscript(project, transcript, timeline.clips),
-          timeline,
-        );
+        return viewOf(project, transcript, timeline);
       },
       who,
       { relabel: label },
@@ -440,14 +400,24 @@ export function createTranscriptService(
           ...(await usedClipIds(project)),
           ...timeline.clips.map((clip) => clip.id),
         ]);
+        const sound = dependencies.media
+          ? await fileLevels(dependencies.media, project, transcript.mediaPath)
+          : undefined;
+        if (
+          input.action === "tighten" &&
+          sound &&
+          "missing" in sound &&
+          sound.missing === "peaks building" &&
+          takeAudible(transcript, timeline)
+        )
+          throw new HttpError(
+            409,
+            "Checking the waveform. Try Tighten again in a moment.",
+          );
+        const levels = sound && "levels" in sound ? sound.levels : undefined;
         const cut =
           input.action === "cut"
-            ? cutCommands(
-                transcript,
-                timeline,
-                wordIds,
-                await quietLevels(project, transcript.mediaPath),
-              )
+            ? cutCommands(transcript, timeline, wordIds, levels)
             : undefined;
         const newId = (base: string) => {
           const id = randomClipId(base, base, used);
@@ -471,7 +441,7 @@ export function createTranscriptService(
             wordIds,
             newId,
             { clips: saved.timeline.clips, places: take.places },
-            await quietLevels(project, transcript.mediaPath),
+            levels,
             notes[transcript.id],
           );
         const plan =
@@ -483,7 +453,7 @@ export function createTranscriptService(
                 timeline,
                 input.leave,
                 input.wordIds && wordIds,
-                await quietLevels(project, transcript.mediaPath),
+                levels,
                 input.edges,
                 uncuttableClips(parsed, transcript),
               )
@@ -493,7 +463,7 @@ export function createTranscriptService(
                   timeline,
                   wordIds,
                   newId,
-                  await quietLevels(project, transcript.mediaPath),
+                  levels,
                   notes[transcript.id],
                 ),
                 removed: [],
@@ -513,7 +483,7 @@ export function createTranscriptService(
             ],
           }),
           ...(input.action === "tighten" && { left: left.length }),
-          ...transcriptView(transcript, after),
+          ...transcriptView(transcript, after, sound),
           removed: removed.map(({ from, to, also }) => ({
             start: toSeconds(from, timeline.fps),
             end: toSeconds(to, timeline.fps),
@@ -761,7 +731,10 @@ export function createTranscriptService(
         let failure: string | undefined;
         let cleanupFailure: string | undefined;
         try {
-          scratch = await mkdtemp(join(tmpdir(), "cutroom-transcribe-"));
+          const directory = (scratch = await createOwnedDirectory(
+            tmpdir(),
+            SCRATCH,
+          ));
           controller.signal.throwIfAborted();
           const report = (progress: number) => {
             if (machine.state.status === "running")
@@ -770,31 +743,35 @@ export function createTranscriptService(
                 progress: Math.min(0.95, progress),
               });
           };
-          if (fill) {
+          // A worker, so that a recognition of any length ends with this server.
+          const inWorker = async (gaps?: Fill["gaps"]) => {
             const worker = startMediaWorker(
               {
                 source: inputPath,
-                directory: scratch,
-                gaps: fill.gaps,
+                directory,
+                gaps,
                 model,
                 language: input.language,
               },
-              dependencies.fillWorkerUrl ??
-                new URL("./fillWorker.ts", import.meta.url),
+              dependencies.workerUrl ?? new URL("./worker.ts", import.meta.url),
               1000,
               (event) => {
                 if (event.type === "progress") report(event.progress);
+                if (event.type === "status") job.message = event.message;
               },
             );
             controller.signal.addEventListener("abort", worker.cancel);
             try {
-              await fill.media.yieldToViewer(worker);
+              await (fill ? fill.media.yieldToViewer(worker) : worker.done);
             } finally {
               controller.signal.removeEventListener("abort", worker.cancel);
             }
             controller.signal.throwIfAborted();
+            return Bun.file(join(directory, "words.json")).json();
+          };
+          if (fill) {
             const added = NormalizedWordsSchema.parse(
-              await Bun.file(join(scratch, "added.json")).json(),
+              await inWorker(fill.gaps),
             );
             await addWords(project, fill, added, controller.signal, who);
             await Bun.write(
@@ -807,15 +784,27 @@ export function createTranscriptService(
               : "No more words found";
             return;
           }
-          const words = await recognize(
-            { input: inputPath, dir: scratch, model, language: input.language },
-            controller,
-            (through) => report(through / Math.max(through + 5, 1)),
-            (message) => {
-              job.message = message;
-            },
-            dependencies.transcribe,
-          );
+          const heard = dependencies.transcribe
+            ? await recognize(
+                {
+                  input: inputPath,
+                  dir: directory,
+                  model,
+                  language: input.language,
+                },
+                controller,
+                (through) => report(through / Math.max(through + 5, 1)),
+                (message) => {
+                  job.message = message;
+                },
+                dependencies.transcribe,
+              )
+            : await inWorker();
+          const { words, skipped, first } = timedWords(heard);
+          if (!words.length)
+            throw new Error(
+              "Whisper found no words with usable times. Import a transcript or try another model.",
+            );
           const transcript = await importTranscript(
             project,
             { ...input, words },
@@ -823,6 +812,8 @@ export function createTranscriptService(
           );
           job.transcriptId = transcript.id;
           job.message = `Transcribed ${words.length} words${transcript.captionHandEditsReplaced.length ? ". Its captions had been edited by hand and were laid out again" : ""}`;
+          if (skipped)
+            job.message += `. Skipped ${skipped} ${skipped === 1 ? "word" : "words"} with invalid times. Check the recording from ${first} s.`;
         } catch (error) {
           // A completed history write wins a late abort; only an interrupted operation cancels.
           if (controller.signal.aborted)
@@ -1000,10 +991,7 @@ export function createTranscriptService(
           const read = await timeline;
           return typeof read === "string"
             ? null
-            : transcriptView(
-                await playedTranscript(project, transcript, read.clips),
-                read,
-              );
+            : viewOf(project, transcript, read);
         }),
       );
       const unreadable: TranscriptList["unreadable"] = [];

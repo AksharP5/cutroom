@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { filmstripSettle, watchFilmstrip } from "./filmstrip-performance";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 
 test("the rail borrows cached tiles, clamps the card, and names the chapter or agent pass", async ({
   page,
@@ -111,6 +111,7 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
     composition: "index.html",
     entries: view.reviewEntries,
   });
+  await openAgentEdits(page);
   await filmstripSettle(page, view.timeline.clips);
 
   const rail = page.locator(".programme-rail");
@@ -155,7 +156,7 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
   );
   expect((await card.boundingBox())?.x).toBeCloseTo(stageBox.x + 12, 0);
 
-  await test.step("touching passes keep their own names along one blue line", async () => {
+  await test.step("touching passes keep their own names along one line", async () => {
     await expect(rail.locator(".programme-agent")).toHaveCount(1);
     await page.mouse.move(box.x + box.width / 4, y);
     await expect(card.locator(".frame-preview-label")).toHaveText("First pass");

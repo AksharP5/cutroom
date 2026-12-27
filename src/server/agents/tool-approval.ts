@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   CUTROOM_SERVER,
   describeTool,
+  loudnessAction,
   parseTool,
   runsCommand,
 } from "../../shared/toolRow";
@@ -138,7 +139,10 @@ export async function toolApproval(
         clearTimeout(timeout);
         if (abort) signal?.removeEventListener("abort", abort);
       })) ?? (await toolSubject(tool, args));
-    const { verb, object } = describeTool({ tool, target }, "ask");
+    const { verb, object } = describeTool(
+      { tool, target, loudnessAction: loudnessAction(name, args) },
+      "ask",
+    );
     const detail = approvalDetail(name, args);
     return {
       title: `${verb} ${object}?`,

@@ -13,6 +13,7 @@ import {
   BLEND_NAMES,
   BLEND_MODES,
   ElementStyleSchema,
+  readImageCss,
   styleDeclarations,
 } from "../../shared/timeline/elementStyle";
 import type {
@@ -202,9 +203,37 @@ const px = (value: string) => {
   const found = PIXELS.exec(value);
   return found ? Number(found[1]) : undefined;
 };
-const GRADIENT = exact(
+const PLAIN_GRADIENT = exact(
   `linear-gradient\\((${NUMBER})deg, (${HEX}), (${HEX})\\)`,
 );
+const AT = `at (?<x>${NUMBER})% (?<y>${NUMBER})%`;
+const GRADIENT = exact(
+  `(?<repeat>repeating-)?(?:(?<linear>linear)-gradient\\((?<angle>${NUMBER})deg|(?<radial>radial)-gradient\\((?<shape>[a-z]+) (?<size>[a-z-]+) ${AT}|(?<conic>conic)-gradient\\(from (?<from>${NUMBER})deg ${AT.replaceAll("?<", "?<c")})(?<stops>(?:, ${HEX} ${NUMBER}%)+)\\)`,
+);
+/** A gradient as `gradientCss` writes it; the schema judges its values. */
+function readGradient(value: string) {
+  const plain = PLAIN_GRADIENT.exec(value);
+  if (plain) return { angle: Number(plain[1]), from: plain[2], to: plain[3] };
+  const found = GRADIENT.exec(value)?.groups;
+  if (!found) return;
+  const { linear, radial, conic, shape, size } = found;
+  return {
+    type: linear ?? radial ?? conic,
+    ...(!radial && { angle: Number(found["angle"] ?? found["from"]) }),
+    ...(radial && { shape, size }),
+    ...(!linear && {
+      x: Number(found["x"] ?? found["cx"]),
+      y: Number(found["y"] ?? found["cy"]),
+    }),
+    repeat: found["repeat"] !== undefined,
+    stops: found["stops"]!.slice(2)
+      .split(", ")
+      .map((stop) => {
+        const [color, position] = stop.split(" ");
+        return { color, position: Number.parseFloat(position!) };
+      }),
+  };
+}
 const FILTER = exact(
   `(?:drop-shadow\\((${NUMBER})px (${NUMBER})px (${NUMBER})px (${HEX})\\))? ?(?:blur\\((${NUMBER})px\\))?`,
 );
@@ -229,10 +258,26 @@ function shadowCrop(filter: string | undefined) {
   return crop.success ? crop.data : null;
 }
 
+const LINE = exact(`(${NUMBER})px (?:solid )?(${HEX})`);
+const line = (value: string, scale = 1) => {
+  const found = LINE.exec(value);
+  return found
+    ? { color: found[2], width: Number(found[1]) / scale }
+    : undefined;
+};
+
+/** A corner radius, or four, as `cornersCss` writes them. */
+export function readCorners(value: string) {
+  const corners = value.split(" ").map(px);
+  return corners.length === 1 ? corners[0] : corners;
+}
+
 /** Each owned property's value, read back only in the exact form `styleDeclarations` writes. */
-const READERS: Record<
-  StyleProperty,
-  (value: string) => Partial<Record<keyof ElementStyle, unknown>>
+const READERS: Partial<
+  Record<
+    StyleProperty,
+    (value: string) => Partial<Record<keyof ElementStyle, unknown>>
+  >
 > = {
   "font-family": (value) => ({
     fontFamily: /^"([^"\\]*)", sans-serif$/.exec(value)?.[1],
@@ -240,6 +285,9 @@ const READERS: Record<
   "font-size": (value) => ({ fontSize: px(value) }),
   "font-weight": (value) => ({
     fontWeight: /^\d{3}$/.test(value) ? Number(value) : undefined,
+  }),
+  "font-style": (value) => ({
+    italic: { italic: true, normal: false }[value],
   }),
   "letter-spacing": (value) => ({
     letterSpacing: exact(`${NUMBER}em`).test(value)
@@ -252,15 +300,12 @@ const READERS: Record<
   color: (value) => ({ color: value }),
   "text-align": (value) => ({ textAlign: value }),
   "text-transform": (value) => ({ textTransform: value }),
-  background: (value) => {
-    const gradient = GRADIENT.exec(value);
-    return {
-      fill: gradient
-        ? { angle: Number(gradient[1]), from: gradient[2], to: gradient[3] }
-        : value,
-    };
-  },
-  "border-radius": (value) => ({ borderRadius: px(value) }),
+  "-webkit-text-stroke": (value) => ({ stroke: line(value, 2) }),
+  background: (value) => ({
+    fill: readGradient(value) ?? readImageCss(value) ?? value,
+  }),
+  outline: (value) => ({ border: line(value) }),
+  "border-radius": (value) => ({ borderRadius: readCorners(value) }),
   filter: (value) => {
     const found = value ? FILTER.exec(value) : null;
     if (!found) return {};
@@ -312,12 +357,18 @@ export function readElementStyle(style: string | undefined): ElementStyle {
     // Only a value written exactly as Cutroom writes it, so reading never rounds or recases one.
     if (
       parsed.success &&
-      styleDeclarations(parsed.data)[property as StyleProperty] === value
+      Object.entries(styleDeclarations(parsed.data)).every(
+        ([name, written]) => written === null || latest.get(name) === written,
+      )
     )
       read = { ...read, ...parsed.data };
   }
-  if (read.shadow) Object.freeze(read.shadow);
-  if (read.fill && typeof read.fill === "object") Object.freeze(read.fill);
+  for (const value of Object.values(read))
+    if (typeof value === "object") {
+      Object.freeze(value);
+      if ("stops" in value) value.stops.forEach(Object.freeze);
+      if ("stops" in value) Object.freeze(value.stops);
+    }
   const frozen = Object.keys(read).length
     ? Object.freeze(read)
     : EMPTY_ELEMENT_STYLE;

@@ -59,12 +59,14 @@ test.skipIf(!Bun.which("ffmpeg"))(
         height: 240,
         duration: 2,
       });
-      const mono = join(project.path, "mic.wav");
+      const mono = join(project.path, "mic.mkv");
       const stereo = join(project.path, "music.wav");
       await Promise.all([
         run([
           "ffmpeg",
           ...["-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=1:r=48000"],
+          "-af",
+          "asetnsamples=n=480,aselect='not(between(n,50,51))'",
           ...["-c:a", "pcm_s24le", mono],
         ]),
         run([
@@ -83,7 +85,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       await writeFile(
         join(project.path, "index.html"),
         `<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="2">
-          <audio id="mic" src="mic.wav" data-start="0" data-duration="1" data-track-index="0" data-volume="0.5" data-fade-in="0.25"></audio>
+          <audio id="mic" src="mic.mkv" data-start="0" data-duration="1" data-track-index="0" data-volume="0.5" data-fade-in="0.25"></audio>
           <audio id="music" src="music.wav" data-start="1" data-duration="1" data-track-index="1"></audio>
         </main>`,
       );
@@ -110,18 +112,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 
       const samples = async (path: string) => {
         const child = Bun.spawn(
-          [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-i",
-            path,
-            "-t",
-            "0.02",
-            "-f",
-            "s32le",
-            "-",
-          ],
+          ["ffmpeg", "-v", "error", "-i", path, "-f", "s32le", "-"],
           { stdout: "pipe" },
         );
         const raw = await new Response(child.stdout).arrayBuffer();
@@ -132,9 +123,13 @@ test.skipIf(!Bun.which("ffmpeg"))(
         samples(mono),
         samples(join(sound, "mic sound.wav")),
       ]);
-      expect(source.length).toBe(960);
-      expect(copied.filter((_, index) => index % 2 === 0)).toEqual(source);
-      expect(copied.filter((_, index) => index % 2 === 1)).toEqual(source);
+      // The two missing 10 ms packets leave silence on both channels.
+      expect(copied.length).toBe(2 * 48000);
+      const expected = new Int32Array(48000);
+      expected.set(source.subarray(0, 24000));
+      expected.set(source.subarray(24000), 24960);
+      expect(copied.filter((_, index) => index % 2 === 0)).toEqual(expected);
+      expect(copied.filter((_, index) => index % 2 === 1)).toEqual(expected);
       if (Bun.which("python3"))
         await run([
           "python3",
@@ -843,6 +838,48 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(summary).toContain("offline.mp4 is offline");
     } finally {
       await api.dispose();
+      await f.close();
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "Resolve gets the colour of a clip that is turned off, without the vignette a LUT can't hold",
+  async () => {
+    const f = await projectFixture();
+    f.app.route("/api", createHyperframesApi(f.store, f.review));
+    try {
+      const project = await f.store.create({ name: "Vignette", duration: 2 });
+      await clip(join(project.path, "camera.mp4"), "red");
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="2">
+          <video id="both" muted data-hidden src="camera.mp4" data-start="0" data-duration="1" data-track-index="0" data-color-grading='{"adjust":{"exposure":1},"details":{"vignette":0.4}}'></video>
+          <video id="vignette" muted data-hidden src="camera.mp4" data-start="1" data-duration="1" data-track-index="0" data-color-grading='{"details":{"vignette":0.4}}'></video>
+        </main>`,
+      );
+      const response = await f.app.request(
+        `/api/projects/${project.id}/export`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ format: "resolve" }),
+        },
+      );
+      const body: unknown = await response.json();
+      expect(response.ok, JSON.stringify(body)).toBe(true);
+      const { notes, outputPath, summary } = ResolveExportSchema.parse(body);
+      expect(
+        await readdir(join(outputPath, "LUTs", "Cutroom Grades")),
+      ).toHaveLength(1);
+      expect(
+        (await readFile(summary, "utf8")).match(/on V1: LUTs\//g),
+      ).toHaveLength(1);
+      expect(notes).toContain(
+        "The vignette on clips that are turned off, or on a hidden track, is not carried. Add it in Resolve if you turn them on.",
+      );
+    } finally {
       await f.close();
     }
   },

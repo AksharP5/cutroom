@@ -43,7 +43,6 @@ import { captionLayout, renderCaptions } from "./captions";
 import {
   CAPTIONS_TRACK_KIND,
   captionEdits,
-  captionsView,
   captionsChange,
   captionsFrame,
   followTranscript,
@@ -52,6 +51,7 @@ import {
   placedCaptions,
   createCaptionsFile,
   endOfCaptions,
+  transcriptCaptions,
   transcriptCues,
 } from "./project";
 import type { PlacedCaptions } from "./project";
@@ -133,6 +133,64 @@ function withLines(current: string[][], sent: string[][]) {
   return [...keep((at) => at < from), ...sent, ...keep((at) => at >= to)];
 }
 
+function requireWords(transcript: Transcript, wordIds: readonly string[]) {
+  const known = new Set(transcript.words.map(({ id }) => id));
+  const unknown = wordIds.find((id) => !known.has(id));
+  if (unknown !== undefined)
+    throw new HttpError(404, `No transcript word has ID ${unknown}.`);
+}
+
+/** The new caption text of each word an edit corrects, by word id. */
+function correctedTexts(
+  input: Extract<CaptionsEdit, { action: "word" | "words" }>,
+  captions: Captions,
+  transcript: Transcript,
+) {
+  const shown = captionEdits(captions, transcript);
+  if (input.action === "word") {
+    if (
+      shown.get(input.wordId) !== "" &&
+      !captions.groups.some(({ words }) =>
+        words.some((word) => word.id === input.wordId),
+      )
+    )
+      throw new HttpError(
+        404,
+        "That word is not in the captions. It may be cut.",
+      );
+    return new Map([[input.wordId, input.text]]);
+  }
+  requireWords(transcript, input.wordIds.flat());
+  const spoken = new Map(
+    transcript.words.map(({ id, text }, index) => [id, { text, index }]),
+  );
+  return new Map(
+    input.wordIds.flatMap((entry) => {
+      const ids = [entry].flat();
+      const first = spoken.get(ids[0]!)!.index;
+      if (ids.some((id, at) => spoken.get(id)!.index !== first + at))
+        throw new HttpError(
+          422,
+          `The words in [${ids.join(", ")}] must be one run of neighbouring transcript words, in order.`,
+        );
+      const phrase = captionText(
+        ids.map((id) => shown.get(id) ?? spoken.get(id)!.text).join(" "),
+      );
+      const words = replaceBareWord(phrase, input.text).split(" ");
+      return ids.map(
+        (id, index) =>
+          [
+            id,
+            (index < ids.length - 1
+              ? words.slice(index, index + 1)
+              : words.slice(index)
+            ).join(" "),
+          ] as const,
+      );
+    }),
+  );
+}
+
 export function createCaptionRoutes(
   store: ProjectStore,
   reviews: ReviewService,
@@ -161,25 +219,16 @@ export function createCaptionRoutes(
       )
     ).parsed;
 
-  /** A transcript's captions as placed in its composition, or null when it has none. */
   const viewOf = async (
     project: Project,
     transcript: Transcript,
     range?: CaptionsRange,
   ) => {
     const { content } = await readSource(project, transcript.sourceFile);
-    const parsed = await played(project, transcript.sourceFile, content);
-    const [placed, ...pieces] = (
-      await placedCaptions(project, transcript.sourceFile, parsed, false, [
-        transcript,
-      ])
-    ).filter((item) => item.captions.transcriptId === transcript.id);
-    if (!placed) return null;
-    return captionsView(
-      [placed, ...pieces],
-      await playedTranscript(project, transcript, parsed.timeline.clips),
-      transcript.sourceFile,
-      parsed,
+    return transcriptCaptions(
+      project,
+      transcript,
+      await played(project, transcript.sourceFile, content),
       range,
     );
   };
@@ -343,12 +392,12 @@ export function createCaptionRoutes(
     ]);
   };
 
-  /** What one edit does to a captions file's captions, checked against the first piece. */
+  /** What one edit does to a captions file's captions, with any `corrections` to its words. */
   const changeOf = async (
     project: Project,
     transcript: Transcript,
     input: Exclude<CaptionsEdit, { action: "generate" }>,
-    placed: PlacedCaptions,
+    corrections: ReadonlyMap<string, string>,
     page: string,
   ): Promise<(captions: Captions) => Captions> => {
     if (input.action === "layout")
@@ -370,49 +419,8 @@ export function createCaptionRoutes(
       }
       return (captions) => ({ ...captions, font: input.font });
     }
-    if (input.action === "words" || input.action === "transform") {
-      const known = new Set(transcript.words.map(({ id }) => id));
-      const unknown = input.wordIds.find((id) => !known.has(id));
-      if (unknown !== undefined)
-        throw new HttpError(404, `No transcript word has ID ${unknown}.`);
-    }
-    if (input.action === "words") {
-      const wordIds = new Set(input.wordIds);
-      return (captions) => {
-        const shown = captionEdits(captions, transcript);
-        const texts = new Map(
-          transcript.words.flatMap(({ id, text }) =>
-            wordIds.has(id)
-              ? [
-                  [
-                    id,
-                    replaceBareWord(
-                      shown.get(id) ?? captionText(text),
-                      input.text,
-                    ),
-                  ] as const,
-                ]
-              : [],
-          ),
-        );
-        const changed = {
-          ...captions,
-          edits: { ...captions.edits, ...Object.fromEntries(texts) },
-          groups: captions.groups.map((group) => ({
-            ...group,
-            words: group.words.map((word) => ({
-              ...word,
-              text: texts.get(word.id) ?? word.text,
-            })),
-          })),
-        };
-        return {
-          ...changed,
-          edits: Object.fromEntries(captionEdits(changed, transcript)),
-        };
-      };
-    }
     if (input.action === "transform") {
+      requireWords(transcript, input.wordIds);
       return (captions) => {
         const transforms = new Map(Object.entries(captions.wordTransforms));
         for (const id of input.wordIds) {
@@ -431,23 +439,18 @@ export function createCaptionRoutes(
         return { ...captions, wordTransforms: Object.fromEntries(transforms) };
       };
     }
-    if (
-      !placed.captions.groups.some((group) =>
-        group.words.some((word) => word.id === input.wordId),
-      )
-    )
-      throw new HttpError(
-        404,
-        "That word is not in the captions. It may be cut.",
-      );
     return (captions) => {
-      const groups = captions.groups.map((group) => ({
-        ...group,
-        words: group.words.map((word) =>
-          word.id === input.wordId ? { ...word, text: input.text } : word,
-        ),
-      }));
-      const changed = { ...captions, groups };
+      const changed = {
+        ...captions,
+        edits: { ...captions.edits, ...Object.fromEntries(corrections) },
+        groups: captions.groups.map((group) => ({
+          ...group,
+          words: group.words.map((word) => ({
+            ...word,
+            text: corrections.get(word.id) || word.text,
+          })),
+        })),
+      };
       return {
         ...changed,
         edits: Object.fromEntries(captionEdits(changed, transcript)),
@@ -484,8 +487,18 @@ export function createCaptionRoutes(
         404,
         "This transcript has no captions. Add captions first.",
       );
+    // A word that gains or loses a place of its own in the captions moves the lines around it.
+    const corrections =
+      input.action === "word" || input.action === "words"
+        ? correctedTexts(input, placed.captions, transcript)
+        : new Map<string, string>();
+    const shown = captionEdits(placed.captions, transcript);
+    const moves = [...corrections].some(
+      ([id, text]) => (text === "") !== (shown.get(id) === ""),
+    );
     let files: FileMutationInput[];
     if (
+      moves ||
       input.action === "generate" ||
       (input.action === "layout" &&
         (input.lines !== undefined ||
@@ -510,7 +523,9 @@ export function createCaptionRoutes(
         await trackSettings(project, sourceFile),
         relaid.action === "generate"
           ? { style: relaid.style }
-          : { layout: changedLayout(placed.captions, relaid) },
+          : relaid.action === "layout"
+            ? { layout: changedLayout(placed.captions, relaid) }
+            : { corrections },
       );
       if (
         followed!.handEdits.length &&
@@ -535,7 +550,7 @@ export function createCaptionRoutes(
         project,
         transcript,
         input,
-        placed,
+        corrections,
         source.content,
       );
       // A duplicated timeline gives each piece of split captions its own file.

@@ -7,6 +7,7 @@ import { audioLevels } from "./levels";
 import {
   CompositionDiagnosticsSchema,
   ClipBoxSchema,
+  ClipLookSchema,
   PositionWarningSchema,
   TextWarningSchema,
   PositionFoldSchema,
@@ -16,11 +17,13 @@ import {
   PreviewFrameStatusSchema,
   PlaybackClockSchema,
   PreviewReplySchema,
+  PreviewScenesSchema,
   PreviewSoundsSchema,
   PreviewTimingSchema,
   PreviewUnloadedSchema,
   RampAudioFailedSchema,
   RuntimeStateSchema,
+  StoppedLaterSchema,
   TrackGainPreviewSchema,
   PreviewRevisionSchema,
 } from "../../shared/preview";
@@ -39,7 +42,9 @@ import type {
   PictureBox,
   PictureHit,
   PlaybackClock,
+  ScenePlace,
   ShownClip,
+  ExpectedSound,
   PreviewSounds,
   PreviewState,
   TrackGainPreview,
@@ -91,6 +96,8 @@ export const usePreparing = create<{
 }));
 let preparingSource: HTMLIFrameElement | null = null;
 let observedClip: string | null = null;
+/** The part of that clip whose box is followed instead of the clip's. */
+let observedPart: string | null = null;
 let observedText: string | null = null;
 let observedTransform: DraftStyle | null = null;
 let warningSource: HTMLIFrameElement | null = null;
@@ -109,28 +116,60 @@ export function observePosition(
   clipId: string | null,
   text: string | null = null,
   transform: StyledTransform | null = null,
+  part: string | null = null,
 ) {
   observedClip = clipId;
+  observedPart = part;
   observedText = text;
   observedTransform = transform && draftStyle(transform, transform.style);
   useTextWarning.setState({ warning: null });
   usePositionWarning.setState({ warning: null });
-  if (pictureBox.current()?.clipId !== clipId) pictureBox.publish(null);
+  const shown = pictureBox.current();
+  if (shown?.clipId !== clipId || shown.part !== part) pictureBox.publish(null);
   publishFootage();
   for (const observe of observers) observe(clipId);
 }
 
-type ShownBox = { clipId: string; box: PictureBox | null };
+/** Several selected clips have no one subject to observe, only boxes to follow. */
+let followedClips: readonly string[] = [];
+export function followClips(clipIds: readonly string[]) {
+  followedClips = clipIds;
+  for (const clipId of followedBoxes.keys())
+    if (!clipIds.includes(clipId)) followedBoxes.delete(clipId);
+  publishFootage();
+  for (const observe of observers) observe(observedClip);
+}
+
+/** The look of the observed clip or part as the page draws it, in computed CSS. */
+export const usePictureLook = create<{
+  shown: Pick<
+    z.infer<typeof ClipLookSchema>,
+    "clipId" | "partId" | "look"
+  > | null;
+}>(() => ({ shown: null }));
+
+type ShownBox = {
+  clipId: string;
+  /** The part of the clip the box is around, or null for the whole clip. */
+  part: string | null;
+  box: PictureBox | null;
+};
 let shownBox: ShownBox | null = null;
+const followedBoxes = new Map<string, PictureBox | null>();
 const boxListeners = new Set<() => void>();
 /**
- * Where the observed clip is on the picture, in composition pixels. Boxes follow playback, so
+ * Where the observed clip or part is on the picture, in composition pixels. Boxes follow playback, so
  * they never enter React; only the promoted preview may publish them.
  */
 export const pictureBox = {
   current: () => shownBox,
+  /** Where one of the followed clips is, or null while it is not drawn. */
+  followed: (clipId: string) => followedBoxes.get(clipId) ?? null,
   publish(next: ShownBox | null) {
-    shownBox = next;
+    if (!next) followedBoxes.clear();
+    if (next && followedClips.includes(next.clipId))
+      followedBoxes.set(next.clipId, next.box);
+    else shownBox = next;
     for (const listener of boxListeners) listener();
   },
   subscribe(listener: () => void) {
@@ -162,13 +201,15 @@ export function watchPicture(listener: () => void) {
 }
 function publishFootage() {
   const footage = pictureTarget?.footage;
-  if (footage && observedClip && Object.hasOwn(footage.reserved, observedClip))
-    pictureBox.publish({
-      clipId: observedClip,
-      box:
-        footage.layers.find((layer) => layer.clipId === observedClip)?.box ??
-        null,
-    });
+  if (!footage) return;
+  for (const clipId of [observedClip, ...followedClips])
+    if (clipId && Object.hasOwn(footage.reserved, clipId))
+      pictureBox.publish({
+        clipId,
+        part: null,
+        box:
+          footage.layers.find((layer) => layer.clipId === clipId)?.box ?? null,
+      });
 }
 function currentPicture(
   target: typeof pictureTarget,
@@ -199,7 +240,7 @@ let pictureTarget: {
   audition(version: number, listed: boolean): void;
 } | null = null;
 /** The clips under a point of the shown picture, topmost first, in composition pixels. */
-export async function hitPicture(x: number, y: number) {
+export async function hitPicture(x: number, y: number): Promise<PictureHit[]> {
   const target = pictureTarget;
   if (!target) return [];
   const { footage } = target;
@@ -211,6 +252,15 @@ export async function hitPicture(x: number, y: number) {
     ...hits.filter((hit) => !Object.hasOwn(footage.reserved, hit.clipId)),
     ...footage.layers.flatMap((layer) => layer.hit(x, y) ?? []),
   ];
+}
+/** A place in a scene that is opening, picked once the scene's own page shows. */
+let opening: {
+  scope: MixScope;
+  place: ScenePlace;
+  pick(part: { clipId: string; id: string }): void;
+} | null = null;
+export function pickWhenShown(next: NonNullable<typeof opening>) {
+  opening = next;
 }
 /** Every clip drawn on the shown picture, with its box in composition pixels. */
 export async function shownClips() {
@@ -284,44 +334,54 @@ type PlacementDraft<Fields extends keyof Clip> = {
 };
 /** The placement under way on a clip, which the footage pipeline draws as previews do. */
 export const usePreviewPlacement = create<{
-  position: PlacementDraft<"x" | "y"> | null;
+  position: readonly PlacementDraft<"x" | "y">[];
   transform: PlacementDraft<keyof ClipTransform> | null;
-}>(() => ({ position: null, transform: null }));
+}>(() => ({ position: [], transform: null }));
 
-type PositionDraft = { clipId: string; x: number | null; y: number | null };
+/** Several clips moved together are one draft, so a frame never shows only some of them moved. */
+type PositionDraft = readonly {
+  clipId: string;
+  x: number | null;
+  y: number | null;
+}[];
 const positionTargets = new Set<(draft: PositionDraft) => void>();
 let positionDraft: PositionDraft | null = null;
 /** Drafts go only to preview documents, never through timeline state or the server. */
-export function previewPosition(
+export function previewPositions(draft: PositionDraft) {
+  positionDraft = draft;
+  usePreviewPlacement.setState({
+    position: draft.flatMap(({ clipId, x, y }) =>
+      x === null && y === null
+        ? []
+        : [{ clipId, fields: { x, y }, settled: false }],
+    ),
+  });
+  for (const target of positionTargets) target(draft);
+}
+export const previewPosition = (
   clipId: string,
   x: number | null,
   y: number | null,
-) {
-  positionDraft = { clipId, x, y };
-  usePreviewPlacement.setState({
-    position:
-      x === null && y === null
-        ? null
-        : { clipId, fields: { x, y }, settled: false },
-  });
-  for (const target of positionTargets) target(positionDraft);
-}
+) => previewPositions([{ clipId, x, y }]);
 
-export function cancelPositionPreview(clipId: string, x: number, y: number) {
-  previewPosition(clipId, x, y);
+export function cancelPositionsPreview(saved: PositionDraft) {
+  previewPositions(saved);
   positionDraft = null;
-  usePreviewPlacement.setState({ position: null });
+  usePreviewPlacement.setState({ position: [] });
 }
+export const cancelPositionPreview = (clipId: string, x: number, y: number) =>
+  cancelPositionsPreview([{ clipId, x, y }]);
 
 export async function commitPositionPreview(commit: () => Promise<boolean>) {
   const draft = positionDraft;
   const accepted = await commit();
   // An earlier commit must never clear a subsequent gesture's draft.
   if (positionDraft !== draft) return;
-  if (!accepted && draft) previewPosition(draft.clipId, null, null);
+  if (!accepted && draft)
+    previewPositions(draft.map(({ clipId }) => ({ clipId, x: null, y: null })));
   positionDraft = null;
   usePreviewPlacement.setState(({ position }) => ({
-    position: position && { ...position, settled: true },
+    position: position.map((item) => ({ ...item, settled: true })),
   }));
 }
 
@@ -380,21 +440,27 @@ export async function commitTransformPreview(
 
 /** Inline values that draw a keyframed property's draft, by CSS longhand. */
 export type KeyframeStyle = Record<string, string>;
-type KeyframeDraft = { clipId: string; style: KeyframeStyle | null };
+type KeyframeDraft = readonly {
+  clipId: string;
+  style: KeyframeStyle | null;
+}[];
 const keyframeTargets = new Set<(draft: KeyframeDraft) => void>();
 let keyframeDraft: KeyframeDraft | null = null;
 /** A keyframed property's value while it is scrubbed or typed; null restores the saved animation. */
-export function previewKeyframe(clipId: string, style: KeyframeStyle | null) {
-  keyframeDraft = { clipId, style };
-  for (const target of keyframeTargets) target(keyframeDraft);
+export function previewKeyframes(draft: KeyframeDraft) {
+  keyframeDraft = draft;
+  for (const target of keyframeTargets) target(draft);
 }
+export const previewKeyframe = (clipId: string, style: KeyframeStyle | null) =>
+  previewKeyframes([{ clipId, style }]);
 
 export async function commitKeyframePreview(commit: () => Promise<boolean>) {
   const draft = keyframeDraft;
   const accepted = await commit();
   // The saved document replaces the drafted one; an earlier commit never clears a later draft.
   if (keyframeDraft !== draft) return;
-  if (!accepted && draft) previewKeyframe(draft.clipId, null);
+  if (!accepted && draft)
+    previewKeyframes(draft.map(({ clipId }) => ({ clipId, style: null })));
   keyframeDraft = null;
 }
 
@@ -424,6 +490,69 @@ export async function commitTextPreview(commit: () => Promise<boolean>) {
   if (textDraft !== draft) return;
   if (!accepted && draft) previewText(draft.clipId, null, draft.layerId);
   textDraft = null;
+}
+
+/** A clip's or a part's inline CSS while its look is dragged; null values are left out of it. */
+type LookDraft = {
+  clipId: string;
+  partId: string | null;
+  style: Record<string, string | null> | null;
+};
+const imageFill = (background: string | null | undefined) =>
+  /^(url\("[^"]*"\)) (\S+ \S+) \/ (.+) (\S+)$/.exec(background ?? "");
+/**
+ * Only the declarations that differ, which are all a draft needs to write. A draft can't name an
+ * image, whose address differs in the preview: it moves the one drawn, and a new one shows once saved.
+ */
+export const changedCss = (
+  before: Record<string, string | null>,
+  after: Record<string, string | null>,
+): Record<string, string | null> => {
+  const { background, ...changed } = Object.fromEntries(
+    Object.entries(after).filter(
+      ([property, value]) => value !== before[property],
+    ),
+  );
+  if (background === undefined) return changed;
+  const image = imageFill(background);
+  if (!image) return { ...changed, background };
+  const [, url, position, size, repeat] = image;
+  if (imageFill(before.background)?.[1] !== url) return changed;
+  return {
+    ...changed,
+    "background-position": position!,
+    "background-size": size!,
+    "background-repeat": repeat!,
+  };
+};
+/** The clip whose look is being dragged, which the footage pipeline leaves to the page. */
+export const usePreviewLook = create<{
+  clipId: string | null;
+  /** Saved, but the footage pipeline can still be drawing the timeline from before it. */
+  settled: boolean;
+}>(() => ({ clipId: null, settled: false }));
+const lookTargets = new Set<(draft: LookDraft) => void>();
+let lookDraft: LookDraft | null = null;
+/** Null puts the part's saved look back. */
+export function previewLook(
+  clipId: string,
+  partId: string | null,
+  style: LookDraft["style"],
+) {
+  const draft = { clipId, partId, style };
+  lookDraft = style && draft;
+  usePreviewLook.setState({ clipId: style && clipId, settled: false });
+  for (const target of lookTargets) target(draft);
+}
+
+export async function commitLookPreview(commit: () => Promise<boolean>) {
+  const draft = lookDraft;
+  const accepted = await commit();
+  // The saved document has the drafted look; an earlier commit never clears a later draft.
+  if (lookDraft !== draft) return;
+  if (!accepted && draft) previewLook(draft.clipId, draft.partId, null);
+  lookDraft = null;
+  usePreviewLook.setState({ settled: true });
 }
 
 /**
@@ -583,7 +712,6 @@ export function connectPreview(
     if (pictureTarget === picture && !state.playing)
       for (const listener of captionFrameListeners) listener();
   };
-  const abandonedStarts = new Set<string>();
   type Reply = z.infer<typeof PreviewReplySchema>;
   const pending = new Map<
     string,
@@ -591,6 +719,24 @@ export function connectPreview(
   >();
   /** Requests given up on, whose late replies are expected and show no error. */
   const abandoned = new Set<string>();
+  const followPlayback = (id: string) => {
+    if (playbackRequest) abandoned.add(playbackRequest);
+    playbackRequest = id;
+  };
+  /**
+   * A window message waits for the editor to finish drawing the timeline. A MessagePort lets
+   * the preview stop deleted audio while the editor is still drawing.
+   */
+  let line: MessagePort | null = null;
+  const openLine = () => {
+    const { port1, port2 } = new MessageChannel();
+    line = port1;
+    frame.contentWindow?.postMessage(
+      { source: "cutroom-viewer", id: crypto.randomUUID(), action: "line" },
+      "*",
+      [port2],
+    );
+  };
   let copies: PreviewCopies = null;
   let footagePending = false;
   const publishPreparation = () => {
@@ -670,14 +816,31 @@ export function connectPreview(
           });
         return;
       }
+      const look = ClipLookSchema.safeParse(event.data);
+      if (look.success) {
+        const { clipId, partId } = look.data;
+        if (
+          frame === warningSource &&
+          clipId === observedClip &&
+          partId === observedPart
+        )
+          usePictureLook.setState({ shown: look.data });
+        return;
+      }
       const box = ClipBoxSchema.safeParse(event.data);
       if (box.success) {
         if (
           frame === warningSource &&
-          box.data.clipId === observedClip &&
+          ((box.data.clipId === observedClip &&
+            box.data.partId === observedPart) ||
+            followedClips.includes(box.data.clipId)) &&
           !Object.hasOwn(picture.footage?.reserved ?? {}, box.data.clipId)
         )
-          pictureBox.publish({ clipId: observedClip, box: box.data.box });
+          pictureBox.publish({
+            clipId: box.data.clipId,
+            part: box.data.partId,
+            box: box.data.box,
+          });
         return;
       }
       const fold = PositionFoldSchema.safeParse(event.data);
@@ -707,6 +870,11 @@ export function connectPreview(
       buffering = runtime.data.buffering;
       return;
     }
+    const stopped = StoppedLaterSchema.safeParse(event.data);
+    if (stopped.success) {
+      if (stopped.data.id === playbackRequest) onLater(stopped.data.frames);
+      return;
+    }
     if (PreviewUnloadedSchema.safeParse(event.data).success) {
       dispose();
       onUnload();
@@ -715,14 +883,17 @@ export function connectPreview(
     const parsed = PreviewReplySchema.safeParse(event.data);
     if (!parsed.success) return;
     const reply = parsed.data;
-    if (reply.id && reply.mixApplied !== undefined && !pending.has(reply.id)) {
-      abandoned.delete(reply.id);
-      return;
+    if (!line && !closing.signal.aborted) openLine();
+    const id = reply.id;
+    const request = id ? pending.get(id) : undefined;
+    // Finish a superseded scrub so its queue can advance, but never publish
+    // its stale clock, timing revision or error over the newer picture.
+    if (request) {
+      if (reply.error) request.reject(new Error(reply.error));
+      else request.resolve(reply);
     }
-    if (reply.id && abandonedStarts.delete(reply.id)) {
-      abandoned.delete(reply.id);
-      return;
-    }
+    if (id && abandoned.delete(id)) return;
+    if (id && reply.mixApplied !== undefined && !request) return;
     timingRevision = reply.timingRevision;
     timingScenes = reply.timingScenes ?? {};
     const transportReply =
@@ -732,7 +903,15 @@ export function connectPreview(
       if (transportReply) {
         frame.toggleAttribute("data-seek-pending", Boolean(reply.error));
         if (reply.error) reportFrameError(reply.error);
-        else captionFrame();
+        else {
+          if (
+            frameError === PREVIEW_FRAME_TIMEOUT &&
+            state.ready &&
+            !state.error
+          )
+            reportFrameError(null);
+          captionFrame();
+        }
       }
       playbackRequest = null;
     }
@@ -740,18 +919,8 @@ export function connectPreview(
       diagnostics = reply.diagnostics;
       showDiagnostics();
     }
-    const id = reply.id;
-    const request = id ? pending.get(id) : undefined;
-    if (!id || !request) {
-      if (id && abandoned.delete(id)) return;
-      if (active && reply.error && !transportReply)
-        reportEditorError("viewer", new Error(reply.error));
-      return;
-    }
-    pending.delete(id);
-    clearTimeout(request.timer);
-    if (reply.error) request.reject(new Error(reply.error));
-    else request.resolve(reply);
+    if (!request && active && reply.error && !transportReply)
+      reportEditorError("viewer", new Error(reply.error));
   };
   window.addEventListener("message", receive);
   const send = (action: string, payload: object = {}) => {
@@ -784,11 +953,13 @@ export function connectPreview(
       const cancel = () => {
         finish();
         abandoned.add(id);
+        if (id === playbackRequest) playbackRequest = null;
         reject(signal.reason);
       };
       const timer = window.setTimeout(() => {
         finish();
         if (id === playbackRequest) reportFrameError(PREVIEW_FRAME_TIMEOUT);
+        else abandoned.add(id);
         reject(new Error(PREVIEW_FRAME_TIMEOUT));
       }, 10_000);
       signal.addEventListener("abort", cancel, { once: true });
@@ -811,7 +982,7 @@ export function connectPreview(
     async (time) => {
       await request("seek", { time, scrub: true }, closing.signal, (id) => {
         frame.setAttribute("data-seek-pending", "");
-        playbackRequest = id;
+        followPlayback(id);
       });
     },
     // Transport replies and timeouts report only for the latest request above.
@@ -822,28 +993,46 @@ export function connectPreview(
     },
     () => {},
   );
+  let onLater = (_frames: number) => {};
+  const rest = (time: number, stop?: { last: number; step: number }) => {
+    clock = null;
+    playbackAnchor = null;
+    state.time = time;
+    frame.setAttribute("data-seek-pending", "");
+    moving.clear();
+    followPlayback(send("seek", { time, stop }));
+  };
   const player: RuntimePlayer = {
     play: () => {
       moving.clear();
       clock = null;
       playbackAnchor = null;
       state.playing = true;
-      playbackRequest = send("play");
+      followPlayback(send("play"));
     },
     pause: () => {
       moving.clear();
       state.playing = false;
       frame.setAttribute("data-seek-pending", "");
-      playbackRequest = send("pause");
+      followPlayback(send("pause"));
     },
     seek: (time, scrub) => {
+      if (!scrub) return rest(time);
       clock = null;
       playbackAnchor = null;
       state.time = time;
       frame.setAttribute("data-seek-pending", "");
-      if (scrub) return moving.push(time);
-      moving.clear();
-      playbackRequest = send("seek", { time });
+      moving.push(time);
+    },
+    settle: (time, stop, later) => {
+      // The GPU canvas already shows this frame, since the editor's clock chose what it drew.
+      if (usePipeline.getState().active) {
+        player.pause();
+        return rest(time);
+      }
+      state.playing = false;
+      rest(time, stop);
+      onLater = later;
     },
     time: (at) => {
       // At a display refresh, draw from the preview's continuous clock.
@@ -876,6 +1065,25 @@ export function connectPreview(
       );
     },
     clock: () => clock,
+    status: () => ({
+      buffering,
+      seeking: frame.hasAttribute("data-seek-pending"),
+      runtimeTime: state.time,
+    }),
+    followClock: (next) => {
+      if (!closing.signal.aborted)
+        frame.contentWindow?.postMessage(
+          {
+            source: "hf-parent",
+            type: "control",
+            action: "audio-clock",
+            ...(next
+              ? { time: next.time, at: next.at, rate: 1 }
+              : { time: null }),
+          },
+          "*",
+        );
+    },
     playing: () => state.playing,
     setMuted: (muted) => {
       send("mute", { muted });
@@ -884,17 +1092,20 @@ export function connectPreview(
       send("volume", { volume: value });
     },
   };
-  const position = (draft: PositionDraft) => {
-    send("position", draft);
+  const position = ([first, ...others]: PositionDraft) => {
+    send("position", { ...first, others });
   };
   const transform = (draft: TransformDraft) => {
     send("transform", draft);
   };
   const keyframe = (draft: KeyframeDraft) => {
-    send("keyframe", draft);
+    for (const clip of draft) send("keyframe", clip);
   };
   const words = (draft: TextDraft) => {
     send("text", draft);
+  };
+  const look = (draft: LookDraft) => {
+    send("look", draft);
   };
   const region = (draft: RegionDraft) => {
     send("region", draft);
@@ -919,6 +1130,8 @@ export function connectPreview(
   const observe = (clipId: string | null) =>
     send("observe-position", {
       clipId,
+      followed: followedClips,
+      partId: observedPart,
       text: observedText,
       transform: observedTransform,
     });
@@ -988,7 +1201,7 @@ export function connectPreview(
     moving.dispose();
     if (positionTargets.delete(position) && !positionTargets.size) {
       positionDraft = null;
-      usePreviewPlacement.setState({ position: null });
+      usePreviewPlacement.setState({ position: [] });
     }
     if (transformTargets.delete(transform) && !transformTargets.size) {
       transformDraft = null;
@@ -997,6 +1210,7 @@ export function connectPreview(
     if (keyframeTargets.delete(keyframe) && !keyframeTargets.size)
       keyframeDraft = null;
     if (textTargets.delete(words) && !textTargets.size) textDraft = null;
+    if (lookTargets.delete(look) && !lookTargets.size) lookDraft = null;
     regionTargets.delete(region);
     mixTargets.delete(mixDraft);
     if (gradeTargets.delete(grade) && !gradeTargets.size)
@@ -1018,6 +1232,7 @@ export function connectPreview(
     }
     unwatchStripMetering();
     send("meter", { enabled: false });
+    line?.close();
     closing.abort();
     if (active) audioLevels.publish({ l: 0, r: 0, playing: false });
     active = false;
@@ -1045,11 +1260,11 @@ export function connectPreview(
       {
         ...snapshot,
         verifyOnly,
-        positionDraftClipId:
-          positionDraft?.clipId ??
-          transformDraft?.clipId ??
-          keyframeDraft?.clipId ??
-          null,
+        draftClipIds: [
+          ...(positionDraft ?? []),
+          ...(transformDraft ? [transformDraft] : []),
+          ...(keyframeDraft ?? []),
+        ].map(({ clipId }) => clipId),
         gradeDraftClipId: usePreviewGrade.getState().draft?.clipId ?? null,
       },
       signal,
@@ -1062,9 +1277,51 @@ export function connectPreview(
     }
     return true;
   };
-  /** Takes an edit that changes only scene layouts the footage pipeline draws, keeping playback. */
+  /** Reads the saved timing, for a page that is playing or stopped. */
+  const readTiming = async (playing: boolean, signal: AbortSignal) => {
+    const shown = Object.values(timingScenes)
+      .map((hash) => `&cutroom-scene=${encodeURIComponent(hash)}`)
+      .join("");
+    const revision = shown
+      ? `&cutroom-revision=${encodeURIComponent(timingRevision ?? "")}`
+      : "";
+    const response = await fetch(
+      `${frame.src}&cutroom-timing=1${shown}${revision}${playing ? "&cutroom-playing=1" : ""}`,
+      { signal },
+    );
+    if (!response.ok || response.status === 204)
+      throw new Error("The saved preview timing is unavailable.");
+    return z
+      .object({
+        version: z.string(),
+        timing: PreviewTimingSchema.nullable(),
+        /** The served parts of each scene that differs from the page's. */
+        scenes: z.record(z.string(), z.string()).optional(),
+        // The preview reads the table of resting pictures itself.
+        pictures: z.unknown(),
+        mix: TrackGainPreviewSchema,
+        /** For a playing page: the saved sounds, unless only a fresh one can play them. */
+        sounds: PreviewSoundsSchema.shape.sounds.nullish(),
+        live: z.boolean(),
+      })
+      .or(
+        z.object({
+          caption: z.object({
+            name: z.string(),
+            hash: z.string(),
+            css: z.string(),
+            preload: z.string(),
+            style: z.string(),
+            font: z.string().nullable(),
+            layout: z.string().nullable(),
+          }),
+        }),
+      )
+      .parse(await response.json());
+  };
+  /** Takes an edit that changes only scene layouts, keeping playback and its sound. */
   const layout = async (
-    snapshot: TrackGainPreview,
+    snapshot: Pick<TrackGainPreview, "signature" | "layout" | "compositions">,
     signal = closing.signal,
   ) => {
     const shown = state.mixSignature;
@@ -1092,6 +1349,9 @@ export function connectPreview(
   /** The mix of the page's last whole update, while it plays newer sounds than that. */
   let beneath: Pick<PreviewSounds, "version" | "signature"> | undefined;
   let savedSounds: PreviewSounds | null = null;
+  let showingScenes: Promise<unknown> = Promise.resolve();
+  /** The saved source of the scenes last shown. */
+  let laidOut: string | undefined;
   let soundReads = 0;
   /** Counts whole updates in place. Sounds read before one no longer fit the page. */
   let updates = 0;
@@ -1130,7 +1390,9 @@ export function connectPreview(
       url.searchParams.set("cutroom-sound-timing", shown);
       const sounds = await fetch(url, { signal: closing.signal })
         .then(async (response) =>
-          response.ok ? PreviewSoundsSchema.parse(await response.json()) : null,
+          response.status === 200
+            ? PreviewSoundsSchema.parse(await response.json())
+            : null,
         )
         .catch((reason) => {
           console.debug("The saved sounds need a fresh document:", reason);
@@ -1140,8 +1402,59 @@ export function connectPreview(
       if (read === soundReads) savedSounds = sounds;
       return sounds;
     },
+    /** Shows the saved scenes when the edit changed only those; false when it needs more. */
+    async showScenes(version: string | null | undefined, signal: AbortSignal) {
+      await showingScenes;
+      const shown = state.mixSignature;
+      if (!shown) return false;
+      const url = new URL(frame.src);
+      url.searchParams.set(
+        "cutroom-layout",
+        url.searchParams.get("document") ?? "",
+      );
+      url.searchParams.delete("document");
+      url.searchParams.set("cutroom-scene-timing", shown);
+      const response = await fetch(url, {
+        signal: AbortSignal.any([closing.signal, signal]),
+      });
+      if (response.status !== 200) return false;
+      const scenes = PreviewScenesSchema.parse(await response.json());
+      if (version && scenes.version !== version) return false;
+      signal.throwIfAborted();
+      // Once asked, the page shows them even if a newer edit no longer waits for this one.
+      const applied = layout({ ...scenes, compositions: ["index.html"] });
+      showingScenes = applied.catch(() => {});
+      if (!(await applied)) return false;
+      laidOut = scenes.version;
+      return true;
+    },
+    /** After stopped scenes show, takes their saved timing so the next edit can stay on this page. */
+    async confirmScenes(signal: AbortSignal) {
+      if (!timingAllowed || !timingRevision) return;
+      const shown = state.mixSignature;
+      const snapshot = await readTiming(false, signal);
+      if (
+        "caption" in snapshot ||
+        !snapshot.live ||
+        !snapshot.timing ||
+        snapshot.version !== laidOut
+      )
+        return;
+      await request(
+        "laid-out",
+        { timing: snapshot.timing, shown, expectedRevision: timingRevision },
+        signal,
+      );
+      updated = snapshot.version;
+    },
     /** Drops a join whose sounds are still loading, as when an Undo comes right after its edit. */
     dropLoadingSounds: () => void send("sounds"),
+    /**
+     * Tells the page what the shown timeline plays near the playhead, before the edit is saved. It
+     * stops what is gone from there at once, and gets what plays instead ready.
+     */
+    expectSounds: (sounds: readonly ExpectedSound[], until: number) =>
+      line?.postMessage({ sounds, until }),
     /**
      * Plays saved sounds without stopping what plays, and says whether the page took them. A Play
      * sent after this call starts with them. The page still holds those `beneath`, so they need no
@@ -1155,12 +1468,13 @@ export function connectPreview(
         heard = sounds.version;
         return true;
       }
-      const reply = await request("sounds", { ...sounds, shown });
-      if (reply.mixApplied !== true) return false;
+      // Read before asking: another call for the same sounds may be answered first.
       const under = beneath ?? {
         version: heard ?? saved?.source ?? "",
         signature: shown,
       };
+      const reply = await request("sounds", { ...sounds, shown });
+      if (reply.mixApplied !== true) return false;
       beneath = sounds.signature === under.signature ? undefined : under;
       heard = sounds.version;
       state = { ...state, mixSignature: sounds.signature };
@@ -1177,7 +1491,7 @@ export function connectPreview(
       // Parking never seeks a playing document, so its clock stays good while it repaints.
       if (state.playing) return;
       frame.setAttribute("data-seek-pending", "");
-      playbackRequest = id;
+      followPlayback(id);
     },
     /** When this document will draw the pipeline's footage again, so its videos can load first. */
     handBack: (time: number | null) => void send("hand-back", { time }),
@@ -1187,6 +1501,7 @@ export function connectPreview(
       transformTargets.add(transform);
       keyframeTargets.add(keyframe);
       textTargets.add(words);
+      lookTargets.add(look);
       regionTargets.add(region);
       // A region draft outlives saves: a new document takes it before it is shown.
       if (regionDraft.css) region({ ...regionDraft, seek: true });
@@ -1199,17 +1514,20 @@ export function connectPreview(
       let shownTransform: TransformDraft | null;
       let shownKeyframe: KeyframeDraft | null;
       let shownText: TextDraft | null;
+      let shownLook: LookDraft | null;
       let shownGrade: GradeDraft | null;
       do {
         shown = positionDraft;
         shownTransform = transformDraft;
         shownKeyframe = keyframeDraft;
         shownText = textDraft;
+        shownLook = lookDraft;
         shownGrade = usePreviewGrade.getState().draft;
         if (shown) position(shown);
         if (shownTransform) transform(shownTransform);
         if (shownKeyframe) keyframe(shownKeyframe);
         if (shownText) words(shownText);
+        if (shownLook) look(shownLook);
         if (shownGrade) grade(shownGrade);
         await request("paint");
         closing.signal.throwIfAborted();
@@ -1218,6 +1536,7 @@ export function connectPreview(
         shownTransform !== transformDraft ||
         shownKeyframe !== keyframeDraft ||
         shownText !== textDraft ||
+        shownLook !== lookDraft ||
         shownGrade !== usePreviewGrade.getState().draft
       );
       // A candidate follows a drag already under way before it can replace the picture.
@@ -1257,6 +1576,18 @@ export function connectPreview(
       captionFrame();
       observers.add(observe);
       observe(observedClip);
+      if (
+        opening?.scope.projectId === mixScope.projectId &&
+        opening.scope.composition === mixScope.composition
+      ) {
+        const { place, pick } = opening;
+        opening = null;
+        // Without an answer the scene is open with nothing picked, as from the timeline.
+        void request("part-at", place).then(
+          ({ part }) => part && pick(part),
+          () => {},
+        );
+      }
       unwatchStripMetering();
       unwatchStripMetering = audioLevels.watchStripMetering((strips) =>
         send("meter", { enabled: true, strips }),
@@ -1289,8 +1620,8 @@ export function connectPreview(
       return clock.time + (now - clock.at) / 1000;
     },
     checkRampAudio: async () => void (await request("check-ramp")),
-    async waitForRamp() {
-      const response = await fetch(`${frame.src}&cutroom-ramp=1`, {
+    async waitForAudio() {
+      const response = await fetch(`${frame.src}&cutroom-audio-ready=1`, {
         signal: closing.signal,
       });
       return (
@@ -1311,15 +1642,15 @@ export function connectPreview(
         2_500 + Math.max(0, at - performance.timeOrigin - performance.now()),
       );
       const startup = AbortSignal.any([signal, timeout]);
-      let playId: string | undefined;
       let reply: Reply;
       try {
-        reply = await request("play", { handoff: true, at }, startup, (id) => {
-          playId = id;
-          playbackRequest = id;
-        });
+        reply = await request(
+          "play",
+          { handoff: true, at },
+          startup,
+          followPlayback,
+        );
       } catch (reason) {
-        if (playId && startup.aborted) abandonedStarts.add(playId);
         if (timeout.aborted && !signal.aborted)
           throw new Error(
             "The replacement preview did not confirm playback in time.",
@@ -1419,8 +1750,11 @@ export function connectPreview(
     showCaptionLines: (lines: readonly ShownCaptionLine[]) =>
       void send("caption-lines", { lines }),
     async updateTiming(
-      /** The playhead, read as the page starts the update: it can move while that is prepared. */
-      time: () => number,
+      /**
+       * The stopped playhead, read as the page starts the update: it can move while that is
+       * prepared. Null for a playing page, which plays on.
+       */
+      time: (() => number) | null,
       signal: AbortSignal,
       latest: () => boolean,
       /** Waits for edits on their way; true when there were any. */
@@ -1432,51 +1766,14 @@ export function connectPreview(
         throw new Error("The preview has no timing revision.");
       if (beneath)
         throw new Error("Only this page's sound has the last saved edit.");
-      const shown = Object.values(timingScenes)
-        .map((hash) => `&cutroom-scene=${encodeURIComponent(hash)}`)
-        .join("");
-      const revision = shown
-        ? `&cutroom-revision=${encodeURIComponent(timingRevision)}`
-        : "";
-      const read = async () => {
-        const response = await fetch(
-          `${frame.src}&cutroom-timing=1${shown}${revision}`,
-          { signal },
-        );
-        if (!response.ok)
-          throw new Error("The saved preview timing is unavailable.");
-        return z
-          .object({
-            version: z.string(),
-            timing: PreviewTimingSchema.nullable(),
-            /** The served parts of each scene that differs from the page's. */
-            scenes: z.record(z.string(), z.string()).optional(),
-            // The preview reads the table of resting pictures itself.
-            pictures: z.unknown(),
-            mix: TrackGainPreviewSchema,
-            live: z.boolean(),
-          })
-          .or(
-            z.object({
-              caption: z.object({
-                name: z.string(),
-                hash: z.string(),
-                css: z.string(),
-                preload: z.string(),
-                style: z.string(),
-                font: z.string().nullable(),
-                layout: z.string().nullable(),
-              }),
-            }),
-          )
-          .parse(await response.json());
-      };
       const savedDraft = captionDraft.pending ? null : captionDraft;
-      let snapshot = await read();
+      let snapshot = await readTiming(time === null, signal);
       // A snapshot read while an edit or Undo was on its way may predate it.
-      while (await landed()) snapshot = await read();
+      while (await landed()) snapshot = await readTiming(time === null, signal);
       signal.throwIfAborted();
       if (!latest()) return false;
+      if (time === null && ("caption" in snapshot || !snapshot.sounds))
+        throw new Error("A playing preview cannot take this edit.");
       if ("caption" in snapshot) {
         const { preload, ...caption } = snapshot.caption;
         // A font load can outlive its edit. Keep it separate from the write.
@@ -1488,7 +1785,7 @@ export function connectPreview(
             caption,
             keepCaptionDraft: savedDraft !== captionDraft,
             expectedRevision: timingRevision,
-            time: time(),
+            time: time && time(),
           },
           signal,
           started,
@@ -1517,7 +1814,8 @@ export function connectPreview(
           mixSignature: snapshot.mix.signature,
           gains: snapshot.mix.gains,
           expectedRevision: timingRevision,
-          time: time(),
+          time: time && time(),
+          sounds: snapshot.sounds,
         },
         signal,
         started,

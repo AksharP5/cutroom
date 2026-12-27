@@ -70,6 +70,10 @@ export interface HfProtocol {
   joinSounds?: (update: SoundUpdate, steadySeconds: number | null) => boolean;
   /** Captures a sound for the mix and plays it unheard until it joins; false when it cannot. */
   rollSound?: (el: HTMLMediaElement) => boolean;
+  /** Cutroom: only these sounds of the mix are not heard, until the next call. */
+  silenceSounds?: (els: ReadonlySet<HTMLMediaElement>) => void;
+  /** Cutroom: lets a rolling sound be heard in the mix before it joins the page, or stops that. */
+  hearSound?: (el: HTMLMediaElement, heard: boolean) => void;
   /** Lets media play while the transport is paused, out of the runtime's reach; always release. */
   leasePausedMedia?: (el: HTMLMediaElement) => void;
   releasePausedMedia?: (el: HTMLMediaElement) => void;

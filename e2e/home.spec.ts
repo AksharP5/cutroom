@@ -1,7 +1,5 @@
 import { mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -312,15 +310,13 @@ test("an empty project has a mark in place of a poster", async ({
   await expect(poster.locator(".home-blank")).toBeVisible();
 });
 
-test("a project with agent work waiting says how many passes, and its folder", async ({
+test("matching project names show their folders and keep keyboard focus visible", async ({
   page,
   request,
-  baseURL,
 }) => {
   const project = await create(request, { name: `Agent pass ${Date.now()}` });
   await page.goto("/");
   const row = tile(page, project.name);
-  await expect(row.locator(".home-review")).toHaveCount(0);
   // Unique project names keep their folder path in the tooltip only.
   await expect(row.locator(".home-path")).toHaveCount(0);
   await expect(row).toHaveAttribute("title", project.path);
@@ -338,37 +334,6 @@ test("a project with agent work waiting says how many passes, and its folder", a
     page.locator(`.home-project[data-project="${duplicate.id}"] .home-path`),
   ).toHaveText(duplicate.path.replace(/^\/home\/[^/]+/, "~"));
   const targetRow = page.locator(`.home-project[data-project="${project.id}"]`);
-  const path = `/api/cutroom/projects/${project.id}`;
-  const { revision, timeline } = TimelineViewSchema.parse(
-    await (await request.get(`${path}/timeline`)).json(),
-  );
-  const client = new Client({ name: "home-test", version: "1" });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL("/mcp", baseURL), {
-      requestInit: { headers: { origin: baseURL! } },
-    }),
-  );
-  try {
-    const edited = await client.callTool({
-      name: "timeline_edit",
-      arguments: {
-        projectId: project.id,
-        expectedRevision: revision,
-        label: "Fade the cards",
-        commands: timeline.clips.map((clip) => ({
-          type: "setClip",
-          clipId: clip.id,
-          opacity: 0.5,
-        })),
-      },
-    });
-    expect(edited.isError, JSON.stringify(edited.content)).not.toBe(true);
-  } finally {
-    await client.close();
-  }
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(targetRow.locator(".home-review")).toHaveText("1 to review");
-
   // Keyboard Tab onto the active project row shows the shared 2px paper focus-visible ring.
   await page.getByRole("button", { name: "New project", exact: true }).focus();
   await page.keyboard.press("Tab");
@@ -382,27 +347,6 @@ test("a project with agent work waiting says how many passes, and its folder", a
     .locator(".home-well")
     .evaluate((el) => getComputedStyle(el, "::after").boxShadow);
   expect(ringShadow).toContain("inset");
-
-  // At narrow widths the count stays, and projects with and without one line up.
-  await page.setViewportSize({ width: 700, height: 900 });
-  const duplicateRow = page.locator(
-    `.home-project[data-project="${duplicate.id}"]`,
-  );
-  await expect(targetRow.locator(".home-review")).toBeVisible();
-  await expect(duplicateRow.locator(".home-review")).toHaveCount(0);
-  const [withReviewOffset, withoutReviewOffset] = await Promise.all([
-    targetRow.evaluate(
-      (row) =>
-        row.querySelector(".home-well")!.getBoundingClientRect().top -
-        row.getBoundingClientRect().top,
-    ),
-    duplicateRow.evaluate(
-      (row) =>
-        row.querySelector(".home-well")!.getBoundingClientRect().top -
-        row.getBoundingClientRect().top,
-    ),
-  ]);
-  expect(Math.abs(withReviewOffset - withoutReviewOffset)).toBeLessThan(0.5);
 });
 
 test("a project whose folder could not be read recovers when Home is looked at again", async ({

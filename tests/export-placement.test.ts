@@ -27,6 +27,68 @@ import {
   project,
 } from "./export-fixture";
 import type { Drawn } from "./export-fixture";
+import { render } from "./export-formats-fixture";
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "Camera keeps a one-pixel border at all four edges of a native 1080p crop",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-camera-"));
+    try {
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=2560x1440:r=60:d=0.1,drawbox=x=320:y=72:w=1920:h=1080:c=white:t=1",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "0",
+        join(root, "camera.mp4"),
+      ]);
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head></head><body><main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-duration="0.1">
+<video id="cam" src="camera.mp4" muted data-start="0" data-duration="0.1" data-track-index="0" data-cutroom-scene="camera" data-y="108" data-hf-edit-base-y="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;scale:1.3333;clip-path:inset(53.99px 239.98px 215.99px 239.98px)"></video>
+</main></body></html>`,
+      );
+      const output = await render(root, "crop", {
+        format: "mp4",
+        fps: { num: 60, den: 1 },
+      });
+      const pixels = await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        output,
+        "-frames:v",
+        "1",
+        "-pix_fmt",
+        "gray",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ]);
+      for (const edge of [
+        960,
+        1079 * 1920 + 960,
+        540 * 1920,
+        540 * 1920 + 1919,
+      ])
+        expect(pixels[edge]).toBeGreaterThan(220);
+      expect(pixels[1920 + 960]).toBeLessThan(30);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-scratch`, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "two placed pictures, side by side or one inset over the other, export from the source as frame capture draws them",

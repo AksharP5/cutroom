@@ -6,6 +6,7 @@ import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import type { Clip, Fps } from "../../shared/timeline/schema";
 import { TimelinePlaceSchema } from "../../shared/timeline/view";
+import type { ScenePlace } from "../../shared/preview";
 import { emptySelection } from "../timeline/selection";
 import type { Selection } from "../timeline/selection";
 import { api, json } from "../api";
@@ -19,6 +20,8 @@ import {
   showComposition,
   useTimeline,
 } from "./timeline";
+import { selectPart } from "./parts";
+import { pickWhenShown } from "./preview";
 import { transport, useTransport } from "./transport";
 import { keepPlace, placeOf, readPlaces } from "../timeline/places";
 
@@ -48,6 +51,7 @@ function go(
   composition: string,
   parents: readonly string[],
   frame?: (fps: Fps) => number,
+  onPositioned?: () => void,
 ) {
   const state = useTimeline.getState();
   if (state.projectId !== projectId || state.composition === composition)
@@ -65,8 +69,9 @@ function go(
   transport.suspend();
   const seek = () => {
     const { composition: open, view } = useTimeline.getState();
-    if (open === composition && view)
-      transport.seek(frame?.(view.timeline.fps) ?? left ?? 0);
+    if (open !== composition || !view) return;
+    transport.seek(frame?.(view.timeline.fps) ?? left ?? 0);
+    onPositioned?.();
   };
   const reading = showComposition(
     projectId,
@@ -238,7 +243,12 @@ export function hostedComposition(clip: Clip, composition: string) {
  * Opens the composition a host clip plays, at the frame under the playhead when the playhead is
  * on the clip. False when the clip hosts none.
  */
-export function openHost(projectId: string, clip: Clip) {
+export function openHost(
+  projectId: string,
+  clip: Clip,
+  /** What was pressed in it, which the open scene shows at the same moment and picks. */
+  place?: ScenePlace,
+) {
   const { composition, parents, view } = useTimeline.getState();
   const path = hostedComposition(clip, composition);
   if (!path || !view) return false;
@@ -252,7 +262,7 @@ export function openHost(projectId: string, clip: Clip) {
   const at = useTransport.getState().frame;
   // A level opened before keeps its playhead; the first visit starts at the frame the parent shows.
   const first =
-    !levels.has(level(projectId, path)) &&
+    (place || !levels.has(level(projectId, path))) &&
     at >= clip.start &&
     at < clipEnd(clip);
   // The scene's own time the parent shows, read on the scene's grid.
@@ -262,6 +272,16 @@ export function openHost(projectId: string, clip: Clip) {
         frames(at, view.timeline.fps),
       )
     : null;
+  if (place)
+    pickWhenShown({
+      scope: { projectId, composition: path },
+      place,
+      pick: (part) => {
+        const state = useTimeline.getState();
+        if (state.projectId === projectId && state.composition === path)
+          selectPart(part.clipId, part.id);
+      },
+    });
   go(
     projectId,
     path,
@@ -328,6 +348,7 @@ export function openComposition(
   projectId: string,
   composition: string,
   seconds?: number,
+  onPositioned?: () => void,
 ) {
   const frame =
     seconds === undefined ? undefined : (fps: Fps) => toFrames(seconds, fps);
@@ -343,12 +364,11 @@ export function openComposition(
     return;
   }
   const index = parents.indexOf(composition);
-  if (index >= 0)
-    return go(projectId, composition, parents.slice(0, index), frame);
-  go(
-    projectId,
-    composition,
-    isTimelinePath(composition) ? [] : [parents[0] ?? open],
-    frame,
-  );
+  const nextParents =
+    index >= 0
+      ? parents.slice(0, index)
+      : isTimelinePath(composition)
+        ? []
+        : [parents[0] ?? open];
+  go(projectId, composition, nextParents, frame, onPositioned);
 }

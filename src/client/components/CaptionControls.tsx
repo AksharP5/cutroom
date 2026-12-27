@@ -59,6 +59,47 @@ export const editCaptions = (projectId: string, edit: CaptionsEdit) =>
     json("POST", edit),
   );
 
+/** Says captions are out of date, with the button that lays them out again. */
+export function StaleCaptions({
+  projectId,
+  captions,
+  disabled,
+  run,
+}: {
+  projectId: string;
+  captions: readonly CaptionsView[];
+  disabled: boolean;
+  run(action: () => Promise<void>): void;
+}) {
+  const handEdits = [
+    ...new Set(captions.flatMap(({ handEdits }) => handEdits)),
+  ];
+  return (
+    <p className="script-captions-stale">
+      {handEdits.length
+        ? `These captions were edited by hand and no longer match the footage. Updating replaces their ${handEditsText(handEdits)}.`
+        : "These captions don't match the footage or picture size."}
+      <button
+        type="button"
+        className="text-button"
+        disabled={disabled}
+        onClick={() =>
+          run(async () => {
+            for (const { transcriptId, handEdits } of captions)
+              await editCaptions(projectId, {
+                action: "generate",
+                transcriptId,
+                replaceHandEdits: handEdits.length > 0,
+              });
+          })
+        }
+      >
+        Update captions
+      </button>
+    </p>
+  );
+}
+
 async function download(
   projectId: string,
   transcriptId: string,
@@ -313,26 +354,12 @@ export function CaptionControls({
         </>
       )}
       {captions.stale && (
-        <p className="script-captions-stale">
-          {captions.handEdits.length
-            ? `These captions were edited by hand and no longer match the footage. Updating replaces their ${handEditsText(captions.handEdits)}.`
-            : "The footage or format changed since these captions were made."}
-          <button
-            className="text-button"
-            disabled={busy}
-            onClick={() =>
-              run(() =>
-                editCaptions(projectId, {
-                  action: "generate",
-                  transcriptId,
-                  replaceHandEdits: captions.handEdits.length > 0,
-                }),
-              )
-            }
-          >
-            Update captions
-          </button>
-        </p>
+        <StaleCaptions
+          projectId={projectId}
+          captions={[captions]}
+          disabled={busy}
+          run={run}
+        />
       )}
     </div>
   );
@@ -363,9 +390,17 @@ function CaptionLines({
     return plays;
   }, [words]);
   const shown = useMemo(() => {
+    const joined = new Map<string, string | undefined>();
+    let to: string | undefined;
+    for (const { id } of words)
+      if (edits[id] !== "") to = id;
+      else if (!joined.has(id)) joined.set(id, to);
+    let last: string | undefined;
     let reached = -Infinity;
     return lines.flatMap((ids, index) => {
       const placed = ids.flatMap((id, at) => {
+        // A word with no text of its own shows as part of the one before it, when that plays.
+        if (joined.has(id) && joined.get(id) === last) return [];
         const plays = (byId.get(id) ?? [])
           .filter(({ cut, timelineStart }) => !cut && timelineStart !== null)
           .sort((a, b) => a.timelineStart! - b.timelineStart!);
@@ -373,6 +408,7 @@ function CaptionLines({
         const word =
           plays.find((play) => play.timelineStart! >= reached) ?? plays[0];
         if (!word) return [];
+        last = id;
         reached = word.timelineStart!;
         return [{ at, word }];
       });
@@ -380,7 +416,7 @@ function CaptionLines({
         ? [{ index, placed, start: placed[0]!.word.timelineStart! }]
         : [];
     });
-  }, [byId, lines]);
+  }, [byId, edits, lines, words]);
   const active = useTransport(({ frame, fps }) => {
     const time = frameTime(frame, fps);
     let low = 0;
@@ -414,7 +450,7 @@ function CaptionLines({
     <div className="caption-lines">
       <div className="caption-line">
         {selected.placed.map(({ word, at }, index) => {
-          const text = edits[word.id] ?? word.text;
+          const text = edits[word.id] || word.text;
           return (
             <Fragment key={word.id}>
               {index > 0 && (
@@ -441,7 +477,7 @@ function CaptionLines({
         className="text-button"
         data-tip={
           previous
-            ? `Join with “${previous.placed.map(({ word }) => edits[word.id] ?? word.text).join(" ")}”`
+            ? `Join with “${previous.placed.map(({ word }) => edits[word.id] || word.text).join(" ")}”`
             : "First caption"
         }
         disabled={

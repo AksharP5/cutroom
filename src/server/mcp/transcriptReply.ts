@@ -182,6 +182,7 @@ export const transcriptChange = (result: unknown) =>
 export const transcriptImported = (result: unknown) => {
   const {
     replaced,
+    skippedWords,
     captionCorrectionsCleared,
     captionHandEditsReplaced,
     ...view
@@ -190,6 +191,7 @@ export const transcriptImported = (result: unknown) => {
     ...summary(view),
     next: "Keep every take in the transcript. Use transcript_edit to cut or restore words by id, not another import.",
     replaced,
+    ...(skippedWords && { skippedWords }),
     captionCorrectionsCleared,
     ...(captionHandEditsReplaced.length && { captionHandEditsReplaced }),
   };

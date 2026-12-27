@@ -9,6 +9,7 @@ import {
   keyframeStyle,
 } from "../src/server/timeline/keyframes";
 import { defaultTitle } from "../src/shared/timeline/title";
+import { transitionStyle } from "../src/server/timeline/transitions";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import {
   parseComposition,
@@ -505,6 +506,49 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a logo or photo over a title exports from the source over the title's layer",
+  () =>
+    compare(
+      100,
+      [
+        clip("under", "a.mp4", 0, [0, 100]),
+        named(2, [0, 100]),
+        clip("faint", "logo.png", 3, [2, 20], null, ";scale:0.8;opacity:0.6"),
+        clip("fading", "logo.png", 3, [20, 50], null, ";scale:0.9").replace(
+          "<img",
+          '<img data-transition-in="dissolve" data-transition-in-duration="0.4" data-transition-out="dissolve" data-transition-out-duration="0.3"',
+        ),
+        clip("moving", "logo.png", 3, [50, 75], {
+          position: [
+            { frame: 0, value: { x: -300, y: 60 }, ease: "ease-out" },
+            { frame: 12, value: { x: -150.5, y: 40 }, ease: "linear" },
+          ],
+          opacity: [
+            { frame: 14, value: 1, ease: "linear" },
+            { frame: 24, value: 0, ease: "linear" },
+          ],
+        }),
+        clip("photo", "photo.png", 3, [75, 100], null, ";scale:0.7"),
+        look(5, 10, 90),
+      ],
+      { head: titleStyle([]) + transitionStyle(), drawn: "layered" },
+    ),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a logo over a graded stretch keeps its own colours and exports from the source",
+  () =>
+    compare(40, [
+      clip("under", "a.mp4", 0, [0, 40]),
+      clip("inset", "b.mp4", 1, [10, 30], null, ";scale:0.5"),
+      look(2, 0, 35),
+      clip("logo", "logo.png", 3, [0, 40], null, ";scale:0.8;opacity:0.7"),
+    ]),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "rounded corners and shadows export from the sources as frame capture draws them",
   () =>
     compare(100, [
@@ -553,6 +597,40 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ";border-radius:50px;filter:drop-shadow(0px 20px 30px #000000b3)",
       ),
       look(2, 20, 90),
+    ]),
+  300_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "corners of different sizes export from the sources as frame capture draws them",
+  () =>
+    compare(40, [
+      clip(
+        "alone",
+        "a.mp4",
+        0,
+        [0, 10],
+        null,
+        ";border-radius:90px 0px 240px 30px",
+      ),
+      clip("under", "a.mp4", 0, [10, 40]),
+      // Two corners longer than the edge between them shrink together.
+      clip(
+        "leaf",
+        "b.mp4",
+        1,
+        [10, 25],
+        null,
+        ";scale:0.5;border-radius:900px 0px 900px 0px;filter:drop-shadow(20px 40px 24px #000000cc)",
+      ),
+      clip(
+        "turned",
+        "photo.png",
+        1,
+        [25, 40],
+        null,
+        ";scale:0.45;rotate:12deg;border-radius:0px 120px 0px 60px",
+      ),
     ]),
   300_000,
 );

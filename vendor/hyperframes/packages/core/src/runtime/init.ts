@@ -15,7 +15,7 @@
 // The clip list is sent to the parent only when it asks. A scene the playhead comes back to waits a
 // second at most for its caption overrides, takes later ones once they arrive, and has the size a
 // fresh page gives it. While playback waits for a clip, another clip's metadata does not place that
-// clip again.
+// clip again. Playback on a parent's clock waits for no media.
 import { readMediaStart } from "./playbackRate";
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
@@ -1149,7 +1149,13 @@ export function initSandboxRuntimeModular(): void {
   const applyClipLayout = () => {
     const rootEl = resolveRootCompositionElement();
     if (!rootEl) return;
-    if (!rootEl.style.position) {
+    // A root with no declared size can take it from its own `position: absolute; inset: 0`, which
+    // `relative` would collapse to nothing.
+    const sized = rootEl.hasAttribute("data-width") && rootEl.hasAttribute("data-height");
+    if (
+      !rootEl.style.position &&
+      (sized || window.getComputedStyle(rootEl).position === "static")
+    ) {
       rootEl.style.position = "relative";
     }
     setStyleIfChanged(rootEl, "overflow", "hidden");
@@ -4286,6 +4292,8 @@ export function initSandboxRuntimeModular(): void {
   // boundaries crossed in between.
   let lastSyncedMediaTimeSeconds: number | null = null;
   let mediaClipsInWindow: RuntimeMediaClip[] = [];
+  /** Sounds playing unheard ahead of their clips: a pause or a jump has to visit them too. */
+  let soundsLeadingIn: RuntimeMediaClip[] = [];
   let syncedClipIndex: MediaClipIndex | null = null;
   // Clips due now that could not play: every track holds until they can, so none runs on alone.
 
@@ -4408,7 +4416,7 @@ export function initSandboxRuntimeModular(): void {
     const lo = Math.min(fromSeconds, toSeconds) - sameInstantMargin;
     const hi = Math.max(fromSeconds, toSeconds) + sameInstantMargin;
     const visiting = new Set<HTMLVideoElement | HTMLAudioElement>();
-    for (const clip of mediaClipsInWindow) visiting.add(clip.el);
+    for (const clip of [...mediaClipsInWindow, ...soundsLeadingIn]) visiting.add(clip.el);
     for (const clip of clipsWithEndpointBetween(
       index.byStart,
       (c) => c.start,
@@ -4610,6 +4618,9 @@ export function initSandboxRuntimeModular(): void {
     );
   };
   let lastVisibilityPassSeconds: number | null = null;
+  /** What the running tick read together: on a long timeline, tens of milliseconds pass before the media sync. */
+  let playheadRead: { atMs: number; sounds: Map<HTMLMediaElement, number> } | null = null;
+  const playheadAge = () => (playheadRead ? (performance.now() - playheadRead.atMs) / 1000 : 0);
   const syncMediaForCurrentState = (timingRevision?: number, metadataAtRest = false) => {
     if (previewSeek?.time !== undefined && !previewSeek.committing) return;
     // Scope 1 of 3 (see `withTimingResolver`). Closes before `syncRuntimeMedia`,
@@ -4672,6 +4683,21 @@ export function initSandboxRuntimeModular(): void {
         cueAheadSeconds,
         clockAhead: (el) => clock.aheadOf(el),
         followsClock: (el) => audioRun?.owner === el && clock.follows(el),
+        playheadAhead: () => {
+          const followed = clock.audioElement();
+          return followed ? clock.aheadOf(followed) : 0;
+        },
+        heldBack: (el) => webAudio.heldBack(el),
+        holdBack: (el, seconds) => webAudio.holdBack(el, seconds),
+        soundTime: (el) => playheadRead?.sounds.get(el),
+        gateElement: (el, opensIn, closesIn) => {
+          const age = playheadAge();
+          webAudio.gateElement(
+            el,
+            opensIn === null ? null : opensIn - age,
+            closesIn === null ? null : closesIn - age,
+          );
+        },
         clockAdvancing:
           clock.getSource() !== "audio" ||
           lastSyncedMediaTimeSeconds === null ||
@@ -4706,6 +4732,9 @@ export function initSandboxRuntimeModular(): void {
       // Unvisited clips were out of window at both ends of this seek: only visited ones can be in.
       mediaClipsInWindow = mediaClips.filter((clip) =>
         isInClipWindow(state.currentTime, clip.start - MEDIA_SYNC_TOLERANCE_SECONDS, clip.end),
+      );
+      soundsLeadingIn = mediaClips.filter(
+        ({ el, start }) => el.tagName === "AUDIO" && !el.paused && start > state.currentTime,
       );
     } else if (syncedClips) {
       lastSyncedMediaTimeSeconds = null;
@@ -7252,6 +7281,10 @@ export function initSandboxRuntimeModular(): void {
     return performance.now() - starvedAudio.sinceMs < STARVED_AUDIO_HOLD_MS;
   };
 
+  /** Source seconds a sound held back on its way to the output plays ahead of the playhead. */
+  const playsAhead = (el: HTMLMediaElement) =>
+    webAudio.heldBack(el) * state.playbackRate * readElementPlaybackRate(el);
+
   function refreshTransportClockSource(): void {
     // Audio-master clock: three tiers of timing precision.
     // 1. WebAudio (AudioContext.currentTime) while it plays a decoded buffer: ~21µs, sample-accurate
@@ -7285,7 +7318,7 @@ export function initSandboxRuntimeModular(): void {
           clock.attachAudioSource({
             el: source.el,
             compositionStart: source.start,
-            mediaStart: playbackStart(source.el),
+            mediaStart: playbackStart(source.el) + playsAhead(source.el),
             rate: readElementRateSpec(source.el),
           });
         } else if (source && pageReadyState(source.el) < HTMLMediaElement.HAVE_FUTURE_DATA) {
@@ -7434,7 +7467,7 @@ export function initSandboxRuntimeModular(): void {
       const now = performance.now();
       const seekHangs = now - (gaveUp?.soughtAtMs ?? now) > A_SEEK_HANGS_AFTER_MS;
       if (!gaveUp || (el.seeking && !seekHangs)) continue;
-      const filmIsAt = mediaSourceTimeAt(clip, state.currentTime);
+      const filmIsAt = mediaSourceTimeAt(clip, state.currentTime) + playsAhead(el);
       const canPlay =
         buffersAhead(el, filmIsAt) || pageReadyState(el) >= HTMLMediaElement.HAVE_ENOUGH_DATA;
       if (canPlay) playedOnWithout.delete(el);
@@ -7496,6 +7529,12 @@ export function initSandboxRuntimeModular(): void {
         return;
       }
       transportTickCount += 1;
+      // The browser keeps an element's time as first read in a task, and work comes before the playhead is read.
+      const sounds = new Map(
+        [...mediaClipsInWindow, ...soundsLeadingIn]
+          .filter(({ el }) => el.tagName === "AUDIO" && !el.paused)
+          .map(({ el }) => [el, el.currentTime] as const),
+      );
 
       // The jobs below run when the composition revision moves (rate-limited). What no
       // observer sees is polled: on the frame counter paused, on a timer playing.
@@ -7581,6 +7620,7 @@ export function initSandboxRuntimeModular(): void {
       refreshTransportClockSource();
 
       const t = clock.now();
+      playheadRead = { atMs: performance.now(), sounds };
       state.currentTime = t;
       if (!window.__HF_EXPORT_RENDER_SEEK_CONFIG) {
         const nowMs = performance.now();
@@ -7689,12 +7729,13 @@ export function initSandboxRuntimeModular(): void {
       waitAgainForClipsThatCanPlay();
       const notReady = mediaNotReadyAt(state.currentTime);
       for (const el of notReady) wakeIfSuspended(el);
-      if (clock.isPlaying() && notReady.length > 0) {
+      // A parent's clock runs on without the media, which catches up with it.
+      if (clock.isPlaying() && notReady.length > 0 && !state.parentAudioClock) {
         bufferingFor = notReady;
         haltPlayback(true);
         startWaiting();
         bufferingFor = [...notReady, ...reloadPlayedClipsForHold(state.currentTime, notReady)];
-      } else if (bufferingFor.length > 0 && waitIsOver()) {
+      } else if (bufferingFor.length > 0 && (state.parentAudioClock || waitIsOver())) {
         transport.play();
       }
       // Last: right after load() a clip reads as refused, and the film would go on for one frame.
@@ -7702,6 +7743,7 @@ export function initSandboxRuntimeModular(): void {
       if (clock.isPlaying()) revealBacking.filmRunsOn();
       postState(false);
     } finally {
+      playheadRead = null;
       inTransportTick = false;
       // Re-arm here, not at the top: the reached-end branch returns early and
       // must still schedule, and the decision to park can only be made once
@@ -7721,8 +7763,9 @@ export function initSandboxRuntimeModular(): void {
     for (const clip of transportMovableClips(clips) ?? []) {
       if (!clip.el.isConnected || !isInClipWindow(timeSeconds, clip.start, clip.end)) continue;
       const target = mediaSourceTimeAt(clip, timeSeconds);
+      const ahead = webAudio.releaseHoldBack(clip.el);
       // A seek flushes the decoder even when it lands where the video already is.
-      if (Math.abs(clip.el.currentTime - target) <= tolerance) continue;
+      if (Math.abs(clip.el.currentTime - target) <= (ahead ? 0.001 : tolerance)) continue;
       try {
         seekMediaElement(clip.el, target);
       } catch {
@@ -8037,6 +8080,28 @@ export function initSandboxRuntimeModular(): void {
   };
   window.__hf.joinSounds = joinSounds;
   window.__hf.rollSound = (el) => openWebAudio() && webAudio.rollSilently(el);
+  window.__hf.silenceSounds = (els) => webAudio.silenceElements(els);
+  window.__hf.hearSound = (el, heard) => {
+    if (!heard) {
+      webAudio.releaseScheduled(new Set([el]));
+      webAudio.rollSilently(el);
+      return;
+    }
+    if (state.nativeMediaSyncDisabled || state.webAudioMediaDisabled || isSilencedByHidden(el))
+      return;
+    void webAudio
+      .scheduleMediaElementPlayback(
+        el,
+        Number(el.dataset.start),
+        playbackStart(el),
+        clock.now(),
+        Number(el.dataset.volume ?? 1),
+        webAudio.currentGeneration(),
+        state.playbackRate,
+        Number(el.dataset.duration),
+      )
+      .then((scheduled) => scheduled && webAudio.fadeIn(scheduled));
+  };
 
   // Apply a new playback rate to the WebAudio transport. Unbounded sources are
   // rescaled in place; but a bounded source's window was baked into start()'s

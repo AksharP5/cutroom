@@ -5,10 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStudioApi } from "@hyperframes/studio-server";
 import { z } from "zod";
-import {
-  STAGING_PREFIX,
-  createRenderWorkers,
-} from "../src/server/hyperframes/jobs";
+import { createRenderWorkers } from "../src/server/hyperframes/jobs";
+import { RENDER_STAGING_PREFIX } from "../src/server/hyperframes/ownedDirectories";
 import { createThumbnailRenderer } from "../src/server/hyperframes/thumbnails";
 
 async function waitFor(check: () => boolean) {
@@ -400,7 +398,7 @@ test.skipIf(process.platform !== "linux")(
       expect(existsSync(scratch)).toBe(false);
       expect(
         readdirSync(directory).filter((name) =>
-          name.startsWith(STAGING_PREFIX),
+          name.startsWith(RENDER_STAGING_PREFIX),
         ),
       ).toEqual([]);
     } finally {
@@ -455,7 +453,7 @@ const { outputPath } = JSON.parse(body);
 const send = (event) => console.log("CUTROOM_RENDER:" + JSON.stringify(event));
 for (const [stage, total] of [["Starting browsers (0/2 ready)", 2], ["Starting browsers (0/1 ready)", 1]]) {
   send({ type: "progress", progress: 20, stage, stageProgress: { code: "start_browsers", done: 0, total } });
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await new Promise((resolve) => setTimeout(resolve, 1200));
 }
 await writeFile(outputPath, "video");
 send({ type: "complete" });
@@ -464,7 +462,7 @@ send({ type: "complete" });
   const workers = createRenderWorkers({
     scratchDir: join(directory, "scratch"),
     workerPath,
-    startupTimeoutMs: 450,
+    startupTimeoutMs: 2000,
   });
   try {
     const state = workers.start({

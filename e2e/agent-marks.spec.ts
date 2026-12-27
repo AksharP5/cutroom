@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { seekFrame } from "./position-helpers";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { ReviewItemSchema } from "../src/shared/review";
@@ -136,8 +136,7 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
       })
     ).ok(),
   ).toBe(true);
-  // Review holds its rows while the pointer is in it.
-  await page.mouse.move(0, 0);
+  await page.getByRole("button", { name: "Agent edits", exact: true }).click();
   await expect(shared.getByRole("listitem")).toHaveCount(1);
   await expect(shared.locator(".inspector-change-text")).toHaveText(
     "Edited index.html composition",
@@ -147,7 +146,7 @@ test("a rendered GSAP tween edit produces one composition row and no clip underl
     path: testInfo.outputPath("shared-agent-change.png"),
   });
   await page
-    .getByRole("button", { name: "Accept all agent changes", exact: true })
+    .getByRole("button", { name: "Clear all marks", exact: true })
     .click();
   await page.mouse.move(0, 0);
   await expect(shared).toHaveCount(0);
@@ -200,6 +199,9 @@ for (const [name, before, after, expectedX] of [
     expect(saved.ok()).toBe(true);
     await expect.poll(titleX).toBeCloseTo(expectedX, 0);
     await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Agent edits", exact: true })
+      .click();
     const rows = page.getByRole("list", { name: "Agent changes" });
     await expect(rows.getByRole("listitem")).toHaveCount(1);
     await expect(page.locator("[data-agent-span]")).toHaveCount(0);
@@ -213,7 +215,7 @@ for (const [name, before, after, expectedX] of [
       contentType: "application/json",
     });
     await page
-      .getByRole("button", { name: "Accept all agent changes", exact: true })
+      .getByRole("button", { name: "Clear all marks", exact: true })
       .click();
     await page.mouse.move(0, 0);
     await expect(rows).toHaveCount(0);
@@ -306,18 +308,18 @@ test("replacing rendered media reviews its clip and keeps owner replacements unm
   expect((await remove("external")).ok()).toBe(true);
   await upload(blue, true);
   await expect.poll(pixel).toEqual([0, 0, 254]);
-  await expect(page.locator("[data-agent-span]")).toHaveCount(1);
   const view = TimelineViewSchema.parse(
     await (await request.get(`${base}/timeline?clipEdits=1`)).json(),
   );
   expect(view.agentChanges).toEqual(["title"]);
-  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await openAgentEdits(page);
+  await expect(page.locator("[data-agent-span]")).toHaveCount(1);
   await expect(
-    page.getByRole("button", { name: "Accept all agent changes", exact: true }),
+    page.getByRole("button", { name: "Clear all marks", exact: true }),
   ).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("asset-after.png") });
   await page
-    .getByRole("button", { name: "Accept all agent changes", exact: true })
+    .getByRole("button", { name: "Clear all marks", exact: true })
     .click();
   await expect(page.locator("[data-agent-span]")).toHaveCount(0);
   expect((await remove()).ok()).toBe(true);

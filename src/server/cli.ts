@@ -1,9 +1,12 @@
 import { importSocketPath } from "../local/mediaImport";
 import { holdServer, localServerUrl } from "../local/server";
+import { version } from "../shared/version";
 
 const help = `Cutroom is a local video editor. These commands work with its window open or closed.
 
   cutroom                      Open the window
+  cutroom --help               Show this help
+  cutroom --version            Print the installed version
   cutroom tools                List every tool
   cutroom tools <name>         Show what a tool does and the input it takes
   cutroom tools timeline_edit <command>
@@ -32,8 +35,18 @@ Edits appear in the project's history as made by Shell. Set CUTROOM_AGENT_NAME t
 name. Each name undoes only its own edits.`;
 
 /** The commands beside the window: the installed launcher passes them here without starting Electron. */
-const [command, name, input] = process.argv.slice(2);
-if (command === "mcp") await import("./mcp/stdio");
+const args = process.argv.slice(2);
+const [command, name, input] = args;
+if (
+  !command ||
+  command === "help" ||
+  args.includes("--help") ||
+  args.includes("-h")
+)
+  console.log(help);
+else if (args.includes("--version") || args.includes("-v"))
+  console.log(version);
+else if (command === "mcp") await import("./mcp/stdio");
 else if (command === "server") await serve();
 else {
   const { callTool, listTools, status, stop, UsageError } =
@@ -43,10 +56,9 @@ else {
     call: () => callTool(name, input),
     status,
     stop,
-    help: () => help,
   };
   try {
-    const run = commands[command ?? "help"];
+    const run = commands[command];
     if (!run)
       throw new UsageError(
         `There is no command called ${command}. Run cutroom help.`,

@@ -16,6 +16,7 @@ import {
   sandboxCommand,
   windowIsOpen,
 } from "../scripts/install";
+import { version } from "../src/shared/version";
 
 test("desktop installation preserves arguments and package links and reuses a managed version", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom install-"));
@@ -24,7 +25,13 @@ test("desktop installation preserves arguments and package links and reuses a ma
     await mkdir(join(source, "resources/app"), { recursive: true });
     await writeFile(
       join(source, "resources/app/package.json"),
-      JSON.stringify({ name: "cutroom", version: "0.1.0" }),
+      JSON.stringify({ name: "cutroom", version }),
+    );
+    await mkdir(join(source, "resources/runtime/bin"), { recursive: true });
+    await symlink(process.execPath, join(source, "resources/runtime/bin/bun"));
+    await symlink(
+      join(import.meta.dir, "../src"),
+      join(source, "resources/app/src"),
     );
     const core = "resources/app/vendor/@hyperframes/core";
     const dependency = "resources/app/node_modules/@hyperframes/core";
@@ -67,6 +74,12 @@ test("desktop installation preserves arguments and package links and reuses a ma
       "unset\na file.html\n",
     );
     expect(await child.exited).toBe(0);
+    const help = await Bun.$`${installed.executable} help`.text();
+    expect(help).toContain("cutroom call");
+    expect(await Bun.$`${installed.executable} --help`.text()).toBe(help);
+    expect(await Bun.$`${installed.executable} --version`.text()).toBe(
+      `${version}\n`,
+    );
     expect(await installDesktop(options)).toEqual(installed);
     await rename(source, join(root, "moved-package"));
     expect(await realpath(join(installed.installed, dependency))).toBe(

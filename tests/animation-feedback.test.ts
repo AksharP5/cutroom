@@ -170,7 +170,7 @@ test("head trim plus displacement in one batch moves the animation by the displa
 for (const [name, script] of Object.entries({
   ...reviewTweenScripts,
   laterInline: 'const hint="gsap.timeline";</script><script>' + conditional,
-  loop: 'const tl=gsap.timeline({paused:true});for(let i=0;i<2;i++)tl.to("#cta",{x:i*100},36+i);window.__timelines.main=tl;',
+  loop: 'const tl=gsap.timeline({paused:true});for(let i=0;i<2;i++)tl.to("#cta",{x:i*100},36*(i+1));window.__timelines.main=tl;',
 }))
   test(`R1 ${name} is toast-only`, async () => {
     const f = await fixture(composition(script));

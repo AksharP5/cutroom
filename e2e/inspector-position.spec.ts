@@ -250,10 +250,10 @@ test("Position fields and MCP retain media offsets and GSAP motion in export wit
       .getByRole("listitem")
       .filter({ hasText: "Moved 40 px right; Moved 10 px up" });
     await expect(row).toBeVisible();
-    await row.getByRole("button", { name: "Accept", exact: true }).click();
-    // Accepted work loses its rule and its buttons, and says Accepted.
+    await row.getByRole("button", { name: "Clear mark", exact: true }).click();
+    // Clearing the mark leaves the edit in place.
     await expect(
-      row.getByRole("button", { name: "Accept", exact: true }),
+      row.getByRole("button", { name: "Clear mark", exact: true }),
     ).toHaveCount(0);
     await expect(row).not.toHaveAttribute("data-pending", "true");
     await expect(field("Position X")).toHaveValue("40 px");

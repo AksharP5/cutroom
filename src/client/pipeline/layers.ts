@@ -141,7 +141,8 @@ export function clipOwner(timeline: Timeline, plan: Plan) {
     if (owner === "hyperframes") return owner;
     if (clip.sourceRestrictions?.grade) return null;
     if (owner) return owner;
-    if (order.has(clip.id)) return null;
+    // A neighbour's fit says nothing about this piece's keyframes.
+    if (order.has(clip.id) || clip.keyframes) return null;
     // A piece an edit just made, such as the razor's, draws as the clip it came from until the
     // next plan names it: its neighbour on the track, or else any clip of the file, if they agree.
     const known = timeline.clips.filter(

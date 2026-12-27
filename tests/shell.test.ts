@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createMcpServer } from "../src/server/mcp/server";
 import { CommandSchema } from "../src/shared/timeline/schema";
+import { reservePort } from "./reserve-port";
 
 const cli = resolve(import.meta.dir, "../src/server/cli.ts");
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -14,19 +15,13 @@ afterEach(async () => {
 async function shell() {
   const home = await mkdtemp(join(tmpdir(), "cutroom-shell-"));
   cleanups.push(() => rm(home, { recursive: true, force: true }));
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? "",
     HOME: home,
     CUTROOM_BUN_PATH: process.execPath,
-    CUTROOM_PORT: String(probe.port),
+    CUTROOM_PORT: String(await reservePort()),
     CUTROOM_QUIET_MS: "60000",
   };
-  await probe.stop(true);
   const run = async (
     args: string[],
     { input = "", as }: { input?: string; as?: string } = {},
@@ -132,6 +127,7 @@ test.skipIf(process.platform === "win32")(
     const file = join(created.result.path, "note.css");
     expect(await readFile(file, "utf8").catch(() => "gone")).toBe("gone");
 
+    expect((await run(["stop", "--help"])).out).toContain("cutroom stop");
     expect(JSON.parse((await run(["status"])).out)).toMatchObject({
       running: true,
       work: [],

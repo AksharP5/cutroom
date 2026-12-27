@@ -6096,11 +6096,15 @@ test("a file starts on Camera when it becomes an angle, except pieces a scene ca
 test("a separate recording silences only the camera sound it plays with", () => {
   const audio = { kind: "audio", hasAudio: true } as const;
   const state = timeline([
-    clip("camera", 0, 60, 200),
-    clip("scratch", 1, 60, 200, audio),
+    clip("camera", 0, 60, 200, { link: "take" }),
+    clip("scratch", 1, 60, 200, { ...audio, link: "take" }),
     clip("tail", 1, 260, 40, audio),
-    clip("screen", 2, 60, 200, { src: "screen.mp4", hasAudio: true }),
-    clip("recorder", 3, 0, 260, { ...audio, src: "voice.wav" }),
+    clip("screen", 2, 60, 200, {
+      src: "screen.mp4",
+      hasAudio: true,
+      link: "take",
+    }),
+    clip("recorder", 3, 0, 260, { ...audio, src: "voice.wav", link: "take" }),
     clip("music", 4, 0, 300, { ...audio, src: "music.wav" }),
   ]);
   expect(
@@ -6172,6 +6176,52 @@ test("a video track drops the solo it had as an audio track", () => {
 const syncBySound = (state: Timeline, ids: string[], offsets: number[]) =>
   run(state, ...syncCommands(state, syncFiles(state, ids), offsets));
 
+test("a slipped screen reports drift against a camera with no separate sound clip", () => {
+  const state = take([
+    clip("cam", 1, 0, 300, { src: "camera.mp4", link: "g", hasAudio: true }),
+    clip("scr", 0, 15, 270, { src: "screen.mp4", link: "g" }),
+  ]);
+  state.fps = { num: 60, den: 1 };
+  state.sources["screen.mp4"].take.offset = 0.25;
+  const slipped = run(state, {
+    type: "slip",
+    clipId: "scr",
+    by: 3,
+    linked: false,
+  });
+  const view = (timeline: Timeline) => ({
+    timeline,
+    composition: "index.html",
+    revision: "r",
+  });
+  expect(Object.fromEntries(syncOffsets(slipped))).toEqual({ scr: -3 });
+  expect(
+    editReply(view(state), view(slipped), false).changes.clips,
+  ).toMatchObject({
+    changed: [{ id: "scr", syncOffset: -3 }],
+  });
+});
+
+test("changing only the camera's take offset updates the linked mic's sync badge", () => {
+  const state = take([
+    clip("cam", 1, 0, 300, { src: "camera.mp4", link: "g" }),
+    clip("mic", 2, 0, 300, { src: "mic.wav", kind: "audio", link: "g" }),
+  ]);
+  const synced = run(state, {
+    type: "setSource",
+    src: "mic.wav",
+    take: { id: "take1", offset: 0 },
+  });
+  expect(syncOffsets(synced).size).toBe(0);
+  const shifted = run(synced, {
+    type: "setSource",
+    src: "camera.mp4",
+    take: { id: "take1", offset: 0.5 },
+  });
+  expect(Object.fromEntries(syncOffsets(shifted))).toEqual({ mic: 15 });
+  expect(syncOffsets(synced).size).toBe(0);
+});
+
 test("Sync by sound takes a clip with volume points, and refuses one with a speed ramp", () => {
   const lanes = (target: string) =>
     JSON.stringify({
@@ -6212,4 +6262,25 @@ test("syncing a mic to a synced camera leaves the take's screen in sync", () => 
     "screen.mp4": { take: { offset: 2 } },
     "mic.wav": { take: { offset: 0 } },
   });
+});
+
+test("Mute camera sound needs a linked recording that can play for the whole piece", () => {
+  const state = timeline([
+    clip("cam", 0, 0, 180, { hasAudio: true }),
+    clip("mic", 1, 0, 180, { kind: "audio", src: "voice.wav", hasAudio: true }),
+  ]);
+  const mute = (take: Timeline) =>
+    silenceUnderRecording(take, ["talk.mp4", "voice.wav"]);
+  const synced = syncBySound(state, ["cam", "mic"], [0]);
+  expect(mute(synced)).toEqual([
+    { type: "setClip", clipId: "cam", audioMuted: true },
+  ]);
+  expect(mute(state)).toEqual([]);
+  for (const command of [
+    { type: "setTrack", index: 1, muted: true },
+    { type: "setClip", clipId: "mic", enabled: false },
+    { type: "setClip", clipId: "mic", volume: 0 },
+    { type: "trim", clipId: "mic", edge: "end", to: 150, linked: false },
+  ] satisfies CommandInput[])
+    expect(mute(run(synced, command))).toEqual([]);
 });

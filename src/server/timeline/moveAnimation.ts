@@ -12,8 +12,9 @@ import {
   selectorsOf,
 } from "./splitPage";
 import type { PageUses } from "./splitPage";
-import { labelStart, seconds, secondsBefore } from "./splitScript";
+import { labelStart, loopScript, seconds, secondsBefore } from "./splitScript";
 import type { PlainScript, ScriptTween } from "./splitScript";
+import type { Literal } from "acorn";
 
 /**
  * Moving a clip's animation with the clip. A tween moves only when Cutroom can follow the page's
@@ -23,7 +24,7 @@ import type { PlainScript, ScriptTween } from "./splitScript";
 export interface MovedAnimation {
   /** The starts to write, by where they sit in the page. */
   edits: { start: number; end: number; text: string }[];
-  /** Moved clips with animation that all plays in step with them. */
+  /** Moved clips whose animation, if they have any, all plays in step with them. */
   followed: ReadonlySet<string>;
   /** Clips with animation that doesn't keep in step, or null when Cutroom can't follow the page. */
   behind: ReadonlySet<string> | null;
@@ -189,6 +190,8 @@ function offsetOf(place: string): number | null {
 interface Start {
   tweens: ScriptTween[];
   at: { start: number; end: number };
+  /** The number written there, when it is only part of the start. */
+  part?: number;
   /** The second it comes to, NaN when Cutroom can't tell. */
   value: number;
   /** How far its tweens should go. */
@@ -201,6 +204,8 @@ interface Moment {
   at: number | null;
   shift: number | null;
   causes: () => Start[];
+  /** Whether it counts from animation the edit adds to or takes away from the page. */
+  lost?: boolean;
 }
 
 const STILL: Moment = { at: 0, shift: 0, causes: () => [] };
@@ -208,10 +213,19 @@ const STILL: Moment = { at: 0, shift: 0, causes: () => [] };
 /** When a tween starts, and the point its start counts from. */
 interface Played extends Moment {
   from: Moment;
+  /** Whether it would start before 0, or could. */
+  early: boolean;
 }
 
-/** How far each tween goes when some starts are rewritten. */
-function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
+/**
+ * How far each tween goes when some starts are rewritten. A loop makes the `changed` ones for each
+ * element it finds, and the edit changes how many there are.
+ */
+function playedBy(
+  script: PlainScript,
+  moving: ReadonlySet<Start>,
+  changed: ReadonlySet<ScriptTween>,
+) {
   const starts = new Map(
     [...moving].flatMap((start) =>
       start.tweens.map((t) => [t, start] as const),
@@ -228,6 +242,7 @@ function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
     return {
       at,
       shift: until ? (at === null ? null : after - at) : 0,
+      lost: moved.slice(0, until).some(({ lost }) => lost),
       causes: () =>
         moved
           .slice(0, until)
@@ -242,7 +257,8 @@ function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
   const labels = new Map<string, Moment>();
   /** The point a start counts from, and how many seconds after it. */
   const countsFrom = (place: ScriptTween["place"]) => {
-    if (typeof place === "number") return { from: STILL, offset: place };
+    if (typeof place === "number")
+      return { from: STILL, offset: isNaN(place) ? null : place };
     const label = labelStart(place);
     if (label) {
       if (!labels.has(label.name)) labels.set(label.name, atEnd());
@@ -278,6 +294,7 @@ function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
         shift: own?.by ?? 0,
         causes,
         from: STILL,
+        early: false,
       });
       if (clocks.has(clock)) continue;
       clocks.add(clock);
@@ -299,18 +316,29 @@ function playedBy(script: PlainScript, moving: ReadonlySet<Start>) {
           : from.at + offset + tween.delay;
       const shift = from.shift === null ? null : (own?.by ?? from.shift);
       const early =
-        !!shift && (at === null ? !!own && shift < 0 : at + shift < -1e-6);
+        !!shift &&
+        (at === null
+          ? !!own && shift < 0 && !((tween.least ?? NaN) + shift > -1e-6)
+          : at + shift < -1e-6);
       const start = {
         at,
         shift: early ? null : shift,
-        causes: () => [...causes(), ...(own && !early ? [] : from.causes())],
+        causes: () => [
+          ...causes(),
+          ...((own && !early) || from.lost ? [] : from.causes()),
+        ],
+        lost: from.lost,
       };
       const lasts = tween.values && script.defaults !== "other";
       previous = {
         start,
         end: { ...start, at: at === null || !lasts ? null : at + tween.length },
       };
-      shifts.set(tween, { ...start, from });
+      shifts.set(tween, { ...start, from, early });
+    }
+    if (changed.has(tween)) {
+      const lost = { at: null, shift: null, causes: () => [], lost: true };
+      previous = { start: lost, end: lost };
     }
     const { end } = previous;
     if (end.shift !== 0) moved.push(end);
@@ -348,9 +376,16 @@ export function moveAnimation(
 ): MovedAnimation {
   const { page, elements, timeline } = parsed;
   if (![...moved].some((id) => shifts.get(id))) return NOTHING;
-  if (page.scripts.some(({ uses }) => !uses)) return NOTHING;
+  const scripts = page.scripts.map((block) => ({
+    ...block,
+    uses:
+      block.element && block.element.attrs.type !== "module"
+        ? loopScript(block.text)
+        : block.uses,
+  }));
+  if (scripts.some(({ uses }) => !uses)) return NOTHING;
   const name = page.root.attrs["data-composition-id"];
-  const main = page.scripts.filter(({ uses }) =>
+  const main = scripts.filter(({ uses }) =>
     uses!.registered.some((entry) => entry.name === name),
   );
   if (main.length !== 1) return NOTHING;
@@ -361,7 +396,7 @@ export function moveAnimation(
   if (program || shifty(parsed)) return NOTHING;
   // GSAP moves everything else along to make room for a tween that starts before 0.
   if (
-    [...playedBy(script, new Set())].some(([{ delay }, { at }]) =>
+    [...playedBy(script, new Set(), new Set())].some(([{ delay }, { at }]) =>
       at === null ? !(delay >= 0) : !(at > -1e-6),
     )
   )
@@ -389,6 +424,8 @@ export function moveAnimation(
     const ids = new Set<string>();
     const goes = new Set<number | null>();
     let shown = Infinity;
+    /** Whether the edit adds to or takes from the elements it finds. */
+    let resized = false;
     for (const selector of targets)
       for (const [owner, named] of pick(selector)) {
         const clip = before.get(owner);
@@ -398,6 +435,7 @@ export function moveAnimation(
           continue;
         }
         const next = now.get(clip.id);
+        resized ||= !next || (!named && (split.size > 0 || pasted.length > 0));
         if (!next) continue;
         ids.add(clip.id);
         const shift = exact(shifts.get(clip.id) ?? 0);
@@ -413,12 +451,17 @@ export function moveAnimation(
         );
       }
     const [by] = goes;
-    return { ids, shown, by: goes.size > 1 ? null : by };
+    return { ids, shown, resized, by: goes.size > 1 ? null : by };
   };
   const tweens = new Map(
     script.tweens
       .filter(({ global }) => !global)
       .map((tween) => [tween, targetsOf(tween)] as const),
+  );
+  const changed = new Set(
+    [...tweens].flatMap(([tween, { resized }]) =>
+      tween.together && resized ? [tween] : [],
+    ),
   );
   /** Seconds from its start to its end. */
   const lengthOf = (tween: ScriptTween) =>
@@ -437,7 +480,7 @@ export function moveAnimation(
     if (!by) continue;
     const { clock, place, placeAt, position } = tween;
     if (!clock.nested) {
-      if (!placeAt) continue;
+      if (!placeAt || tween.movable.length) continue;
       const value = (position ?? NaN) + by;
       if (
         labelStart(place) ||
@@ -462,20 +505,62 @@ export function moveAnimation(
       moving.add({ tweens: inner, at: clock.fromAt, value, by });
   }
 
+  // A number in a loop or function can start many tweens, so the most shared one that all of them
+  // can go with is the one to change.
+  const shared = new Map<Literal, ScriptTween[]>();
+  for (const tween of tweens.keys())
+    if (!tween.clock.nested)
+      for (const literal of tween.movable) {
+        const list = shared.get(literal);
+        if (list) list.push(tween);
+        else shared.set(literal, [tween]);
+      }
+  const taken = new Set<ScriptTween>();
+  const used = (list: readonly ScriptTween[]) =>
+    list.filter((tween) => tweens.get(tween)!.by !== undefined).length;
+  for (const [literal, list] of [...shared].sort(
+    ([, a], [, b]) => used(b) - used(a) || a.length - b.length,
+  )) {
+    const goes = new Set(list.flatMap((tween) => tweens.get(tween)!.by ?? []));
+    const [by] = goes;
+    if (
+      goes.size !== 1 ||
+      !by ||
+      list.some(
+        (tween) =>
+          taken.has(tween) ||
+          (tween.position ?? tween.least ?? Infinity) + tween.delay + by <
+            -1e-6,
+      )
+    )
+      continue;
+    const part = typeof literal.value === "number" ? literal.value : undefined;
+    if (part !== undefined && !near(written(part + by) - part, by)) continue;
+    for (const tween of list) taken.add(tween);
+    moving.add({
+      tweens: list,
+      at: literal,
+      part,
+      value: list.length === 1 ? (list[0]!.position ?? NaN) + by : NaN,
+      by,
+    });
+  }
+
   // Later starts can count from earlier ones. Leave out each start that would take a tween
   // somewhere its own clip didn't go, until none does.
-  let played = playedBy(script, moving);
+  let played = playedBy(script, moving, changed);
   for (;;) {
     const wrong = [...tweens].find(([tween, { by }]) => {
-      const { shift } = played.get(tween)!;
-      if (by === undefined) return false;
+      const { shift, early, lost, causes } = played.get(tween)!;
+      if (by === undefined) return early;
+      if (lost) return causes().length > 0;
       return shift === null || !(near(shift, 0) || (by && near(shift, by)));
     });
     if (!wrong) break;
     const causes = played.get(wrong[0])!.causes();
     if (!causes.length) return NOTHING;
     for (const start of causes) moving.delete(start);
-    played = playedBy(script, moving);
+    played = playedBy(script, moving, changed);
   }
 
   const landed = [...moving].flatMap((start) =>
@@ -499,21 +584,34 @@ export function moveAnimation(
     });
   const inStep = new Set<string>();
   const behind = new Set<string>();
-  for (const [tween, { ids, by }] of tweens) {
+  for (const [tween, { ids, by, resized }] of tweens) {
     if (by === undefined) continue;
-    const { shift } = played.get(tween)!;
+    const { shift, lost } = played.get(tween)!;
+    /** Whether its elements start one after another, so the later ones moved up or down the list. */
+    const inTurn =
+      (typeof tween.place === "number" && isNaN(tween.place)) ||
+      tween.properties.includes("stagger");
     const follows =
-      (by !== null && near(shift!, by)) || (near(shift!, 0) && stays(tween));
+      !lost &&
+      !(resized && inTurn) &&
+      ((by !== null && near(shift!, by)) || (near(shift!, 0) && stays(tween)));
     for (const id of ids) (follows ? inStep : behind).add(id);
   }
-  for (const { element: other, uses } of page.scripts)
+  for (const { element: other, uses } of scripts)
     if (uses !== script)
       for (const tween of uses!.tweens)
         if (!tween.global)
           for (const id of targetsOf(tween).ids)
             if (!inside(other, clips.get(id)!)) behind.add(id);
+  // The browser moves what can't be in a table out of it, and out of a clip that is the table.
+  const inOrder = page.elements.every(({ children }) =>
+    children.every(
+      ({ start }, index) => !index || start > children[index - 1]!.start,
+    ),
+  );
   /** A start as it is to be written: seconds, or a label and the seconds after it. */
-  const textOf = ({ tweens: [tween], at, value, by }: Start) => {
+  const textOf = ({ tweens: [tween], at, part, value, by }: Start) => {
+    if (part !== undefined) return String(written(part + by));
     const label = labelStart(tween!.place);
     if (!label) return String(Math.max(0, written(value)));
     const { from } = played.get(tween!)!;
@@ -543,7 +641,8 @@ export function moveAnimation(
     }),
     followed: new Set(
       [...moved].filter(
-        (id) => shifts.get(id) && inStep.has(id) && !behind.has(id),
+        (id) =>
+          shifts.get(id) && !behind.has(id) && (inStep.has(id) || inOrder),
       ),
     ),
     behind,

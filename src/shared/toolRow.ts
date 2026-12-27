@@ -23,6 +23,8 @@ type FoldedKind = (typeof foldedKinds)[number];
 /** What a step did. An `edit` changed the project and always keeps its own row. */
 type StepKind = FoldedKind | "edit";
 type Tool = { verb: Verb; kind: StepKind };
+type ToolCall = Pick<AgentMessage, "tool" | "loudnessAction">;
+type CutroomTool = Tool & { object: (target?: string) => string };
 
 const read: Verb = ["Read", "Reading", "Read"];
 const edited: Verb = ["Edited", "Editing", "Edit"];
@@ -69,14 +71,41 @@ export const CUTROOM_SERVER = "cutroom_studio";
 
 const note = (target?: string) => target ?? "a note";
 const file = (target = "index.html") => target;
+
+export function loudnessAction(
+  name: string,
+  input: unknown,
+): AgentMessage["loudnessAction"] {
+  if (name !== "audio_loudness" || !input || typeof input !== "object")
+    return undefined;
+  if ("clipIds" in input && input.clipIds)
+    return "mode" in input && input.mode === "even" ? "even" : "normalize";
+  return "path" in input || "jobId" in input ? "export" : "mix";
+}
+
+const measured: Verb = ["Measured", "Measuring", "Measure"];
+const loudnessTools: Record<
+  NonNullable<AgentMessage["loudnessAction"]>,
+  CutroomTool
+> = {
+  mix: { verb: measured, kind: "project", object: () => "mix loudness" },
+  export: { verb: measured, kind: "project", object: () => "export loudness" },
+  normalize: {
+    verb: ["Normalized", "Normalizing", "Normalize"],
+    kind: "edit",
+    object: () => "clip loudness",
+  },
+  even: {
+    verb: ["Evened out", "Evening out", "Even out"],
+    kind: "edit",
+    object: () => "clip levels",
+  },
+};
 /**
  * Cutroom's own MCP tools, named for what they do to the project. A target is the name the
  * editor shows: a file, the clips an edit touches, or a note's first words.
  */
-const cutroomTools: Record<
-  string,
-  Tool & { object: (target?: string) => string }
-> = {
+const cutroomTools: Record<string, CutroomTool> = {
   projects_list: {
     verb: ["Listed", "Listing", "List"],
     kind: "project",
@@ -251,12 +280,13 @@ const cutroomTools: Record<
   layer_text_list: {
     verb: ["Listed", "Listing", "List"],
     kind: "project",
-    object: () => "text layers",
+    object: () => "a graphic's parts",
   },
   layer_text_update: {
     verb: edited,
     kind: "edit",
-    object: (target) => (target ? `text in ${target}` : "text in a layer"),
+    object: (target) =>
+      target ? `a part of ${target}` : "a part of a graphic",
   },
   motion_read: {
     verb: read,
@@ -464,9 +494,9 @@ const cutroomTools: Record<
     object: note,
   },
   review_accept_all: {
-    verb: ["Accepted", "Accepting", "Accept"],
+    verb: ["Cleared", "Clearing", "Clear"],
     kind: "queue",
-    object: () => "all pending agent changes",
+    object: () => "agent edit marks",
   },
   review_send_back: {
     verb: ["Sent back", "Sending back", "Send back"],
@@ -519,9 +549,10 @@ const cutroomTools: Record<
     object: () => "the music under the voice",
   },
   audio_loudness: {
-    verb: ["Normalized", "Normalizing", "Normalize"],
+    // Older chats saved no indication of whether the call changed the mix.
+    verb: ["Used", "Using", "Use"],
     kind: "edit",
-    object: () => "loudness",
+    object: () => "the loudness tool",
   },
   beats_read: {
     verb: read,
@@ -587,36 +618,38 @@ export function targetsFile(tool = "") {
   return fileTools.has(parseTool(tool).name.toLowerCase());
 }
 
-function lookup(tool: string) {
+function lookup({ tool = "Tool", loudnessAction }: ToolCall) {
   const { server, name } = parseTool(tool);
   // Another server's `timeline_edit` is not Cutroom's and never borrows its wording.
-  const own = server === CUTROOM_SERVER ? cutroomTools[name] : undefined;
+  const own =
+    server !== CUTROOM_SERVER
+      ? undefined
+      : name === "audio_loudness" && loudnessAction
+        ? loudnessTools[loudnessAction]
+        : cutroomTools[name];
   const native = server ? undefined : nativeTools[name.toLowerCase()];
   return { server, name, own, native };
 }
 
-function stepKind(tool = ""): StepKind {
-  const { own, native } = lookup(tool);
+function stepKind(call: ToolCall): StepKind {
+  const { own, native } = lookup(call);
   return own?.kind ?? native?.kind ?? "other";
 }
 
 /** Whether a tool call runs a shell command, whose target is the command line itself. */
-export const runsCommand = (tool = "") => stepKind(tool) === "command";
+export const runsCommand = (tool = "") => stepKind({ tool }) === "command";
 
 /** Whether a tool call changes the project, so its row is never folded away. */
-export const editsProject = (tool = "") => stepKind(tool) === "edit";
+export const editsProject = (call: ToolCall) => stepKind(call) === "edit";
 
 /** One line for a tool call: a verb and what it acted on. */
 export function describeTool(
-  {
-    tool = "Tool",
-    target,
-    summary,
-  }: Pick<AgentMessage, "tool" | "target" | "summary">,
+  call: ToolCall & Pick<AgentMessage, "target" | "summary">,
   mode: Mode = "done",
 ) {
   const pick = (verb: Verb) => verb[form[mode]];
-  const { name, own, native } = lookup(tool);
+  const { target, summary } = call;
+  const { name, own, native } = lookup(call);
   // A saved edit reads as its own sentence: "Extended still.png by 1 s".
   const [, did, what] = /^(\S+)\s+(.+)$/s.exec(summary ?? "") ?? [];
   if (mode === "done" && did && what) return { verb: did, object: what };
@@ -666,13 +699,13 @@ export function summarizeSteps(
   const shown: AgentMessage[] = [];
   const folded: AgentMessage[] = [];
   for (const step of steps)
-    (step.status === "failed" || editsProject(step.tool) ? shown : folded).push(
+    (step.status === "failed" || editsProject(step) ? shown : folded).push(
       step,
     );
   if (folded.length < 2 && !grouped)
     return { summary: "", running: false, shown: [...steps] };
   const present = foldedKinds.flatMap((kind) => {
-    const of = folded.filter((step) => stepKind(step.tool) === kind);
+    const of = folded.filter((step) => stepKind(step) === kind);
     return of.length
       ? [
           {

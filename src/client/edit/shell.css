@@ -660,6 +660,23 @@
     display: none;
   }
 }
+/* While a take starts or records, its label stands where the length was unless both fit, then drops
+   its dot, then takes the view switch's room too. The clock and Play stay put. */
+@container shell-bar-start (width < 488px) {
+  .shell-bar .edit-duration:has(+ .vo-record-mark) {
+    display: none;
+  }
+}
+@container shell-bar-start (width < 284px) {
+  .shell-bar .vo-record-mark svg {
+    display: none;
+  }
+}
+@container shell-bar-start (width < 244px) {
+  .edit-timecode:has(.vo-record-mark) + .shell-views {
+    display: none;
+  }
+}
 /* A narrow right half first closes up, then gives up the timeline's zoom, which Ctrl+= and Ctrl+-
    still reach, then the volume, which opens over its speaker, then Add title, the switches, the
    tools and Fullscreen, which move into More, as Mute already is. Fit and More always stay. Loop, while it

@@ -12,7 +12,12 @@ import {
 import type { ToolNames } from "../src/server/agents/tool-subject";
 import { addAnnotation } from "../src/server/projects/review";
 import type { Project } from "../src/shared/project";
-import { describedCutroomTools } from "../src/shared/toolRow";
+import { agentMessageSchema } from "../src/shared/agent";
+import {
+  describedCutroomTools,
+  describeTool,
+  summarizeSteps,
+} from "../src/shared/toolRow";
 import { projectFixture } from "./project-fixture";
 
 const tool = (name: string) => `mcp__cutroom_studio__${name}`;
@@ -218,7 +223,7 @@ test("approvals name every clip an edit changes, by its name on the timeline", a
         expectedVersion: "v",
         text: "Ada",
       },
-      "Edit text in Lower third?",
+      "Edit a part of Lower third?",
     ],
   ];
   for (const [name, input, title] of edits)
@@ -232,6 +237,48 @@ test("approvals name every clip an edit changes, by its name on the timeline", a
         )
       ).title,
     ).toBe(title);
+});
+
+test("loudness checks read as measurements and only gain changes stay visible as edits", async () => {
+  const calls = toolCalls(project.path);
+  const rows = [];
+  for (const [args, question, done] of [
+    [{}, "Measure mix loudness?", "Measured mix loudness"],
+    [
+      { jobId: "recent" },
+      "Measure export loudness?",
+      "Measured export loudness",
+    ],
+    [
+      { path: "/renders/Review.wav" },
+      "Measure export loudness?",
+      "Measured export loudness",
+    ],
+    [
+      { clipIds: ["voice"] },
+      "Normalize clip loudness?",
+      "Normalized clip loudness",
+    ],
+    [
+      { clipIds: ["voice"], mode: "even" },
+      "Even out clip levels?",
+      "Evened out clip levels",
+    ],
+  ] as const) {
+    const input = { projectId: project.id, ...args };
+    const approval = await toolApproval(
+      tool("audio_loudness"),
+      input,
+      project.path,
+    );
+    expect(approval.title).toBe(question);
+    const started = calls.start("a", "cutroom_studio: audio_loudness", input);
+    const row = agentMessageSchema.parse(calls.finish(started.id, "{}", false));
+    const { verb, object } = describeTool(row);
+    expect(`${verb} ${object}`).toBe(done);
+    rows.push(row);
+  }
+  expect(summarizeSteps(rows).shown).toEqual(rows.slice(3));
 });
 
 test("tightening pauses never reads as cutting words", async () => {

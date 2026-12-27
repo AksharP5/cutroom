@@ -1,7 +1,7 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to time reads from the file's earliest audio or video timestamp, clamped at
 // zero, so they agree across FFmpeg versions that disagree on a Matroska file's start,
-// and to report the selected audio stream's sample depth.
+// to report the selected audio stream's sample depth, and to say where a Matroska file's sound starts.
 import { ffmpegCwd, localContainerInputArgs } from "@hyperframes/parsers/ff-binaries";
 import { spawn } from "child_process";
 import { createReadStream, mkdtempSync, rmSync, statSync } from "fs";
@@ -430,6 +430,8 @@ export interface AudioMetadata {
    * do not, so this is the start that reads the same on every version.
    */
   startSeconds?: number;
+  /** The timestamp the sound starts at, in a Matroska file, which rounds each packet's time to the millisecond. */
+  roundedAudioStartSeconds?: number;
   audioStreamCount?: number;
   /** PCM whose header byte rate is not sample rate x channels x sample size: a seek by it lands at the wrong time. */
   misstatedByteRate?: boolean;
@@ -1776,6 +1778,9 @@ async function probeAudioMetadata(
     audioStreamLeadSeconds: streamLeadSeconds(output, audioStream),
     mediaTimeOffsetSeconds: mediaTimeOffsetSeconds(output),
     startSeconds: startSeconds(output),
+    ...(output.format.format_name?.includes("matroska") && {
+      roundedAudioStartSeconds: audioStartSeconds(audioStream, output.format),
+    }),
     audioStreamCount: audioStreams.length,
     audioStream: audioStreamIndex,
     misstatedByteRate: misstatesPcmByteRate(audioStream),

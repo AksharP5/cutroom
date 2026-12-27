@@ -107,6 +107,7 @@ test("MCP lists scoped text layers and edits exactly one element's source throug
         text: "Bound value",
         reason: expect.stringContaining("variable"),
       },
+      { id: "own-timing", text: "Timed inside", reason: null },
     ]);
     const change = {
       ...args,
@@ -220,7 +221,6 @@ test("template scope, source-only cases and authorization cannot be bypassed by 
       "styled",
       "break",
       "variable",
-      "own-timing",
       "nested-copy",
     ]) {
       expect((await f.update(original.version, layer)).status).toBe(422);
@@ -383,6 +383,200 @@ test("an agent working on several notes names the one its edit is for", async ()
         tools.find((tool) => tool.name === name)?.inputSchema.properties,
         name,
       ).toHaveProperty("noteId");
+  } finally {
+    await client.close();
+    await server.close();
+    await f.close();
+  }
+});
+
+test("every part of a graphic lists its look, and one changes without an ID or touching the rest", async () => {
+  const f = await fixture();
+  try {
+    const source = `<main data-composition-id="main" data-duration="4"><div id="card" data-start="0" data-duration="2">
+  <div class="plate" style="left:4px;background:#112233"></div>
+  <p>Monthly</p><p id="price">$12</p>
+  <img src="a.png"><div data-start="0" data-duration="1"><i>Timed</i></div>
+</div></main>`;
+    await writeFile(f.file, source);
+    const before = await f.list();
+    expect(
+      before.parts.map(({ id, name, text, depth }) => [id, name, text, depth]),
+    ).toEqual([
+      ["@0", "plate", null, 0],
+      ["@1", "Monthly", "Monthly", 0],
+      ["price", "$12", "$12", 0],
+      ["@3", "Image", null, 0],
+      ["@4", "Box", null, 0],
+      ["@4.0", "Timed", "Timed", 1],
+    ]);
+    expect(before.parts[0]?.style).toEqual({ fill: "#112233" });
+    const change = async (layerId: string, fields: object) =>
+      f.request(f.path, "POST", {
+        composition: "index.html",
+        clipId: "card",
+        expectedVersion: (await f.list()).version,
+        layerId,
+        ...fields,
+      });
+
+    const styled = await change("@0", {
+      style: { fill: "#445566", borderRadius: 8 },
+      opacity: 0.5,
+    });
+    expect(styled.status, await styled.clone().text()).toBe(200);
+    const after = LayerTextSnapshotSchema.parse(await styled.json());
+    expect(after.parts[0]).toMatchObject({
+      style: { fill: "#445566", borderRadius: 8 },
+      opacity: 0.5,
+    });
+    expect(after.parts.slice(1)).toEqual(before.parts.slice(1));
+    expect((await change("@1", { text: "Yearly" })).status).toBe(200);
+    const saved = await readFile(f.file, "utf8");
+    expect(saved).toContain("<p>Yearly</p>");
+    expect(saved).toContain("left:4px");
+
+    for (const [id, fields, reason] of [
+      ["@0", { text: "Words" }, "no words"],
+      ["@1", { style: { fontFamily: "Nowhere" } }, "Nowhere"],
+      ["@3", { style: { fontSize: 20 } }, "fontSize"],
+      ["@1", {}, "to change"],
+      ["@9", { opacity: 1 }, "cannot be edited"],
+    ] as const) {
+      const refused = await change(id, fields);
+      expect(refused.ok, reason).toBe(false);
+      expect(await refused.text()).toContain(reason);
+    }
+    expect(await readFile(f.file, "utf8")).toBe(saved);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a scene lists what is outside its clips, and its script keeps only what it sets itself", async () => {
+  const f = await fixture();
+  const server = createMcpServer({
+    fetch: (url, init) => f.app.request(url, init),
+  });
+  const client = new Client({ name: "scene-parts-test", version: "1" });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  try {
+    const scene = `<template><div data-composition-id="scene" data-duration="6">
+  <h1 class="heading">Design without limits</h1><p class="typed"></p><p class="status">Draft</p>
+  <p class="caption">First words</p><b class="typewriter">Typed out</b><i class="word">One</i><i class="word">Two</i>
+  <div class="bars"></div><div id="card" data-start="0" data-duration="6"><p>In a clip</p></div>
+  <script>
+    (() => {
+      const root = document.querySelector('[data-composition-id="scene"]');
+      const tl = gsap.timeline({ paused: true });
+      gsap.set(".heading", { letterSpacing: "0.1em" });
+      tl.to(".heading", { opacity: 1, y: 0, color: "#ff0000", duration: 1 }, 1);
+      tl.to(".status", { opacity: 0 }, 5);
+      const typed = root.querySelector(".typed");
+      const count = { at: 0 };
+      tl.to(count, { at: 9, onUpdate: () => { typed.textContent = "Hello all".slice(0, count.at); } }, 2);
+      root.querySelector(".status").innerText = "Live";
+      tl.set(".caption", { innerText: "Second words" }, 3);
+      const typewriter = root.querySelector(".typewriter");
+      const full = typewriter.textContent;
+      typewriter.textContent = full.slice(0, 2);
+      gsap.set(typewriter, { fontStyle: "italic", WebkitTextStrokeWidth: 2, outlineColor: "#ffffff", borderTopLeftRadius: 8 });
+      root.querySelectorAll(".word").forEach((word, index) => { word.style.backgroundColor = index ? "#111111" : "#222222"; });
+      for (let i = 0; i < 3; i++) { const bar = document.createElement("div"); bar.textContent = i; root.querySelector(".bars").appendChild(bar); }
+      window.__timelines["scene"] = tl;
+    })();
+  </script>
+</div></template>`;
+    const file = join(f.project.path, "scene.html");
+    await writeFile(file, scene);
+    await server.connect(remote);
+    await client.connect(local);
+    const call = async (name: string, args: object) => {
+      const reply = await client.callTool({
+        name,
+        arguments: {
+          projectId: f.project.id,
+          composition: "scene.html",
+          ...args,
+        },
+      });
+      return reply.isError
+        ? JSON.stringify(reply.content)
+        : z
+            .object({
+              structuredContent: z.object({ result: LayerTextSnapshotSchema }),
+            })
+            .parse(reply).structuredContent.result;
+    };
+    const list = async () =>
+      LayerTextSnapshotSchema.parse(await call("layer_text_list", {}));
+    const before = await list();
+    const sets = expect.stringContaining("script sets this text");
+    expect(
+      before.parts.map(({ id, name, reason, replaced, scripted }) => [
+        id,
+        name,
+        reason,
+        replaced,
+        scripted,
+      ]),
+    ).toEqual([
+      [
+        "@0",
+        "Design without limits",
+        null,
+        false,
+        ["letterSpacing", "opacity"],
+      ],
+      ["@1", "typed", sets, false, []],
+      ["@2", "Draft", sets, false, []],
+      ["@3", "First words", null, true, []],
+      [
+        "@4",
+        "Typed out",
+        null,
+        false,
+        ["italic", "stroke", "border", "borderRadius"],
+      ],
+      ["@5", "One", null, false, ["fill"]],
+      ["@6", "Two", null, false, ["fill"]],
+      ["@7", "bars", null, false, []],
+    ]);
+    const update = async (layerId: string, change: object) =>
+      call("layer_text_update", {
+        layerId,
+        expectedVersion: (await list()).version,
+        ...change,
+      });
+    for (const [id, change, reason] of [
+      ["@0", { opacity: 0.5 }, "sets this part's opacity"],
+      ["@0", { style: { letterSpacing: 0.2 } }, "sets this part's tracking"],
+      ["@1", { text: "Words" }, "script sets this text"],
+      ["@2", { text: "Final" }, "script sets this text"],
+    ] as const)
+      expect(await update(id, change)).toContain(reason);
+    expect(await readFile(file, "utf8")).toBe(scene);
+    expect(
+      await update("@0", {
+        text: "Design together",
+        style: { color: "#c2410c" },
+      }),
+    ).toMatchObject({
+      parts: expect.arrayContaining([
+        expect.objectContaining({ id: "@0", text: "Design together" }),
+      ]),
+    });
+    expect(await readFile(file, "utf8")).toBe(
+      scene.replace(
+        '<h1 class="heading">Design without limits',
+        '<h1 class="heading" style="color: #c2410c">Design together',
+      ),
+    );
+    await client.callTool({
+      name: "history_undo",
+      arguments: { projectId: f.project.id },
+    });
+    expect(await readFile(file, "utf8")).toBe(scene);
   } finally {
     await client.close();
     await server.close();

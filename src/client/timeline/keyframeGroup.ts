@@ -1,4 +1,4 @@
-import { KEYFRAME_PROPERTIES } from "../../shared/timeline/schema";
+import { isAudioKind, KEYFRAME_PROPERTIES } from "../../shared/timeline/schema";
 import type {
   Clip,
   CommandInput,
@@ -7,6 +7,21 @@ import type {
 import { tracksOf, valueAt } from "../../shared/timeline/keyframes";
 import { keyframeKey } from "./selection";
 import type { KeyframeKey } from "./selection";
+
+/** A selected picture can receive keyframes only at a frame it actually shows. */
+export function keyframeTarget(
+  clips: readonly Clip[],
+  frame: number,
+  preferred?: string | null,
+) {
+  const pictures = clips.filter(
+    (clip) =>
+      !isAudioKind(clip.kind) &&
+      clip.start <= frame &&
+      frame < clip.start + clip.duration,
+  );
+  return pictures.find((clip) => clip.id === preferred) ?? pictures[0];
+}
 
 /** The clip's keyframes these keys name, by property and then frame. */
 export const pickKeyframes = (clip: Clip, keys: ReadonlySet<KeyframeKey>) =>

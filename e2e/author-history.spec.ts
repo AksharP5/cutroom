@@ -10,7 +10,7 @@ import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { clipVersions } from "../src/server/projects/changes";
 import { onServerEvent } from "./event-stream";
 import { seekFrame } from "./position-helpers";
-import { expect, test } from "./fixtures";
+import { expect, openAgentEdits, test } from "./fixtures";
 import { readRow } from "./menus";
 
 test("author undo and redo preserve migrated review marks, acceptance, and unrelated files", async ({
@@ -75,7 +75,7 @@ test("author undo and redo preserve migrated review marks, acceptance, and unrel
       .parse(edited.structuredContent);
     await expect(picture).toHaveText("Codex opening");
     const mark = page.locator('[data-agent-span~="headline"]');
-    await expect(mark).toBeVisible();
+    await expect(mark).toHaveCount(0);
     const edit = (await read(true)).clipEdits?.find(
       (row) => row.clipId === "headline",
     );
@@ -93,6 +93,7 @@ test("author undo and redo preserve migrated review marks, acceptance, and unrel
     await writeFile(ledger, legacy);
     await page.reload();
     await expect(picture).toHaveText("Codex opening");
+    await openAgentEdits(page);
     await expect(mark).toBeVisible();
     expect(JSON.parse(await readFile(ledger, "utf8"))).toMatchObject({
       schemaVersion: 1,
@@ -203,21 +204,20 @@ test("author undo and redo preserve migrated review marks, acceptance, and unrel
     await expect(mark).toBeVisible();
     expect((await read(true)).clipEdits).toContainEqual(edit);
 
-    await page.getByRole("button", { name: "Review", exact: true }).click();
     await page.locator('[data-clip="headline"]').click();
     const change = page
       .getByRole("complementary", { name: "Inspector" })
       .getByRole("button", { name: /^Set text to .*Codex opening/ });
     await expect(change).toBeVisible();
-    const acceptChange = page
+    const clearMark = page
       .getByRole("complementary", { name: "Inspector" })
-      .getByRole("button", { name: "Accept", exact: true });
-    await expect(acceptChange).toBeVisible();
-    const accept = page.getByRole("button", {
-      name: "Accept all agent changes",
+      .getByRole("button", { name: "Clear mark", exact: true });
+    await expect(clearMark).toBeVisible();
+    const clearAll = page.getByRole("button", {
+      name: "Clear all marks",
     });
-    await accept.click();
-    await expect(acceptChange).toHaveCount(0);
+    await clearAll.click();
+    await expect(clearMark).toHaveCount(0);
     await expect(change).toBeVisible();
     await expect(mark).toHaveCount(0);
     await expect(picture).toHaveText("Codex opening");
@@ -433,7 +433,7 @@ test("ripple undo restores the cut and preserves the agent's opacity in the rend
     await expect.poll(starts).toEqual(original);
     await seekFrame(page, 125);
     await expect(last).toHaveCSS("opacity", "0.4");
-    await expect(page.locator('[data-agent-span~="last"]')).toBeVisible();
+    expect((await read()).agentChanges).toContain("last");
     await page.screenshot({
       path: info.outputPath("ripple-undone-agent-opacity-kept.png"),
     });

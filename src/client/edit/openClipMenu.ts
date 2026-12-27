@@ -12,7 +12,12 @@ import { beatsIn } from "../../shared/timeline/beats";
 import { editBeats, useBeats } from "./beats";
 import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
-import { editTimeline, hasClipboard, stillOpen, useTimeline } from "./timeline";
+import {
+  editTimeline,
+  clipboardKind,
+  stillOpen,
+  useTimeline,
+} from "./timeline";
 import { copiedStyle, copyStyle, pasteStyle } from "./copyStyle";
 import { addClipVersion } from "./versions";
 import { useTransport } from "./transport";
@@ -151,9 +156,18 @@ function muteCamera(
     run: () => {
       onRun();
       if (useTimeline.getState().view?.composition !== view.composition) return;
-      void editTimeline(projectId, { name: label }, (current) =>
-        silenceUnderRecording(current, files),
-      );
+      void editTimeline(projectId, { name: label }, (current) => {
+        const commands = silenceUnderRecording(current, files);
+        if (!commands.length)
+          showToast(
+            "Camera sound unchanged. Check the linked recording.",
+            null,
+            {
+              tone: "info",
+            },
+          );
+        return commands;
+      });
     },
   };
 }
@@ -187,6 +201,9 @@ export function openClipMenu(
 ) {
   const { view, selection, keyframeRows } = useTimeline.getState();
   if (!view) return;
+  // The menu acts on the whole clip, so a part of it is let go.
+  const { part, ...clips } = selection;
+  if (part) useTimeline.setState({ selection: clips });
   const { gap } = selection;
   const row = mediaRow(
     view.composition,
@@ -209,7 +226,7 @@ export function openClipMenu(
       timeline: view.timeline,
       selection: selection.ids,
       frame: useTransport.getState().frame,
-      clipboard: hasClipboard(projectId),
+      clipboard: clipboardKind(projectId),
       copiedStyle: copiedStyle(projectId),
       inspector: useWorkspace.getState().inspector,
       onReveal: row && (() => row.focus()),

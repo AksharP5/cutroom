@@ -117,6 +117,46 @@ test("a tween on several clips moves only when they all moved alike", async () =
   }
 });
 
+test("animation made by functions and loops moves where its times are written", async () => {
+  const lines = (enter: number, list: number, words: number) =>
+    `      const enter = (clip, { at, x = 80 }) => {
+        tl.from(clip, { x, duration: 0.5 }, at);
+        tl.to(clip, { opacity: 0, duration: 0.5 }, at + 3);
+      };
+      enter("#one", { at: 1 });
+      enter("#two", { at: ${enter} });
+      const scales = [["#one", 1.5], ["#two", ${list}], ["#three", 10]];
+      for (const [clip, at] of scales) tl.to(clip, { scale: 1.2, duration: 0.5 }, at);
+      document.querySelectorAll("#two .word").forEach((word, i) => {
+        tl.to(word, { y: (n) => n * 9, duration: 0.5 }, ${words} + i * 0.1);
+      });`;
+  const f = await fixture(lines(4, 4.5, 5));
+  try {
+    expect(await f.edit(move(-30, "two"))).toEqual({
+      script: lines(3, 3.5, 4),
+      behind: [],
+    });
+    expect((await f.undo()).status).toBe(200);
+    expect(await f.source()).toBe(f.html);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a time that a loop shares with a deleted clip never goes before 0", async () => {
+  const lines = (start: number) =>
+    `      for (const [clip, k] of [["one", 0], ["three", 2]]) tl.to("#" + clip, { x: 9, duration: 1 }, ${start} + k * 4.5);`;
+  const script = lines(1);
+  const f = await fixture(script);
+  try {
+    expect(
+      await f.edit({ type: "remove", clipIds: ["one"], ripple: true }),
+    ).toEqual({ script, behind: ["three"] });
+  } finally {
+    await f.close();
+  }
+});
+
 test("a start counted from a label moves, and the label stays for the rest", async () => {
   const f = await fixture(`      tl.addLabel("in", 4).add('end', "in+=6");
       tl.from("#two", { x: 80, duration: 0.5 }, "in"); // enter
@@ -193,7 +233,11 @@ test("a tween stays where moving it would drag another clip's animation along", 
 
 for (const [name, script] of Object.entries({
   "a condition": `if (tl) tl.to("#two", { x: 9, duration: 1 }, 4); tl.to("#two", { y: 9, duration: 1 }, 5);`,
-  "a function": `const add = () => tl.to("#two", { x: 9, duration: 1 }, 4); add(); tl.to("#two", { y: 9, duration: 1 }, 5);`,
+  "a callback": `tl.to("#two", { x: 9, duration: 1, onUpdate: () => count() }, 4); tl.to("#two", { y: 9, duration: 1 }, 5);`,
+  "a time that depends on the clip's place in a list": `["#one", "#two"].forEach((clip, i) => tl.to(clip, { x: 9, duration: 1 }, 1 + i * 3));`,
+  "a time its values use too": `const at = 4; tl.to("#two", { x: at, duration: 1 }, at);`,
+  "a time a function in its values returns": `const at = 4; tl.to("#two", { x: (i) => { return at * 10; }, duration: 1 }, at);`,
+  "a time another start is chosen by": `const at = 4; tl.to("#two", { y: 9, duration: 1 }, at > 3 ? 5 : 6); tl.to("#two", { x: 9, duration: 1 }, at);`,
   "something outside the clips": `tl.to("#two, #note", { x: 9, duration: 1 }, 4);`,
   "a start before 0": `tl.to("#two", { x: 9, duration: 5 }, 0.5);`,
 }))

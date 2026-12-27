@@ -89,6 +89,58 @@ function applyAll(
   return state;
 }
 
+test("omitted words seek to clip edges even when the edit skips minutes of source", () => {
+  const take = {
+    src: "mic.mkv",
+    kind: "audio",
+    track: 1,
+    sourceDuration: 400,
+  } as const;
+  const timeline = makeTimeline(189, [
+    makeClip({
+      ...take,
+      id: "opening",
+      start: 0,
+      duration: 129,
+      mediaStart: 8,
+    }),
+    makeClip({
+      ...take,
+      id: "return",
+      start: 129,
+      duration: 60,
+      mediaStart: 340,
+    }),
+  ]);
+  const view = transcriptView(
+    {
+      id: "voice",
+      mediaPath: take.src,
+      files: new Map(),
+      sourceFile: "index.html",
+      language: "en",
+      createdAt: "",
+      words: [
+        { id: "head", text: "head", start: 2, end: 3 },
+        { id: "yes", text: "yes", start: 8.3, end: 9 },
+        { id: "and", text: "and", start: 338.521, end: 338.8 },
+        { id: "go", text: "go", start: 340.5, end: 340.75 },
+        { id: "tail", text: "tail", start: 376, end: 377 },
+      ],
+    },
+    { ...timeline, fps: { num: 60, den: 1 } },
+  );
+  expect(
+    view.words.map(({ timelineStart, cutAt }) => [timelineStart, cutAt]),
+  ).toEqual([
+    [null, 0],
+    [0.3, undefined],
+    [null, 2.15],
+    [2.65, undefined],
+    [null, 3.15],
+  ]);
+});
+
 test("Script follows sound cuts, places a split word once and times every replay", () => {
   const take = {
     src: "take.mp4",
@@ -376,6 +428,57 @@ test("cutCommands and restoreCommands handle overlapping pieces, razors in pause
   const afterR1 = applyAll(afterR2, restore1);
   const viewAfterR1 = transcriptView(transcript, afterR1);
   expect(viewAfterR1.words.every((w) => !w.cut)).toBe(true);
+});
+
+test("a word overlapping another is cut to its own end, also beside one already cut, and both come back", () => {
+  const transcript: PlayedTranscript = {
+    id: "t1",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words: [
+      { id: "so", text: "So", start: 0.2, end: 0.6 },
+      { id: "well", text: "well", start: 1, end: 3 },
+      { id: "um", text: "um", start: 2.3, end: 2.7 },
+      { id: "go", text: "go", start: 4, end: 5 },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["take.mp4", "take.mp4"]]),
+  };
+  const take = {
+    id: "take",
+    kind: "video",
+    track: 0,
+    start: 0,
+    duration: 300,
+    src: "take.mp4",
+    mediaStart: 0,
+    sourceDuration: 10,
+  } as const;
+  const whole = makeTimeline(300, [makeClip(take)]);
+  const both = cutCommands(transcript, whole, new Set(["well", "um"]));
+  expect(both.removed).toMatchObject([{ from: 30, to: 90 }]);
+  const afterCut = applyAll(whole, both.commands);
+  const restored = applyAll(
+    afterCut,
+    restoreCommands(
+      transcript,
+      afterCut,
+      new Set(["well", "um"]),
+      (name) => `${name}-again`,
+      undefined,
+      both.silences,
+    ),
+  );
+  expect(restored.clips).toMatchObject([take]);
+
+  // The timeline cut "well" at 2.2 seconds, leaving its end playing under "um".
+  const trimmed = makeTimeline(264, [
+    makeClip({ ...take, id: "head", duration: 30 }),
+    makeClip({ ...take, start: 30, duration: 234, mediaStart: 2.2 }),
+  ]);
+  const { removed } = cutCommands(transcript, trimmed, new Set(["um"]));
+  expect(removed).toMatchObject([{ from: 30, to: 45 }]);
 });
 
 test("cutEdges matches touching ranges, razored joins, and unsorted direct input", () => {
@@ -800,6 +903,178 @@ test("a cut in a tightened take leaves no scraps of silence, and restoring the w
   // A take that opens on its recording's first frame keeps its opening, and a longer silence stays.
   expect(lines(cut(whole, ["w0"], []))).toEqual([[], [1, 2, 3, 4]]);
   expect(lines(cut(whole, ["w4"], []))).toEqual([[0, 1, 2, 3], []]);
+});
+
+test("restoring speech between cut words skips recording breaks on all linked tracks", () => {
+  const transcript: PlayedTranscript = {
+    id: "t1",
+    mediaPath: "mic.wav",
+    sourceFile: "index.html",
+    language: "en",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map(),
+    words: [
+      { id: "intro", text: "Intro", start: 0.2, end: 0.7 },
+      { id: "before", text: "Stop", start: 32, end: 33.16 },
+      { id: "first", text: "Start", start: 333.645, end: 334 },
+      { id: "last", text: "again", start: 339, end: 339.65 },
+      { id: "after", text: "Next", start: 342.71, end: 343 },
+    ],
+  };
+  const take = makeTimeline(
+    60,
+    ["cam.mp4", "screen.mp4", "mic.wav"].map((src, track) =>
+      makeClip({
+        id: src,
+        src,
+        track,
+        kind: track === 2 ? "audio" : "video",
+        link: "pair",
+        start: 0,
+        duration: 60,
+        mediaStart: track === 1 ? 0.25 : 0,
+        fadeIn: track === 2 ? 1 : 0,
+        fadeOut: track === 2 ? 1 : 0,
+        sourceDuration: 360,
+      }),
+    ),
+  );
+  take.fps = { num: 60, den: 1 };
+  const commands = restoreCommands(
+    transcript,
+    take,
+    new Set(["first", "last"]),
+    (id) => id + "-copy",
+    { duration: 360, peak: () => -80 },
+  );
+  const restored = applyAll(take, commands);
+  expect(restored.duration - take.duration).toBe(374);
+  expect(restored.clips.filter((clip) => clip.src === "mic.wav")).toMatchObject(
+    [
+      { fadeIn: 1, fadeOut: 1 },
+      { fadeIn: 1, fadeOut: 1 },
+    ],
+  );
+  const copies = restored.clips.filter((clip) => clip.start === 60);
+  expect(copies).toHaveLength(3);
+  for (const clip of copies) {
+    expect(clip.duration).toBe(374);
+    expect(Math.round(clip.mediaStart! * 60)).toBe(
+      clip.track === 1 ? 20027 : 20012,
+    );
+  }
+  expect(
+    transcriptView(transcript, restored).words.map((word) => word.cut),
+  ).toEqual([false, true, false, false, true]);
+});
+
+test("restored words bring back only the pauses their cut took, and a last word running past the file ends with it", () => {
+  const transcript: PlayedTranscript = {
+    id: "t1",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words: [
+      { id: "so", text: "So", start: 0.5, end: 1 },
+      { id: "thanks", text: "thanks", start: 2, end: 3 },
+      { id: "bye", text: "bye.", start: 4, end: 6.7 },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["take.mp4", "take.mp4"]]),
+  };
+  const part = (start: number, duration: number, mediaStart: number) => ({
+    kind: "video" as const,
+    track: 0,
+    src: "take.mp4",
+    sourceDuration: 6.5,
+    start,
+    duration,
+    mediaStart,
+  });
+  const parts = [part(0, 30, 0), part(30, 30, 2), part(60, 75, 4)];
+  const tightened = makeTimeline(
+    135,
+    parts.map((clip, index) => makeClip({ ...clip, id: `part${index}` })),
+  );
+  const notes: CutNote[] = [];
+  const short = ["bye", "thanks"].reduce((state, id) => {
+    const cut = cutCommands(transcript, state, new Set([id]));
+    const after = applyAll(state, cut.commands);
+    notes.push(
+      ...cut.silences,
+      ...cutEdges(state, after, cut.removed, new Set()),
+    );
+    return after;
+  }, tightened);
+  expect(short.clips).toMatchObject(parts.slice(0, 1));
+  const restore = (state: Timeline, id: string) =>
+    applyAll(
+      state,
+      restoreCommands(
+        transcript,
+        state,
+        new Set([id]),
+        (name) => `${name}-${id}`,
+        undefined,
+        notes,
+      ),
+    );
+  const thanks = restore(short, "thanks");
+  expect(thanks.clips).toMatchObject(parts.slice(0, 2));
+  expect(restore(thanks, "bye").clips).toMatchObject(parts);
+});
+
+test("words cut one after another come back together, also when the second cut selects both", () => {
+  const transcript: PlayedTranscript = {
+    id: "t1",
+    mediaPath: "take.mp4",
+    sourceFile: "index.html",
+    language: "en",
+    words: [
+      { id: "so", text: "So", start: 0.5, end: 1 },
+      { id: "very", text: "very", start: 2, end: 2.5 },
+      { id: "good", text: "good", start: 2.5, end: 3 },
+      { id: "bye", text: "bye.", start: 3, end: 4 },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    files: new Map([["take.mp4", "take.mp4"]]),
+  };
+  const part = {
+    kind: "video" as const,
+    track: 0,
+    src: "take.mp4",
+    sourceDuration: 6,
+  };
+  const parts = [
+    { ...part, start: 0, duration: 30, mediaStart: 0 },
+    { ...part, start: 30, duration: 60, mediaStart: 2 },
+  ];
+  const before = makeTimeline(
+    90,
+    parts.map((clip, index) => makeClip({ ...clip, id: `part${index}` })),
+  );
+  const notes: CutNote[] = [];
+  const short = [["very"], ["very", "good"]].reduce((state, ids) => {
+    const cut = cutCommands(transcript, state, new Set(ids));
+    const after = applyAll(state, cut.commands);
+    notes.push(
+      ...cut.silences,
+      ...cutEdges(state, after, cut.removed, new Set()),
+    );
+    return after;
+  }, before);
+  const restored = applyAll(
+    short,
+    restoreCommands(
+      transcript,
+      short,
+      new Set(["very", "good"]),
+      (name) => `${name}-again`,
+      undefined,
+      notes,
+    ),
+  );
+  expect(restored.clips).toMatchObject(parts);
 });
 
 test("cutCommands and tightenCommands enforce locked linked tracks and sourceRestrictions", () => {

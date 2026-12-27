@@ -1,16 +1,12 @@
+import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { ProjectRateSchema } from "./projectFormat.ts";
 
 export const MediaInfoSchema = z.object({
   channels: z.number().int().positive().optional(),
   duration: z.number().positive().optional(),
-  /**
-   * The file a stream copy of a video's one sound track keeps every sample of, on the video's
-   * clock, which the preview plays alone: M4A for AAC or MP3 (it keeps their timestamps and
-   * priming trim), WAV for little-endian PCM that starts with the video. Only for MP4 and
-   * QuickTime files.
-   */
-  soundCopy: z.enum(["m4a", "wav"]).optional(),
+  /** M4A keeps AAC/MP3 timestamps. WAV needs the source PCM codec to fill gaps with silence. */
+  soundCopy: z.union([z.literal("m4a"), z.enum(WAV_CODECS)]).optional(),
   video: z
     .object({
       width: z.number().int().positive(),
@@ -46,6 +42,35 @@ export const makesProxy = (video: {
   alpha: boolean;
   hdr: boolean;
 }) => needsVideoProxy(video.codec) && !video.alpha && !video.hdr;
+
+/** The containers the viewer's footage pipeline demuxes, by extension. */
+const SOURCE_TYPES = new Map([
+  [".mp4", "video/mp4"],
+  [".m4v", "video/mp4"],
+  [".mov", "video/quicktime"],
+]);
+/** The type of a video the pipeline may read, or null for hidden files and anything else. */
+export const footageSourceType = (path: string) => {
+  const parts = path.split(/[\\/]/);
+  if (parts.some((part) => part.startsWith(".") && part !== ".")) return null;
+  return (
+    SOURCE_TYPES.get(path.slice(path.lastIndexOf(".")).toLowerCase()) ?? null
+  );
+};
+
+/** Larger footage takes too long to decode for GPU playback and too much memory for its pictures. */
+export const FOOTAGE_PIXEL_LIMIT = 1920 * 1080;
+/**
+ * Whether GPU playback draws this video from an editing proxy: one that needs it to play at all,
+ * or one above 1080p, which HyperFrames plays from the source until its proxy is made.
+ */
+export const drawsFromProxy = (
+  video: Parameters<typeof makesProxy>[0] & { width: number; height: number },
+) =>
+  makesProxy(video) ||
+  (!video.alpha &&
+    !video.hdr &&
+    video.width * video.height > FOOTAGE_PIXEL_LIMIT);
 
 // Mirrors the formats the upload route validates. `.ts` transport streams are left out so
 // TypeScript files in a project are never listed as video.

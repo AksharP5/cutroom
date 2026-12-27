@@ -95,6 +95,11 @@ export async function captionExport(
     const track = Number(attribute(clip, "data-track-index"));
     return clip.tagName !== "audio" && Number.isInteger(track) ? [track] : [];
   });
+  // A Resolve layer leaves out the timeline's look but keeps the rule for its track.
+  for (const [, track] of html.matchAll(
+    /\[data-start\]\[data-track-index="(\d+)"\]:not\(audio\)/g,
+  ))
+    tracks.push(Number(track));
   const knownStyles = new Set([
     `<style data-cutroom-track-layer="">@layer cutroom-tracks;</style>`,
     trackStackingStyle(id, tracks),

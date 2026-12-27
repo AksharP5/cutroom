@@ -11,8 +11,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { z } from "zod";
+import { createApp } from "../src/server/app";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 
 async function until(check: () => boolean) {
@@ -710,3 +711,115 @@ test("a timeline too big to capture still exports from its sources, and a fallba
     await rm(root, { recursive: true, force: true });
   }
 });
+
+/** Another Cutroom's process, with an export's folder made in `directory`. */
+async function exporterIn(directory: string) {
+  const module = new URL(
+    "../src/server/hyperframes/ownedDirectories.ts",
+    import.meta.url,
+  );
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `import { createStaging } from ${JSON.stringify(module.href)};
+console.log(await createStaging(process.argv[1]));
+setInterval(() => {}, 1000);`,
+      directory,
+    ],
+    { stdout: "pipe", stderr: "inherit" },
+  );
+  let path = "";
+  for await (const chunk of child.stdout) {
+    path += new TextDecoder().decode(chunk);
+    if (path.endsWith("\n")) break;
+  }
+  path = path.trim();
+  await writeFile(join(path, "part.mp4"), "video");
+  return {
+    path,
+    async stop() {
+      child.kill("SIGKILL");
+      await child.exited;
+    },
+  };
+}
+
+test("starting or exporting clears the folder of an export that ended with its Cutroom, never a running one's", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-staging-"));
+  const folders = {
+    dataDir: join(root, "data"),
+    projectsDir: join(root, "projects"),
+  };
+  const first = await createApp(folders);
+  const project = await first.projects.create({ name: "Interrupted" });
+  await first.dispose();
+  const renders = join(project.path, "renders");
+  const elsewhere = join(root, "exports");
+  await mkdir(renders);
+  await mkdir(elsewhere);
+  const running = await exporterIn(renders);
+  try {
+    const [, host, boot, rest] =
+      /^\.cutroom-render-([\da-f]{8})-([\da-f]{8})-(.+)$/.exec(
+        basename(running.path),
+      )!;
+    const flipped = (part: string) =>
+      (part.startsWith("0") ? "1" : "0") + part.slice(1);
+    const beforeRestart = `.cutroom-render-${host}-${flipped(boot!)}-${rest}`;
+    const otherComputer = `.cutroom-render-${flipped(host!)}-${flipped(boot!)}-${rest}`;
+    for (const name of [beforeRestart, otherComputer, "keep"])
+      await mkdir(join(renders, name));
+    await writeFile(join(renders, "finished.mp4"), "video");
+    const ended = await exporterIn(renders);
+    await ended.stop();
+    const kept = [
+      basename(running.path),
+      otherComputer,
+      "finished.mp4",
+      "keep",
+    ].sort();
+
+    const restarted = await createApp(folders);
+    await restarted.dispose();
+    expect((await readdir(renders)).sort()).toEqual(kept);
+    expect(await readdir(running.path)).toEqual(["part.mp4"]);
+
+    // A folder outside the project is cleared by the next export into it.
+    const abandoned = await exporterIn(elsewhere);
+    await abandoned.stop();
+    const workerPath = join(root, "worker.mjs");
+    await writeFile(
+      workerPath,
+      `import {writeFile} from 'node:fs/promises';
+      let raw='';for await (const chunk of process.stdin) raw+=chunk;
+      await writeFile(JSON.parse(raw).outputPath,'video');
+      console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+    );
+    const workers = createRenderWorkers({
+      scratchDir: join(root, "scratch"),
+      workerPath,
+    });
+    try {
+      const job = workers.start({
+        project: { id: project.id, dir: project.path },
+        outputPath: join(elsewhere, "cut.mp4"),
+        format: "mp4",
+        fps: { num: 30, den: 1 },
+        quality: "standard",
+        jobId: "next",
+      });
+      await until(() => job.status !== "rendering");
+      expect(job.status).toBe("complete");
+    } finally {
+      await workers.cancelAll();
+    }
+    expect((await readdir(elsewhere)).sort()).toEqual([
+      "cut.meta.json",
+      "cut.mp4",
+    ]);
+  } finally {
+    await running.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);

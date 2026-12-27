@@ -1,5 +1,6 @@
 import { CLIP_HIDDEN_ATTR } from "@hyperframes/core/studio-preview-mark";
 import { parseSourceDocument } from "@hyperframes/studio-server";
+import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import {
   CAPTION_COLORS,
@@ -17,6 +18,7 @@ import { PROJECT_FONT } from "../../shared/fonts";
 import { captionInset } from "../../shared/safeZones";
 import { declaredFonts, defaultFontFamily } from "../timeline/titles";
 import { cueOf } from "./subtitles";
+import { escapeHtml, wordChoices } from "./wordChoices";
 
 /** Marks a captions composition's root; the value is the file format's version. */
 export const CAPTIONS_ATTRIBUTE = "data-cutroom-captions";
@@ -41,7 +43,7 @@ export interface CaptionsFrame {
 }
 
 /** A silence this long between words starts a new line. */
-const PAUSE = 0.5;
+export const PAUSE = 0.5;
 /** How long a line stays up after its last word, unless the next line starts sooner. */
 export const HOLD = 0.6;
 const SENTENCE_END = /[.!?…]["'”’)\]]*$/;
@@ -209,13 +211,6 @@ export function groupWords(
   });
 }
 
-const escapeHtml = (value: string) =>
-  value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-
 const captionWeight = (style: CaptionStyle) => (style === "plain" ? 600 : 700);
 
 export const LINE_HEIGHT = 1.25;
@@ -377,19 +372,10 @@ export function renderCaptions(
     // Lint and Studio address timed elements by id; the composition id keeps them unique.
     return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}"${group.cutAway ? " data-cut-away" : ""} style="--l:${seconds(group.end - group.start)}s">${words.join(" ")}</div>`;
   });
-  const overrides = (
-    [
-      ["data-caption-layout", captions.layout],
-      ["data-caption-word-edits", captions.edits],
-      ["data-caption-word-transforms", captions.wordTransforms],
-    ] as const
-  )
-    .map(([name, values]) =>
-      values && (name === "data-caption-layout" || Object.keys(values).length)
-        ? ` ${name}="${escapeHtml(JSON.stringify(values))}"`
-        : "",
-    )
-    .join("");
+  const overrides =
+    (captions.layout
+      ? ` data-caption-layout="${escapeHtml(JSON.stringify(captions.layout))}"`
+      : "") + wordChoices(captions.edits, captions.wordTransforms);
   return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><title>Captions</title></head>
 <body><template>
@@ -535,6 +521,15 @@ export function carryChange(source: string, from: string, to: string) {
   return lines.join("\n");
 }
 
+/** Values that pass the schema with their keys in the order the file has them, not the schema's. */
+const inSavedOrder = <Schema extends z.ZodType>(schema: Schema) =>
+  z.custom<z.infer<Schema>>((value) => schema.safeParse(value).success);
+
+const SavedCaptionsSchema = CaptionsSchema.extend({
+  layout: inSavedOrder(CaptionsSchema.shape.layout),
+  wordTransforms: inSavedOrder(CaptionsSchema.shape.wordTransforms).default({}),
+});
+
 /**
  * Captions from a file Cutroom wrote, or null for any other composition. A file that claims to be
  * captions must pass the same schema Cutroom writes from, or it is refused rather than guessed.
@@ -562,7 +557,7 @@ export function readCaptions(
       throw unreadable();
     }
   };
-  const parsed = CaptionsSchema.safeParse({
+  const parsed = SavedCaptionsSchema.safeParse({
     layout: readOverrides("data-caption-layout"),
     edits: readOverrides("data-caption-word-edits"),
     wordTransforms: readOverrides("data-caption-word-transforms"),

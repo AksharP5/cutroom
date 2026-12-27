@@ -2,7 +2,7 @@
 
 Every surface is neutral grey (`R=G=B`), so nothing tints footage. Clip colours distinguish picture, sound and generated media.
 
-Three signals carry all chrome state. Paper is you: selection, marks, In and Out, and the primary commit button. Unaccepted agent work is never solid: small marks are hatched and long rules are sparse grey dashes, so it reads by shape. Red is now or an error. Nothing in the chrome is yellow, and nothing in the chrome is blue.
+Three signals carry all chrome state. Paper is you: selection, marks, In and Out, and the primary commit button. Working pins are hatched. Agent edits use grey lines and dots on the ruler and sparse dashes on the programme rail. Red is now or an error. Indigo is reserved for the active Send button in Agent. Nothing in the chrome is yellow.
 
 ## Where values live
 
@@ -22,15 +22,16 @@ Reuse tokens by role, not by pixel value. A radius token is never a gap, and an 
 
 Cutroom is dark only. Panels sit on the black ground, `--gap-panel` apart, each framed by a `--panel-ring`. Side panels lift their ring to `--panel-ring-active` while they have the keys, and to `--panel-ring-focus` while a control in them shows its own focus ring; a loaded, unarmed viewer uses `--panel-ring-focus`; the timeline is the default key target and only brightens its ring under `prefers-contrast: more`.
 
-| Token              | Use                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| `--surface-ground` | Window ground, viewer stage, ruler, timeline lanes, Home.                             |
-| `--surface-panel`  | Panels, top and viewer bars, inspector, track heads, meters.                          |
-| `--surface-raised` | Flat wells: fields, composer, secondary buttons, the notice.                          |
-| `--surface-float`  | Menus, popovers, tooltips, dialogs.                                                   |
-| `--surface-ask`    | Your messages in the chat.                                                            |
-| `--surface-active` | Static backing for active segments and toggled switches.                              |
-| `--surface-hud`    | Overlays on top of picture: HUD, readouts, captions, tight clip names. Never blurred. |
+| Token                | Use                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `--surface-ground`   | Window ground, viewer stage, ruler, timeline lanes, Home.                             |
+| `--surface-panel`    | Panels, top and viewer bars, inspector, track heads, meters.                          |
+| `--surface-raised`   | Flat wells for fields, secondary buttons and the notice.                              |
+| `--surface-float`    | Menus, popovers, tooltips, dialogs.                                                   |
+| `--surface-composer` | Agent message input with a single outline around the draft and its controls.          |
+| `--surface-ask`      | Your messages in the chat.                                                            |
+| `--surface-active`   | Static backing for active segments and toggled switches.                              |
+| `--surface-hud`      | Overlays on top of picture: HUD, readouts, captions, tight clip names. Never blurred. |
 
 The left column is one full-height panel whose tabs choose the Agent, Review, Script or Media; with Media above, it is Media over the other three, as two panels. Tab names, lists, notes and the script start and end on one `--panel-edge`, the chat's own: 14px, or 20px in a panel 400px and wider. Media's own views are segments in a well, so they never read as a second row of tabs. A review row reads in order: what you asked, what the agent says, then Accept and Reject. Its two buttons, Media above and Left panel, end the project's cell and keep their place in every layout. Closed, the column leaves that cell over the editor's head row. The picture sits on the window with no panel. In Focus the column defaults to 30% of the window, from `--width-left-min` to 440px, and the inspector starts closed beside it until you choose otherwise; with Media above it defaults to `--width-left-base`. The project's cell is never wider than `--width-left-base`, so its buttons stay put as the column changes. The header is a row of its own, and nothing but its controls and the notice is ever in it: the picture starts below it in every layout and format, fitted or zoomed. A fitted picture's top edge is level with the side panel's, `--gap-panel` under the row. The bar under the picture groups by what each control acts on: the clock, the length and Timeline or Source over the track heads, a round Play centred under the picture between Previous edit and Next edit, with the volume, Fit and Fullscreen beside them, then the timeline's tools, Add title, switches, zoom and More. The shuttle speed sits on Play's shoulder, so it takes no room. The volume's line is lit up to its thumb and the timeline's zoom is a bare line, so neither is taken for the other. The notice shows in the header's free middle, on up to two lines. It never covers the picture or a control, and nothing moves when it appears. The clock, the length, Play, both edit buttons, the speaker, Fit and More stay at every usual window size. A narrow left half drops the length's leading zeros, then turns Timeline and Source into icons, then shrinks the clock. A narrow right half drops the zoom slider, then the volume's, which opens from the speaker, then folds the switches, the tools and Fullscreen into More. A source's marks take the zoom slider's room.
 
@@ -42,13 +43,13 @@ Floats and dialogs take a 1px `--edge-catch` top highlight through `--shadow-flo
 
 The only RGB spectrum in the app lives inside the Color Grading wheel (`--grade-wheel-hues` and `--curve-*`) and the HSL secondary tool, where colour is the subject being edited.
 
-| Signal                   | Meaning and use                                                                                                                                                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--selection`, `--human` | Paper. Selection outlines, brackets, armed tools, selected clip strips, In and Out, pencil marks, caret, primary button. Ink uses `--on-selection`, `--on-selection-meta`, and `--on-selection-quiet`.                               |
-| `--agent`                | Paper ink, never solid: hatched (`--agent-hatch`) on status squares and working pins, sparse dashes (`--agent-dash-x`, `-y`) on the row rule, programme rail and ruler span. Count chip ink `--on-agent`; a ringed pin is to review. |
-| `--accepted`             | Accepted agent work turns neutral tertiary.                                                                                                                                                                                          |
-| `--playhead`             | Playhead head and stem, and audio meter clip.                                                                                                                                                                                        |
-| `--danger`               | Errors, refused-edit brackets, destructive actions, and offline media.                                                                                                                                                               |
+| Signal                   | Meaning and use                                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--selection`, `--human` | Paper. Selection outlines, brackets, armed tools, selected clip strips, In and Out, pencil marks, caret, primary button. Ink uses `--on-selection`, `--on-selection-meta`, and `--on-selection-quiet`. |
+| `--agent`                | Hatching on status squares and working pins, sparse dashes on the row rule and programme rail. On the ruler, `--agent-ruler` marks changed clips and `--agent-cut` marks cuts.                         |
+| `--accepted`             | Accepted notes turn neutral tertiary.                                                                                                                                                                  |
+| `--playhead`             | Playhead head and stem, and audio meter clip.                                                                                                                                                          |
+| `--danger`               | Errors, refused-edit brackets, destructive actions, and offline media.                                                                                                                                 |
 
 Use slate blue for picture and stills (`--clip-video`), green for sound (`--clip-audio`), and violet for titles, generators, compositions, and adjustment clips (`--clip-comp`). Each clip draws a rail in its family's mid tone, a near-black body (`--clip-*-body`), and a dark name strip (`--clip-*-head`). Offline clips switch to `--clip-offline-body` with a `--danger` rail and label.
 
@@ -98,7 +99,7 @@ Layers from back to front are `--z-clip`, `--z-clip-selected`, `--z-range-lines`
 
 ## Panels and sheets
 
-- **Agent chat.** Your messages are `--surface-ask` bubbles at the right and the agent's replies are plain text at the left, with a wider gap above each message so turns read apart. Panels 400px and wider read at 14/23 with 20px edges; narrower ones keep 13/20. Consecutive tool calls fold into collapsible step groups set a step quieter than the replies, in 12px tertiary; project edits stay primary. Pending agent edits surface through the Review tab handoff, linked to dashed spans in the ruler.
+- **Agent chat.** Your messages are `--surface-ask` bubbles at the right and the agent's replies are plain text at the left, with a wider gap above each message so turns read apart. Panels 400px and wider read at 14/23 with 20px edges; narrower ones keep 13/20. The composer keeps the attachment and picture tools on the left, the model and Send on the right. A stronger focus ring appears when the system requests extra contrast. Consecutive tool calls fold into collapsible step groups set a step quieter than the replies, in 12px tertiary; project edits stay primary. While **Review → Agent edits** is open, the ruler marks changed clips with thin grey lines and cuts with dots. Otherwise, jumping to a change briefly highlights just that change. Only notes contribute to the Review count.
 - **Menus.** A press outside a menu closes it. A left press goes no further, so dismissing a menu never selects, seeks or focuses what is under it; a right press goes on and opens its own menu. Closed by the pointer, a menu fades to `--modal-scale` over `--duration-panel-out`; closed by a key, it goes in one frame.
 - **Sheets and dialogs.** Export, Settings, and Keyboard Shortcuts open as black-room dialogs on `--surface-panel` over `--scrim`, so their `--surface-raised` wells stay lighter than the dialog. [Modal.tsx](../src/client/components/Modal.tsx) dismisses the dialog and scrim immediately on Close, Cancel, a click outside or Escape, returning focus to the trigger so the next click or key reaches the editor.
 - **Tooltips.** Name an icon button with `data-tip`, and its shortcut with `data-tip-keys`; [Tooltip.tsx](../src/client/components/Tooltip.tsx) draws one shared popover on `--surface-float`. The first waits `--delay-tooltip`, the next opens at once, and a press, key or scroll removes it.

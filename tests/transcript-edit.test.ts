@@ -28,6 +28,7 @@ import { encodePeaks, peakSampleRate } from "../src/server/media/peaks";
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { transcriptsReply } from "../src/server/mcp/transcriptReply";
 import { cutMarks } from "../src/server/transcript/cuts";
+import { speechInput } from "../src/server/transcript/audio";
 import { missingWords } from "../src/server/transcript/gaps";
 import { volumePoints } from "../src/shared/timeline/mix";
 import { listMedia } from "../src/server/projects/media";
@@ -397,6 +398,60 @@ test("words a cut took with their whole clip come back before the next piece of 
   }
 });
 
+test.skipIf(!Bun.which("ffmpeg"))(
+  "Whisper and Find missing words hear the same gap on the recording's clock",
+  async () => {
+    const fixture = await projectFixture();
+    try {
+      const path = join(fixture.directory, "talk.mkv");
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.25:s=48000:d=2",
+        "-af",
+        "asetnsamples=n=480,aselect='not(between(n,100,101))'",
+        "-c:a",
+        "pcm_s24le",
+        path,
+      ]);
+      const signal = new AbortController().signal;
+      const samples = async (window?: { start: number; end: number }) => {
+        const input = await speechInput(
+          path,
+          fixture.directory,
+          signal,
+          window,
+        );
+        return execFileSync("ffmpeg", [
+          "-v",
+          "error",
+          "-i",
+          input,
+          "-f",
+          "s16le",
+          "-",
+        ]);
+      };
+      const full = await samples();
+      const bytesPerSecond = 16000 * 2;
+      const at = (seconds: number) =>
+        full.readInt16LE(Math.round(seconds * bytesPerSecond));
+      expect(full.byteLength).toBe(2 * bytesPerSecond);
+      expect(at(0.99)).toBe(8192);
+      expect(at(1.01)).toBe(0);
+      expect(at(1.03)).toBe(8192);
+      expect(await samples({ start: 0.5, end: 1.5 })).toEqual(
+        full.subarray(0.5 * bytesPerSecond, 1.5 * bytesPerSecond),
+      );
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
 const localMedia = process.env.CUTROOM_TRANSCRIBE_TEST_MEDIA;
 test.skipIf(!localMedia)(
   "installed local Whisper produces a real word-timed transcript",
@@ -460,6 +515,7 @@ for (const finish of [
   "fill",
   "cancel",
   "none",
+  "invalid times",
   "dismiss",
   "replace",
   "swap media",
@@ -483,7 +539,7 @@ for (const finish of [
           }),
         },
         availability: async () => ({ ...installedWhisper, available }),
-        fillWorkerUrl: new URL("./fixtures/fill-worker.ts", import.meta.url),
+        workerUrl: new URL("./fixtures/transcript-worker.ts", import.meta.url),
       });
     let service = open();
     try {
@@ -606,19 +662,23 @@ for (const finish of [
           "anullsrc=r=48000:cl=mono:d=10",
           join(project.path, "voice.wav"),
         ]);
+      const mistimed = [
+        { id: "zero", text: "so", start: 1.4, end: 1.4 },
+        { id: "backwards", text: "then", start: 1.5, end: 1.49 },
+      ];
       const heard = [
         { id: "one", text: "wrong", start: 0, end: 1.05 },
         { id: "before", text: "COME,", start: 0.92, end: 1.2 },
         { id: "two", text: "um", start: 0.95, end: 1.9 },
+        ...(finish === "fill" ? mistimed : []),
         { id: "after", text: "Here", start: 1.6, end: 1.99 },
         { id: "three", text: "overlap", start: 1.85, end: 2.4 },
         { id: "repeat", text: "here", start: 3.1, end: 3.35 },
         { id: "four", text: "now", start: 3.35, end: 3.65 },
       ];
-      await writeFile(
-        join(project.path, "heard.tmp"),
-        JSON.stringify(finish === "none" ? [] : heard),
-      );
+      const result =
+        finish === "none" ? [] : finish === "invalid times" ? mistimed : heard;
+      await writeFile(join(project.path, "heard.tmp"), JSON.stringify(result));
       await rename(
         join(project.path, "heard.tmp"),
         join(project.path, "heard.json"),
@@ -667,7 +727,7 @@ for (const finish of [
             )
           ).ok,
         ).toBe(true);
-      } else if (finish === "none") {
+      } else if (finish === "none" || finish === "invalid times") {
         expect(task.job.status, task.job.error).toBe("complete");
         expect(task.job.message).toBe("No more words found");
       } else expect(task.job.status).toBe("cancelled");
@@ -773,6 +833,51 @@ test("transcription admission is exclusive and shutdown prevents a late start", 
     expect((await fixture.store.document(project)).transcripts).toEqual([]);
   } finally {
     discovery.release();
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("a local transcription keeps timed words around a cluster of invalid spans and never replaces a script with an empty result", async () => {
+  const fixture = await projectFixture();
+  const service = createTranscriptService(fixture.store, fixture.editInWindow, {
+    availability: async () => installedWhisper,
+    workerUrl: new URL("./fixtures/transcript-worker.ts", import.meta.url),
+  });
+  try {
+    const project = await fixture.store.create({ name: "Heard" });
+    await writeFile(join(project.path, "index.html"), source);
+    await writeFile(join(project.path, "footage.mp4"), "footage");
+    const transcribe = async (heard: typeof words) => {
+      await writeFile(join(project.path, "heard.json"), JSON.stringify(heard));
+      const job = await service.start(project, {
+        mediaPath: "footage.mp4",
+        sourceFile: "index.html",
+        language: "en",
+      });
+      const deadline = Date.now() + 10_000;
+      while (job.status === "running" && Date.now() < deadline)
+        await Bun.sleep(10);
+      return job;
+    };
+    const at = words[0]!.end;
+    const cluster = Array.from({ length: 20 }, (_, index) => ({
+      id: `bad-${index}`,
+      text: "untimed",
+      start: at,
+      end: index === 0 ? at - 0.01 : at,
+    }));
+    const saved = await transcribe([words[0]!, ...cluster, ...words.slice(1)]);
+    expect(saved.status).toBe("complete");
+    expect(saved.message).toContain("Skipped 20 words");
+    expect(saved.message).toContain(`${at} s`);
+    const failed = await transcribe(cluster);
+    expect(failed.status).toBe("failed");
+    expect(failed.error).toContain("Import a transcript");
+    expect(
+      (await fixture.store.document(project)).transcripts[0]!.words,
+    ).toEqual(words);
+  } finally {
     await service.dispose();
     await fixture.close();
   }
@@ -2240,6 +2345,28 @@ test("Script restores words a timeline range delete took, and words cut at the h
     expect(await track(0)).toEqual([[0, 873, 27]]);
     await edit("restore", "w0");
     expect(await track(0)).toEqual([[0, 900, 0]]);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+});
+
+test("restoring a Script cut gives back the long pauses it took between two earlier cuts", async () => {
+  const { fixture, service, edit, track } = await wordsProject("Break", "", [
+    { id: "intro", text: "Intro", start: 0.1, end: 0.5 },
+    { id: "one", text: "One", start: 1, end: 2 },
+    { id: "two", text: "Two", start: 12, end: 13 },
+    { id: "three", text: "Three", start: 26, end: 27 },
+    { id: "end", text: "End", start: 28, end: 29 },
+  ]);
+  try {
+    await edit("cut", "one", "three");
+    const before = await track(0);
+    await edit("cut", "two");
+    expect(await track(0)).toHaveLength(2);
+    await edit("restore", "two");
+    expect(await track(0)).toEqual(before);
+    expect(await track(1)).toEqual(before);
   } finally {
     await service.dispose();
     await fixture.close();

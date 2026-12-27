@@ -41,6 +41,7 @@ export const useWorkspace = create(() => ({
     : "focus") as "focus" | "split",
   /** The left column's panel. Media is one of them only in focus; split keeps it above. */
   leftPanel: "agent" as "agent" | "review" | "script" | "media",
+  agentEditsExpanded: false,
   /** The transcript Script switches to once it has read it, as opening its captions clip asks. */
   scriptTranscript: null as string | null,
   showCutWords: localStorage.getItem("cutroom.showCutWords") !== "false",
@@ -53,7 +54,7 @@ export const useWorkspace = create(() => ({
   safeZones: localStorage.getItem("cutroom.safeZones") === "true",
   grid: localStorage.getItem("cutroom.grid") === "true",
   /** Sound while dragging the playhead and stepping frames. Shuttle always sounds. */
-  audioScrubbing: localStorage.getItem("cutroom.audioScrubbing") !== "false",
+  audioScrubbing: localStorage.getItem("cutroom.audioScrubbing") === "true",
   /** The pause a Script tighten leaves, in seconds. */
   tightenLeave: (() => {
     const stored = Number(localStorage.getItem("cutroom.tightenLeave") ?? NaN);
@@ -79,7 +80,7 @@ export const useWorkspace = create(() => ({
   } | null,
   /** The chat panel's selected native agent, once its configuration is read. */
   agent: null as { name: string; available: boolean } | null,
-  /** A press is under way in the timeline. Esc cancels it and does nothing else. */
+  /** An editor gesture is under way. Esc cancels it and does nothing else. */
   gesture: false,
   /**
    * Media's own import, while it is there: the files given, or the ones picked from its dialog.
@@ -112,6 +113,12 @@ export const useWorkspace = create(() => ({
   toastTone: "error" as "error" | "info",
   toastActions: [] as readonly ToastAction[],
 }));
+
+export const useAgentEditsVisible = () =>
+  useWorkspace(
+    ({ left, leftPanel, agentEditsExpanded }) =>
+      left && leftPanel === "review" && agentEditsExpanded,
+  );
 
 interface ToastAction {
   label: string;

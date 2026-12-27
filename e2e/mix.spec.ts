@@ -290,6 +290,7 @@ test("drag clip gain and fades in single undo steps, then match stereo preview l
   await page.getByRole("button", { name: /^Current time/ }).click();
   await page.getByLabel("Go to time").pressSequentially("400");
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+A");
   await page
     .locator('[data-clip="music"]')
     .click({ position: { x: 40, y: 7 } });
@@ -309,9 +310,7 @@ test("drag clip gain and fades in single undo steps, then match stereo preview l
   await page.getByRole("button", { name: /^Current time/ }).click();
   await page.getByLabel("Go to time").pressSequentially("200");
   await page.keyboard.press("Enter");
-  await page
-    .locator('[data-clip="music"]')
-    .click({ position: { x: 40, y: 7 } });
+  await expect(page.locator('[data-clip="music"]')).toHaveClass(/\bselected\b/);
   await page.keyboard.press("w");
   await expect
     .poll(async () => ({
@@ -2380,9 +2379,6 @@ test("Carve under voice cuts a music bed only in the voice's bands, plays the cu
   expect(html).toContain("data-fx-carve=");
   expect(html).toContain("fromCarve");
 
-  await page
-    .locator('[data-clip="music"]')
-    .click({ position: { x: 40, y: 7 } });
   const rack = page.getByRole("group", { name: "Effects" });
   await expect(
     rack.getByRole("button", { name: "Carve 2.5 kHz", exact: true }),

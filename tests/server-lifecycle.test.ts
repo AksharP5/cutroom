@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server/app";
 import { agentSessionSchema } from "../src/shared/agent";
+import { reservePort } from "./reserve-port";
 
 test("shutdown closes admission immediately and repeated callers share cleanup", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shutdown-"));
@@ -79,13 +80,7 @@ test("the copied external MCP command connects to the selected local port", asyn
     await import("@modelcontextprotocol/sdk/client/stdio.js");
   const { z } = await import("zod");
   const root = await mkdtemp(join(tmpdir(), "cutroom-custom-port-"));
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const port = probe.port;
-  await probe.stop(true);
+  const port = await reservePort();
   const runtime = await createApp({
     dataDir: root,
     projectsDir: join(root, "projects"),
@@ -125,14 +120,8 @@ test.each(["directory", "socket"])(
   "the public server still starts when the private import %s path is occupied",
   async (blocked) => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-import-socket-"));
-    const probe = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response(),
-    });
-    const { origin } = probe.url;
-    const port = String(probe.port);
-    await probe.stop(true);
+    const port = String(await reservePort());
+    const origin = `http://127.0.0.1:${port}`;
     const directory = join(root, ".media-import");
     const occupied =
       blocked === "socket" ? join(directory, `${port}.sock`) : directory;
@@ -202,13 +191,8 @@ test.each(["Codex crashes", "Cutroom is stopped"])(
       `#!/bin/sh\nexec "${process.execPath}" "${script}" "${processId}"\n`,
     );
     await chmod(join(root, "codex"), 0o755);
-    const probe = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response(),
-    });
-    const { origin, port } = probe.url;
-    await probe.stop(true);
+    const port = String(await reservePort());
+    const origin = `http://127.0.0.1:${port}`;
     const child = Bun.spawn(
       [process.execPath, join(import.meta.dir, "../src/server/index.ts")],
       {

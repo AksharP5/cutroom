@@ -11,6 +11,7 @@ export function SelectMenu<const Value extends string>({
   label,
   placeholder,
   value,
+  unset,
   options,
   onChange,
   onOpen,
@@ -24,6 +25,8 @@ export function SelectMenu<const Value extends string>({
   label: string;
   placeholder?: string;
   value: Value;
+  /** What the empty choice stands for now, which the trigger shows dimmed and the menu beside it. */
+  unset?: string;
   options: readonly {
     value: Value;
     label: string;
@@ -114,6 +117,8 @@ export function SelectMenu<const Value extends string>({
         aria-readonly={readOnly || undefined}
         aria-controls={menuId}
         className={`select-trigger ${className}`}
+        data-unset={(value === "" && unset) || undefined}
+        aria-description={value === "" && unset ? "Not set here" : undefined}
         style={{ anchorName: anchor }}
         title={title}
         disabled={disabled || !options.length}
@@ -140,8 +145,9 @@ export function SelectMenu<const Value extends string>({
         }}
       >
         <span>
-          {options.find((option) => option.value === value)?.label ??
-            placeholder}
+          {(value === "" && unset) ||
+            (options.find((option) => option.value === value)?.label ??
+              placeholder)}
         </span>
         <CaretDown size={10} />
       </button>
@@ -190,28 +196,31 @@ export function SelectMenu<const Value extends string>({
           focus(next);
         }}
       >
-        {options.map((option) => (
-          <button
-            type="button"
-            key={option.value}
-            role="option"
-            aria-description={option.hint}
-            aria-selected={value === option.value}
-            tabIndex={-1}
-            onClick={(event) => {
-              if (!readOnly && option.value !== value) onChange(option.value);
-              close(event.detail > 0);
-            }}
-          >
-            {option.picture}
-            {option.label}
-            {option.hint && (
-              <span className="select-hint" aria-hidden>
-                {option.hint}
-              </span>
-            )}
-          </button>
-        ))}
+        {options.map((option) => {
+          const hint = (option.value === "" && unset) || option.hint;
+          return (
+            <button
+              type="button"
+              key={option.value}
+              role="option"
+              aria-description={hint}
+              aria-selected={value === option.value}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (!readOnly && option.value !== value) onChange(option.value);
+                close(event.detail > 0);
+              }}
+            >
+              {option.picture}
+              {option.label}
+              {hint && (
+                <span className="select-hint" aria-hidden>
+                  {hint}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
     </>
   );

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { connectLocalServer } from "../src/local/server";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { captureFixture } from "./capture-fixture";
+import { reservePort } from "./reserve-port";
 
 async function waitForPid(path: string) {
   const deadline = Date.now() + 5000;
@@ -24,13 +25,7 @@ async function startupFixture() {
     join(root, "src/server/index.ts"),
     `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid)); await Bun.sleep(60000);`,
   );
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response(),
-  });
-  const baseUrl = probe.url.origin;
-  await probe.stop(true);
+  const baseUrl = `http://127.0.0.1:${await reservePort()}`;
   return { root, pidFile, baseUrl };
 }
 

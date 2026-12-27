@@ -10,9 +10,12 @@ import type { Segment, SourceKey } from "./segment";
 /** One chunk of one source's PCM file. */
 export type Chunk = { source: SourceKey; index: number };
 
-/** What a fetch found: the chunk's samples, a file still being made, or no sound to read. */
+/**
+ * What a fetch found: the chunk's samples, decoded alone while the file is `making`, a file with
+ * nothing to read yet, or no sound to read.
+ */
 export type Loaded =
-  | { kind: "samples"; samples: Int16Array }
+  | { kind: "samples"; samples: Int16Array; making?: boolean }
   | { kind: "pending" }
   | { kind: "silent" };
 
@@ -103,8 +106,9 @@ export function chunksNear(
  * not kept here; `drop` tells the audio thread to let a chunk go. Nothing waits on a fetch: a
  * chunk that has not arrived plays as silence.
  *
- * A source is read one chunk at a time until a chunk arrives: while its file is being made it is
- * asked again every `retryMs`, and after a failed read again after a doubling wait, up to 30
+ * A source is read one chunk at a time until its file is made: a file with nothing to read yet is
+ * asked again every `retryMs`. Chunks decoded alone can sit half a millisecond off, so the made
+ * file replaces them. After a failed read a source is asked again after a doubling wait, up to 30
  * times that. A source with no sound is not asked again.
  */
 export function createChunkCache({
@@ -120,7 +124,10 @@ export function createChunkCache({
   capBytes?: number;
   retryMs?: number;
 }) {
-  const held = new Map<string, { chunk: Chunk; bytes: number }>();
+  const held = new Map<
+    string,
+    { chunk: Chunk; bytes: number; making?: boolean }
+  >();
   const loading = new Map<string, AbortController>();
   const silent = new Set<string>();
   /** Sources a chunk has arrived from since their last failure. */
@@ -166,6 +173,7 @@ export function createChunkCache({
   function fetchChunk(chunk: Chunk, id: string, source: string) {
     const controller = new AbortController();
     loading.set(id, controller);
+    let next = false;
     load(chunk, controller.signal)
       .then((loaded) => {
         if (controller.signal.aborted) return;
@@ -175,13 +183,17 @@ export function createChunkCache({
           return;
         }
         if (loaded.kind === "pending") return wait(source, retryMs);
-        held.set(id, { chunk, bytes: loaded.samples.byteLength });
+        held.set(id, {
+          chunk,
+          bytes: loaded.samples.byteLength,
+          making: loaded.making,
+        });
         send(chunk, loaded.samples);
         evict();
         waiting.delete(source);
         if (ready.has(source)) return;
-        ready.add(source);
-        cache.want(latest);
+        if (!loaded.making) ready.add(source);
+        next = true;
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -197,6 +209,7 @@ export function createChunkCache({
       })
       .finally(() => {
         if (loading.get(id) === controller) loading.delete(id);
+        if (next && !closed) cache.want(latest);
       });
   }
 
@@ -217,13 +230,13 @@ export function createChunkCache({
       for (const chunk of fits) {
         const id = chunkId(chunk);
         const entry = held.get(id);
+        const source = sourceId(chunk.source);
         if (entry) {
           held.delete(id);
           held.set(id, entry);
-          continue;
+          if (!entry.making || !ready.has(source)) continue;
         }
         if (loading.has(id)) continue;
-        const source = sourceId(chunk.source);
         if (!ready.has(source)) {
           if (
             loading.has(probes.get(source) ?? "") ||
@@ -282,5 +295,6 @@ export async function loadChunk(
   return {
     kind: "samples",
     samples: new Int16Array(part, 0, part.byteLength >> 1),
+    making: response.headers.has("retry-after"),
   };
 }

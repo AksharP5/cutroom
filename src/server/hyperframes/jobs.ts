@@ -3,7 +3,6 @@ import type { Stats } from "node:fs";
 import {
   link,
   lstat,
-  mkdtemp,
   readFile,
   rm,
   rmdir,
@@ -47,6 +46,7 @@ import { placeStills } from "./directStill";
 import { stillPainter } from "./redrawStill";
 import {
   createOwnedDirectory,
+  createStaging,
   sweepOwnedDirectories,
 } from "./ownedDirectories";
 import { pruneFrameCache } from "./renderCache";
@@ -54,7 +54,7 @@ import { measureLoudness } from "../timeline/audio";
 import { startMixWorker } from "../timeline/loudness";
 import type { MixInput } from "../timeline/loudnessWorker";
 import type { LoudnessStem } from "../../shared/timeline/loudness";
-import type { Clip } from "../../shared/timeline/schema";
+import type { Clip, Fps } from "../../shared/timeline/schema";
 import { HttpError } from "../../shared/errors";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import { createJobMachine } from "../../shared/jobs";
@@ -233,8 +233,6 @@ async function checkDelivery(
   throw new Error("The encoded audio still exceeds -1 dBTP.");
 }
 
-/** Each export writes into a folder with this prefix beside its destination. */
-export const STAGING_PREFIX = ".cutroom-render-";
 const LEGACY_TEMP_PREFIX = "cutroom-render";
 const SCRATCH_PREFIX = "render";
 
@@ -306,6 +304,32 @@ export async function pinnedLibraries(
     if (script && isPinnedGsap(script)) libraries.add(library);
   }
   return libraries;
+}
+
+/** The frames that draw a page showing only generated captions; each stands until the next. */
+export async function heldCaptions(
+  html: string,
+  projectDir: string,
+  sources: Record<string, string> | undefined,
+  range: NonNullable<ExportOptions["range"]>,
+  fps: Fps,
+) {
+  const captions = await captionExport(
+    html,
+    projectDir,
+    sources,
+    await pinnedLibraries(html, projectDir, sources),
+    fps,
+  );
+  const frames =
+    captions?.layer.length && captionHolds(captions.layer, range, fps);
+  if (!frames) return;
+  return {
+    frames,
+    sources: Object.fromEntries(
+      captions.layer.map(({ path, source }) => [path, source]),
+    ),
+  };
 }
 
 /**
@@ -849,7 +873,7 @@ export function createRenderWorkers(configuration: {
           if (!output?.wav)
             throw new Error("Choose a timeline to export as WAV.");
           await startup;
-          const dir = await mkdtemp(join(dirname(outputPath), STAGING_PREFIX));
+          const dir = await createStaging(dirname(outputPath));
           staging = dir;
           if (isCancelling()) return;
           const rendered = join(dir, basename(outputPath));
@@ -972,22 +996,16 @@ export function createRenderWorkers(configuration: {
           (!options.pageMotionBlur || options.pageMotionBlur === "off") &&
           !Object.keys(options.variables ?? {}).length
         ) {
-          const captions = await captionExport(
+          const held = await heldCaptions(
             layerHtml,
             options.project.dir,
             sources,
-            await pinnedLibraries(layerHtml, options.project.dir, sources),
+            output.range,
             options.fps,
           );
-          if (captions?.layer.length) {
-            holds = captionHolds(captions.layer, output.range, options.fps);
-            if (holds)
-              sources = {
-                ...sources,
-                ...Object.fromEntries(
-                  captions.layer.map(({ path, source }) => [path, source]),
-                ),
-              };
+          if (held) {
+            holds = held.frames;
+            sources = { ...sources, ...held.sources };
           }
         }
         // One set of browsers captures every run the browser draws, sized to those frames.
@@ -1205,7 +1223,7 @@ export function createRenderWorkers(configuration: {
         // The producer puts work and transaction folders beside the file it writes. Writing into an
         // owned folder on the destination's filesystem lets cancellation remove all of it, and the
         // finished file is linked into place without replacing anything that appeared meanwhile.
-        staging = await mkdtemp(join(dirname(outputPath), STAGING_PREFIX));
+        staging = await createStaging(dirname(outputPath));
         const rendered = join(staging, basename(outputPath));
         if (isCancelling()) return;
         const config: Omit<RenderRequestOptions, "engineConfig"> = {
@@ -1289,6 +1307,9 @@ export function createRenderWorkers(configuration: {
             ]),
             stdout: "pipe",
             stderr: "pipe",
+            // The worker stops once this channel closes, which it does however the server ends.
+            ipc() {},
+            serialization: "json",
             detached: process.platform !== "win32",
             env: {
               ...process.env,

@@ -4,8 +4,33 @@ import { collectSubCompositionSrcs } from "@hyperframes/parsers/asset-resolution
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { inMediaTrash, localMediaPath } from "../../shared/media";
 import type { MediaClip, Project } from "../../shared/project";
+import type { ElementStyleEdit } from "../../shared/timeline/elementStyle";
+import { TimelineError } from "../../shared/timeline/errors";
 import { projectPath, readSource } from "./store";
-import { resolveProjectPath, unavailableProjectFile } from "./path";
+import {
+  canonicalAssetPath,
+  resolveProjectPath,
+  unavailableProjectFile,
+} from "./path";
+
+/** Refuses a fill with an image the project doesn't have, which would draw nothing. */
+export async function checkFillImage(
+  project: Project,
+  composition: string,
+  fill: ElementStyleEdit["fill"],
+) {
+  if (typeof fill !== "object" || !fill || !("src" in fill)) return;
+  const path = localMediaPath(composition, fill.src);
+  if (
+    path === null ||
+    inMediaTrash(path) ||
+    (await canonicalAssetPath(project, path)) === null
+  )
+    throw new TimelineError(
+      "not_found",
+      `"${fill.src}" is not an image in this project. Write its path from the folder of ${composition}.`,
+    );
+}
 
 /** Every HTML file in the project, as project-relative paths. Hidden and vendored folders are skipped. */
 export async function compositionFiles(

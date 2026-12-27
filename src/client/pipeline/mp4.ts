@@ -422,6 +422,12 @@ export async function readVideoTrack(
   };
 }
 
+export class MediaRouteError extends Error {
+  constructor(readonly status: number) {
+    super(`The media route answered ${status}.`);
+  }
+}
+
 /** Byte ranges of one URL, the way the media routes serve them. */
 export async function openRanges(url: string, signal: AbortSignal) {
   // Read the front once: fast-start media and every scrub proxy put the sample table here.
@@ -431,7 +437,7 @@ export async function openRanges(url: string, signal: AbortSignal) {
   });
   if (probe.status !== 206 && probe.status !== 200) {
     await probe.body?.cancel();
-    throw new Error(`The media route answered ${probe.status}.`);
+    throw new MediaRouteError(probe.status);
   }
   const size = Number(
     /\/(\d+)$/.exec(probe.headers.get("content-range") ?? "")?.[1] ??
@@ -451,7 +457,7 @@ export async function openRanges(url: string, signal: AbortSignal) {
       signal,
     });
     if (response.status !== 206 && response.status !== 200)
-      throw new Error(`The media route answered ${response.status}.`);
+      throw new MediaRouteError(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
     return response.status === 200 ? bytes.subarray(start, end) : bytes;
   };
