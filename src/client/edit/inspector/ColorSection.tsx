@@ -618,7 +618,8 @@ export function ColorSection({
   const restriction = clip.sourceRestrictions?.grade;
   const locked = disabled || !!restriction;
   const bypass = useGradeBypass((state) => state.bypass);
-  const luts = useLuts(projectId, open);
+  const expanded = open && visible;
+  const luts = useLuts(projectId, expanded);
   const [channel, setChannel] = useState<CurveChannel>("master");
   const [wheel, setWheel] = useState<WheelRange>("midtones");
   const [hueCurve, setHueCurve] = useState<HueCurve>("hueVsHue");
@@ -719,21 +720,9 @@ export function ColorSection({
     });
   };
 
-  return (
-    <details
-      open={open}
-      onToggle={(event) => onToggle(event.currentTarget.open)}
-      className="inspector-section inspector-color"
-    >
-      <summary>
-        <CaretRight size={10} aria-hidden />
-        {look ? "Look" : "Colour"}
-        {(bypass || grade || needsGradeCapture(extras)) && (
-          <span className="inspector-color-state">
-            {bypass ? "Bypassed" : "On"}
-          </span>
-        )}
-      </summary>
+  // Native details hides its children but React still updates every slider on each edit.
+  const fields = expanded && (
+    <>
       <button
         type="button"
         className="inspector-section-reset"
@@ -808,7 +797,7 @@ export function ColorSection({
         </p>
       )}
       {clip.adjustment && <UngradedHere clip={clip} />}
-      {source !== undefined && open && (
+      {source !== undefined && (
         <MatchSource
           projectId={projectId}
           composition={composition}
@@ -955,55 +944,53 @@ export function ColorSection({
           />
         );
       })}
-      {open && visible && (
-        <ColourWheel
-          key={`${clip.id}:${scope}:${wheel}`}
-          label={WHEELS[wheel]}
-          value={grade?.wheels?.[wheel]}
-          fps={fps}
-          disabled={locked}
-          selector={
-            <SelectMenu
-              label="Colour wheels"
-              value={wheel}
-              disabled={locked}
-              options={Object.entries(WHEELS).map(([value, label]) => ({
-                value,
-                label,
-              }))}
-              onChange={(value) => {
-                if (
-                  value === "shadows" ||
-                  value === "midtones" ||
-                  value === "highlights"
-                )
-                  setWheel(value);
-              }}
-            />
-          }
-          onPreview={(value) => draft(wheelChange(grade, value))}
-          onCommit={(value) =>
-            void commitGradePreview(() =>
-              editTimeline(projectId, `Set ${wheel} wheel`, (timeline) => {
-                const current = savedGrade(timeline, clip.id, source);
-                if (current === undefined) return [];
-                const change = wheelChange(current, value);
-                const edited = editGrade(current, change);
-                if (
-                  "grade" in edited &&
-                  writeGrade(edited.grade) === writeGrade(current)
-                )
-                  return [];
-                return [gradeCommand(clip.id, change, source)];
-              }),
-            )
-          }
-          onReset={() =>
-            void save(`Reset ${wheel} wheel`, { wheels: { [wheel]: {} } })
-          }
-          onCancel={() => cancelGradePreview(clip.id)}
-        />
-      )}
+      <ColourWheel
+        key={`${clip.id}:${scope}:${wheel}`}
+        label={WHEELS[wheel]}
+        value={grade?.wheels?.[wheel]}
+        fps={fps}
+        disabled={locked}
+        selector={
+          <SelectMenu
+            label="Colour wheels"
+            value={wheel}
+            disabled={locked}
+            options={Object.entries(WHEELS).map(([value, label]) => ({
+              value,
+              label,
+            }))}
+            onChange={(value) => {
+              if (
+                value === "shadows" ||
+                value === "midtones" ||
+                value === "highlights"
+              )
+                setWheel(value);
+            }}
+          />
+        }
+        onPreview={(value) => draft(wheelChange(grade, value))}
+        onCommit={(value) =>
+          void commitGradePreview(() =>
+            editTimeline(projectId, `Set ${wheel} wheel`, (timeline) => {
+              const current = savedGrade(timeline, clip.id, source);
+              if (current === undefined) return [];
+              const change = wheelChange(current, value);
+              const edited = editGrade(current, change);
+              if (
+                "grade" in edited &&
+                writeGrade(edited.grade) === writeGrade(current)
+              )
+                return [];
+              return [gradeCommand(clip.id, change, source)];
+            }),
+          )
+        }
+        onReset={() =>
+          void save(`Reset ${wheel} wheel`, { wheels: { [wheel]: {} } })
+        }
+        onCancel={() => cancelGradePreview(clip.id)}
+      />
       <div className="inspector-wheel-header">
         <span className="inspector-group-name">Curves</span>
         <button
@@ -1019,91 +1006,105 @@ export function ColorSection({
           Reset
         </button>
       </div>
-      {open && visible && (
-        <>
-          <CurveEditor
-            key={`${clip.id}:${scope}:${locked}`}
-            channel={channel}
-            points={grade?.curves?.[channel] ?? IDENTITY}
-            disabled={locked}
-            onChannel={setChannel}
-            onPreview={(points) => draft({ curves: { [channel]: points } })}
-            onCancel={() => cancelGradePreview(clip.id)}
-            onCommit={(points) =>
-              saveCurve(
-                `Set ${channel} curve`,
-                { curves: { [channel]: points } },
-                (value) => value?.curves?.[channel],
-              )
-            }
-          />
-          <div className="inspector-wheel-header">
-            <SelectMenu
-              label="Hue curves"
-              value={hueCurve}
-              disabled={locked}
-              options={Object.entries(HUE_CURVES).map(([value, { label }]) => ({
-                value,
-                label,
-              }))}
-              onChange={(value) => {
-                if (
-                  value === "hueVsHue" ||
-                  value === "hueVsSaturation" ||
-                  value === "hueVsLuma"
-                )
-                  setHueCurve(value);
-              }}
-            />
-            <button
-              type="button"
-              className="inspector-curve-reset"
-              aria-label={`Reset ${hue.label} curve`}
-              disabled={locked || !grade?.hueCurves?.[hueCurve]}
-              onClick={() =>
-                void save(`Reset ${hue.label} curve`, {
-                  hueCurves: { [hueCurve]: null },
-                })
-              }
-            >
-              Reset
-            </button>
-          </div>
-          <div className="inspector-curve">
-            <GradeCurvePlot
-              key={`${clip.id}:${scope}:${hueCurve}:${locked}`}
-              label={hue.label}
-              points={(grade?.hueCurves?.[hueCurve] ?? NEUTRAL_HUE)
-                .map(
-                  ([input, output]) =>
-                    [input / 360, 0.5 + output / (2 * hue.range)] as const,
-                )
-                .sort(([a], [b]) => a - b)}
-              hueRange={hue.range}
-              disabled={locked}
-              onPreview={(points) => draft(hueChange(points))}
-              onCommit={(points) =>
-                saveCurve(
-                  `Set ${hue.label} curve`,
-                  hueChange(points),
-                  (value) => value?.hueCurves?.[hueCurve],
-                )
-              }
-              onCancel={() => cancelGradePreview(clip.id)}
-            />
-            <div className="inspector-hue-spectrum" aria-hidden />
-          </div>
-          <HslSecondaries
-            key={`${clip.id}:${locked}:${scope}`}
-            projectId={projectId}
-            clip={source === undefined ? clip : { ...clip, grade }}
-            media={source}
-            drafts={previewsOnClip}
-            fps={fps}
-            disabled={locked}
-          />
-        </>
-      )}
+      <CurveEditor
+        key={`${clip.id}:${scope}:${locked}`}
+        channel={channel}
+        points={grade?.curves?.[channel] ?? IDENTITY}
+        disabled={locked}
+        onChannel={setChannel}
+        onPreview={(points) => draft({ curves: { [channel]: points } })}
+        onCancel={() => cancelGradePreview(clip.id)}
+        onCommit={(points) =>
+          saveCurve(
+            `Set ${channel} curve`,
+            { curves: { [channel]: points } },
+            (value) => value?.curves?.[channel],
+          )
+        }
+      />
+      <div className="inspector-wheel-header">
+        <SelectMenu
+          label="Hue curves"
+          value={hueCurve}
+          disabled={locked}
+          options={Object.entries(HUE_CURVES).map(([value, { label }]) => ({
+            value,
+            label,
+          }))}
+          onChange={(value) => {
+            if (
+              value === "hueVsHue" ||
+              value === "hueVsSaturation" ||
+              value === "hueVsLuma"
+            )
+              setHueCurve(value);
+          }}
+        />
+        <button
+          type="button"
+          className="inspector-curve-reset"
+          aria-label={`Reset ${hue.label} curve`}
+          disabled={locked || !grade?.hueCurves?.[hueCurve]}
+          onClick={() =>
+            void save(`Reset ${hue.label} curve`, {
+              hueCurves: { [hueCurve]: null },
+            })
+          }
+        >
+          Reset
+        </button>
+      </div>
+      <div className="inspector-curve">
+        <GradeCurvePlot
+          key={`${clip.id}:${scope}:${hueCurve}:${locked}`}
+          label={hue.label}
+          points={(grade?.hueCurves?.[hueCurve] ?? NEUTRAL_HUE)
+            .map(
+              ([input, output]) =>
+                [input / 360, 0.5 + output / (2 * hue.range)] as const,
+            )
+            .sort(([a], [b]) => a - b)}
+          hueRange={hue.range}
+          disabled={locked}
+          onPreview={(points) => draft(hueChange(points))}
+          onCommit={(points) =>
+            saveCurve(
+              `Set ${hue.label} curve`,
+              hueChange(points),
+              (value) => value?.hueCurves?.[hueCurve],
+            )
+          }
+          onCancel={() => cancelGradePreview(clip.id)}
+        />
+        <div className="inspector-hue-spectrum" aria-hidden />
+      </div>
+      <HslSecondaries
+        key={`${clip.id}:${locked}:${scope}`}
+        projectId={projectId}
+        clip={source === undefined ? clip : { ...clip, grade }}
+        media={source}
+        drafts={previewsOnClip}
+        fps={fps}
+        disabled={locked}
+      />
+    </>
+  );
+  return (
+    <details
+      open={open}
+      onToggle={(event) => onToggle(event.currentTarget.open)}
+      className="inspector-section inspector-color"
+    >
+      <summary>
+        <CaretRight size={10} aria-hidden />
+        {look ? "Look" : "Colour"}
+        {(bypass || grade || needsGradeCapture(extras)) && (
+          <span className="inspector-color-state">
+            {bypass ? "Bypassed" : "On"}
+          </span>
+        )}
+      </summary>
+      {fields}
     </details>
   );
 }
