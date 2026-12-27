@@ -981,6 +981,23 @@ export const ScriptPanel = memo(function ScriptPanel({
     return { rows, timeWidth };
   }, [lines, onTimeClick, markers, layout, active, hidden.ids]);
   const wordList = useRef<HTMLDivElement>(null);
+  // Native focus and scrollIntoView must stop before the sticky controls, including Find.
+  useLayoutEffect(() => {
+    const list = wordList.current;
+    const pane = list?.closest<HTMLElement>(".notebook-content");
+    if (!visible || !list || !pane) return;
+    const header = list.previousElementSibling!;
+    const footer = list.nextElementSibling!;
+    const observer = new ResizeObserver(() => {
+      pane.style.scrollPaddingBlock = `${header.getBoundingClientRect().height}px ${footer.getBoundingClientRect().height}px`;
+    });
+    observer.observe(header);
+    observer.observe(footer);
+    return () => {
+      observer.disconnect();
+      pane.style.removeProperty("scroll-padding-block");
+    };
+  }, [visible, active?.id]);
   const buttons = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const reading = useRef<{ word: ScriptWord; top: number } | null>(null);
   const rememberPosition = (
