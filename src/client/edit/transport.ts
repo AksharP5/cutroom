@@ -453,7 +453,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     waitToStart(next: StartWait | null) {
       ready = next;
     },
-    /** A Script save supersedes both the current mix and a start waiting for an earlier edit. */
+    /** An edit can supersede both the current mix and a start waiting for an earlier edit. */
     waitForEdit() {
       if (opening) return;
       if (waiting) return start(waiting.next, true, waiting.pass);

@@ -515,6 +515,48 @@ test("without GPU playback a new start waits for the cut, even after the normal 
   expect(misplaced(await heard(), () => 3)).toEqual([]);
 });
 
+test("without GPU playback a ripple delete during Play resumes with the right audio even if the file event is lost", async ({
+  page,
+  request,
+}) => {
+  await page.routeWebSocket(/\/projects\/[^/]+\/events\?/, (client) => {
+    const server = client.connectToServer();
+    server.onMessage((data) => {
+      if (typeof data === "string" && data.includes("event: file-change"))
+        return;
+      client.send(data);
+    });
+  });
+  const { select, seek, heard, playPast } = await open(page, request, {
+    gpu: false,
+  });
+  const save = Promise.withResolvers<void>();
+  await page.route("**/commands", async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  await select("b");
+  await seek("00000600");
+  await page.keyboard.press("Space");
+  await playPast(6.2);
+  try {
+    await page.keyboard.press("Delete");
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    await expect(play).toHaveAttribute("aria-busy", "true");
+    await expect(play).toHaveAttribute("aria-pressed", "false");
+  } finally {
+    save.resolve();
+  }
+  await playPast(9);
+  const samples = await heard();
+  expect(samples.filter(({ source }) => source > 8.2 && source < 10.8)).toEqual(
+    [],
+  );
+  const after = samples.filter(({ time }) => time > 8.3);
+  expect(after.length).toBeGreaterThan(0);
+  expect(misplaced(after, () => 3)).toEqual([]);
+});
+
 test("cutting a later clip leaves the current voiceover audible during the save", async ({
   page,
   request,
