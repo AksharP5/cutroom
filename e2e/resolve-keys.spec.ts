@@ -248,13 +248,41 @@ test("= opens the clock for a typed time, so its digits go to the clock instead 
   await page.keyboard.press("=");
   const entry = page.getByRole("textbox", { name: "Go to time" });
   await expect(entry).toBeFocused();
-  await page.keyboard.type("412");
+  await page.keyboard.type("1");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("115");
+  await expect(entry).toHaveValue("00:00:01:15");
+  await page.keyboard.type("000000412");
+  await expect(entry).toHaveValue("00:00:04:12");
   await page.keyboard.press("Enter");
   await expect(clock).toHaveText("00:00:04:12");
   await expect(entry).toHaveCount(0);
   await expect(
     notice.filter({ hasText: "Shortcut not yet supported" }),
   ).toHaveCount(0);
+});
+
+test("paste a time into the clock, correct the last digit and seek", async ({
+  page,
+  request,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { clock } = await open(page, request);
+  await clock.click();
+  const entry = page.getByRole("textbox", { name: "Go to time" });
+  const paste = async (text: string) => {
+    await page.evaluate((value) => navigator.clipboard.writeText(value), text);
+    await page.keyboard.press("Control+v");
+  };
+  await paste("00:00:07:18");
+  await expect(entry).toHaveValue("00:00:07:18");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("3");
+  await paste("take 4");
+  await expect(entry).toHaveValue("00:00:07:13");
+  await page.keyboard.press("Enter");
+  await expect(clock).toHaveText("00:00:07:13");
 });
 
 test("Shift+/ plays around the clip under the playhead, not the selection, and says when there is none", async ({

@@ -37,6 +37,7 @@ import {
   formatTimecode,
   quietTimecode,
   parseTimecode,
+  readTimecodeDigits,
   timecodeDigits,
 } from "../../shared/timeline/timecode";
 import { MonitorVolume } from "./MonitorVolume";
@@ -101,6 +102,11 @@ function Timecode({
 
   useKeymap(duration ? { controlGotoTimecode: () => setDigits("") } : {});
 
+  const replaceDigits = (input: HTMLInputElement, next: string) => {
+    // Replacing a selection with the same reading won't move the caret by itself.
+    input.setSelectionRange(input.value.length, input.value.length);
+    setDigits(next.slice(-8));
+  };
   const length = formatTimecode(duration, fps);
   const finish = (seek: boolean) => {
     const frame = seek && digits ? parseTimecode(digits, fps) : null;
@@ -139,9 +145,24 @@ function Timecode({
           disabled={duration === 0}
           value={(timecodeDigits(digits).match(/\d\d/g) ?? []).join(":")}
           onBlur={() => finish(false)}
+          onPaste={(event) => {
+            event.preventDefault();
+            const pasted = readTimecodeDigits(
+              event.clipboardData.getData("text").trim(),
+            );
+            if (pasted !== null) replaceDigits(event.currentTarget, pasted);
+          }}
           onKeyDown={(event) => {
-            if (/^\d$/.test(event.key)) setDigits(digits + event.key);
-            else if (event.key === "Backspace") setDigits(digits.slice(0, -1));
+            const input = event.currentTarget;
+            const all =
+              input.selectionStart === 0 &&
+              input.selectionEnd === input.value.length;
+            const current = all ? "" : digits;
+            if (/^\d$/.test(event.key))
+              replaceDigits(input, current + event.key);
+            else if (event.key === "Backspace")
+              replaceDigits(input, current.slice(0, -1));
+            else if (event.key === "Delete" && all) replaceDigits(input, "");
             else if (event.key === "Enter") finish(true);
             else if (event.key === "Escape") finish(false);
             else return;
