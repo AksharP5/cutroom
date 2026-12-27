@@ -2296,15 +2296,18 @@ export const ScriptPanel = memo(function ScriptPanel({
           {showCutWords && !hasSelection && hidden.ids.size > 0 && (
             <MenuButton
               label="Hidden cut words"
+              end
+              search={
+                hidden.runs.length > 6
+                  ? "Search hidden words or time"
+                  : undefined
+              }
               className="text-button"
               tip="Show hidden words, most recently hidden first"
               items={() => [
                 ...hidden.runs.map((run) => ({
-                  label: `Show at ${timecode(run[0]!.start)} · ${run
-                    .slice(0, 4)
-                    .map((word) => word.text)
-                    .join(" ")
-                    .slice(0, 48)}${run.length > 4 ? "…" : ""}`,
+                  timecode: timecode(run[0]!.start),
+                  label: run.map((word) => word.text).join(" "),
                   run: () => {
                     rememberPosition();
                     hidden.show(run);
@@ -2313,6 +2316,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 "separator",
                 {
                   label: "Show all hidden words",
+                  searchable: false,
                   run: () => {
                     rememberPosition();
                     hidden.show();

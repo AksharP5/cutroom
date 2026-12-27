@@ -219,6 +219,26 @@
   border: 0;
   background: var(--line);
 }
+/* Keep times in one column and give the rest of the row to the passage. */
+.context-menu[data-timed][data-search] {
+  scrollbar-gutter: stable;
+  width: 360px;
+}
+.context-menu button:has(.context-menu-time) {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+}
+.context-menu-time {
+  color: var(--text-secondary);
+  font: var(--weight-regular) var(--type-xs) / 1 var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+.context-menu-label mark {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  background: transparent;
+  box-shadow: inset 0 -1px var(--text-tertiary);
+}
 /* A searched list stops partway through a row, about ten down, to show there is more. */
 .context-menu[data-search] {
   max-height: min(
@@ -228,10 +248,14 @@
   scroll-padding-top: calc(var(--size-row) + var(--space-2));
 }
 .context-menu-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-tertiary);
   position: sticky;
   z-index: 1;
   top: calc(-1 * var(--space-1));
-  height: var(--size-row);
+  height: calc(var(--size-row) + var(--space-2));
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) var(--space-1);
   padding: 0 var(--space-3);
   border: 0;
@@ -240,12 +264,31 @@
   background: var(--surface-float);
   font-size: var(--type-sm);
 }
-.context-menu[data-search] > .context-menu-search:is(:hover, :focus) {
+/* Keep the field next to the opener as results narrow in an upward-opening menu. */
+.context-menu[data-above] {
+  scroll-padding-top: 0;
+  scroll-padding-bottom: calc(var(--size-row) + var(--space-2));
+}
+.context-menu[data-above] .context-menu-search {
+  order: 1;
+  top: auto;
+  bottom: calc(-1 * var(--space-1));
+  margin-block: var(--space-1) calc(-1 * var(--space-1));
+  border-top: var(--stroke-hair) solid var(--line);
+  border-bottom: 0;
+}
+.context-menu[data-search] .context-menu-search input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  color: var(--text-primary);
+  background: transparent;
+  padding: 0;
   outline: none;
   box-shadow: none;
 }
-/* Enter adds the first match, so it carries the highlight while the search has focus. */
-.context-menu-search:focus:not(:placeholder-shown)
+/* Enter runs the first match, so it carries the highlight while the search has focus. */
+.context-menu-search:has(:focus:not(:placeholder-shown))
   ~ button:first-of-type::before {
   opacity: 1;
 }

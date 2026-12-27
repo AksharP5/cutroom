@@ -12,6 +12,7 @@ export function MenuButton({
   label,
   name,
   items,
+  search,
   end = false,
   className,
   title,
@@ -24,6 +25,7 @@ export function MenuButton({
   /** The button's name, for a button with no text of its own. */
   name?: string;
   items(): readonly MenuItem[];
+  search?: string;
   /** The menu's right edge under the button's right edge, for a button at the end of a row. */
   end?: boolean;
   className?: string;
@@ -40,7 +42,7 @@ export function MenuButton({
     button: HTMLButtonElement,
     keyboard: boolean,
     before: Element | null,
-  ) => openMenu(button, label, items(), keyboard, end, before);
+  ) => openMenu(button, label, items(), keyboard, end, before, { search });
   return (
     <button
       type="button"
