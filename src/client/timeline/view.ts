@@ -2,6 +2,7 @@ import type { Fps } from "../../shared/timeline/schema";
 import type { TimelinePlace } from "../../shared/timeline/view";
 import {
   clampPpf,
+  dragScrollSpeed,
   fitPpf,
   frameAt,
   pageTarget,
@@ -521,6 +522,21 @@ export function createViewport(
     }),
     frameAtClient: (clientX: number) =>
       frameAt(clientX - laneOrigin, scroll, ppf),
+    /**
+     * The frame a ruler drag is on, always one in view. A drag held at either edge first scrolls
+     * for the `seconds` since the last call, and says it wants another.
+     */
+    dragTo(clientX: number, pressedX: number, seconds: number) {
+      const x = clientX - laneOrigin;
+      const speed = dragScrollSpeed(x, pressedX - laneOrigin, width);
+      if (speed && seconds) scrollTo(exact + speed * seconds);
+      const first = Math.ceil(scroll / ppf);
+      const last = Math.floor((scroll + width - 1) / ppf);
+      return {
+        frame: Math.max(first, Math.min(last, frameAt(x, scroll, ppf))),
+        scrolling: speed !== 0,
+      };
+    },
     /** Cached screen geometry of the lanes at scroll 0 and the scroller's bottom-right corner. */
     bounds: () => ({
       lanes: { left: laneOrigin, top: laneTop },
