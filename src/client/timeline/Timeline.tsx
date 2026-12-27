@@ -1410,10 +1410,22 @@ export function Timeline({
     pointerId: number;
     moves: AbortController;
     frame: number | null;
+    /** Where the pointer went down and where it is now. */
+    pressedX: number;
+    x: number;
+    /** The next step of a drag held at an edge. */
+    step: number;
+    steppedAt: number | null;
     /** A press that began on an agent span opens it unless the pointer travels. */
     press: { span: AgentSpan; x: number; y: number } | null;
   } | null>(null);
-  useEffect(() => () => scrubbing.current?.moves.abort(), []);
+  useEffect(
+    () => () => {
+      scrubbing.current?.moves.abort();
+      cancelAnimationFrame(scrubbing.current?.step ?? 0);
+    },
+    [],
+  );
 
   const { fps } = timeline;
   const beatFiles = useBeats(({ files }) => files);
@@ -2179,17 +2191,25 @@ export function Timeline({
     view.zoomTo(target);
   }
 
-  function scrub(clientX: number) {
+  function scrub(seconds = 0) {
     const drag = scrubbing.current;
-    if (!drag) return;
-    const frame = Math.min(
-      frames,
-      viewport.current?.frameAtClient(clientX) ?? 0,
-    );
+    const at = drag && viewport.current?.dragTo(drag.x, drag.pressedX, seconds);
+    if (!at) return;
+    if (at.scrolling && !drag.step) {
+      drag.step = requestAnimationFrame((now) => {
+        drag.step = 0;
+        // A stall scrolls no further than a tenth of a second, so the playhead never leaps.
+        const seconds = Math.min(0.1, (now - (drag.steppedAt ?? now)) / 1000);
+        drag.steppedAt = now;
+        scrollScrub(seconds);
+      });
+    } else if (!at.scrolling) drag.steppedAt = null;
+    const frame = Math.min(frames, at.frame);
     if (drag.frame === frame) return;
     drag.frame = frame;
     onScrub(frame);
   }
+  const scrollScrub = useEffectEvent(scrub);
   const moveScrub = useEffectEvent((event: Event) => {
     const drag = scrubbing.current;
     if (
@@ -2204,13 +2224,15 @@ export function Timeline({
         SPAN_CLICK_SLOP
     )
       drag.press = null;
-    scrub(event.clientX);
+    drag.x = event.clientX;
+    scrub();
   });
   function endScrub(pointerId: number) {
     const drag = scrubbing.current;
     if (drag?.pointerId !== pointerId) return;
     scrubbing.current = null;
     drag.moves.abort();
+    cancelAnimationFrame(drag.step);
     onScrubEnd();
     return drag.press;
   }
@@ -2389,6 +2411,10 @@ export function Timeline({
                 pointerId,
                 moves,
                 frame: null,
+                pressedX: event.clientX,
+                x: event.clientX,
+                step: 0,
+                steppedAt: null,
                 press: span
                   ? { span, x: event.clientX, y: event.clientY }
                   : null,
@@ -2402,7 +2428,7 @@ export function Timeline({
                 moveScrub,
                 { passive: true, signal: moves.signal },
               );
-              scrub(event.clientX);
+              scrub();
             }}
             onPointerUp={(event) => {
               const press = endScrub(event.pointerId);

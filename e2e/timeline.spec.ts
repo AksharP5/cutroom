@@ -262,6 +262,75 @@ test("middle-drag pans time on the ruler and time and tracks over clips", async 
   await expect(time).toHaveText("00:00:00:00");
 });
 
+test("dragging the playhead past either edge scrolls the timeline with it until release or the end", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Drag past the edge", duration: 60 },
+      })
+    ).json(),
+  );
+  await page.goto(`/#project/${project.id}`);
+  const time = page.getByRole("button", { name: /^Current time/ });
+  const scroller = page.locator(".tl-scroll");
+  const left = () => scroller.evaluate((el) => el.scrollLeft);
+  const lanes = (await page.locator(".tl-ruler").boundingBox())!;
+  const edge = (await scroller.boundingBox())!;
+  const right = edge.x + edge.width;
+  const y = lanes.y + 12;
+  const playheadShows = async () => {
+    const { x, width } = (await page.locator(".tl-playhead").boundingBox())!;
+    expect(x + width / 2).toBeGreaterThanOrEqual(lanes.x - 1);
+    expect(x + width / 2).toBeLessThanOrEqual(right + 1);
+  };
+  await page.mouse.click((lanes.x + right) / 2, y);
+  await page.mouse.move(lanes.x + 200, y + 60);
+  await page.keyboard.down("Control");
+  for (let notch = 0; notch < 12; notch++) {
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up("Control");
+  await expect.poll(left).toBeGreaterThan(5000);
+
+  // Back, over the track headers. Letting go leaves the view where it got to.
+  await page.mouse.move((lanes.x + right) / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(lanes.x - 30, y, { steps: 6 });
+  const started = await left();
+  await expect.poll(left).toBeLessThan(started - 200);
+  await playheadShows();
+  await page.mouse.up();
+  await playheadShows();
+  const [rested, at] = [await left(), await time.textContent()];
+  expect(rested).toBeGreaterThan(0);
+  await page.waitForTimeout(200);
+  expect(await left()).toBe(rested);
+  await expect(time).toHaveText(at!);
+
+  // Held there, it runs to the start.
+  await page.mouse.move(lanes.x + 200, y);
+  await page.mouse.down();
+  await page.mouse.move(lanes.x - 100, y, { steps: 6 });
+  await expect(time).toHaveText("00:00:00:00");
+  await page.mouse.up();
+  expect(await left()).toBe(0);
+
+  // Forward the same way, from just inside the edge since the pointer may have no room past it.
+  await page.mouse.move((lanes.x + right) / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(right - 4, y, { steps: 6 });
+  await expect.poll(left).toBeGreaterThan(200);
+  await playheadShows();
+  await page.mouse.move(right + 200, y);
+  await expect(time).toHaveText(/^00:0(0:59:|1:00:00)/, { timeout: 15_000 });
+  await page.mouse.up();
+  await playheadShows();
+});
+
 test("playback leaves a manual pan in place until the next play", async ({
   page,
   request,
