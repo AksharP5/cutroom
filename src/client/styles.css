@@ -3286,7 +3286,7 @@ button.chat-steps[data-finished]:hover {
   color: var(--surface-ground);
   background: var(--text-primary);
 }
-.transcript-words button.word-selected {
+.transcript-words button[data-word-id][aria-pressed="true"] {
   border-radius: 0;
   background: var(--text-primary);
   box-shadow:
@@ -3295,21 +3295,21 @@ button.chat-steps[data-finished]:hover {
   color: var(--surface-ground);
 }
 /* Include the painted space between selected words in the click target. */
-.script-run:hover .word-selected::after {
+.script-run:hover [data-word-id][aria-pressed="true"]::after {
   content: "";
   position: absolute;
   inset: 0 -0.2em;
 }
 /* A paper ring would cover a narrow word on a paper band. */
-.transcript-words button.word-selected:focus-visible {
+.transcript-words button[data-word-id][aria-pressed="true"]:focus-visible {
   outline: var(--stroke-hair) solid var(--surface-ground);
   outline-offset: calc(-1 * var(--stroke-hair));
 }
-.transcript-words button.word-found:not(.word-selected) {
+.transcript-words button.word-found[aria-pressed="false"] {
   border-radius: 0;
   box-shadow: inset 0 -2px var(--text-tertiary);
 }
-.transcript-words button[data-current]:not(.word-selected) {
+.transcript-words button[data-current][aria-pressed="false"] {
   --word-background: var(--surface-active);
   background: var(--word-background);
   box-shadow:
@@ -3320,7 +3320,7 @@ button.chat-steps[data-finished]:hover {
   --word-background: var(--text-primary);
   color: var(--surface-ground);
 }
-.transcript-words button.word-cut:not(.word-selected) {
+.transcript-words button.word-cut[aria-pressed="false"] {
   color: var(--text-tertiary);
 }
 .transcript-words button.word-cut {
@@ -3328,10 +3328,11 @@ button.chat-steps[data-finished]:hover {
   text-decoration-color: currentColor;
   text-decoration-thickness: 1px;
 }
-.transcript-words[data-stroke="cut"] button.word-selected {
+.transcript-words[data-stroke="cut"] button[data-word-id][aria-pressed="true"] {
   text-decoration: line-through;
 }
-.transcript-words[data-stroke="restore"] button.word-selected {
+.transcript-words[data-stroke="restore"]
+  button[data-word-id][aria-pressed="true"] {
   text-decoration: none;
 }
 .script-selection-bar {

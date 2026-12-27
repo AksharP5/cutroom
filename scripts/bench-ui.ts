@@ -288,7 +288,9 @@ try {
     const selectStart = performance.now();
     await expect(words.last()).toHaveText("word9999");
     await words.last().click({ modifiers: ["ControlOrMeta"] });
-    await expect(page.locator(".word-selected")).toHaveCount(10_000);
+    await expect(
+      page.locator('[data-word-id][aria-pressed="true"]'),
+    ).toHaveCount(10_000);
     const selectAllMs = performance.now() - selectStart;
     phase = "typing";
     if (!(await composer.isVisible()))
