@@ -104,7 +104,7 @@ export function ListenToCut({
     setPlaying(true);
     onError("");
     try {
-      const context = new AudioContext();
+      const context = new AudioContext({ sampleRate: AUDIO_SAMPLE_RATE });
       const volume = context.createGain();
       const monitor = () => {
         const state = transport.use.getState();
@@ -134,7 +134,9 @@ export function ListenToCut({
         },
         { once: true },
       );
-      await context.resume();
+      // Set the first start and the next boundary on a stopped clock. Otherwise the audio
+      // thread can start the first node late and play its tail over the next word.
+      await context.suspend();
       signal.throwIfAborted();
       const ranges = single
         ? [{ start: passages[0]!.start - 0.75, end: passages[0]!.end + 0.75 }]
@@ -165,7 +167,8 @@ export function ListenToCut({
         const at = Math.max(next, context.currentTime);
         node.start(at, 0, duration);
         next = at + duration;
-        await previous;
+        if (previous) await previous;
+        else await context.resume();
         signal.throwIfAborted();
         previous = ended;
       }
