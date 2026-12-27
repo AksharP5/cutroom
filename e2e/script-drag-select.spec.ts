@@ -704,11 +704,14 @@ test("hiding a passage that fills Script leaves the join in view", async ({
   page,
   request,
 }) => {
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem("cutroom.leftWidth", "300");
+  });
   const panel = await openScript(
     page,
     request,
     (i) => `word${i}${i % 10 === 9 ? "." : ""}`,
-    600,
+    1241,
     0.1,
   );
   await waitForPreview(page);
@@ -729,6 +732,11 @@ test("hiding a passage that fills Script leaves the join in view", async ({
   await expect(word(300)).toHaveCount(0);
   await expect(word(179)).toBeInViewport({ ratio: 1 });
   await expect(word(420)).toBeInViewport({ ratio: 1 });
+  await expect(panel.getByRole("checkbox", { name: /Ending/ })).toBeVisible();
+  const count = panel.getByText("1001 words", { exact: true });
+  expect(await count.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
   await panel.getByRole("button", { name: "240 hidden" }).click();
   await page.getByRole("menuitem", { name: "Show all hidden words" }).click();
   await expect.poll(() => word(300).boundingBox()).toEqual(before);

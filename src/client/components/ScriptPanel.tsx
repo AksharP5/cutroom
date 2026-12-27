@@ -2650,6 +2650,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             {showCutWords && !hasSelection && hidden.ids.size > 0 && (
               <MenuButton
                 label="Hidden cut words"
+                name={`${hidden.ids.size} hidden`}
                 end
                 search={
                   hidden.runs.length > 6
@@ -2679,7 +2680,8 @@ export const ScriptPanel = memo(function ScriptPanel({
                 ]}
               >
                 <EyeSlash aria-hidden size={14} />
-                {hidden.ids.size} hidden <CaretDown aria-hidden size={11} />
+                {hidden.ids.size} <span>hidden</span>
+                <CaretDown aria-hidden size={11} />
               </MenuButton>
             )}
             {!showCutWords && !hasSelection && stillCut && (
