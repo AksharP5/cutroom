@@ -1,5 +1,5 @@
 // Modified by Cutroom to resolve mounted compositions and their scripts from the project root, and
-// to let the caller rewrite a source for the host that mounts it.
+// to let the caller prepare the entry page and rewrite a source for the host that mounts it.
 import { endsWithLineComment, stripJsCommentsInProcess } from "./stripJsComments";
 import { markAuthoredGifs } from "../runtime/runtimeGif";
 import {
@@ -950,6 +950,8 @@ export interface BundleOptions {
   inlineAssets?: boolean;
   /** Preview only: tag each scene's host, styles and scripts (`data-hf-scene`) so one can be swapped. */
   sceneParts?: boolean;
+  /** Adjust the entry document before resolving its assets and merging its stylesheets. */
+  prepareEntry?: (document: Document) => void;
   /** Rewrites a mounted file for the one host that mounts it. */
   transformMount?: (html: string, host: Element) => string;
   /** Warn when the compiled HTML breaks the HyperFrames contract (default true). */
@@ -1246,6 +1248,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
   const withInterceptor = injectInterceptor(compiled, options?.runtime ?? "inline");
   const document = parseHTMLContent(withInterceptor);
   addMissingDocumentTags(document);
+  options?.prepareEntry?.(document);
 
   if (resolve(sourceDir) !== resolve(projectDir)) {
     rebaseEntryAuthoredAssetPaths(document, sourceDir, projectDir);

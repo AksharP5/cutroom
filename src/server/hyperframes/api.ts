@@ -150,6 +150,7 @@ import { previewPolicy } from "./isolation";
 import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy";
 import {
   captionStyleUpdate,
+  prepareFootagePreview,
   previewDependencies,
   previewSourceTiming,
   sourceRegionCss,
@@ -1850,6 +1851,9 @@ export function createHyperframesApi(
       const html = await bundleToSingleHtml(dir, {
         ...PREVIEW_BUNDLE_OPTIONS,
         ...options,
+        prepareEntry(document) {
+          if (policy.contract()) prepareFootagePreview(document);
+        },
         transformMount: mountedCaptions,
         onRead: (path) => {
           options?.onRead?.(path);

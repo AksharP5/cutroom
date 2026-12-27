@@ -19,6 +19,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import { CaptionsViewSchema } from "../src/shared/captions";
 import { interviewWorkload } from "../scripts/interview-performance";
 import { capture } from "./capture";
+import { createEmptyProject } from "./empty-project";
 import { onServerEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
@@ -486,6 +487,73 @@ async function seek(page: Page, frame: number) {
     });
   });
 }
+
+test("the first razor on footage in a new project and its undo keep the preview open", async ({
+  page,
+  baseURL,
+}) => {
+  const project = await createEmptyProject(page, baseURL, {
+    name: "Interview & notes",
+    width: 640,
+    height: 360,
+  });
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=640x360:r=30:d=3",
+    "-preset",
+    "ultrafast",
+    "-threads",
+    "2",
+    join(project.path, "take.mp4"),
+  ]);
+  const path = join(project.path, "index.html");
+  const source = (await readFile(path, "utf8"))
+    .replace('data-duration="0"', 'data-duration="3"')
+    .replace(
+      "</main>",
+      `<video id="take" class="clip" src="take.mp4" muted data-track-index="2" data-start="0" data-duration="3" style="position:absolute;inset:0"></video>
+</main>`,
+    );
+  await replaceIndex(project.path, source);
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page, { timing: true });
+  await seek(page, 30);
+  const original = await live(page);
+  const picture = page.frameLocator("iframe[data-live]");
+  const take = picture.locator("#take");
+  expect(await readFile(path, "utf8")).toBe(source);
+  const before = await capture(page.locator(".edit-picture"));
+  let previous = await token(page);
+  await page.keyboard.press("e");
+  await waitForPreview(page, { after: previous });
+  await expect(take).toHaveAttribute("data-duration", "1");
+  await expect(take).toHaveCSS("z-index", "2");
+  expect(await live(page)).toBe(original);
+  previous = await token(page);
+  await page.keyboard.press("Control+z");
+  await waitForPreview(page, { after: previous });
+  expect(await live(page)).toBe(original);
+  await expect(take).toHaveAttribute("data-duration", "3");
+  expect(await capture(page.locator(".edit-picture"))).toEqual(before);
+  expect(await readFile(path, "utf8")).toBe(source);
+
+  // On an authored page the last picture can sit on top even on a lower track.
+  previous = await token(page);
+  await replaceIndex(
+    project.path,
+    source.replace(
+      "</main>",
+      '<div id="card" data-track-index="0" data-start="0" data-duration="3" style="position:absolute;inset:0;background:red"></div></main>',
+    ),
+  );
+  await waitForPreview(page, { after: previous });
+  await expect(take).toHaveCSS("z-index", "auto");
+  await expect(picture.locator("#card")).toHaveCSS("z-index", "auto");
+});
 
 test("paused timing keeps the document and matches fresh pictures at NTSC cuts, linked source-in/rate, titles, undo and redo", async ({
   page,
