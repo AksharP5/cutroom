@@ -706,14 +706,28 @@ test("the word menu keeps a mixed selection and hides just its cut words", async
   page,
   request,
 }) => {
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem("cutroom.leftWidth", "300");
+  });
   const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
   await waitForPreview(page);
   const word = (name: string) =>
     panel.getByRole("button", { name, exact: true });
+  const bar = panel.locator(".script-selection-bar");
+  const bounds = () => bar.boundingBox();
+  const idle = await bounds();
   await word("delta").click({ modifiers: ["Shift"] });
   await expect(word("delta")).toHaveClass(/word-cut/);
   await dragWords(page, "echo", "charlie");
   await page.mouse.up();
+  expect(await bounds()).toEqual(idle);
+  const controls = await Promise.all(
+    ["Cut 2", "Listen", "Hide 1", "Restore 1"].map((label) =>
+      word(label).boundingBox(),
+    ),
+  );
+  expect(new Set(controls.map((box) => box!.y)).size).toBe(1);
+  expect(await bar.evaluate((el) => el.scrollWidth)).toBe(idle!.width);
   const left = (await word("charlie").boundingBox())!;
   const right = (await word("delta").boundingBox())!;
   await page.mouse.click(
@@ -728,6 +742,7 @@ test("the word menu keeps a mixed selection and hides just its cut words", async
   await menu.getByRole("menuitem", { name: "Hide 1" }).click();
   await expect(word("delta")).toHaveCount(0);
   await expect(word("1 hidden")).toBeVisible();
+  expect(await bounds()).toEqual(idle);
   await expect(panel.locator(".word-cut")).toHaveCount(0);
   await expect(word("charlie")).toBeVisible();
   await expect(word("echo")).toBeVisible();
@@ -1293,11 +1308,10 @@ test(
     const results: number[] = [];
     for (let run = 0; run < runs; run++) {
       const first = 4_000 + run * 100;
-      const start = panel.getByRole("button", {
-        name: `word${first}`,
-        exact: true,
-      });
-      await start.scrollIntoViewIfNeeded();
+      // Centre the whole gesture. Centring its first word can put the last row behind the action bar.
+      await panel
+        .locator(`[data-word-id="w${first + 12}"]`)
+        .evaluate((word) => word.scrollIntoView({ block: "center" }));
       const from = await centre(page, `word${first}`);
       await page.mouse.move(from.x, from.y);
       await page.mouse.down();
@@ -1325,7 +1339,12 @@ test(
           const y = box.y + box.height / 2;
           await frame();
           const began = performance.now();
-          document.elementFromPoint(x, y)!.dispatchEvent(
+          const hit = document.elementFromPoint(x, y);
+          if (hit !== word)
+            throw new Error(
+              `Cannot drag across ${word.textContent} under ${hit?.className}`,
+            );
+          hit.dispatchEvent(
             new MouseEvent("mousemove", {
               bubbles: true,
               buttons: 1,
@@ -1400,6 +1419,51 @@ test("the script reads in timed sentences and marks the word under the playhead"
   await page.reload();
   await page.getByRole("button", { name: "Script", exact: true }).click();
   await expect(panel.locator(".transcript-sentence")).toHaveCount(11);
+});
+
+test("extending a selection keeps the next word clear of Find and the action bar", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => `conversation${i}`,
+    150,
+    0.2,
+  );
+  await waitForPreview(page);
+  await panel.getByRole("button", { name: "Find in script" }).click();
+  const word = (i: number) => panel.locator(`[data-word-id="w${i}"]`);
+  for (const direction of [1, -1]) {
+    const start = direction > 0 ? 70 : 80;
+    await word(start).click();
+    const next = word(start + direction);
+    // Leave a few pixels of the next line showing past the sticky controls.
+    await next.evaluate((el, direction) => {
+      const pane = el.closest(".notebook-content")!;
+      const edge = pane
+        .querySelector(
+          direction > 0 ? ".script-selection-bar" : ".script-layout",
+        )!
+        .getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      pane.scrollTop +=
+        direction > 0 ? box.top - edge.top + 4 : box.bottom - edge.bottom - 4;
+    }, direction);
+    await page.keyboard.press(
+      direction > 0 ? "Shift+ArrowRight" : "Shift+ArrowLeft",
+    );
+    await expect(next).toBeFocused();
+    await expect(next).toHaveAttribute("aria-pressed", "true");
+    const box = (await next.boundingBox())!;
+    const header = (await panel.locator(".script-layout").boundingBox())!;
+    const actions = (await panel
+      .locator(".script-selection-bar")
+      .boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+    expect(box.y + box.height).toBeLessThanOrEqual(actions.y);
+  }
 });
 
 test("the script keeps the word under the playhead in view, unless you scroll away while it plays", async ({

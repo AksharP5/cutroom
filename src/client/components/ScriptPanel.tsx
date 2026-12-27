@@ -13,6 +13,10 @@ import {
 import { flushSync } from "react-dom";
 import {
   ArrowClockwise,
+  ArrowCounterClockwise,
+  ChatText,
+  EyeSlash,
+  Scissors,
   CaretDown,
   CaretUp,
   ClosedCaptioning,
@@ -388,8 +392,9 @@ function TightenPauses({
       {offered.length > 0 && (
         <div className="script-ends">
           {offered.map(({ edge, gap, label }) => (
-            <label key={edge}>
+            <label key={edge} data-tip={`${label} ${gap.toFixed(1)} s`}>
               <input
+                aria-label={`${label} ${gap.toFixed(1)} s`}
                 type="checkbox"
                 checked={included[edge]}
                 disabled={busy || tightenFrames(gap, leave, rate) <= 0}
@@ -397,7 +402,12 @@ function TightenPauses({
                   setIncluded({ ...included, [edge]: event.target.checked })
                 }
               />
-              {label} {gap.toFixed(1)} s
+              <span>
+                {label} {gap.toFixed(1)} s
+              </span>
+              <span className="script-edge-short" aria-hidden>
+                {edge === "opening" ? "Start" : "End"}
+              </span>
             </label>
           ))}
         </div>
@@ -975,6 +985,23 @@ export const ScriptPanel = memo(function ScriptPanel({
     return { rows, timeWidth };
   }, [lines, onTimeClick, markers, layout, active, hidden.ids]);
   const wordList = useRef<HTMLDivElement>(null);
+  // Native focus and scrollIntoView must stop before the sticky controls, including Find.
+  useLayoutEffect(() => {
+    const list = wordList.current;
+    const pane = list?.closest<HTMLElement>(".notebook-content");
+    if (!visible || !list || !pane) return;
+    const header = list.previousElementSibling!;
+    const footer = list.nextElementSibling!;
+    const observer = new ResizeObserver(() => {
+      pane.style.scrollPaddingBlock = `${header.getBoundingClientRect().height}px ${footer.getBoundingClientRect().height}px`;
+    });
+    observer.observe(header);
+    observer.observe(footer);
+    return () => {
+      observer.disconnect();
+      pane.style.removeProperty("scroll-padding-block");
+    };
+  }, [visible, active?.id]);
   const buttons = useRef<NodeListOf<HTMLElement> | undefined>(undefined);
   const reading = useRef<{ word: ScriptWord; top: number } | null>(null);
   const rememberPosition = (
@@ -2285,82 +2312,143 @@ export const ScriptPanel = memo(function ScriptPanel({
       )}
       {active && (
         <div className="script-selection-bar">
-          {selectedPause ? (
-            <span>Pause {markers.get(selectedPause.left.id)?.label}</span>
-          ) : (
-            <span>
-              {count} {count === 1 ? "word" : "words"}
-              {selected.length > 0 && `, ${length.toFixed(1)} s`}
-              {!selected.length &&
-                words.length > playing &&
-                `, ${words.length - playing} cut`}
-            </span>
-          )}
-          {showCutWords && !hasSelection && hidden.ids.size > 0 && (
-            <MenuButton
-              label="Hidden cut words"
-              end
-              search={
-                hidden.runs.length > 6
-                  ? "Search hidden words or time"
-                  : undefined
-              }
-              className="text-button"
-              tip="Show hidden words, most recently hidden first"
-              items={() => [
-                ...hidden.runs.map((run) => ({
-                  timecode: timecode(run[0]!.start),
-                  label: run.map((word) => word.text).join(" "),
-                  run: () => {
-                    rememberPosition();
-                    hidden.show(run);
+          <div className="script-summary">
+            {selectedPause ? (
+              <span className="script-count">
+                Pause {markers.get(selectedPause.left.id)?.label}
+              </span>
+            ) : (
+              <span className="script-count">
+                {count} {count === 1 ? "word" : "words"}
+                {selected.length > 0 && `, ${length.toFixed(1)} s`}
+                {kept > 0 && removed > 0 && " kept"}
+                {!selected.length &&
+                  words.length > playing &&
+                  `, ${words.length - playing} cut`}
+              </span>
+            )}
+            {showCutWords && !hasSelection && hidden.ids.size > 0 && (
+              <MenuButton
+                label="Hidden cut words"
+                end
+                search={
+                  hidden.runs.length > 6
+                    ? "Search hidden words or time"
+                    : undefined
+                }
+                className="text-button script-hidden"
+                tip="Show hidden words, most recently hidden first"
+                items={() => [
+                  ...hidden.runs.map((run) => ({
+                    timecode: timecode(run[0]!.start),
+                    label: run.map((word) => word.text).join(" "),
+                    run: () => {
+                      rememberPosition();
+                      hidden.show(run);
+                    },
+                  })),
+                  "separator",
+                  {
+                    label: "Show all hidden words",
+                    searchable: false,
+                    run: () => {
+                      rememberPosition();
+                      hidden.show();
+                    },
                   },
-                })),
-                "separator",
-                {
-                  label: "Show all hidden words",
-                  searchable: false,
-                  run: () => {
-                    rememberPosition();
-                    hidden.show();
-                  },
-                },
-              ]}
-            >
-              {hidden.ids.size} hidden <CaretDown size={12} />
-            </MenuButton>
-          )}
-          {!showCutWords && !hasSelection && stillCut && (
-            <span role="status">
-              Undo or turn on Show cut words to restore.
-            </span>
-          )}
-          {hasSelection && (
-            <button
-              className="icon-button"
-              aria-label="Clear"
-              data-tip="Clear selection"
-              {...scriptKeys("clear")}
-              onClick={() => setSelected([])}
-            >
-              <X size={14} />
-            </button>
-          )}
+                ]}
+              >
+                <EyeSlash aria-hidden size={14} />
+                {hidden.ids.size} hidden <CaretDown aria-hidden size={11} />
+              </MenuButton>
+            )}
+            {!showCutWords && !hasSelection && stillCut && (
+              <span role="status">
+                Undo or turn on Show cut words to restore.
+              </span>
+            )}
+            {selectedWords.length > 0 && (
+              <>
+                <button
+                  className="text-button script-ask"
+                  data-tip="Ask agent about the selection"
+                  aria-label="Ask agent"
+                  onClick={askAboutSelection}
+                >
+                  <ChatText size={15} aria-hidden />
+                  <span>Ask agent</span>
+                </button>
+                {activeCaptions && (
+                  <MenuButton
+                    className="icon-button"
+                    label="Caption"
+                    name="Caption"
+                    tip="Caption"
+                    end
+                    items={() => [
+                      ...(captionToEdit
+                        ? [
+                            {
+                              label:
+                                captionToEdit.wordIds.length > 1
+                                  ? `Edit ${captionToEdit.wordIds.length} captions`
+                                  : "Edit caption",
+                              disabled: busy,
+                              run: () => setCaptionEdit(captionToEdit),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: "Transform words",
+                        disabled: busy,
+                        run: () => setCaptionEdit({ kind: "transform" }),
+                      },
+                    ]}
+                  >
+                    <ClosedCaptioning size={14} />
+                  </MenuButton>
+                )}
+              </>
+            )}
+            {hasSelection && (
+              <button
+                className="icon-button"
+                aria-label="Clear"
+                data-tip="Clear selection"
+                {...scriptKeys("clear")}
+                onClick={() => setSelected([])}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
           {selectedWords.length > 0 && (
-            <>
+            <div
+              className="script-word-actions"
+              data-mixed={!!(kept && removed) || undefined}
+              data-long={count >= 1_000 || undefined}
+            >
               {kept > 0 && (
                 <button
                   className="text-button"
                   disabled={busy}
                   data-tip="Cut selected words"
+                  aria-label={removed > 0 ? `Cut ${kept}` : "Cut"}
                   {...scriptKeys("cut")}
                   onClick={() => void cut({ action: "cut" })}
                 >
-                  Cut{removed > 0 ? ` ${kept}` : ""}
+                  <Scissors aria-hidden size={15} />
+                  <span>
+                    Cut
+                    {removed > 0 && (
+                      <span className="script-action-count">{` ${kept}`}</span>
+                    )}
+                  </span>
                 </button>
               )}
-              {removed > 0 && visible && !busy && (
+              {removed > 0 && visible && (
                 <ListenToCut
+                  disabled={busy}
                   key={JSON.stringify([
                     active.id,
                     active.mediaPath,
@@ -2388,7 +2476,13 @@ export const ScriptPanel = memo(function ScriptPanel({
                     setSelected([]);
                   }}
                 >
-                  Hide{kept > 0 ? ` ${removed}` : ""}
+                  <EyeSlash aria-hidden size={15} />
+                  <span>
+                    Hide
+                    {kept > 0 && (
+                      <span className="script-action-count">{` ${removed}`}</span>
+                    )}
+                  </span>
                 </button>
               )}
               {removed > 0 && (
@@ -2399,43 +2493,16 @@ export const ScriptPanel = memo(function ScriptPanel({
                   {...scriptKeys("restore")}
                   onClick={() => void cut({ action: "restore" })}
                 >
-                  Restore{kept > 0 ? ` ${removed}` : ""}
+                  <ArrowCounterClockwise aria-hidden size={15} />
+                  <span>
+                    Restore
+                    {kept > 0 && (
+                      <span className="script-action-count">{` ${removed}`}</span>
+                    )}
+                  </span>
                 </button>
               )}
-              <button className="text-button" onClick={askAboutSelection}>
-                Ask agent
-              </button>
-              {activeCaptions && (
-                <MenuButton
-                  className="icon-button"
-                  label="Caption"
-                  name="Caption"
-                  tip="Caption"
-                  end
-                  items={() => [
-                    ...(captionToEdit
-                      ? [
-                          {
-                            label:
-                              captionToEdit.wordIds.length > 1
-                                ? `Edit ${captionToEdit.wordIds.length} captions`
-                                : "Edit caption",
-                            disabled: busy,
-                            run: () => setCaptionEdit(captionToEdit),
-                          },
-                        ]
-                      : []),
-                    {
-                      label: "Transform words",
-                      disabled: busy,
-                      run: () => setCaptionEdit({ kind: "transform" }),
-                    },
-                  ]}
-                >
-                  <ClosedCaptioning size={14} />
-                </MenuButton>
-              )}
-            </>
+            </div>
           )}
           <TightenPauses
             key={active.id}
