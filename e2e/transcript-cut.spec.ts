@@ -11,10 +11,8 @@ import {
   TranscriptViewSchema,
 } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { expect, selectScriptWords, test } from "./fixtures";
+import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
-
-test.beforeEach(selectScriptWords);
 
 test("Script and MCP protect overlapping words and allow editing them together", async ({
   page,
@@ -137,8 +135,8 @@ test("Script and MCP protect overlapping words and allow editing them together",
   await word("Yes").click();
   await expect(playhead).toHaveText("00:00:00:00");
 
-  await word("go").click({ modifiers: ["Shift"] });
-  // Shift selects words, not text: a text selection's colours would hide the selected words.
+  await word("go").click({ modifiers: ["ControlOrMeta"] });
+  // Ctrl-click selects words, not text: a text selection's colours would hide the selected words.
   expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
   await cut.click();
   await expect(word("um")).toHaveClass(/word-cut/);
@@ -166,7 +164,7 @@ test("Script and MCP protect overlapping words and allow editing them together",
   await page.route(timeline, (route) => {
     held.push(() => route.continue().catch(() => {}));
   });
-  await word("go").click({ modifiers: ["Shift"] });
+  await word("go").click({ modifiers: ["ControlOrMeta"] });
   await restore.click();
   await expect(word("um")).not.toHaveClass(/word-cut/);
   await word("go").click();
@@ -531,7 +529,9 @@ test("Script prefers the voice, counts the chosen ends and previews a dragged cu
   await page.keyboard.press("ControlOrMeta+z");
   await expect(panel.locator(".word-cut")).toHaveCount(0);
   await panel.locator('[data-word-id="w8"]').click();
-  await panel.locator('[data-word-id="w14"]').click({ modifiers: ["Shift"] });
+  await panel
+    .locator('[data-word-id="w14"]')
+    .click({ modifiers: ["ControlOrMeta"] });
   await expect(panel.getByText("7 words, 3.8 s")).toBeVisible();
   await panel.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(page.locator(".edit-now")).toHaveText("00:00:04:21");
@@ -605,14 +605,13 @@ async function openPauses(page: Page, request: APIRequestContext) {
   return { panel, url };
 }
 
-test("select and shorten one pause after a Quick edit restore", async ({
+test("select and shorten one pause after restoring words with Shift-drag", async ({
   page,
   request,
 }) => {
   const { panel, url } = await openPauses(page, request);
   const button = (name: string) =>
     panel.getByRole("button", { name, exact: true });
-  await button("Quick edit").click();
   const pause = button("Pause 0.8 s");
   await expect(pause).toBeVisible();
   await expect(button("Pause 0.1 s")).toHaveCount(0);
@@ -629,7 +628,9 @@ test("select and shorten one pause after a Quick edit restore", async ({
       });
     });
   const before = await positions();
+  await page.keyboard.down("Shift");
   await button("So").dragTo(button("here"));
+  await page.keyboard.up("Shift");
   await expect(cut).toHaveText(["So", "here"]);
   await expect(pause).toHaveCount(0);
   expect(await positions()).toEqual(before);
@@ -639,7 +640,9 @@ test("select and shorten one pause after a Quick edit restore", async ({
   await page.getByRole("button", { name: "Script", exact: true }).click();
   await expect(cut).toHaveCount(2);
   const reopened = await positions();
+  await page.keyboard.down("Shift");
   await button("here").dragTo(button("So"));
+  await page.keyboard.up("Shift");
   await expect(cut).toHaveCount(0);
   expect(await positions()).toEqual(reopened);
   await pause.click();
@@ -685,7 +688,7 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
   await panel.getByRole("button", { name: "we", exact: true }).click();
   await panel
     .getByRole("button", { name: "go", exact: true })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await expect(tighten(1)).toBeEnabled();
   // Stepping the length past the selection's one pause keeps the field, to step back down.
   await length.fill("0.9");
