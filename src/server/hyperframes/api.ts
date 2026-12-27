@@ -443,7 +443,20 @@ export function createHyperframesApi(
     prior?: SourceTiming;
     /** The sounds in `source`, read ahead of the first edit during Play. */
     sounds?: Promise<SoundRead | null>;
+    /** The updates last sent to the page without a compile, which it may not have taken. */
+    retimed?: SoundPage[];
   };
+  /** What tells which sounds a page plays. */
+  type SoundPage = Pick<
+    SourceTiming,
+    | "source"
+    | "dependencies"
+    | "mixStamp"
+    | "settings"
+    | "compiled"
+    | "mix"
+    | "sounds"
+  >;
   type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
   const rememberSourceTiming = (
@@ -467,7 +480,7 @@ export function createHyperframesApi(
   /** The saved sounds a loaded page may take while it plays, or null when only a compile can say. */
   const playedSounds = async (
     project: Project,
-    page: SourceTiming,
+    page: SoundPage,
     /** Whether to read once more when a save lands during the read. */
     again = true,
   ): Promise<PreviewSounds | null> => {
@@ -2327,11 +2340,14 @@ export function createHyperframesApi(
       c.header("Cache-Control", "no-store");
       const pageId = url.searchParams.get("cutroom-layout") ?? "";
       const held = sourceTimings.get(pageId);
-      const page = [held, held?.prior].find(
-        (timing) =>
-          timing?.mix.signature ===
-          url.searchParams.get("cutroom-sound-timing"),
-      );
+      const page = [held, held?.prior]
+        .flatMap((timing) =>
+          timing ? [timing, ...(timing.retimed ?? [])] : [],
+        )
+        .find(
+          ({ mix }) =>
+            mix.signature === url.searchParams.get("cutroom-sound-timing"),
+        );
       const record = timingDocuments.get(pageId);
       const answer =
         path === "preview" &&
@@ -2625,6 +2641,20 @@ export function createHyperframesApi(
             timing === prior.compiled
               ? prior.mix
               : { ...prior.mix, signature: `timing:${timing.revision}` };
+          if (mix !== prior.mix)
+            prior.retimed = [
+              ...(prior.retimed ?? []).slice(-1),
+              {
+                source: sourceBefore.content,
+                dependencies: dependenciesBefore,
+                mixStamp: mixStampBefore,
+                settings:
+                  documentBefore?.timelines["index.html"] ??
+                  emptyTimelineSettings(),
+                compiled: timing,
+                mix,
+              },
+            ];
           offerSource(
             mix.signature,
             mix !== prior.mix && documentBefore

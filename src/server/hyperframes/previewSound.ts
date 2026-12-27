@@ -218,6 +218,22 @@ function servedPiece(html: string, sound: Sound) {
   return serializeOuter(node);
 }
 
+/** A clip's served markup where its page plays it now: an update in place moves only its values. */
+function timedMarkup(
+  html: string,
+  values: PreviewTiming["clips"][number]["values"],
+) {
+  const [node] = parseFragment(html).childNodes;
+  if (!node || !("tagName" in node)) return html;
+  node.attrs = [
+    ...node.attrs.filter(({ name }) => !(name in values)),
+    ...Object.entries(values).flatMap(([name, value]) =>
+      value === null || value === undefined ? [] : [{ name, value }],
+    ),
+  ];
+  return serializeOuter(node);
+}
+
 /** Whether a sound changes speed along the way, which the page plays from prepared sound. */
 const rampedSound = (node: Node) =>
   !!attribute(node, "data-automation")?.includes(`"${RATE_TARGET}"`);
@@ -262,8 +278,10 @@ export function savedSounds(
 ): PreviewSound[] | null {
   if (before.rest !== after.rest) return null;
   const served = new Map(
-    compiled.flatMap(({ id, html }) =>
-      html?.startsWith("<audio") ? [[id, html] as const] : [],
+    compiled.flatMap((clip) =>
+      clip.html?.startsWith("<audio")
+        ? [[clip.id, timedMarkup(clip.html, clip.values)] as const]
+        : [],
     ),
   );
   if (served.size !== before.sounds.length) return null;

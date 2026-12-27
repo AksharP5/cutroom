@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { parseHTML } from "linkedom";
+import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { soundResponse } from "../src/server/hyperframes/soundPreview";
 import { createProjectStore } from "../src/server/projects/store";
@@ -478,6 +479,28 @@ test("a paused update the page may not have taken leaves its own sounds readable
   const timing = await app.request(`${loaded.url}&cutroom-timing=1`);
   expect(timing.status).toBe(200);
   expect(await played(await read())).toEqual((await load("fresh")).sounds);
+});
+
+test("a page moved in place by a paused cut can still take the next cut's sounds", async () => {
+  const cut = (at: number) =>
+    page([
+      sound("voice", 0, at),
+      sound("voice-2", at, 8 - at, { "media-start": at + 1 }),
+      sound("music", 0, 8 + at),
+    ]);
+  const { loaded, read, load, write } = await readings(
+    page([sound("voice", 0, 8), sound("music", 0, 8)]),
+    cut(4),
+  );
+  const timing = await app.request(`${loaded.url}&cutroom-timing=1`);
+  const { mix } = z
+    .object({ mix: z.object({ signature: z.string() }) })
+    .parse(await timing.json());
+  expect(mix.signature).not.toBe(loaded.signature);
+  await write({ "index.html": cut(3) });
+  expect(await played(await read(mix.signature))).toEqual(
+    (await load("fresh")).sounds,
+  );
 });
 
 test("a clip's sound arrives in short replies that add up to the file, so none holds a connection open", async () => {
