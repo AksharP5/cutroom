@@ -2823,7 +2823,7 @@ function installPreviewBridge(
       const src = owner.getAttribute("src");
       if (
         !src ||
-        !/\.wav$/i.test(src) ||
+        !/^[^?#]+(?:\.wav|\.mkv\?cutroom-sound=1)$/i.test(src) ||
         Number(owner.dataset.start) !== 0 ||
         owner.muted
       )
@@ -2850,7 +2850,6 @@ function installPreviewBridge(
       const url = new URL(owner.src);
       if (
         url.origin !== location.origin ||
-        url.search ||
         !url.pathname.startsWith(`${capability}preview/`)
       )
         continue;
@@ -8735,7 +8734,7 @@ export function previewDocument(
     PREVIEW_FRAME_TIMEOUT,
     capture,
     !!timing &&
-      /\.wav/i.test(html) &&
+      /\.wav|\.mkv\?cutroom-sound=1/i.test(html) &&
       safeMediaStyles(styles, externalStyle).audio,
     OFFLINE_SIGN,
   ]).replaceAll("<", "\\u003c");
