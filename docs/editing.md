@@ -606,6 +606,19 @@ Hold Shift to select without editing, or turn off **Quick edit** with the scisso
 
 With Quick edit on, Shift-drag starts a new selection. Shift-click or press Shift+Left or Shift+Right to extend the selection. **Cut** removes the selected words that play. **Restore** puts the struck words back and cues playback half a second before the first restored word. Press Play to hear the join, or Undo to take the words back out. If the passage contains both, each button counts the words it will change. Hidden words leave the selection. Ctrl+C copies the selection without the times. The bar below also holds Ask agent and the Caption menu for captioned footage. Its X clears the selection.
 
+While Script has the focus, keys press the bar's buttons for what you selected:
+
+| Key                    | Does                        |
+| ---------------------- | --------------------------- |
+| X, Delete or Backspace | Cut                         |
+| R                      | Restore                     |
+| H                      | Hide                        |
+| /                      | Listen, or stop listening   |
+| T                      | Tighten the selected pauses |
+| Esc                    | Clear the selection         |
+
+Each button's tooltip names its key. Space, J, K and L still play. Click the timeline or viewer, or clear the selection, and these keys go back to [their usual actions](keyboard.md).
+
 **Find in script**, the magnifying glass above the words or Ctrl+F with a word focused, underlines every place the script says a word or phrase. Enter goes to the next match and Shift+Enter to the one before, selecting it and moving the playhead there. Case, accents, punctuation and spacing don't matter, so `b roll` finds "B-roll". Whole words come first: `um` finds "Um," and not "umbrella". **Select all** selects every match, ready to cut in one undo step. With the field empty, **Repeats** appears when the words that play say something twice in a row, such as "on the, on the". It underlines the first saying of each, the one to cut, and Enter and **Select all** work as they do for a search. Step through them before you cut: some repeats are meant, such as "very, very". Cut the ums first, since a repeat with an "um" in the middle shows only once that is gone. Esc closes Find.
 
 Word times refer to original media. Script follows the timeline and highlights the word under the playhead. It scrolls to that word when you open it or move the playhead, and keeps it in view during playback. Scroll away while the video plays and the page stays where you are reading until you move the playhead or scroll back to the highlighted word. A word that plays twice appears twice. Selecting it selects every copy for editing. A word whose middle plays nowhere counts as cut. Only pieces whose sound the mix lets through count, so a muted cutaway places no words. A piece with its own sound off still counts while sound linked to it plays, such as a separate microphone, whichever picture its scene shows. When none of the file's words are heard either way, the pictures count, including those a scene hides. If a timeline can't open, Script shows the reason and refuses imports into that timeline until it is fixed.

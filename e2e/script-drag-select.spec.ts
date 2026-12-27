@@ -334,6 +334,69 @@ test("Listen plays all selected speech across audio chunks and skips hidden word
   await expect(panel.locator(".word-cut")).toHaveCount(9);
 });
 
+test("keys cut, restore, listen to, hide and clear the selected words without touching the timeline's selection", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(
+    page,
+    request,
+    (i) => NAMES[i]!,
+    12,
+    1,
+    "edit",
+  );
+  await waitForPreview(page);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const cutWords = panel.locator(".word-cut");
+  const select = async (from: string, to: string) => {
+    await page.keyboard.down("Shift");
+    await dragWords(page, from, to);
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+  };
+  await panel.getByRole("button", { name: /^Select clip at/ }).click();
+  const clips = page.locator(".tl-clip");
+  const selectedClip = page.locator(".tl-clip.selected");
+  await expect(selectedClip).toHaveCount(1);
+  const before = await clips.count();
+
+  await select("bravo", "delta");
+  expect(await selectedWords(page)).toEqual(["bravo", "charlie", "delta"]);
+  // Nothing is cut yet, so R, H and / have nothing to do here or on the timeline.
+  for (const key of ["r", "h", "/"]) await page.keyboard.press(key);
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("x");
+  await expect(cutWords).toHaveText(["bravo", "charlie", "delta"]);
+  await expect(clips).toHaveCount(before + 1);
+  // The cut let go of the words. A second X finds none and leaves the selected clip alone.
+  await expect(panel.getByText("9 words, 3 cut")).toBeVisible();
+  await page.keyboard.press("x");
+  await select("bravo", "charlie");
+  await page.keyboard.press("r");
+  await expect(cutWords).toHaveText(["delta"]);
+  await expect(clips).toHaveCount(before + 1);
+
+  await select("delta", "delta");
+  await expect(button("Listen")).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(button("Stop")).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(button("Listen")).toBeVisible();
+  await page.keyboard.press("h");
+  await expect(cutWords).toHaveCount(0);
+  await expect(panel.getByText("1 hidden")).toBeVisible();
+
+  await select("golf", "hotel");
+  expect(await selectedWords(page)).toEqual(["golf", "hotel"]);
+  await page.keyboard.press("Escape");
+  expect(await selectedWords(page)).toEqual([]);
+  await expect(selectedClip).toHaveCount(1);
+});
+
 test("clicking the only selected word again clears it without seeking or restoring", async ({
   page,
   request,
