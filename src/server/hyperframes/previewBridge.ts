@@ -3381,7 +3381,7 @@ function installPreviewBridge(
     from: number;
     until: number;
     audio: HTMLAudioElement[];
-    timer: number;
+    timer?: number;
   } | null = null;
   const srcOf = (element: HTMLAudioElement | undefined) =>
     element && audioRun?.owner === element
@@ -3398,7 +3398,9 @@ function installPreviewBridge(
     const rate = Number(element.dataset.playbackRate ?? 1);
     const from = start - Number(element.dataset.mediaStart ?? 0) / rate;
     return (
-      (!sound.src || sound.src === srcOf(element)) &&
+      (sound.src
+        ? sound.src === srcOf(element)
+        : sound.id === clipId(element)) &&
       sound.rate === rate &&
       sound.start <= at + SAME_PLACE &&
       at < sound.start + sound.duration &&
@@ -3476,6 +3478,17 @@ function installPreviewBridge(
     earlySounds = new Map();
     win.__hf?.silenceSounds?.(new Set());
   };
+  // A paused playhead cannot cross a cut. Keep the mute, but stop polling the audio graph.
+  const syncExpectedTimer = () => {
+    if (!expected) return;
+    if (playRequested && pipelineActive && !retired)
+      expected.timer ??= window.setInterval(silenceGone, 15);
+    else {
+      clearInterval(expected.timer);
+      expected.timer = undefined;
+      heardEarly.forEach(quietEarly);
+    }
+  };
   /** Stops what the shown timeline no longer plays, and gets what it plays instead ready. */
   const expectSounds = (sounds: readonly ExpectedSound[], until: number) => {
     const rolling = earlySounds;
@@ -3499,9 +3512,13 @@ function installPreviewBridge(
       from,
       until,
       audio: placedSounds(from, until),
-      timer: window.setInterval(silenceGone, 15),
     };
     silenceGone();
+    if (!expected) {
+      unload(rolling);
+      return;
+    }
+    syncExpectedTimer();
     const ready = expected.sounds.flatMap(
       ({ id, like, src, start, duration, mediaStart }): PreviewSound[] => {
         const twin = page.get(like ?? "");
@@ -3702,6 +3719,7 @@ function installPreviewBridge(
   };
   let residency: number | undefined;
   const syncAudioResidency = () => {
+    syncExpectedTimer();
     if (pipelineActive && playRequested && !retired) {
       residency ??= window.setInterval(() => residentAudio(false), 1000);
     } else {
@@ -5631,6 +5649,7 @@ function installPreviewBridge(
   );
   addEventListener("pagehide", () => {
     retired = true;
+    forgetExpected();
     syncAudioResidency();
     seekMutations.disconnect();
     seekAttributes.clear();
@@ -7857,7 +7876,6 @@ function installPreviewBridge(
           scheduledStart?.abort();
           endNudge();
           playRequested = false;
-          heardEarly.forEach(quietEarly);
           win.__player?.pause();
           syncAudioResidency();
           cancelAnimationFrame(animation);
@@ -7901,7 +7919,6 @@ function installPreviewBridge(
               edges.push({ clipId: edge.clipId, time: edge.time });
             }
             playRequested = false;
-            heardEarly.forEach(quietEarly);
             win.__player?.pause();
             syncAudioResidency();
             const version = ++pictureVersion;
@@ -7950,7 +7967,7 @@ function installPreviewBridge(
           let rest = data.time;
           if ("stop" in data && isStop(data.stop)) {
             playRequested = false;
-            heardEarly.forEach(quietEarly);
+            syncAudioResidency();
             const player = win.__player;
             // HyperFrames' own pause would first show the frame its clock is in, which can be
             // later than the last one shown.

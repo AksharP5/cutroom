@@ -724,8 +724,8 @@ export function connectPreview(
     playbackRequest = id;
   };
   /**
-   * Window messages leave once the task that sent them ends, so one sent as an edit shows would wait
-   * for the timeline to draw. A port's leave at once.
+   * A window message waits for the editor to finish drawing the timeline. A MessagePort lets
+   * the preview stop deleted audio while the editor is still drawing.
    */
   let line: MessagePort | null = null;
   const openLine = () => {
@@ -1232,6 +1232,7 @@ export function connectPreview(
     }
     unwatchStripMetering();
     send("meter", { enabled: false });
+    line?.close();
     closing.abort();
     if (active) audioLevels.publish({ l: 0, r: 0, playing: false });
     active = false;

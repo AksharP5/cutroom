@@ -1445,27 +1445,34 @@ export function Viewer({
     const rate = fps.num / fps.den;
     const { frame } = useTransport.getState();
     const until = frame + EXPECTED_SECONDS * rate;
-    const sounds = clips.filter(({ kind }) => kind === "audio");
     const saved = lastSaved.current?.clips ?? clips;
-    const alike = (clip: (typeof clips)[number]) =>
-      saved.filter(
-        ({ kind, src, track, volume, playbackRate }) =>
-          kind === "audio" &&
-          src === clip.src &&
-          track === clip.track &&
-          volume === clip.volume &&
-          playbackRate === clip.playbackRate,
-      );
+    const alike = (clip: (typeof clips)[number]) => {
+      let fallback: string | undefined;
+      for (const other of saved) {
+        if (
+          other.kind !== "audio" ||
+          other.src !== clip.src ||
+          other.track !== clip.track ||
+          other.volume !== clip.volume ||
+          other.playbackRate !== clip.playbackRate
+        )
+          continue;
+        if (other.id === clip.id) return other.id;
+        fallback ??= other.id;
+      }
+      return fallback;
+    };
     shown.preview.expectSounds(
-      sounds
+      clips
         .filter(
-          ({ start, duration }) =>
-            start + duration > frame - rate && start < until,
+          ({ kind, start, duration }) =>
+            kind === "audio" &&
+            start + duration > frame - rate &&
+            start < until,
         )
         .map((clip) => ({
           id: clip.id,
-          like: (alike(clip).find(({ id }) => id === clip.id) ?? alike(clip)[0])
-            ?.id,
+          like: alike(clip),
           start: clip.start / rate,
           duration: clip.duration / rate,
           mediaStart: clip.mediaStart ?? 0,
