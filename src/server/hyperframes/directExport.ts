@@ -2450,7 +2450,6 @@ export async function exportDirect(
   },
 ) {
   const { plan, fps, signal, engineConfig } = input;
-  signal.throwIfAborted();
   const frames = plan.frames.end - plan.frames.start;
   let pendingAudio = true;
   let videoFinished = false;
@@ -2463,11 +2462,6 @@ export async function exportDirect(
     });
   let encoded = 0;
   const audioWork = join(input.workDir, "audio", "plan", "work");
-  await mkdir(audioWork, { recursive: true });
-  const masterFxChain = parseMasterFxChain(input.html);
-  const audios = input.collectAudio(input.html);
-  signal.throwIfAborted();
-
   const { controller: branches, unlink } = linkAbort(signal);
   const branchSignal = branches.signal;
   // Record the first sibling failure before aborting its peers, so the real
@@ -2488,8 +2482,6 @@ export async function exportDirect(
       stageProgress: { code: "encode", done: encoded, total: frames },
     });
   };
-  report(0);
-
   let videoResult: PromiseSettledResult<
     Awaited<ReturnType<typeof encodeSourceParts>>
   >;
@@ -2497,11 +2489,19 @@ export async function exportDirect(
     Awaited<ReturnType<typeof input.audioStage>>
   >;
   try {
-    // If title capture fails while untitled parts or audio are still running,
-    // stop both branches right away instead of waiting to reach a titled part.
+    // Capture is already running. Handle its failure before the first await,
+    // even if the first video part doesn't need titles.
     input.titles?.then(undefined, (error: unknown) => {
       fail("encode", error);
     });
+    signal.throwIfAborted();
+    await mkdir(audioWork, { recursive: true });
+    signal.throwIfAborted();
+    if (firstFailure) throw firstFailure;
+    const masterFxChain = parseMasterFxChain(input.html);
+    const audios = input.collectAudio(input.html);
+    signal.throwIfAborted();
+    report(0);
     const video = encodeSourceParts({
       ...input,
       signal: branchSignal,
