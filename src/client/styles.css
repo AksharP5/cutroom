@@ -3215,12 +3215,16 @@ button.chat-steps[data-finished]:hover {
   height: var(--size-row);
   white-space: nowrap;
 }
+.transcript-sentence,
+.script-run:not(:only-child) {
+  content-visibility: auto;
+  overflow-clip-margin: 0.2em;
+}
 .transcript-sentence {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 0 10px;
   padding-bottom: 10px;
-  content-visibility: auto;
   /* Until a sentence first shows, it is guessed at 27 characters a line, as at the narrowest panel. */
   contain-intrinsic-size: auto
     calc(round(up, var(--characters) / 27, 1) * 24px + 10px);
@@ -3251,7 +3255,6 @@ button.chat-steps[data-finished]:hover {
 }
 .script-run:not(:only-child) {
   display: block;
-  content-visibility: auto;
   contain-intrinsic-height: auto
     calc(round(up, var(--characters) / 27, 1) * 26px);
 }
@@ -3269,7 +3272,6 @@ button.chat-steps[data-finished]:hover {
   border-radius: var(--radius-clip);
   text-align: left;
 }
-/* content-visibility clips to the transcript chunk, including the first word. */
 .transcript-words button:focus-visible {
   outline-offset: calc(-1 * var(--focus-ring-width));
 }
@@ -3319,10 +3321,22 @@ button.chat-steps[data-finished]:hover {
   position: absolute;
   inset: 0 -0.2em;
 }
-/* A paper ring would cover a narrow word on a paper band. */
-.transcript-words button[data-word-id][aria-pressed="true"]:focus-visible {
-  outline: var(--stroke-hair) solid var(--surface-ground);
-  outline-offset: calc(-1 * var(--stroke-hair));
+/* An inset ring fills a four-pixel “I”. Draw it in the space around the word. */
+.transcript-words button[data-word-id]:focus-visible {
+  outline: none;
+
+  &:not([data-pointer-focus])::before {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset: 2px -0.15em;
+    border-radius: var(--radius-clip);
+    border: var(--stroke-hair) solid currentColor;
+
+    @media (prefers-contrast: more), (forced-colors: active) {
+      border-width: var(--focus-ring-width);
+    }
+  }
 }
 .transcript-words button.word-found[aria-pressed="false"] {
   border-radius: 0;
