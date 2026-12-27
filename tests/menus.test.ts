@@ -147,6 +147,18 @@ test("a menu row for a keymap action shows the keymap's label and its first key"
   ).toEqual(plain);
 });
 
+test("keyframes can paste only onto a selected picture under the playhead", () => {
+  const menu = (frame: number) =>
+    disabled(rows({ selected: ["a"], clipboard: "keyframes", frame }));
+  expect(menu(30)).not.toContain(keymap.editPaste.label);
+  expect(menu(30)).toContain(keymap.editPasteInsert.label);
+  expect(menu(30)).toContain(keymap.editPasteAttributes.label);
+  expect(menu(90)).toContain(keymap.editPaste.label);
+  expect(disabled(rows({ clipboard: "keyframes", frame: 30 }))).toContain(
+    keymap.editPaste.label,
+  );
+});
+
 test("the clip menu offers an edit only when its key would act on the selection", () => {
   // Nothing selected: only the rows that need no clip, and nothing copied to paste.
   expect(
@@ -161,22 +173,22 @@ test("the clip menu offers an edit only when its key would act on the selection"
     keymap.editPaste.label,
     keymap.editPasteInsert.label,
   ]);
-  expect(disabled(rows({ clipboard: true }))).toEqual([]);
+  expect(disabled(rows({ clipboard: "clips" }))).toEqual([]);
   // A selected clip can be cut, lifted and turned off; split waits for the playhead inside it,
   // and one clip has nothing to link to. Its style pastes once a picture's style, not a
   // title's, has been copied, and its grade once a grade has.
   for (const frame of [30, 90])
-    expect(disabled(rows({ selected: ["a"], clipboard: true, frame }))).toEqual(
-      [
-        keymap.editM2SplitClip.label,
-        keymap.editLink.label,
-        keymap.clipResetRetime.label,
-        "Freeze frame",
-        "Paste style",
-        "Paste grade",
-        "Reveal media",
-      ],
-    );
+    expect(
+      disabled(rows({ selected: ["a"], clipboard: "clips", frame })),
+    ).toEqual([
+      keymap.editM2SplitClip.label,
+      keymap.editLink.label,
+      keymap.clipResetRetime.label,
+      "Freeze frame",
+      "Paste style",
+      "Paste grade",
+      "Reveal media",
+    ]);
   expect(
     disabled(rows({ selected: ["a"], frame: 30, copiedGrade: true })),
   ).not.toContain("Paste grade");
@@ -194,7 +206,7 @@ test("the clip menu offers an edit only when its key would act on the selection"
     disabled(
       rows({
         selected: ["a"],
-        clipboard: true,
+        clipboard: "clips",
         frame: 31,
         copiedStyle: "title",
         copiedGrade: true,
@@ -210,7 +222,7 @@ test("the clip menu offers an edit only when its key would act on the selection"
     disabled(
       rows({
         selected: ["a"],
-        clipboard: true,
+        clipboard: "clips",
         frame: 31,
         copiedStyle: "style",
         copiedGrade: true,

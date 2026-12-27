@@ -36,6 +36,7 @@ import { pendingBatchLabel } from "../edit/reviewChanges";
 import { useProjectBeats } from "../edit/beats";
 import {
   clipboardEdit,
+  copyKeyframes,
   editTimeline,
   finishHeldEdit,
   showEditNote,
@@ -82,14 +83,10 @@ import {
 } from "./selection";
 import type { Selection } from "./selection";
 import {
-  copyKeyframes,
   deleteKeyframes,
-  forgetKeyframes,
-  pasteKeyframes,
   selectedKeyframes,
   shiftKeyframesBy,
 } from "../edit/keyframeKeys";
-import { isAudioKind } from "../../shared/timeline/schema";
 import type { VoiceoverSession } from "../voiceover/session";
 import { VoiceoverHeader } from "../voiceover/Voiceover";
 
@@ -237,16 +234,6 @@ export function ProjectTimeline({
       },
     );
     return true;
-  };
-  /** Pastes copied keyframes at the playhead onto the clip selected there. */
-  const pastesKeyframes = () => {
-    const { view, selection } = useTimeline.getState();
-    const clip = view?.timeline.clips.find(
-      ({ id, kind }) => selection.ids.has(id) && !isAudioKind(kind),
-    );
-    return (
-      !!clip && pasteKeyframes(projectId, clip, clock.frame() - clip.start)
-    );
   };
   // The selection, playhead and timeline are read at the press, and the commands built from them.
   const edits = Object.entries(editKeys).map(
@@ -426,6 +413,14 @@ export function ProjectTimeline({
         : clock.frame(),
     );
   };
+  const cutSelection = (action: "cut" | "rippleCut") => {
+    const picked = selectedKeyframes();
+    if (picked) {
+      copyKeyframes(projectId, picked.clip, picked.keys);
+      return deleteKeyframes(projectId, picked.clip, picked.keys);
+    }
+    if (!keepsPart()) clipboard(action);
+  };
   const chooseDestination = ({
     kind,
     index,
@@ -502,30 +497,13 @@ export function ProjectTimeline({
     editAddAudioTransition: transitionKey("audio"),
     editCopy: () => {
       const picked = selectedKeyframes();
-      if (picked) return copyKeyframes(picked.clip, picked.keys);
-      forgetKeyframes();
+      if (picked) return copyKeyframes(projectId, picked.clip, picked.keys);
       clipboardEdit(projectId, "copy", clock.frame(), onCopied);
     },
     editPasteAttributes: () => clipboard("attributes"),
-    editCut: () => {
-      const picked = selectedKeyframes();
-      if (picked) {
-        copyKeyframes(picked.clip, picked.keys);
-        return deleteKeyframes(projectId, picked.clip, picked.keys);
-      }
-      if (keepsPart()) return;
-      forgetKeyframes();
-      clipboard("cut");
-    },
-    editRippleCut: () => {
-      if (keepsPart()) return;
-      forgetKeyframes();
-      clipboard("rippleCut");
-    },
-    editPaste: () => {
-      revealTimeline();
-      if (!pastesKeyframes()) clipboard("overwrite");
-    },
+    editCut: () => cutSelection("cut"),
+    editRippleCut: () => cutSelection("rippleCut"),
+    editPaste: () => clipboard("overwrite"),
     editPasteInsert: () => clipboard("insert"),
     ...(Object.fromEntries(edits) as Partial<Record<Action, () => void>>),
     editSelectEditPoint: () => {
