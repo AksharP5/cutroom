@@ -245,6 +245,8 @@ const decodeKey = (el: HTMLMediaElement): string | null => {
 };
 
 const DIP_SECONDS = 0.015;
+/** Time constant of a silenced sound's fall, short enough to be gone at once and long enough not to click. */
+const SILENCE_SECONDS = 0.003;
 const MAX_HOLD_BACK_SECONDS = 1;
 const GATE_RAMP_SECONDS = 0.003;
 /** An edge this close stays where it was booked: what reads its time again is no more exact. */
@@ -331,6 +333,8 @@ export class WebAudioTransport {
   private _rateAnchorCtx = 0;
   private _rateAnchorComp = 0;
   private _rate = 1;
+  /** Cutroom: sounds an edit took out of the timeline, unheard until the page takes that edit. */
+  private _silenced: ReadonlySet<HTMLMediaElement> = new Set();
   private _paused = true;
   private _playGeneration = 0;
   // A running context renders silence nonstop, so a paused transport keeps it
@@ -681,7 +685,7 @@ export class WebAudioTransport {
 
       const safeRate = normalizeRate(rate);
       const gainNode = this._ctx.createGain();
-      gainNode.gain.value = volume;
+      gainNode.gain.value = this._silenced.has(el) ? 0 : volume;
       const scheduledAt = this._ctx.currentTime;
       const elapsed = compositionTime - compositionStart;
       const timing: AutomationTiming = { scheduledAt, elapsed, rate: safeRate };
@@ -1294,7 +1298,7 @@ export class WebAudioTransport {
       }
 
       const gainNode = this._ctx.createGain();
-      gainNode.gain.value = volume;
+      gainNode.gain.value = this._silenced.has(el) ? 0 : volume;
 
       const elapsed = compositionTime - compositionStart;
       const scheduledAt = this._ctx.currentTime;
@@ -1563,6 +1567,25 @@ export class WebAudioTransport {
     }
   }
 
+  /** Cutroom: these sounds are not heard, whatever plays them, until a later call leaves them out. */
+  silenceElements(els: ReadonlySet<HTMLMediaElement>): void {
+    const before = this._silenced;
+    this._silenced = els;
+    if (!this._ctx) return;
+    // Those left out get their level back on the next tick.
+    for (const { el, gainNode } of this._activeSources)
+      if (els.has(el) && !before.has(el))
+        gainNode.gain.setTargetAtTime(0, this._ctx.currentTime, SILENCE_SECONDS);
+  }
+
+  /** Cutroom: a sound that starts anywhere in its file clicks unless it rises to its level. */
+  fadeIn({ gainNode: { gain } }: ScheduledSource): void {
+    if (!this._ctx) return;
+    const level = gain.value;
+    gain.setValueAtTime(0, this._ctx.currentTime);
+    gain.linearRampToValueAtTime(level, this._ctx.currentTime + GATE_RAMP_SECONDS);
+  }
+
   setVolume(volume: number): void {
     this._masterVolume = Math.max(0, Math.min(1, volume));
     this.applyMasterGain();
@@ -1590,7 +1613,8 @@ export class WebAudioTransport {
       try {
         if (source.sourceKind === "media-element" && Math.abs(source.el.volume - 1) > 1e-6)
           setRuntimeVolume(source.el, 1);
-        source.gainNode.gain.value = clampAudioGain(source.fades ? unfadedVolume : volume);
+        if (!this._silenced.has(el))
+          source.gainNode.gain.value = clampAudioGain(source.fades ? unfadedVolume : volume);
         source.clipGainNode.gain.value = clampAudioGain(clipGain);
       } catch (err) {
         swallow("webAudioTransport.setElementVolume", err);

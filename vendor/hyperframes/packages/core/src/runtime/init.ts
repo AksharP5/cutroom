@@ -8080,6 +8080,28 @@ export function initSandboxRuntimeModular(): void {
   };
   window.__hf.joinSounds = joinSounds;
   window.__hf.rollSound = (el) => openWebAudio() && webAudio.rollSilently(el);
+  window.__hf.silenceSounds = (els) => webAudio.silenceElements(els);
+  window.__hf.hearSound = (el, heard) => {
+    if (!heard) {
+      webAudio.releaseScheduled(new Set([el]));
+      webAudio.rollSilently(el);
+      return;
+    }
+    if (state.nativeMediaSyncDisabled || state.webAudioMediaDisabled || isSilencedByHidden(el))
+      return;
+    void webAudio
+      .scheduleMediaElementPlayback(
+        el,
+        Number(el.dataset.start),
+        playbackStart(el),
+        clock.now(),
+        Number(el.dataset.volume ?? 1),
+        webAudio.currentGeneration(),
+        state.playbackRate,
+        Number(el.dataset.duration),
+      )
+      .then((scheduled) => scheduled && webAudio.fadeIn(scheduled));
+  };
 
   // Apply a new playback rate to the WebAudio transport. Unbounded sources are
   // rescaled in place; but a bounded source's window was baked into start()'s

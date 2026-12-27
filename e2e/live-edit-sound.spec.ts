@@ -320,6 +320,36 @@ for (const refused of [false, true])
     expect(strays).toEqual([]);
   });
 
+test("a cut during Play is heard at once, however long the save takes", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const { select, seek, heard, playPast, next } = await open(page, request);
+  await page.route("**/commands", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await route.continue();
+  });
+  await select("b");
+  await seek("00000815");
+  await page.keyboard.press("Space");
+  await playPast(8.8);
+  const cut = await page.evaluate(() => performance.now());
+  await page.keyboard.press("Delete");
+  const edited = await next(2_500);
+  expect(misplaced(edited, () => 3)).toEqual([]);
+  // A reading covers the 85 ms before it.
+  const late = (await heard()).filter(({ at }) => at > cut + 200);
+  expect(
+    misplaced(late, () => 3),
+    "the cut clip is not heard",
+  ).toEqual([]);
+  expect(
+    late.filter(({ at }) => at < cut + 1_400).length,
+    "what follows the cut is heard before the save",
+  ).toBeGreaterThan(5);
+});
+
 test("Mute and Unmute are heard during Play without a new preview", async ({
   page,
   request,
@@ -427,12 +457,20 @@ test("playback runs on through an agent's cut whose sound has not loaded", async
   await page.keyboard.press("Space");
   await playPast(3.1);
   await cutInside();
-  await playPast(6.5);
-  const samples = await heard();
-  const waits = samples
-    .slice(1)
-    .map(({ at }, index) => at - samples[index]!.at);
-  expect(Math.max(...waits), "longest silence, ms").toBeLessThan(1_000);
+  const time = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("body")
+      .evaluate(() =>
+        (
+          window as unknown as { __player: { getTime(): number } }
+        ).__player.getTime(),
+      );
+  await expect.poll(time, { timeout: 5_000 }).toBeGreaterThan(6.5);
+  expect(
+    (await heard()).filter(({ time }) => time > 5.2),
+    "the cut second is not heard instead",
+  ).toEqual([]);
   release();
 });
 
