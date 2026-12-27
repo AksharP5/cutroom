@@ -66,6 +66,7 @@ import {
   editCaptions,
 } from "./CaptionControls";
 import { ApiError, api, json, timecode } from "../api";
+import type { ReadCache } from "../api";
 import { fetchMediaReady, mediaAssetUrl } from "../mediaAsset";
 import { sameValue } from "../edit/anchors";
 import { openComposition } from "../edit/compositions";
@@ -587,11 +588,13 @@ export const ScriptPanel = memo(function ScriptPanel({
   const lanes = useRef(
     new Map<string, { last: Promise<void>; queued: Promise<void> | null }>(),
   );
+  const lastScripts = useRef<ReadCache<TranscriptList>>({});
   const refresh = useCallback(() => {
     const read = <T,>(
       path: string,
       schema: z.ZodType<T>,
       show: (value: T, started: typeof replies.current) => void,
+      reuse?: ReadCache<T>,
     ) => {
       const lane = lanes.current.get(path) ?? {
         last: Promise.resolve(),
@@ -607,6 +610,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           const started = { ...replies.current };
           const value = await api(`/projects/${projectId}${path}`, schema, {
             signal,
+            reuse,
           }).catch((error: unknown) => {
             if (!signal?.aborted) throw error;
             return null;
@@ -620,25 +624,30 @@ export const ScriptPanel = memo(function ScriptPanel({
     // Each part shows as it arrives, so a struck word clears without waiting for the media list.
     return Promise.all([
       read("/media", MediaListSchema, (clips) => setMedia(clips.media)),
-      read("/transcripts", TranscriptListSchema, (scripts, started) => {
-        if (started.transcripts === replies.current.transcripts) {
-          // The save reply already showed the edit. Leave the words and their DOM alone
-          // when the follow-up read brings back the same transcript.
-          setViews((current) =>
-            sameValue(current, scripts.transcripts)
-              ? current
-              : scripts.transcripts,
+      read(
+        "/transcripts",
+        TranscriptListSchema,
+        (scripts, started) => {
+          if (started.transcripts === replies.current.transcripts) {
+            // The save reply already showed the edit. Leave the words and their DOM alone
+            // when the follow-up read brings back the same transcript.
+            setViews((current) =>
+              sameValue(current, scripts.transcripts)
+                ? current
+                : scripts.transcripts,
+            );
+            setUnreadable(scripts.unreadable);
+          }
+          const completed = scripts.transcripts.find(
+            (transcript) => transcript.id === pendingTranscript.current,
           );
-          setUnreadable(scripts.unreadable);
-        }
-        const completed = scripts.transcripts.find(
-          (transcript) => transcript.id === pendingTranscript.current,
-        );
-        if (completed) {
-          setSelectedClipKey(clipKey(completed));
-          pendingTranscript.current = null;
-        }
-      }),
+          if (completed) {
+            setSelectedClipKey(clipKey(completed));
+            pendingTranscript.current = null;
+          }
+        },
+        lastScripts.current,
+      ),
       read("/captions", CaptionsListSchema, (placed, started) => {
         if (started.captions === replies.current.captions)
           setCaptions(placed.captions);

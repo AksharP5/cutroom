@@ -134,21 +134,40 @@ export function reportCommittedEntry(path: string, headers: Headers) {
   if (warning) editWarning?.(id, warning);
 }
 
+/** Retain one validated read. The server still checks its ETag on every request. */
+export type ReadCache<T> = {
+  last?: { path: string; etag: string; value: T };
+};
+
 /** `readAfter` holds the answer until it settles, as a key's save waits for its edit to be drawn. */
 export async function api<T>(
   path: string,
   schema: z.ZodType<T>,
-  { readAfter, ...init }: RequestInit & { readAfter?: Promise<unknown> } = {},
+  {
+    readAfter,
+    reuse,
+    ...init
+  }: RequestInit & {
+    readAfter?: Promise<unknown>;
+    reuse?: ReadCache<NoInfer<T>>;
+  } = {},
   onHeaders?: (headers: Headers) => void,
 ): Promise<T> {
+  const cache = !init.method || init.method === "GET" ? reuse : undefined;
+  const previous = cache?.last?.path === path ? cache.last : undefined;
   const response = await fetch(`/api/cutroom${path}`, {
     ...init,
     headers: {
       ...(init.body ? { "content-type": "application/json" } : {}),
       ...init.headers,
+      ...(previous && { "if-none-match": previous.etag }),
     },
   });
   await readAfter;
+  if (previous && response.status === 304) {
+    onHeaders?.(response.headers);
+    return previous.value;
+  }
   const value: unknown = await response.json().catch((error: unknown) => {
     if (response.ok) throw error;
     return null;
@@ -173,6 +192,10 @@ export async function api<T>(
       "invalid_response",
       value,
     );
+  }
+  if (cache) {
+    const etag = response.headers.get("etag");
+    cache.last = etag ? { path, etag, value: parsed.data } : undefined;
   }
   reportCommittedEntry(path, response.headers);
   onHeaders?.(response.headers);
