@@ -15,7 +15,8 @@ interface Heard {
   at: number;
   time: number;
   source: number;
-  left: boolean;
+  leak: boolean;
+  afterStall: boolean;
   /** Where in the footage the one video HyperFrames shows is, or null without exactly one. */
   picture: number | null;
 }
@@ -27,11 +28,25 @@ interface Heard {
 async function open(
   page: Page,
   request: APIRequestContext,
-  { gpu = true, speeds = false, voiceover = false, stereo = false } = {},
+  {
+    gpu = true,
+    speeds = false,
+    voiceover = false,
+    silentChannel,
+    busyAt,
+    ntsc = false,
+  }: {
+    gpu?: boolean;
+    speeds?: boolean;
+    voiceover?: boolean;
+    silentChannel?: "left" | "right";
+    busyAt?: number;
+    ntsc?: boolean;
+  } = {},
 ) {
   // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
-  const playback = { gpu, stereo };
-  await page.addInitScript(({ gpu, stereo }) => {
+  const playback = { gpu, silentChannel, busyAt };
+  await page.addInitScript(({ gpu, silentChannel, busyAt }) => {
     if (window === window.top) {
       localStorage.setItem("cutroom.footagePipeline", String(gpu));
       const heard: object[] = [];
@@ -46,13 +61,14 @@ async function open(
             at: performance.now(),
             time: data.time,
             source: data.heardSource,
-            left: data.left,
+            leak: data.leak,
+            afterStall: data.afterStall,
             picture: data.picture,
           });
       });
       return;
     }
-    const taps: { tap: AnalyserNode; left?: AnalyserNode }[] = [];
+    const taps: { tap: AnalyserNode; probe?: AnalyserNode }[] = [];
     const samples = new Float32Array(16384);
     const connect = AudioNode.prototype.connect as (
       this: AudioNode,
@@ -68,13 +84,13 @@ async function open(
         tap.smoothingTimeConstant = 0;
         connect.call(this, tap);
         // A short burst of the old sound can hide under the main tone's frequency peak.
-        if (stereo) {
+        if (silentChannel) {
           const channels = this.context.createChannelSplitter(2);
-          const left = this.context.createAnalyser();
-          left.fftSize = samples.length;
+          const probe = this.context.createAnalyser();
+          probe.fftSize = samples.length;
           connect.call(this, channels);
-          channels.connect(left, 0);
-          taps.push({ tap, left });
+          channels.connect(probe, silentChannel === "left" ? 0 : 1);
+          taps.push({ tap, probe });
         } else taps.push({ tap });
       }
       return connect.call(this, ...args);
@@ -87,6 +103,16 @@ async function open(
         }
       ).__player;
       if (!player?.isPlaying()) return;
+      const time = player.getTime();
+      const afterStall =
+        busyAt !== undefined && time >= busyAt - 0.1 && time < busyAt;
+      if (afterStall) {
+        // Leave the page busy through the cut. On return the analyser holds
+        // only the last 85 ms, all from after the cut.
+        busyAt = undefined;
+        const until = performance.now() + 200;
+        while (performance.now() < until);
+      }
       const shown = [...document.querySelectorAll("video")].filter(
         (video) =>
           getComputedStyle(video).visibility !== "hidden" &&
@@ -96,8 +122,8 @@ async function open(
           !video.hasAttribute("data-hf-paints-early"),
       );
       const picture = shown.length === 1 ? shown[0]!.currentTime : null;
-      for (const { tap, left } of taps) {
-        left?.getFloatTimeDomainData(samples);
+      for (const { tap, probe } of taps) {
+        probe?.getFloatTimeDomainData(samples);
         tap.getFloatFrequencyData(levels);
         const peak = levels.indexOf(Math.max(...levels));
         if (levels[peak]! < -60) continue;
@@ -107,7 +133,8 @@ async function open(
             heardSource: (hertz - 400) / 100,
             picture,
             time: player.getTime(),
-            left: !!left && samples.some((value) => Math.abs(value) > 1e-6),
+            afterStall,
+            leak: !!probe && samples.some((value) => Math.abs(value) > 1e-6),
           },
           "*",
         );
@@ -121,13 +148,18 @@ async function open(
       })
     ).json(),
   );
+  const fps = ntsc ? "30000/1001" : "30";
+  // Keep the same frame numbers on both clocks.
+  const time = (seconds: number) => (ntsc ? (seconds * 1001) / 1000 : seconds);
   const tone = "0.4*sin(2*PI*(400*t+50*t*t))";
-  // In stereo, only source before 14 s can be heard in the left channel.
-  const signal = stereo ? `${tone}*lt(t\\,14)|${tone}*gte(t\\,14)` : tone;
+  // In stereo, only source before clip d can be heard in the left channel.
+  const signal = silentChannel
+    ? `${tone}*lt(t\\,${time(14)})|${tone}*gte(t\\,${time(14)})`
+    : tone;
   await promisify(execFile)("ffmpeg", [
     ...["-v", "error", "-f", "lavfi"],
-    ...["-i", "testsrc2=s=320x180:r=30:d=40", "-f", "lavfi"],
-    ...["-i", `aevalsrc=${signal}:s=48000:d=40`],
+    ...["-i", `testsrc2=s=320x180:r=${fps}:d=${time(40)}`, "-f", "lavfi"],
+    ...["-i", `aevalsrc=${signal}:s=48000:d=${time(40)}`],
     ...["-map", "0:v", "-c:v", "libx264", "-preset", "ultrafast"],
     ...["-pix_fmt", "yuv420p", join(project.path, "picture.mp4")],
     ...["-map", "1:a", join(project.path, "tone.wav")],
@@ -141,11 +173,12 @@ async function open(
   ] as const;
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="40">${cuts
-      .map(
-        ([id, start, duration]) =>
-          `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" ${voiceover ? 'data-cutroom-kind="voiceover"' : ""} src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`,
-      )
+    `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="${fps}" data-duration="${time(40)}">${cuts
+      .map(([id, at, length]) => {
+        const start = time(at);
+        const duration = time(length);
+        return `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" ${voiceover ? 'data-cutroom-kind="voiceover"' : ""} src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`;
+      })
       .join(
         "",
       )}${speeds ? `<audio id="fast" src="tone.wav" data-start="30" data-duration="4" data-media-start="2" data-track-index="2" data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":1,"v":1},{"t":3,"v":2}]}]}'></audio>` : ""}</main></body></html>`,
@@ -168,7 +201,8 @@ async function open(
   await waitForPreview(page, { timing: true });
   // Every later page stays away, so only the playing page can take the edit.
   let laterPages = 0;
-  await page.route(/\/isolated-preview\?v=\d+&document=/, (route) => {
+  const documents = /\/isolated-preview\?v=\d+&document=/;
+  await page.route(documents, (route) => {
     if (route.request().resourceType() !== "document") return route.fallback();
     laterPages += 1;
   });
@@ -191,6 +225,7 @@ async function open(
     heard,
     edit,
     laterPages: () => laterPages,
+    allowPages: () => page.unroute(documents),
     /** Cuts 5 s to 6 s out of the first sound as an agent does, which leaves a new piece at 5 s. */
     cutInside: () =>
       edit({ type: "removeRange", from: 150, to: 180, ripple: true }),
@@ -354,7 +389,7 @@ for (const key of ["l", "/", "Space"]) {
     request,
   }) => {
     const { select, seek, heard, next, playPast } = await open(page, request, {
-      stereo: key === "Space",
+      silentChannel: key === "Space" ? "left" : undefined,
     });
     const save = Promise.withResolvers<void>();
     await page.route("**/commands", async (route) => {
@@ -384,9 +419,57 @@ for (const key of ["l", "/", "Space"]) {
         page.frameLocator("iframe[data-live]").locator("#d-sound"),
       ).toHaveAttribute("data-start", "11");
       await next(100);
-      expect((await heard()).some((sample) => sample.left)).toBe(false);
+      expect((await heard()).some((sample) => sample.leak)).toBe(false);
     }
     await page.keyboard.press("k");
+  });
+}
+
+for (const saved of ["before", "after"]) {
+  test(`Undo keeps the saved WAV splice out of playback when the save finishes ${saved} the cut`, async ({
+    page,
+    request,
+  }) => {
+    // At 30000/1001, frame 330 is 11.011 s. Dividing by a rounded rate misses the cue.
+    const ntsc = saved === "after";
+    const { select, seek, playPast, heard, allowPages } = await open(
+      page,
+      request,
+      {
+        silentChannel: "right",
+        busyAt: ntsc ? 11.011 : 11,
+        ntsc,
+      },
+    );
+    await allowPages();
+    await select("c");
+    await page.keyboard.press("Delete");
+    // One WAV plays the saved edit, jumping from the end of b to the start of d.
+    await expect(
+      page.frameLocator("iframe[data-live]").locator("#a-sound"),
+    ).toHaveJSProperty("duration", ntsc ? 37.037 : 37);
+    await seek("00001015");
+    const save = Promise.withResolvers<void>();
+    await page.route("**/history/undo", async (route) => {
+      await save.promise;
+      await route.continue();
+    });
+    try {
+      await page.keyboard.press("Control+z");
+      await page.keyboard.press("l");
+      if (saved === "before") {
+        await playPast(10.5);
+        save.resolve();
+      }
+      await playPast(12);
+      const restored = (await heard()).filter(({ time }) => time < 13.5);
+      expect(restored.some(({ time }) => time > 11.5)).toBe(true);
+      expect(misplaced(restored, () => 0)).toEqual([]);
+      expect(restored.some(({ afterStall }) => afterStall)).toBe(true);
+      expect(restored.some(({ leak }) => leak)).toBe(false);
+    } finally {
+      save.resolve();
+    }
   });
 }
 

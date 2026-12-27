@@ -4696,6 +4696,7 @@ export function initSandboxRuntimeModular(): void {
             el,
             opensIn === null ? null : opensIn - age,
             closesIn === null ? null : closesIn - age,
+            audioRun?.owner === el && audioRun.end < el.duration,
           );
         },
         clockAdvancing:
@@ -8081,6 +8082,7 @@ export function initSandboxRuntimeModular(): void {
   window.__hf.joinSounds = joinSounds;
   window.__hf.rollSound = (el) => openWebAudio() && webAudio.rollSilently(el);
   window.__hf.silenceSounds = (els) => webAudio.silenceElements(els);
+  window.__hf.soundTime = (el) => el.currentTime - playsAhead(el);
   window.__hf.hearSound = (el, heard) => {
     if (!heard) {
       webAudio.releaseScheduled(new Set([el]));
@@ -8089,18 +8091,31 @@ export function initSandboxRuntimeModular(): void {
     }
     if (state.nativeMediaSyncDisabled || state.webAudioMediaDisabled || isSilencedByHidden(el))
       return;
+    const start = Number(el.dataset.start);
+    const duration = Number(el.dataset.duration);
     void webAudio
       .scheduleMediaElementPlayback(
         el,
-        Number(el.dataset.start),
+        start,
         playbackStart(el),
         clock.now(),
         Number(el.dataset.volume ?? 1),
         webAudio.currentGeneration(),
         state.playbackRate,
-        Number(el.dataset.duration),
+        duration,
       )
-      .then((scheduled) => scheduled && webAudio.fadeIn(scheduled));
+      .then((scheduled) => {
+        if (!scheduled) return;
+        const lead = (start - clock.now()) / state.playbackRate;
+        if (lead <= 0) return webAudio.fadeIn(scheduled);
+        const before =
+          audioRun?.end === start && audioRun.owner.dataset.trackIndex === el.dataset.trackIndex
+            ? audioRun.owner
+            : null;
+        const delay = before ? (webAudio.pairClose(before) ?? lead) : lead;
+        webAudio.gateElement(el, delay, delay + duration / state.playbackRate, true);
+        webAudio.holdBack(el, delay);
+      });
   };
 
   // Apply a new playback rate to the WebAudio transport. Unbounded sources are
