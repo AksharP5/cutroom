@@ -1946,7 +1946,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       setError({
         message:
           error instanceof TypeError && message === "Failed to fetch"
-            ? "Couldn't confirm the edit. Check the words before trying again."
+            ? "Couldn't confirm the edit. Check before retrying."
             : message,
         below:
           !!button &&
@@ -2046,14 +2046,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   const below = typeof error !== "string" && error.below;
   const feedback = problem && (
     <div className="inline-error script-error" role="alert">
-      <div>
-        {problem}
-        {selectedWords.length > 0 && (
-          <button className="text-button" onClick={askAboutSelection}>
-            Ask agent about this edit
-          </button>
-        )}
-      </div>
+      <span>{problem}</span>
       {error && (
         <button
           className="icon-button"
