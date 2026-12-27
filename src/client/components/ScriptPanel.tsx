@@ -65,7 +65,14 @@ import {
   CaptionsListSchema,
   editCaptions,
 } from "./CaptionControls";
-import { ApiError, api, json, timecode } from "../api";
+import {
+  ApiError,
+  api,
+  json,
+  subscribeFileChanges,
+  subscribeProjectEvents,
+  timecode,
+} from "../api";
 import type { ReadCache } from "../api";
 import { fetchMediaReady, mediaAssetUrl } from "../mediaAsset";
 import { sameValue } from "../edit/anchors";
@@ -467,7 +474,6 @@ function TightenPauses({
 
 export const ScriptPanel = memo(function ScriptPanel({
   projectId,
-  revision,
   transcriptVersion,
   visible,
   onChange,
@@ -475,7 +481,6 @@ export const ScriptPanel = memo(function ScriptPanel({
   onAsk,
 }: {
   projectId: string;
-  revision: number;
   transcriptVersion: string;
   visible: boolean;
   onChange: () => Promise<void>;
@@ -595,75 +600,83 @@ export const ScriptPanel = memo(function ScriptPanel({
     new Map<string, { last: Promise<void>; queued: Promise<void> | null }>(),
   );
   const lastScripts = useRef<ReadCache<TranscriptList>>({});
-  const refresh = useCallback(() => {
-    const read = <T,>(
-      path: string,
-      schema: z.ZodType<T>,
-      show: (value: T, started: typeof replies.current) => void,
-      reuse?: ReadCache<T>,
-    ) => {
-      const lane = lanes.current.get(path) ?? {
-        last: Promise.resolve(),
-        queued: null,
-      };
-      lanes.current.set(path, lane);
-      if (lane.queued) return lane.queued;
-      const next = lane.last
-        .catch(() => {})
-        .then(async () => {
-          lane.queued = null;
-          const signal = refreshRequest.current?.signal;
-          const started = { ...replies.current };
-          const value = await api(`/projects/${projectId}${path}`, schema, {
-            signal,
-            reuse,
-          }).catch((error: unknown) => {
-            if (!signal?.aborted) throw error;
-            return null;
+  const savingWords = useRef<Promise<unknown> | null>(null);
+  const refresh = useCallback(
+    (afterSave?: Promise<unknown> | null) => {
+      const read = <T,>(
+        path: string,
+        schema: z.ZodType<T>,
+        show: (value: T, started: typeof replies.current) => void,
+        reuse?: ReadCache<T>,
+      ) => {
+        const lane = lanes.current.get(path) ?? {
+          last: Promise.resolve(),
+          queued: null,
+        };
+        lanes.current.set(path, lane);
+        if (lane.queued) return lane.queued;
+        const next = lane.last
+          .catch(() => {})
+          .then(async () => {
+            // Another tab can undo a cut before our reply arrives. Read once after
+            // the reply draws so it can't overwrite the newer state on disk.
+            if (path === "/transcripts" && afterSave)
+              await afterSave.catch(() => {});
+            lane.queued = null;
+            const signal = refreshRequest.current?.signal;
+            const started = { ...replies.current };
+            const value = await api(`/projects/${projectId}${path}`, schema, {
+              signal,
+              reuse,
+            }).catch((error: unknown) => {
+              if (!signal?.aborted) throw error;
+              return null;
+            });
+            if (value !== null && !signal?.aborted) show(value, started);
           });
-          if (value !== null && !signal?.aborted) show(value, started);
-        });
-      lane.queued = next;
-      lane.last = next;
-      return next;
-    };
-    // Each part shows as it arrives, so a struck word clears without waiting for the media list.
-    return Promise.all([
-      read("/media", MediaListSchema, (clips) => setMedia(clips.media)),
-      read(
-        "/transcripts",
-        TranscriptListSchema,
-        (scripts, started) => {
-          if (started.transcripts === replies.current.transcripts) {
-            // The save reply already showed the edit. Leave the words and their DOM alone
-            // when the follow-up read brings back the same transcript.
-            setViews((current) =>
-              sameValue(current, scripts.transcripts)
-                ? current
-                : scripts.transcripts,
+        lane.queued = next;
+        lane.last = next;
+        return next;
+      };
+      // Each part shows as it arrives, so a struck word clears without waiting for the media list.
+      return Promise.all([
+        read("/media", MediaListSchema, (clips) => setMedia(clips.media)),
+        read(
+          "/transcripts",
+          TranscriptListSchema,
+          (scripts, started) => {
+            if (started.transcripts === replies.current.transcripts) {
+              // The save reply already showed the edit. Leave the words and their DOM alone
+              // when the follow-up read brings back the same transcript.
+              setViews((current) =>
+                sameValue(current, scripts.transcripts)
+                  ? current
+                  : scripts.transcripts,
+              );
+              setUnreadable(scripts.unreadable);
+            }
+            const completed = scripts.transcripts.find(
+              (transcript) => transcript.id === pendingTranscript.current,
             );
-            setUnreadable(scripts.unreadable);
-          }
-          const completed = scripts.transcripts.find(
-            (transcript) => transcript.id === pendingTranscript.current,
-          );
-          if (completed) {
-            setSelectedClipKey(clipKey(completed));
-            pendingTranscript.current = null;
-          }
-        },
-        lastScripts.current,
-      ),
-      read("/captions", CaptionsListSchema, (placed, started) => {
-        if (started.captions === replies.current.captions)
-          setCaptions(placed.captions);
-      }),
-    ]).then(
-      () => setReadError(""),
-      (error: unknown) =>
-        setReadError(error instanceof Error ? error.message : String(error)),
-    );
-  }, [projectId]);
+            if (completed) {
+              setSelectedClipKey(clipKey(completed));
+              pendingTranscript.current = null;
+            }
+          },
+          lastScripts.current,
+        ),
+        read("/captions", CaptionsListSchema, (placed, started) => {
+          if (started.captions === replies.current.captions)
+            setCaptions(placed.captions);
+        }),
+      ]).then(
+        () => setReadError(""),
+        (error: unknown) =>
+          setReadError(error instanceof Error ? error.message : String(error)),
+      );
+    },
+    [projectId],
+  );
 
   // An explicit refresh starts its reads over, so one that never answers can't hold it back.
   const reread = useCallback(() => {
@@ -675,12 +688,22 @@ export const ScriptPanel = memo(function ScriptPanel({
   useEffect(() => {
     if (!visible) return;
     refreshRequest.current = new AbortController();
-    return () => refreshRequest.current?.abort();
-  }, [visible]);
+    const changed = () => void refresh(savingWords.current);
+    // A recording can belong to a composition other than the one in the viewer.
+    const stop = subscribeFileChanges(projectId, ({ path }) => {
+      if (/\.html?$/i.test(path)) changed();
+    });
+    const reconnect = subscribeProjectEvents(projectId, "reconnected", changed);
+    return () => {
+      stop();
+      reconnect();
+      refreshRequest.current?.abort();
+    };
+  }, [visible, projectId, refresh]);
   useEffect(() => {
     if (!visible) return;
     void refresh();
-  }, [visible, refresh, revision, transcriptVersion]);
+  }, [visible, refresh, transcriptVersion]);
 
   const clips = useMemo(() => {
     const all = new Map<string, Footage>(
@@ -1676,6 +1699,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             : input.action === "restore" || removed.length > 0;
         return { view, also, saved, notices };
       });
+      savingWords.current = edit;
       const follow = () =>
         scriptEdits.setState({
           projectId,
@@ -1738,6 +1762,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
+      savingWords.current = null;
       setWordEdit(undefined);
       setBusy(false);
     }

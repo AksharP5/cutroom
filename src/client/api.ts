@@ -62,14 +62,22 @@ const previewChangeSchema = z.object({
   affectedCompositions: z.array(z.string()).nullable(),
 });
 
-export function subscribePreviewChanges(
+export function subscribeFileChanges(
   projectId: string,
   changed: (change: z.infer<typeof previewChangeSchema>) => void,
 ) {
   return subscribeProjectEvents(projectId, "file-change", (event) => {
     const change = previewChangeSchema.safeParse(JSON.parse(event.data)).data;
-    if (change?.projectId === projectId && change.affectsPreview)
-      changed(change);
+    if (change?.projectId === projectId) changed(change);
+  });
+}
+
+export function subscribePreviewChanges(
+  projectId: string,
+  changed: (change: z.infer<typeof previewChangeSchema>) => void,
+) {
+  return subscribeFileChanges(projectId, (change) => {
+    if (change.affectsPreview) changed(change);
   });
 }
 
@@ -134,9 +142,9 @@ export function reportCommittedEntry(path: string, headers: Headers) {
   if (warning) editWarning?.(id, warning);
 }
 
-/** Retain one validated read. The server still checks its ETag on every request. */
+/** Revalidate the last two reads so Undo and Redo can reuse either answer. */
 export type ReadCache<T> = {
-  last?: { path: string; etag: string; value: T };
+  entries?: readonly { path: string; etag: string; value: T }[];
 };
 
 /** `readAfter` holds the answer until it settles, as a key's save waits for its edit to be drawn. */
@@ -154,19 +162,26 @@ export async function api<T>(
   onHeaders?: (headers: Headers) => void,
 ): Promise<T> {
   const cache = !init.method || init.method === "GET" ? reuse : undefined;
-  const previous = cache?.last?.path === path ? cache.last : undefined;
+  const previous = cache?.entries?.filter((item) => item.path === path);
   const response = await fetch(`/api/cutroom${path}`, {
     ...init,
     headers: {
       ...(init.body ? { "content-type": "application/json" } : {}),
       ...init.headers,
-      ...(previous && { "if-none-match": previous.etag }),
+      ...(previous?.length && {
+        "if-none-match": previous.map((item) => item.etag).join(", "),
+      }),
     },
   });
   await readAfter;
-  if (previous && response.status === 304) {
-    onHeaders?.(response.headers);
-    return previous.value;
+  const etag = cache && response.headers.get("etag");
+  if (cache && previous && response.status === 304) {
+    const hit = previous.find((item) => item.etag === etag);
+    if (hit) {
+      cache.entries = [hit, ...previous.filter((item) => item !== hit)];
+      onHeaders?.(response.headers);
+      return hit.value;
+    }
   }
   const value: unknown = await response.json().catch((error: unknown) => {
     if (response.ok) throw error;
@@ -194,8 +209,9 @@ export async function api<T>(
     );
   }
   if (cache) {
-    const etag = response.headers.get("etag");
-    cache.last = etag ? { path, etag, value: parsed.data } : undefined;
+    cache.entries = etag
+      ? [{ path, etag, value: parsed.data }, ...(previous?.slice(0, 1) ?? [])]
+      : undefined;
   }
   reportCommittedEntry(path, response.headers);
   onHeaders?.(response.headers);

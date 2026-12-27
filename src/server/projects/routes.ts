@@ -782,7 +782,9 @@ export function createProjectRoutes(
     const etag = `"${Bun.hash(body).toString(36)}"`;
     c.header("etag", etag);
     c.header("cache-control", "private, no-cache");
-    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+    const known = c.req.header("if-none-match");
+    if (known?.split(",").some((tag) => tag.trim() === etag))
+      return c.body(null, 304);
     return c.body(body, 200, { "content-type": "application/json" });
   });
   api.post("/projects/:id/transcripts/import", async (c) => {

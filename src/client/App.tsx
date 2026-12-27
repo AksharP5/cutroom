@@ -219,7 +219,6 @@ export function App() {
   );
   const [mode, setMode] = useState<EditorMode>("select");
   const editorTools = { mode, setMode };
-  const [sourceRevision, setSourceRevision] = useState(0);
   const panelTabs = useRef<HTMLElement>(null);
   const [promptState, setPromptState] = useState<{
     projectId: string;
@@ -276,8 +275,6 @@ export function App() {
     };
   }, []);
   const chatVisible = leftOpen && leftPanel === "agent";
-  const scriptVisibleRef = useRef(false);
-  scriptVisibleRef.current = leftOpen && leftPanel === "script";
   const footagePipeline = usePipeline((state) => state.enabled);
   const holdShuttle = useHoldShuttle((state) => state.enabled);
   const audioScrubbing = useWorkspace((state) => state.audioScrubbing);
@@ -534,7 +531,6 @@ export function App() {
             atomicTarget === REVIEW_LEDGER_PATH);
         if (payload.timelineSaveEcho && isProjectMetadataAtomicTemp) return;
         if (/\.html?$/i.test(payload.changed)) {
-          if (scriptVisibleRef.current) setSourceRevision((value) => value + 1);
           if (
             payload.changed !== ROOT_COMPOSITION &&
             !payload.timelineSaveEcho
@@ -1133,7 +1129,6 @@ export function App() {
                     key={project.id}
                     projectId={project.id}
                     transcriptVersion={projectDocument.transcriptVersion}
-                    revision={sourceRevision}
                     visible={leftOpen && leftPanel === "script"}
                     onChange={refreshDocument}
                     onSeek={seek}
