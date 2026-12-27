@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { ProjectSchema } from "../src/shared/project";
+import { ProjectSchema, SourceSchema } from "../src/shared/project";
 import { expect, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
@@ -871,29 +871,52 @@ test("a pending restore stays on the edited word and rolls back if saving fails"
 }) => {
   const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
   await waitForPreview(page);
+  const downloads: string[] = [];
+  page.on("request", (req) => {
+    if (
+      req.method() === "GET" &&
+      new URL(req.url()).pathname.endsWith("/source")
+    )
+      downloads.push(req.url());
+  });
   const delta = panel.getByRole("button", { name: "delta", exact: true });
   await delta.click({ modifiers: ["Shift"] });
   await expect(delta).toHaveClass(/word-cut/);
 
-  const reject = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
   const cuts = "**/transcripts/*/cuts";
   await page.route(cuts, async (route) => {
-    await reject.promise;
-    await route.fulfill({ status: 409, json: { error: "The clip changed." } });
+    await resume.promise;
+    await route.continue();
   });
   const saving = page.waitForRequest(cuts);
   await delta.click({ modifiers: ["Shift"] });
-  await saving;
+  const restore = await saving;
   await expect(delta).toHaveCSS("text-decoration-line", "none");
   const echo = panel.getByRole("button", { name: "echo", exact: true });
   await echo.click();
   await expect(echo).toHaveAttribute("aria-pressed", "true");
   await expect(delta).toHaveCSS("text-decoration-line", "none");
 
-  reject.resolve();
-  await expect(panel.getByRole("alert")).toContainText("The clip changed.");
+  // Another writer gets there first. Script must guard both saves without
+  // transferring the whole composition to get its version.
+  const path = restore.url().split("/transcripts/")[0] + "/source";
+  const source = SourceSchema.parse(await (await request.get(path)).json());
+  const outside = await request.put(path, {
+    data: {
+      path: source.path,
+      content: source.content + "<!-- outside edit -->",
+      expectedVersion: source.version,
+    },
+  });
+  resume.resolve();
+  expect(outside.ok(), await outside.text()).toBe(true);
+  await expect(panel.getByRole("alert")).toContainText(
+    "The composition changed.",
+  );
   await expect(delta).toHaveCSS("text-decoration-line", "line-through");
   await expect(echo).toHaveAttribute("aria-pressed", "true");
+  expect(downloads).toEqual([]);
 });
 
 test("Shift-drag follows a cut in another timeline and waits for it before playing", async ({

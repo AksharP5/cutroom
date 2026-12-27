@@ -29,7 +29,6 @@ import { z } from "zod";
 import {
   MediaListSchema,
   RunningWorkSchema,
-  SourceSchema,
   TranscriptEditSchema,
   TranscriptFillSchema,
   TranscriptImportedSchema,
@@ -77,7 +76,7 @@ import {
 import type { ReadCache } from "../api";
 import { fetchMediaReady, mediaAssetUrl } from "../mediaAsset";
 import { sameValue } from "../edit/anchors";
-import { openComposition } from "../edit/compositions";
+import { openComposition, readTimelineRevision } from "../edit/compositions";
 import { queueNoteChange, scriptEdits } from "../edit/noteStore";
 import { previewCaption } from "../edit/preview";
 import {
@@ -1668,9 +1667,9 @@ export const ScriptPanel = memo(function ScriptPanel({
           : undefined;
       // An Undo pressed before the reply waits for it, so it takes back this cut.
       const edit = queueNoteChange(projectId, async () => {
-        const source = await api(
-          `/projects/${projectId}/source?path=${encodeURIComponent(active.sourceFile)}`,
-          SourceSchema,
+        const { source } = await readTimelineRevision(
+          projectId,
+          active.sourceFile,
         );
         let entry: string | null = null;
         const { fps, frame } = transport.use.getState();
@@ -1688,7 +1687,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           json("POST", {
             ...input,
             ...(wordIds.length && { wordIds }),
-            expectedVersion: source.version,
+            expectedVersion: source,
             captionTimes: [
               frameTime(frame, fps),
               word?.timelineStart ?? [],
