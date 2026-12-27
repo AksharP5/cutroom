@@ -207,7 +207,7 @@ type ScheduledSourceBase = {
   dipNode?: GainNode;
   dipping?: boolean;
   /** Opens and closes a routed element's sound at its clip's edges, in context time. */
-  gate?: { node: GainNode; opensAt: number | null; closesAt: number | null };
+  gate?: { node: GainNode; opensAt: number | null; closesAt: number | null; paired?: boolean };
   compositionStart: number;
   mediaStart: number;
   scheduledAt: number;
@@ -249,6 +249,7 @@ const DIP_SECONDS = 0.015;
 const SILENCE_SECONDS = 0.003;
 const MAX_HOLD_BACK_SECONDS = 1;
 const GATE_RAMP_SECONDS = 0.003;
+const RENDER_QUANTUM_FRAMES = 128;
 /** An edge this close stays where it was booked: what reads its time again is no more exact. */
 const GATE_SETTLED_SECONDS = 0.03;
 /** What a stopped element still had to play is over by then. */
@@ -859,6 +860,14 @@ export class WebAudioTransport {
     return held;
   }
 
+  /** Seconds left on the audio clock until the cut, for the sound taking over there. */
+  pairClose(el: HTMLMediaElement): number | undefined {
+    const gate = this._activeSources.find((s) => s.el === el)?.gate;
+    if (!gate || gate.closesAt === null || !this._ctx) return;
+    gate.paired = true;
+    return Math.max(0, gate.closesAt - this._ctx.currentTime);
+  }
+
   /** The last node an element's sound passes before the graph of its clip. */
   private outputOf(el: HTMLMediaElement, sourceNode: AudioNode): AudioNode {
     return this._holdBacks.get(el)?.node ?? sourceNode;
@@ -879,18 +888,23 @@ export class WebAudioTransport {
     if (!this._ctx || !gate) return;
     if (opensIn !== null) this.delayLine(source);
     const now = this._ctx.currentTime;
-    const book = (booked: number | null, seconds: number | null) =>
-      booked !== null && Math.abs(booked - now) < GATE_SETTLED_SECONDS
-        ? booked
-        : seconds === null
-          ? null
-          : now + seconds;
+    const book = (booked: number | null, seconds: number | null, paired = false) => {
+      if (booked !== null && Math.abs(booked - now) < GATE_SETTLED_SECONDS) return booked;
+      if (seconds === null) return null;
+      const at = now + seconds;
+      // Once both sounds share a cut, move it only for a new edit or seek, not clock jitter.
+      if (paired && booked !== null && Math.abs(booked - at) < GATE_SETTLED_SECONDS) return booked;
+      return at;
+    };
     const opensAt = book(gate.opensAt, opensIn);
-    const closesAt = book(gate.closesAt, closesIn);
+    // The media clock can report a position from inside the block already being rendered.
+    const margin = finishAtClose ? RENDER_QUANTUM_FRAMES / this._ctx.sampleRate : 0;
+    const closesAt = book(gate.closesAt, closesIn === null ? null : closesIn - margin, gate.paired);
     const moved = (from: number | null, to: number | null) =>
       from === null || to === null ? from !== to : Math.abs(from - to) > 0.001;
     if (!moved(gate.opensAt, opensAt) && !moved(gate.closesAt, closesAt)) return;
     gate.opensAt = opensAt;
+    if (gate.closesAt !== closesAt) gate.paired = false;
     gate.closesAt = closesAt;
     const { gain } = gate.node;
     gain.cancelScheduledValues(0);

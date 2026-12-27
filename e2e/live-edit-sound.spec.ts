@@ -16,6 +16,7 @@ interface Heard {
   time: number;
   source: number;
   leak: boolean;
+  afterStall: boolean;
   /** Where in the footage the one video HyperFrames shows is, or null without exactly one. */
   picture: number | null;
 }
@@ -32,16 +33,18 @@ async function open(
     speeds = false,
     voiceover = false,
     silentChannel,
+    busyAt,
   }: {
     gpu?: boolean;
     speeds?: boolean;
     voiceover?: boolean;
     silentChannel?: "left" | "right";
+    busyAt?: number;
   } = {},
 ) {
   // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
-  const playback = { gpu, silentChannel };
-  await page.addInitScript(({ gpu, silentChannel }) => {
+  const playback = { gpu, silentChannel, busyAt };
+  await page.addInitScript(({ gpu, silentChannel, busyAt }) => {
     if (window === window.top) {
       localStorage.setItem("cutroom.footagePipeline", String(gpu));
       const heard: object[] = [];
@@ -57,6 +60,7 @@ async function open(
             time: data.time,
             source: data.heardSource,
             leak: data.leak,
+            afterStall: data.afterStall,
             picture: data.picture,
           });
       });
@@ -97,6 +101,16 @@ async function open(
         }
       ).__player;
       if (!player?.isPlaying()) return;
+      const time = player.getTime();
+      const afterStall =
+        busyAt !== undefined && time >= busyAt - 0.1 && time < busyAt;
+      if (afterStall) {
+        // Leave the page busy through the cut. On return the analyser holds
+        // only the last 85 ms, all from after the cut.
+        busyAt = undefined;
+        const until = performance.now() + 200;
+        while (performance.now() < until);
+      }
       const shown = [...document.querySelectorAll("video")].filter(
         (video) =>
           getComputedStyle(video).visibility !== "hidden" &&
@@ -117,6 +131,7 @@ async function open(
             heardSource: (hertz - 400) / 100,
             picture,
             time: player.getTime(),
+            afterStall,
             leak: !!probe && samples.some((value) => Math.abs(value) > 1e-6),
           },
           "*",
@@ -404,42 +419,50 @@ for (const key of ["l", "/", "Space"]) {
   });
 }
 
-test("Undo keeps the saved WAV splice out of playback, even when starting just before it", async ({
-  page,
-  request,
-}) => {
-  const { select, seek, playPast, heard, allowPages } = await open(
+for (const saved of ["before", "after"]) {
+  test(`Undo keeps the saved WAV splice out of playback when the save finishes ${saved} the cut`, async ({
     page,
     request,
-    {
-      silentChannel: "right",
-    },
-  );
-  await allowPages();
-  await select("c");
-  await page.keyboard.press("Delete");
-  // The new page plays all 37 seconds through one element, jumping to source 14 s at 11 s.
-  await expect(
-    page.frameLocator("iframe[data-live]").locator("#a-sound"),
-  ).toHaveJSProperty("duration", 37);
-  await seek("00001015");
-  const save = Promise.withResolvers<void>();
-  await page.route("**/history/undo", async (route) => {
-    await save.promise;
-    await route.continue();
+  }) => {
+    const { select, seek, playPast, heard, allowPages } = await open(
+      page,
+      request,
+      {
+        silentChannel: "right",
+        busyAt: 11,
+      },
+    );
+    await allowPages();
+    await select("c");
+    await page.keyboard.press("Delete");
+    // The new page plays all 37 seconds through one element, jumping to source 14 s at 11 s.
+    await expect(
+      page.frameLocator("iframe[data-live]").locator("#a-sound"),
+    ).toHaveJSProperty("duration", 37);
+    await seek("00001015");
+    const save = Promise.withResolvers<void>();
+    await page.route("**/history/undo", async (route) => {
+      await save.promise;
+      await route.continue();
+    });
+    try {
+      await page.keyboard.press("Control+z");
+      await page.keyboard.press("l");
+      if (saved === "before") {
+        await playPast(10.5);
+        save.resolve();
+      }
+      await playPast(12);
+      const restored = (await heard()).filter(({ time }) => time < 13.5);
+      expect(restored.some(({ time }) => time > 11.5)).toBe(true);
+      expect(misplaced(restored, () => 0)).toEqual([]);
+      expect(restored.some(({ afterStall }) => afterStall)).toBe(true);
+      expect(restored.some(({ leak }) => leak)).toBe(false);
+    } finally {
+      save.resolve();
+    }
   });
-  try {
-    await page.keyboard.press("Control+z");
-    await page.keyboard.press("l");
-    await playPast(12);
-    const restored = (await heard()).filter(({ time }) => time < 13.5);
-    expect(restored.some(({ time }) => time > 11.5)).toBe(true);
-    expect(misplaced(restored, () => 0)).toEqual([]);
-    expect(restored.some(({ leak }) => leak)).toBe(false);
-  } finally {
-    save.resolve();
-  }
-});
+}
 
 test("without GPU playback a new start waits for the cut, even after the normal one-second wait", async ({
   page,

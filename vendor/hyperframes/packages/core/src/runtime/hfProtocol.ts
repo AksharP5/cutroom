@@ -74,6 +74,8 @@ export interface HfProtocol {
   silenceSounds?: (els: ReadonlySet<HTMLMediaElement>) => void;
   /** Cutroom: lets a rolling sound be heard in the mix before it joins the page, or stops that. */
   hearSound?: (el: HTMLMediaElement, heard: boolean) => void;
+  /** Which position in a rolling file is reaching the mixer, including any delay for an early start. */
+  soundTime?: (el: HTMLMediaElement) => number;
   /** Lets media play while the transport is paused, out of the runtime's reach; always release. */
   leasePausedMedia?: (el: HTMLMediaElement) => void;
   releasePausedMedia?: (el: HTMLMediaElement) => void;

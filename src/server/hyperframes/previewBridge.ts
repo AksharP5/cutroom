@@ -106,6 +106,7 @@ interface PreviewWindow extends DiagnosticWindow {
     silenceSounds?: (elements: ReadonlySet<HTMLAudioElement>) => void;
     /** Lets a rolling sound be heard in the mix before it joins, or stops that. */
     hearSound?: (element: HTMLAudioElement, heard: boolean) => void;
+    soundTime?: (element: HTMLAudioElement) => number;
     joinSounds?: (
       update: {
         removed: HTMLAudioElement[];
@@ -3002,6 +3003,10 @@ function installPreviewBridge(
     for (const { id, values } of sounds) {
       const element = current.get(id);
       if (!element) continue;
+      // A joined file stops at its splice. Extending the tag for one of
+      // its clips cannot make the file play the restored words after it.
+      if (element === audioRun?.owner || audioRun?.followers.has(element))
+        continue;
       const start = Number(element.dataset.start);
       let end = endOf(values);
       if (
@@ -3237,10 +3242,17 @@ function installPreviewBridge(
     unload(loaded);
     return null;
   };
+  const soundTime = (audio: HTMLAudioElement) =>
+    win.__hf?.soundTime?.(audio) ?? audio.currentTime;
   /** How far ahead of playback a sound rests before it starts, which gives a loaded one time to seek. */
   const ROLL_LEAD = 0.05;
   /** The same for one that missed its start, and how soon a coming sound has to be ready. */
   const RESTART_LEAD = 0.3;
+  /** Book both sides of an upcoming splice before a busy page can miss the cut. */
+  const CUE_LEAD = 0.15;
+  const followsRun = (audio: HTMLAudioElement, start: number) =>
+    audioRun?.end === start &&
+    audioRun.owner.dataset.trackIndex === audio.dataset.trackIndex;
   /** How far a rolling sound may be off the playhead when it joins. */
   const IN_STEP = 0.03;
   /** The same while it is brought closer, heard already: a gap is far easier to hear than this. */
@@ -3305,17 +3317,21 @@ function installPreviewBridge(
       const now = time();
       if (end <= now || start > now + STEADY_SECONDS + RESTART_LEAD)
         return true;
-      const audio = loaded.get(sound.id) ?? load(sound, now + ROLL_LEAD);
+      const audio =
+        loaded.get(sound.id) ??
+        load(sound, start > now ? start : now + ROLL_LEAD);
       if (!audio) return false;
       if (audio.error) return true;
       if (audio.seeking || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
         return false;
-      if (start > now) return true;
+      // Keep the sound booked against the joined file's own clock through
+      // the splice, even if the save comes back just before it.
+      if (start > now) return !expected || !followsRun(audio, start);
       const rate = Number(audio.getAttribute("data-playback-rate") ?? 1);
       const late =
         now -
         start -
-        (audio.currentTime - Number(sound.values["data-media-start"] ?? 0)) /
+        (soundTime(audio) - Number(sound.values["data-media-start"] ?? 0)) /
           rate;
       // Loaded, a sound skips ahead much faster than its first part took to arrive.
       if (audio.paused && Math.abs(late) > ROLL_LEAD && !placed.has(audio)) {
@@ -3444,30 +3460,41 @@ function installPreviewBridge(
     win.__hf?.silenceSounds?.(gone);
     for (const [id, element] of [...earlySounds, ...rollingSounds]) {
       const sound = sounds.find((sound) => sound.id === id);
+      if (!sound) {
+        quietEarly(element);
+        continue;
+      }
+      const cue =
+        time < sound.start &&
+        followsRun(element, sound.start) &&
+        sound.start - time <= CUE_LEAD &&
+        element.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+      const at = cue ? sound.start : time;
       const heard =
-        !!sound &&
         !!win.__player?.isPlaying() &&
         !element.isConnected &&
-        !element.paused &&
+        (cue || !element.paused) &&
         !element.seeking &&
         !element.hasAttribute("data-automation") &&
         !element.hasAttribute("data-cutroom-version-owner") &&
-        time >= sound.start &&
-        time < sound.start + sound.duration &&
+        at >= sound.start &&
+        at < sound.start + sound.duration &&
         Math.abs(
-          (element.currentTime - sound.mediaStart) / sound.rate -
-            (time - sound.start),
+          (soundTime(element) - sound.mediaStart) / sound.rate -
+            (element.paused ? 0 : time - sound.start),
         ) < HEARD_STEP &&
         !audio.some(
           (playing) =>
-            time >= Number(playing.dataset.start) &&
-            time < endOfSound(playing) &&
-            playsSound(placement(playing), sound, time),
+            at >= Number(playing.dataset.start) &&
+            at < endOfSound(playing) &&
+            playsSound(placement(playing), sound, at),
         );
       if (!heard) quietEarly(element);
       else if (!heardEarly.has(element)) {
         heardEarly.add(element);
         win.__hf?.hearSound?.(element, true);
+        if (cue && element.paused)
+          void element.play().catch(() => quietEarly(element));
       }
     }
     return gone.size ? gone : undefined;
@@ -3616,6 +3643,28 @@ function installPreviewBridge(
     unload(rolling);
     if (playRequested)
       void loadMovedSounds(ready, () => early === earlySounds, early);
+  };
+  /** A start a frame before a splice can leave less time than the first seek needs. */
+  const waitForSplice = () => {
+    if (!expected || !audioRun) return;
+    const lead = audioRun.end - (win.__player?.getTime() ?? 0);
+    if (lead <= 0 || lead > CUE_LEAD) return;
+    const next = [...earlySounds.values()].find((el) =>
+      followsRun(el, Number(el.dataset.start)),
+    );
+    if (
+      !next ||
+      next.error ||
+      (!next.seeking && next.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA)
+    )
+      return;
+    const signal = AbortSignal.timeout(ROLL_LEAD * 1000);
+    return new Promise<void>((resolve) => {
+      const done = () => resolve();
+      signal.addEventListener("abort", done, { once: true });
+      for (const event of ["canplay", "error", "emptied"])
+        next.addEventListener(event, done, { signal });
+    });
   };
   /** Takes the sounds a request names, or those an Undo goes back to; false when the page keeps its own. */
   const takeSounds = async (data: object, signature: unknown) => {
@@ -7941,7 +7990,16 @@ function installPreviewBridge(
           playRequested = true;
           if ("expected" in data)
             expectSounds(data.expected as ExpectedLine | undefined);
+          const waiting = waitForSplice();
+          if (waiting) {
+            const turn = plays;
+            const before = seeks;
+            await waiting;
+            if (retired || !playRequested || turn !== plays || before !== seeks)
+              break;
+          }
           win.__player?.play();
+          if (expected) silenceGone();
           adjustment?.play(() => playRequested);
           syncAudioResidency();
           observePlaying();
