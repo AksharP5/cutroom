@@ -8,6 +8,11 @@ import type { MediaService, SoundOptions } from "../media/service";
 
 /** The query that asks for a preview video's sound alone. */
 export const SOUND_PARAM = "cutroom-sound";
+/**
+ * Chromium leaves a response open once it has buffered enough, and allows a page six connections.
+ * It always reads this much, so buffered clips never keep the next one waiting.
+ */
+const OPEN_SOUND_RANGE_BYTES = 1024 * 1024;
 /** An authored `<audio>` src as the preview serves it, for a video whose sound it copies. */
 export const soundSrc = (src: string) => `${src}?${SOUND_PARAM}=1`;
 
@@ -35,14 +40,20 @@ export async function soundResponse(
   media: Pick<MediaService, "sound">,
   project: Project,
   path: string,
+  range?: string,
 ) {
   const sound = await previewSound(media, project, path).catch(() => null);
   if (!sound?.artifact) return null;
-  return new Response(Bun.file(sound.artifact), {
-    headers: {
-      "content-type": sound.format === "wav" ? "audio/wav" : "audio/mp4",
-    },
+  const file = Bun.file(sound.artifact);
+  const headers = new Headers({
+    "Accept-Ranges": "bytes",
+    "Content-Type": sound.format === "wav" ? "audio/wav" : "audio/mp4",
   });
+  const start = Number(/^bytes=(\d+)-$/.exec(range ?? "")?.[1] ?? NaN);
+  if (!(start < file.size)) return new Response(file, { headers });
+  const end = Math.min(file.size, start + OPEN_SOUND_RANGE_BYTES);
+  headers.set("Content-Range", `bytes ${start}-${end - 1}/${file.size}`);
+  return new Response(file.slice(start, end), { status: 206, headers });
 }
 
 /**

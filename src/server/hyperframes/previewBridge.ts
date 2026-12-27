@@ -2331,7 +2331,7 @@ function installPreviewBridge(
       sourceSeeks.delete(video);
       if (preload === null) video.removeAttribute("preload");
       else video.setAttribute("preload", preload);
-      if (pipelineActive && drawnByPipeline(video)) park(video);
+      if (pipelineActive && needsNoFile(video)) park(video);
     }
     editPreloads.clear();
   };
@@ -2513,6 +2513,9 @@ function installPreviewBridge(
     media.getAttribute("data-hf-id");
   const drawnByPipeline = (media: HTMLMediaElement) =>
     pipelineDrawn.has(clipId(media) ?? "");
+  /** A video on a track that is off shows nothing, so Play must not wait for its file either. */
+  const needsNoFile = (video: HTMLVideoElement) =>
+    drawnByPipeline(video) || video.hasAttribute("data-hidden");
   const writePipelineSheet = () => {
     // Ids reach the selector escaped, as CSS strings.
     const drawn = [...pipelineDrawn].flatMap((id) => [
@@ -3473,7 +3476,7 @@ function installPreviewBridge(
         if (
           node instanceof HTMLVideoElement &&
           node.isConnected &&
-          drawnByPipeline(node)
+          needsNoFile(node)
         )
           park(node);
     }
@@ -3483,7 +3486,7 @@ function installPreviewBridge(
     if (!pipelineActive) return false;
     let released = false;
     for (const video of rootMedia("video"))
-      if (drawnByPipeline(video) && !editPreloads.has(video)) park(video);
+      if (needsNoFile(video) && !editPreloads.has(video)) park(video);
       else if (parked.has(video)) {
         unpark(video, false);
         released = true;
