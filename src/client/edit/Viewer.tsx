@@ -1648,11 +1648,6 @@ export function Viewer({
   useLayoutEffect(() => {
     const closing = new AbortController();
     transport.waitToStart((quick) => {
-      if (owner.current.needsPage) {
-        const wait = (replacement.current ??= Promise.withResolvers<boolean>());
-        loadRequiredPage();
-        return { required: wait.promise };
-      }
       if (scriptRevision === "saving" || scriptRevision > scriptReady.current) {
         if (
           failedRevision.current === shownRevision.current &&
@@ -1676,6 +1671,11 @@ export function Viewer({
               : start.promise,
           ),
         };
+      }
+      if (owner.current.needsPage) {
+        const wait = (replacement.current ??= Promise.withResolvers<boolean>());
+        loadRequiredPage();
+        return { required: wait.promise };
       }
       const native = !usePipeline.getState().active;
       if (!native && (quick || !timingEligible.current)) return null;
@@ -1732,6 +1732,7 @@ export function Viewer({
         await refresh.current?.idle();
       })();
     });
+    if (scriptRevision === "saving") transport.waitForEdit();
     return () => {
       closing.abort();
       transport.waitToStart(null);
