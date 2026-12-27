@@ -137,14 +137,18 @@ test("an agent's level change on a playing linked clip, and its Undo, keep the p
       .locator("iframe[data-live]")
       .contentFrame()
       .locator("audio#camera-sound");
-    // The first preview picks up both WAVs without the user reopening the project.
+    // The crossfade keeps the camera clips separate. The hard cut on the
+    // screen recording plays through one stream of the prepared WAV.
     await expect(voice).toHaveAttribute(
       "src",
       "assets/camera.mkv?cutroom-sound=1",
     );
     await expect(
       page.frameLocator("iframe[data-live]").locator("audio#screen-sound"),
-    ).toHaveAttribute("src", "assets/screen.mkv?cutroom-sound=1");
+    ).toHaveAttribute(
+      "src",
+      /\/assets\/screen\.mkv\?cutroom-sound=1&.*cutroom-pcm=/,
+    );
     await waitForPreview(page, { timing: true });
     await expect(page.locator(".edit-stage")).toHaveAttribute(
       "data-pipeline",

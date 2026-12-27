@@ -9,6 +9,7 @@ import {
 } from "../../shared/timeline/piece";
 import { readFadeSeconds } from "@hyperframes/core/audio-fade";
 import { mediaFingerprint } from "../media/cacheKeys";
+import { isMkvRecording } from "../media/input";
 import { fingerprint } from "./previewTiming";
 
 const HEADER_LIMIT = 4096;
@@ -78,8 +79,7 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
     const from = frame(values["data-media-start"] ?? "0");
     if (
       !src ||
-      !/\.wav$/i.test(src) ||
-      /[?#]/.test(src) ||
+      !/^[^?#]+(?:\.wav|\.mkv\?cutroom-sound=1)$/i.test(src) ||
       !group ||
       (track && (track.src !== src || track.group !== group)) ||
       node.childNodes.length ||
@@ -124,10 +124,11 @@ export function pcmTrack(timing: PreviewTiming, dependencies: string) {
 
 type Offer = NonNullable<ReturnType<typeof pcmTrack>>;
 type Read = (first: number, last: number) => Promise<Response> | Response;
+type SoundCopy = () => Promise<string | null | undefined>;
 const identity = async (path: string) =>
   mediaFingerprint(path, await stat(path, { bigint: true }));
 
-async function bytes(read: Read, first: number, last: number, size: number) {
+async function range(read: Read, first: number, last: number, size: number) {
   const response = await read(first, last);
   if (
     response.status !== 206 ||
@@ -138,32 +139,59 @@ async function bytes(read: Read, first: number, last: number, size: number) {
     await response.body?.cancel();
     throw new Error("The preview could not read the WAV range.");
   }
-  const buffer = Buffer.from(await response.arrayBuffer());
+  return response;
+}
+
+async function bytes(
+  read: Read | string,
+  first: number,
+  last: number,
+  size: number,
+) {
+  const body =
+    typeof read === "string"
+      ? Bun.file(read).slice(first, last + 1)
+      : await range(read, first, last, size);
+  const buffer = Buffer.from(await body.arrayBuffer());
   if (buffer.length !== last - first + 1)
     throw new Error("Incomplete WAV range.");
   return buffer;
 }
 
-async function openTrack(track: Offer, path: string, read: Read) {
+async function openTrack(
+  track: Offer,
+  path: string,
+  read: Read,
+  soundCopy: SoundCopy,
+) {
   const stamp = await identity(path);
   const info = await Bun.file(path).stat();
-  const size = info.size;
   if (
-    size < HEADER_LIMIT ||
     track.dependency !==
-      fingerprint(
-        track.file,
-        `${size}\0`,
-        `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
-      )
+    fingerprint(
+      track.file,
+      `${info.size}\0`,
+      `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+    )
   )
     return;
-  const wav = await bytes(read, 0, HEADER_LIMIT - 1, size);
+  // A camera clip still names its MKV. Only the WAV pinned by the preview
+  // has the samples on the source clock, and both files must stay current.
+  const recording = isMkvRecording(track.file);
+  const copy = recording ? await soundCopy() : undefined;
+  if (recording && !copy) return;
+  const copyStamp = copy ? await identity(copy) : undefined;
+  const current = async () =>
+    stamp === (await identity(path)) &&
+    (!copy || copyStamp === (await identity(copy)));
+  const size = copy ? Bun.file(copy).size : info.size;
+  if (size < HEADER_LIMIT) return;
+  const wav = await bytes(copy ?? read, 0, HEADER_LIMIT - 1, size);
   const channels = wav.readUInt16LE(22);
   const stride = wav.readUInt16LE(32);
   const bits = wav.readUInt16LE(34);
   if (
-    stamp !== (await identity(path)) ||
+    !(await current()) ||
     wav.toString("latin1", 0, 4) !== "RIFF" ||
     wav.readUInt32LE(4) + 8 !== size ||
     wav.toString("latin1", 8, 16) !== "WAVEfmt " ||
@@ -216,6 +244,7 @@ async function openTrack(track: Offer, path: string, read: Read) {
   wav.writeUInt32LE(total - offset, offset - 4);
   const key = createHash("sha256")
     .update(stamp)
+    .update(copyStamp ?? "")
     .update(track.revision)
     .update(track.index)
     .digest("hex");
@@ -223,7 +252,8 @@ async function openTrack(track: Offer, path: string, read: Read) {
     track,
     path,
     key,
-    stamp,
+    current,
+    copy,
     total,
     size,
     header: wav.subarray(0, offset),
@@ -235,9 +265,8 @@ type Run = NonNullable<Awaited<ReturnType<typeof openTrack>>>;
 export type PcmPreview = { offered?: Offer; active?: Run };
 
 async function stream(run: Run, range: string | null, read: Read) {
-  const { track, header, stride, total, size, stamp, path } = run;
-  if ((await identity(path)) !== stamp)
-    return new Response(null, { status: 409 });
+  const { track, header, stride, total, size, current, copy } = run;
+  if (!(await current())) return new Response(null, { status: 409 });
   const match = range?.match(/^bytes=(\d*)-(\d*)$/);
   const first = match?.[1]
     ? Number(match[1])
@@ -270,10 +299,12 @@ async function stream(run: Run, range: string | null, read: Read) {
         const hi = Math.min(end, header.length + piece.end * stride);
         if (lo >= hi) continue;
         const delta = (piece.from - piece.start) * stride;
-        chunks.push(await bytes(read, lo + delta, hi - 1 + delta, size));
+        chunks.push(
+          await bytes(copy ?? read, lo + delta, hi - 1 + delta, size),
+        );
       }
       // Check after reading too: never send a chunk assembled across a file replacement.
-      if ((await identity(path)) !== stamp)
+      if (!(await current()))
         throw new Error("The WAV changed during playback.");
       controller.enqueue(Buffer.concat(chunks));
       position = end;
@@ -292,13 +323,16 @@ export async function pcmResponse(
   url: URL,
   request: Request,
   read: Read,
+  soundCopy: SoundCopy,
 ) {
   const revision = url.searchParams.get("cutroom-pcm-plan");
   if (revision !== null) {
     const offer = document.offered;
     if (!offer || offer.file !== asset || offer.revision !== revision)
       return new Response(null, { status: 204 });
-    const run = await openTrack(offer, path, read).catch(() => undefined);
+    const run = await openTrack(offer, path, read, soundCopy).catch(
+      () => undefined,
+    );
     if (!run || document.offered !== offer)
       return new Response(null, { status: 204 });
     document.active = run;

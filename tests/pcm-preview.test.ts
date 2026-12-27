@@ -195,6 +195,93 @@ test("the preview joins cuts at whole-sample frame times and leaves partial samp
   }
 });
 
+test("a hard cut in a camera recording plays the kept samples of its prepared WAV", async () => {
+  const fixture = await projectFixture();
+  const { store, review, app } = fixture;
+  const media = createMediaService({});
+  const editor = createHyperframesApi(store, review, media);
+  app.route("/api", editor);
+  try {
+    const project = await store.create({
+      name: "Interview",
+      width: 320,
+      height: 240,
+      duration: 2,
+    });
+    const name = "Test camera.mkv";
+    const path = join(project.path, name);
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=s=160x90:r=60:d=3",
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc=sin(400*t*t)|cos(950*t):d=3:s=48000",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-c:a",
+      "pcm_s24le",
+      path,
+    ]);
+    const src = encodeURIComponent(name);
+    await writeFile(
+      join(project.path, "index.html"),
+      `<!doctype html><html><head></head><body><main data-no-timeline data-composition-id="main" data-width="320" data-height="240" data-fps="60" data-duration="2">
+        <audio id="left" data-track-index="1" data-start="0" data-duration="1" src="${src}"></audio>
+        <audio id="right" data-track-index="1" data-start="1" data-duration="1" data-media-start="2" src="${src}"></audio>
+      </main></body></html>`,
+    );
+    const deadline = performance.now() + 5000;
+    let copy = await media.sound(project, name);
+    while (!copy?.artifact && performance.now() < deadline) {
+      await Bun.sleep(10);
+      copy = await media.sound(project, name);
+    }
+    if (!copy?.artifact) throw new Error("The camera WAV was not prepared.");
+    const wav = await readFile(copy.artifact);
+    const start = wav.indexOf("data") + 8;
+    const redirect = await app.request(
+      `/api/projects/${project.id}/isolated-preview?document=camera`,
+    );
+    const page = redirect.headers.get("location")!;
+    const navigation = await app.request(page, {
+      headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+    });
+    const html = await navigation.text();
+    expect(html).toContain(`src="${src}?cutroom-sound=1"`);
+    const revision = /"revision":"([0-9a-f]{64})"/.exec(html)?.[1];
+    const asset = `${page.split("?")[0]}/${src}?cutroom-sound=1&document=camera`;
+    const plan = await app.request(`${asset}&cutroom-pcm-plan=${revision}`);
+    expect(plan.status).toBe(200);
+    const { key } = z.object({ key: z.string() }).parse(await plan.json());
+    const at = start + 48000 * 6;
+    const read = () =>
+      app.request(`${asset}&cutroom-pcm=${key}`, {
+        headers: { range: `bytes=${at - 24}-${at + 23}` },
+      });
+    const slice = await read();
+    expect(slice.status).toBe(206);
+    expect(Buffer.from(await slice.arrayBuffer())).toEqual(
+      Buffer.concat([
+        wav.subarray(at - 24, at),
+        wav.subarray(start + 96000 * 6, start + 96000 * 6 + 24),
+      ]),
+    );
+    await writeFile(path, "replacement");
+    expect((await read()).status).toBe(409);
+  } finally {
+    await editor.dispose();
+    await media.dispose();
+    await fixture.close();
+  }
+}, 10000);
+
 test("a 24-bit WAV with saved routing plays the original samples across a split on first open", async () => {
   const fixture = await projectFixture();
   const { store, review, app, request } = fixture;

@@ -218,7 +218,12 @@ import type { SceneLayouts } from "./sceneLayouts";
 import { prepareRampExport } from "./rampExport";
 import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { mixSceneSound } from "./sceneSound";
-import { SOUND_PARAM, soundPreview, soundResponse } from "./soundPreview";
+import {
+  SOUND_PARAM,
+  previewSound,
+  soundPreview,
+  soundResponse,
+} from "./soundPreview";
 import { frameTime, toFrames, toSeconds } from "../../shared/timeline/apply";
 import { sceneExport } from "./sceneExport";
 import { formatTimecode } from "../../shared/timeline/timecode";
@@ -2768,6 +2773,11 @@ export function createHyperframesApi(
                 headers,
                 signal: c.req.raw.signal,
               });
+            },
+            async () => {
+              if (!media || url.searchParams.get(SOUND_PARAM) !== "1") return;
+              const sound = await previewSound(media, project, parts.join("/"));
+              if (sound?.format === "wav") return sound.artifact;
             },
           );
           isolate(result.headers);
