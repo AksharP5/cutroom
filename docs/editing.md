@@ -29,8 +29,8 @@ Click the Cutroom logo to go to Home, with all your projects. Use the project me
 
 The bar under the picture reads left to right:
 
-1. The clock, the video's length, and Timeline or Source, which narrow windows show as icons.
-2. Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the volume, the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
+1. The clock, the video's length, and Timeline or Source. In narrow windows the length sits below the clock and the view switch uses icons.
+2. **Loop** (Ctrl+/), then Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the volume, the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
 3. Select, Trim and Blade, **Add title**, snapping, linked selection and timeline zoom.
 4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, Zoom to selection, track heights or Mixer. A narrow bar drops the zoom slider first; Ctrl+= and Ctrl+- still zoom. Then the volume slider opens from its speaker, and Add title, the switches, the tools and Fullscreen move into More, in that order.
 

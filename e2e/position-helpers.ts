@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { expect } from "./fixtures";
 
@@ -68,4 +68,36 @@ export async function waitFrames(page: Page, count = 2) {
         requestAnimationFrame(() => resolve()),
       );
   }, count);
+}
+
+/** Visible controls that spill out of the transport bar or cover another control. */
+export function transportClashes(bar: Locator) {
+  return bar.evaluate((toolbar) => {
+    const whole = toolbar.getBoundingClientRect();
+    const boxes = [
+      ...toolbar.querySelectorAll(
+        "button, input, .edit-duration, .vo-record-mark, .tl-zoom",
+      ),
+    ]
+      .map((element) => ({
+        name: element.getAttribute("aria-label") ?? element.className,
+        box: element.getBoundingClientRect(),
+      }))
+      .filter(({ box }) => box.width > 0);
+    return boxes.flatMap((a, index) => [
+      ...(a.box.left < whole.left || a.box.right > whole.right
+        ? [`${a.name} outside`]
+        : []),
+      ...boxes
+        .slice(index + 1)
+        .filter(
+          ({ box }) =>
+            a.box.left < box.right &&
+            box.left < a.box.right &&
+            a.box.top < box.bottom &&
+            box.top < a.box.bottom,
+        )
+        .map((b) => `${a.name} over ${b.name}`),
+    ]);
+  });
 }
