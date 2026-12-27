@@ -6,6 +6,7 @@ import { transport } from "../edit/transport";
 import { blurPointerButton } from "../keymap";
 import { loadChunk } from "../scrubAudio/chunks";
 import { CHUNK_SAMPLES } from "../scrubAudio/render";
+import { scriptKeys } from "./scriptKeys";
 
 type Passage = { start: number; end: number };
 
@@ -177,6 +178,7 @@ export function ListenToCut({
             ? "Hear this word in the original recording with context"
             : "Hear the selection in the original recording"
       }
+      {...scriptKeys("listen")}
     >
       {playing ? <Stop size={13} /> : <Play size={13} />}
       {playing ? "Stop" : "Listen"}

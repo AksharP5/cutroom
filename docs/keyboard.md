@@ -310,7 +310,7 @@ Linked picture and sound that have drifted apart, after an Alt-drag, an Alt+`,` 
 
 Ctrl-click adds or removes a clip, Shift-click selects through to it, Alt-click leaves linked clips out, and dragging from an empty lane draws a marquee. Click the empty time between two clips, or before a track's first clip, to select that gap.
 
-In [Script](editing.md#script), click or drag to cut words. Start on a struck word to restore instead. Esc cancels the drag. Hold Shift to select without editing, or turn off **Quick edit**. Shift-click selects through to a word. Shift+Left and Shift+Right extend the selection a word at a time. Select a pause length and press Delete or Backspace to shorten just that gap to the duration set by **Leave**. Ctrl+F there finds words in the script instead of going fullscreen.
+In [Script](editing.md#script), click or drag to cut words. Start on a struck word to restore instead. Esc cancels the drag. Hold Shift to select without editing, or turn off **Quick edit**. Shift-click selects through to a word. Shift+Left and Shift+Right extend the selection a word at a time. Select a pause length and press Delete or Backspace to shorten just that gap to the duration set by **Leave**. While words are selected, X cuts, R restores, H hides, `/` listens, T tightens pauses and Esc clears the selection. Ctrl+F there finds words in the script instead of going fullscreen.
 
 Middle-drag the ruler to pan through time. Middle-drag over the tracks to pan in both directions. Ctrl+wheel, Alt+wheel and a trackpad pinch zoom around the playhead. Shift+wheel scrolls through time and the wheel scrolls tracks.
 

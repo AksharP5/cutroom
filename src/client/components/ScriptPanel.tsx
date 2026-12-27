@@ -71,7 +71,8 @@ import {
   useTimeline,
 } from "../edit/timeline";
 import { transport, velocity } from "../edit/transport";
-import { comboOf, reachedByKeyboard, runAction } from "../keymap";
+import { comboOf, isTyping, reachedByKeyboard, runAction } from "../keymap";
+import { isScriptKey, scriptKeys } from "./scriptKeys";
 import { keepCaptionLines } from "../edit/nearbyCaptions";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
@@ -384,6 +385,10 @@ function TightenPauses({
           <button
             className="text-button"
             disabled={busy}
+            {...((selectedIds || selectedPause) && {
+              "data-tip": "Shorten the selected pauses",
+              ...scriptKeys("tighten"),
+            })}
             onClick={() => {
               onTighten(leave, edges);
               setIncluded({ opening: false, ending: false });
@@ -1605,6 +1610,30 @@ export const ScriptPanel = memo(function ScriptPanel({
           buttons.current?.[word.index]?.focus();
           return;
         }
+        const combo = comboOf(event);
+        const onScript =
+          event.target instanceof Element &&
+          !!event.target.closest("[data-word-id], [data-pause-after]");
+        if (
+          // A cut clears the selection. Another X must not go on to lift a timeline clip.
+          (hasSelection || (combo === "X" && onScript)) &&
+          isScriptKey(combo) &&
+          event.target instanceof Element &&
+          event.currentTarget.contains(event.target) &&
+          !isTyping(event.target) &&
+          !event.target.closest("[role=menu]")
+        ) {
+          // A key whose button isn't offered does nothing, rather than edit the timeline.
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat)
+            event.currentTarget
+              .querySelector<HTMLButtonElement>(
+                `.script-selection-bar [data-tip-keys="${combo}"]`,
+              )
+              ?.click();
+          return;
+        }
         if (
           !(event.key === "Delete" || event.key === "Backspace") ||
           event.target instanceof HTMLInputElement ||
@@ -1612,14 +1641,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         )
           return;
         // After playback clears a word, Delete must not fall through to a selected timeline clip.
-        if (
-          !hasSelection &&
-          !(
-            event.target instanceof Element &&
-            event.target.closest("[data-word-id], [data-pause-after]")
-          )
-        )
-          return;
+        if (!hasSelection && !onScript) return;
         event.preventDefault();
         event.stopPropagation();
         if (selectedPause) {
@@ -2171,6 +2193,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               className="icon-button"
               aria-label="Clear"
               data-tip="Clear selection"
+              {...scriptKeys("clear")}
               onClick={() => setSelected([])}
             >
               <X size={14} />
@@ -2182,6 +2205,8 @@ export const ScriptPanel = memo(function ScriptPanel({
                 <button
                   className="text-button"
                   disabled={busy}
+                  data-tip="Cut selected words"
+                  {...scriptKeys("cut")}
                   onClick={() => void cut({ action: "cut" })}
                 >
                   Cut{removed > 0 ? ` ${kept}` : ""}
@@ -2207,6 +2232,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                   className="text-button"
                   disabled={busy}
                   data-tip="Hide selected cut words in Script"
+                  {...scriptKeys("hide")}
                   onClick={() => {
                     rememberPosition(true);
                     hidden.hide(selectedWords);
@@ -2220,6 +2246,8 @@ export const ScriptPanel = memo(function ScriptPanel({
                 <button
                   className="text-button"
                   disabled={busy}
+                  data-tip="Restore selected cut words"
+                  {...scriptKeys("restore")}
                   onClick={() => void cut({ action: "restore" })}
                 >
                   Restore{kept > 0 ? ` ${removed}` : ""}
