@@ -55,8 +55,17 @@ export function loadUsedLibrary(projectId: string) {
     `/projects/${encodeURIComponent(projectId)}/library/used`,
     z.object({ names: z.array(z.string()) }),
   ).then(
-    ({ names }) =>
-      useLibrary.setState({ used: { projectId, names: new Set(names) } }),
+    ({ names }) => {
+      const { used } = useLibrary.getState();
+      const next = new Set(names);
+      if (
+        projectId === used.projectId &&
+        next.size === used.names.size &&
+        names.every((name) => used.names.has(name))
+      )
+        return;
+      useLibrary.setState({ used: { projectId, names: next } });
+    },
     (error: unknown) => console.warn("Library", error),
   );
 }

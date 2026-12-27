@@ -87,6 +87,8 @@ type Posters = ReturnType<typeof posterObserver>;
 /** One item: its poster once the row has been on screen, its title, and a block's length. */
 const LibraryRow = memo(function LibraryRow({
   item,
+  open,
+  otherSize,
   disabled,
   used,
   adding,
@@ -95,6 +97,8 @@ const LibraryRow = memo(function LibraryRow({
   onFocus,
 }: {
   item: LibraryItem;
+  open: boolean;
+  otherSize: LibraryItem["dimensions"];
   disabled: string | undefined;
   used: boolean;
   adding: boolean;
@@ -102,7 +106,6 @@ const LibraryRow = memo(function LibraryRow({
   posters: Posters;
   onFocus(name: string): void;
 }) {
-  const size = useTimeline((state) => state.view?.size);
   const row = useRef<HTMLDivElement>(null);
   // Posters load only for rows that have been in the list's view.
   const [seen, setSeen] = useState(false);
@@ -114,15 +117,10 @@ const LibraryRow = memo(function LibraryRow({
     return posters.observe(element, () => setSeen(true));
   }, [seen, item.hasPoster, posters]);
   const title = libraryTitle(item.title);
-  const otherSize =
-    item.dimensions &&
-    size &&
-    (item.dimensions.width !== size.width ||
-      item.dimensions.height !== size.height)
-      ? `${title} · ${item.dimensions.width} x ${item.dimensions.height}`
-      : title;
+  const tooltip = otherSize
+    ? `${title} · ${otherSize.width} x ${otherSize.height}`
+    : title;
   const placeable = !disabled && !adding;
-  const open = useSource((state) => state.file?.library?.name === item.name);
   // The source viewer needs a timeline: its playhead counts the timeline's frames.
   const openSource = () => {
     if (disabled || !useTimeline.getState().view) return;
@@ -137,7 +135,7 @@ const LibraryRow = memo(function LibraryRow({
       className="media-row"
       aria-label={title}
       aria-disabled={disabled ? true : undefined}
-      title={disabled ?? otherSize}
+      title={disabled ?? tooltip}
       data-kind="composition"
       data-name={item.name}
       data-used={used || undefined}
@@ -250,6 +248,9 @@ export function LibraryList({
   /** Changes each time the panel key asks for the list. */
   focusRequest: number;
 }) {
+  const openName = useSource((state) => state.file?.library?.name);
+  const width = useTimeline((state) => state.view?.size?.width);
+  const height = useTimeline((state) => state.view?.size?.height);
   const status = useLibrary((state) => state.status);
   const catalog = useLibrary((state) => state.catalog);
   const adding = useLibrary((state) => state.adding);
@@ -425,6 +426,15 @@ export function LibraryList({
                 <LibraryRow
                   key={item.name}
                   item={item}
+                  open={openName === item.name}
+                  otherSize={
+                    width !== undefined &&
+                    item.dimensions &&
+                    (item.dimensions.width !== width ||
+                      item.dimensions.height !== height)
+                      ? item.dimensions
+                      : undefined
+                  }
                   disabled={
                     item.disabled ??
                     (offline && !item.cached ? offline : undefined)
