@@ -80,6 +80,7 @@ import {
 } from "./imageVariables";
 import type { lintHyperframeHtml } from "@hyperframes/core/lint";
 import { setMediaHeaderReader } from "@hyperframes/parsers/ff-binaries";
+import { parseSingleByteRange } from "@hyperframes/studio-server/media-range";
 import { createLinter } from "./lint";
 import { declaredFonts } from "../timeline/titles";
 import {
@@ -119,11 +120,8 @@ import {
 import { LIBRARY_RELEASE } from "../library/registry";
 import { createRenderWorkers, heldCaptions, receiptExpiry } from "./jobs";
 import { RENDER_STAGING_PREFIX } from "./ownedDirectories";
-import {
-  createExportReceipts,
-  createRenderIndex,
-  projectOutputs,
-} from "./renders";
+import { createExportReceipts } from "./exportReceipts";
+import { createRenderIndex, projectOutputs } from "./renders";
 import { renderCacheConfig } from "./renderCache";
 import type { ExportRequest } from "./jobs";
 import {
@@ -3625,11 +3623,12 @@ export function createHyperframesApi(
     encoder: job.encoder,
     gpuFailure: job.gpuFailure,
   });
-  const receipts = createExportReceipts(store.dataDir);
+  const receipts = createExportReceipts(store.dataDir, renders.queueCheck);
   renders.subscribe((job) => {
     if (job.packageLayer) return;
     const expiry = receiptExpiry(job);
-    if (expiry !== null) receipts.save(snapshot(job), expiry);
+    if (expiry !== null)
+      receipts.save(snapshot(job), expiry, job.pendingChecks);
   });
   const exportJob = async (id: string) => {
     const job = renders.get(id);
@@ -3653,14 +3652,28 @@ export function createHyperframesApi(
     id: string,
     path: string,
     disposition: "inline" | "attachment",
+    range?: string,
   ) => {
     await requireRender(id, path);
     const file = Bun.file(path);
-    return new Response(file, {
-      headers: {
-        "Content-Type": file.type,
-        "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(path.split(sep).at(-1) ?? "render").replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`,
-      },
+    const headers = new Headers({
+      "Accept-Ranges": "bytes",
+      "Content-Type": file.type,
+      "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(path.split(sep).at(-1) ?? "render").replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+    });
+    const part = parseSingleByteRange(range, file.size);
+    if (!part) return new Response(file, { headers });
+    if ("unsatisfiable" in part) {
+      headers.set("Content-Range", `bytes */${file.size}`);
+      return new Response(null, { status: 416, headers });
+    }
+    headers.set(
+      "Content-Range",
+      `bytes ${part.start}-${part.end}/${file.size}`,
+    );
+    return new Response(file.slice(part.start, part.end + 1), {
+      status: 206,
+      headers,
     });
   };
   api.get("/projects/:id/exports/file", (c) =>
@@ -3680,14 +3693,18 @@ export function createHyperframesApi(
     "GET",
     ["/render/:jobId/view", "/render/:jobId/download"],
     async (c, next) => {
-      const job = await exportJob(c.req.param("jobId"));
-      if (job?.format !== "wav") return next();
+      const id = c.req.param("jobId");
+      const live = renders.get(id);
+      if (live && live.format !== "wav") return next();
+      const job = live ?? (await receipts.find((saved) => saved.jobId === id));
+      if (!job) return next();
       if (job.status !== "complete")
         throw new HttpError(409, "The export has not finished.");
       return exportFile(
         job.projectId,
         job.outputPath,
         c.req.path.endsWith("/view") ? "inline" : "attachment",
+        c.req.header("If-Range") ? undefined : c.req.header("Range"),
       );
     },
   );

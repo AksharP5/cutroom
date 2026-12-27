@@ -1,5 +1,5 @@
 import { lstat } from "node:fs/promises";
-import type { Stats } from "node:fs";
+import type { RenderStats } from "./renders";
 import { diagnostics } from "./renderFailure";
 import { sameRender } from "./renders";
 import type { ExportChecks } from "../../shared/export";
@@ -57,7 +57,7 @@ async function scan(stream: ReadableStream<Uint8Array>, start: number) {
 export async function checkExport(
   path: string,
   range: { start: number; end: number },
-  published: Stats,
+  published: RenderStats,
   signal: AbortSignal,
 ): Promise<ExportChecks> {
   const unchanged = async () => {

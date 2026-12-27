@@ -22,6 +22,9 @@ import type { RenderRequestOptions } from "@hyperframes/producer";
 import { browserExecutable } from "./render";
 import { diagnostics, renderFailure } from "./renderFailure";
 import { checkExport } from "./exportCheck";
+import { renderIdentity } from "./renders";
+import { EXPORT_RETENTION_MS } from "./exportReceipts";
+import type { PendingCheck } from "./exportReceipts";
 import {
   FRAME_CACHE_MB,
   captureBytes,
@@ -148,17 +151,13 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   angles?: AngleResult[];
   loudness?: ExportDeliveredLoudness;
   checks?: ExportChecks;
+  pendingChecks?: PendingCheck[];
   checkedAt?: number;
   cancel: () => Promise<void>;
 };
 export function receiptExpiry(job: RenderState) {
-  if (
-    job.finishedAt === null ||
-    job.checks?.status === "checking" ||
-    job.angles?.some((result) => result.checks?.status === "checking")
-  )
-    return null;
-  return (job.checkedAt ?? job.finishedAt) + 300_000;
+  if (job.finishedAt === null) return null;
+  return Math.max(job.checkedAt ?? 0, job.finishedAt) + EXPORT_RETENTION_MS;
 }
 
 const WorkerEvent = z.discriminatedUnion("type", [
@@ -515,6 +514,9 @@ function renderAngles(
     get files() {
       return saved().flatMap((state) => state.files ?? [state.outputPath]);
     },
+    get pendingChecks() {
+      return states.flatMap((state) => state.pendingChecks ?? []);
+    },
     get angles() {
       return passes.map(({ angle, filename }, index): AngleResult => {
         const state = states[index];
@@ -670,13 +672,34 @@ export function createRenderWorkers(configuration: {
   const prune = () => {
     for (const [id, job] of jobs) {
       const expiry = receiptExpiry(job);
-      if (expiry !== null && Date.now() > expiry) jobs.delete(id);
+      if (expiry !== null && !job.pendingChecks?.length && Date.now() > expiry)
+        jobs.delete(id);
     }
   };
   const active = () =>
     [...jobs.values()].find((job) => job.status === "rendering");
   const closing = new AbortController();
   let checking = Promise.resolve();
+  function queueCheck(
+    { file, range }: PendingCheck,
+    finish: (checks: ExportChecks) => void,
+  ) {
+    checking = checking.then(async () => {
+      if (closing.signal.aborted) return;
+      let result: ExportChecks;
+      try {
+        result = await checkExport(file.path, range, file, closing.signal);
+      } catch (error) {
+        // Keep an interrupted scan pending for the next server.
+        if (closing.signal.aborted) return;
+        result = {
+          status: "failed",
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+      finish(result);
+    });
+  }
   const announce = (state: RenderState) => {
     for (const listener of subscribers) listener(state);
   };
@@ -1546,22 +1569,12 @@ export function createRenderWorkers(configuration: {
             const file = published;
             const range = output?.checkRange;
             if (state.status === "complete" && file && range && !packageLayer) {
+              const input = { file: renderIdentity(outputPath, file), range };
               state.checks = { status: "checking" };
-              checking = checking.then(async () => {
-                try {
-                  state.checks = await checkExport(
-                    outputPath,
-                    range,
-                    file,
-                    closing.signal,
-                  );
-                } catch (error) {
-                  state.checks = {
-                    status: "failed",
-                    error:
-                      error instanceof Error ? error.message : String(error),
-                  };
-                }
+              state.pendingChecks = [input];
+              queueCheck(input, (result) => {
+                state.checks = result;
+                state.pendingChecks = undefined;
                 state.checkedAt = Date.now();
                 notify(state);
               });
@@ -1573,6 +1586,7 @@ export function createRenderWorkers(configuration: {
     },
   };
   return {
+    queueCheck,
     get(jobId: string) {
       prune();
       return jobs.get(jobId);
