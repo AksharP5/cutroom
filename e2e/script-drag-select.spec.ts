@@ -657,7 +657,7 @@ test("find a hidden passage by its last words or its source time without restori
     page,
     request,
     (i) => intro[i - 1] ?? `word${i}`,
-    28,
+    320,
     0.25,
   );
   await waitForPreview(page);
@@ -675,6 +675,10 @@ test("find a hidden passage by its last words or its source time without restori
     await word(i).click();
     await action("Hide").click();
   }
+  await word(280).evaluate((node) => node.scrollIntoView({ block: "center" }));
+  await expect(word(280)).toBeInViewport();
+  const clock = page.locator(".edit-now");
+  const playhead = await clock.innerText();
   await action("17 hidden").press("ArrowDown");
   const menu = page.getByRole("menu", { name: "Hidden cut words" });
   const field = menu.getByRole("searchbox");
@@ -695,6 +699,9 @@ test("find a hidden passage by its last words or its source time without restori
   expect(await field.boundingBox()).toEqual(before);
   await field.press("Enter");
   await expect(menu).toBeHidden();
+  await expect(word(1)).toBeInViewport({ ratio: 1 });
+  await expect(word(1)).toBeFocused();
+  expect(await clock.innerText()).toBe(playhead);
   await expect(word(10)).toHaveClass(/word-cut/);
   await expect(word(12)).toHaveCount(0);
   await expect(action("7 hidden")).toBeVisible();
