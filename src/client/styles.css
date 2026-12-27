@@ -3387,6 +3387,9 @@ button.chat-steps[data-finished]:hover {
 .script-selection-bar > * {
   grid-column: 1 / -1;
 }
+.script-selection-bar:has(.script-ends) {
+  grid-template-columns: minmax(0, max-content) minmax(108px, 1fr);
+}
 .script-summary:has(+ .script-ends) {
   grid-column: 1;
 }
@@ -3398,6 +3401,12 @@ button.chat-steps[data-finished]:hover {
   font-family: var(--font-num);
   font-size: var(--type-xs);
   white-space: nowrap;
+}
+/* Drop the secondary count as a whole when the pause controls need the space. */
+.script-summary .script-count:has(span) {
+  display: flex;
+  flex-wrap: wrap;
+  max-height: 1lh;
 }
 .script-summary .icon-button {
   --size-icon-button: 24px;
@@ -3462,14 +3471,11 @@ button.chat-steps[data-finished]:hover {
   .script-ask span {
     display: none;
   }
-  .script-summary:has(.script-hidden) + .script-ends label span:first-of-type {
-    display: none;
-  }
-  .script-summary:has(.script-hidden) + .script-ends .script-edge-short {
-    display: block;
-  }
 }
 @container left (width < 360px) {
+  .script-ends label {
+    gap: var(--space-1);
+  }
   .script-summary .script-hidden svg:first-child,
   .script-word-actions:has(+ .script-tighten) .text-button:only-child svg {
     display: none;
@@ -3498,9 +3504,11 @@ button.chat-steps[data-finished]:hover {
   color: var(--text-primary);
 }
 .script-ends {
+  container: script-ends / inline-size;
   grid-row: 1;
   grid-column: 2;
   display: flex;
+  justify-content: end;
   gap: var(--space-2);
   padding-left: 6px;
 }
@@ -3509,6 +3517,14 @@ button.chat-steps[data-finished]:hover {
 }
 .script-edge-short {
   display: none;
+}
+@container script-ends (width < 220px) {
+  .script-ends label span:first-of-type {
+    display: none;
+  }
+  .script-edge-short {
+    display: block;
+  }
 }
 .script-tighten {
   display: flex;

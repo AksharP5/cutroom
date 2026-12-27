@@ -662,6 +662,31 @@ async function openPauses(page: Page, request: APIRequestContext) {
   return { panel, url };
 }
 
+test("showing a cut from the bar leaves the pause controls in place", async ({
+  page,
+  request,
+}) => {
+  const { panel } = await openPauses(page, request);
+  const show = panel.getByRole("checkbox", { name: "Show cut words" });
+  const word = panel.getByRole("button", { name: "here", exact: true });
+  await show.uncheck();
+  await expect(
+    panel.getByRole("button", { name: /^Tighten \d/ }),
+  ).toBeVisible();
+  const bar = panel.locator(".script-selection-bar");
+  const before = await bar.boundingBox();
+  await word.click({ modifiers: ["Shift"] });
+  const reveal = panel.getByRole("button", { name: "Show cuts", exact: true });
+  await expect(reveal).toBeVisible();
+  await expect(word).toHaveCount(0);
+  expect(await bar.boundingBox()).toEqual(before);
+  await reveal.press("Enter");
+  await expect(show).toBeChecked();
+  await expect(show).toBeFocused();
+  await expect(word).toHaveClass(/word-cut/);
+  expect(await bar.boundingBox()).toEqual(before);
+});
+
 test("a word stays in place and struck when the waveform finishes before the cut saves", async ({
   page,
   request,
