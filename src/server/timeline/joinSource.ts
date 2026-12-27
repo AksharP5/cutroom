@@ -9,6 +9,7 @@ import { toSeconds } from "../../shared/timeline/apply";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { elementClip } from "../../shared/timeline/element";
 import { styleDeclarations } from "../../shared/timeline/elementStyle";
+import { clipName } from "../../shared/timeline/labels";
 import {
   REGION_STYLE_ATTRIBUTE,
   regionStyle,
@@ -437,7 +438,7 @@ export function joinSourceCheck(
   return (pairs: readonly [Clip, Clip][]) => {
     for (const [from, to] of pairs) {
       const refuse = (reason: string) =>
-        `Can't join ${to.id} because ${reason}.`;
+        `Can't join ${clipName(to)} because ${reason}.`;
       const a = parsed.elements.get(from.id);
       const b = parsed.elements.get(to.id);
       if (!a || !b) return refuse("the source pieces must already be saved");
@@ -525,9 +526,7 @@ export function joinSourceCheck(
         stable = false;
       }
       if (!stable || (a.tag === "video" && !absolute))
-        return refuse(
-          "the source style may depend on the media element's place in the document",
-        );
+        return `${clipName(to)} stays split to preserve the layout.`;
       // Each element is checked against the clip it was read as: an earlier command in the batch,
       // such as the ripple trim a Script restore makes before rejoining, may have moved it since.
       const read = (clip: Clip) =>
