@@ -88,6 +88,7 @@ import { DRAG_THRESHOLD } from "../timeline/gesture";
 import { clickSelection } from "../timeline/selection";
 import {
   keepWordRows,
+  sameSourceWord,
   scriptLines,
   visibleScript,
   wordRuns,
@@ -173,7 +174,7 @@ function lineTime(line: ScriptLine, index: number, lines: ScriptLine[]) {
     .replace(/^0/, "");
 }
 
-type ScriptPause = { left: string; right: string; index: number; gap: number };
+type ScriptPause = { left: ScriptWord; right: ScriptWord; gap: number };
 type PauseMarker = {
   label: string;
   pressed: boolean;
@@ -198,7 +199,7 @@ function scriptPauses(words: ScriptWord[], rate: number) {
       return [];
     const gap = next.timelineStart! - word.timelineEnd!;
     return tightenFrames(gap, TIGHTEN_LEAVE.min, rate) > 0
-      ? [{ left: word.id, right: next.id, index: word.index, gap }]
+      ? [{ left: word, right: next, gap }]
       : [];
   });
 }
@@ -373,7 +374,8 @@ function TightenPauses({
     ? [selectedPause]
     : selectedIds
       ? pauses.filter(
-          ({ left, right }) => selectedIds.has(left) && selectedIds.has(right),
+          ({ left, right }) =>
+            selectedIds.has(left.id) && selectedIds.has(right.id),
         )
       : pauses;
   const count =
@@ -678,20 +680,20 @@ export const ScriptPanel = memo(function ScriptPanel({
           },
     );
   }, [media, views]);
-  const choose = (key: string) => {
+  const choose = useCallback((key: string) => {
     setSelectedClipKey(key);
     setSelected([]);
     setError("");
     setNotice("");
     setLastCut(null);
-  };
+  }, []);
   const asked = useWorkspace((state) => state.scriptTranscript);
   const askedTranscript = views.find(({ id }) => id === asked);
   useEffect(() => {
     if (!askedTranscript) return;
     choose(clipKey(askedTranscript));
     useWorkspace.setState({ scriptTranscript: null });
-  }, [askedTranscript]);
+  }, [askedTranscript, choose]);
   const selectedIds = useMemo(
     () => new Set(selected.map((word) => word.id)),
     [selected],
@@ -800,14 +802,15 @@ export const ScriptPanel = memo(function ScriptPanel({
     return new Map(
       originalPauses
         .filter(({ gap }) => tightenFrames(gap, leave, rate) > 0)
-        .map(({ left, gap }) => [left, gap]),
+        .map(({ left, gap }) => [left.id, gap]),
     );
   }, [originalPauses, pauses, rate, leave]);
   const selectedPause = Array.isArray(selection)
     ? undefined
     : pauses.find(
         ({ left, right }) =>
-          left === selection.left && right === selection.right,
+          sameSourceWord(left, selection.left) &&
+          sameSourceWord(right, selection.right),
       );
   if (!Array.isArray(selection) && !selectedPause) setSelected([]);
   const hasSelection = selected.length > 0 || selectedPause !== undefined;
@@ -816,10 +819,10 @@ export const ScriptPanel = memo(function ScriptPanel({
     for (const pause of pauses) {
       const pressed = pause === selectedPause;
       if (pressed || tightenFrames(pause.gap, leave, rate) > 0) {
-        result.set(pause.index, {
+        result.set(pause.left.index, {
           label: `${Number(pause.gap.toFixed(2))} s`,
           pressed,
-          compact: !!originalGaps && !originalGaps.has(pause.left),
+          compact: !!originalGaps && !originalGaps.has(pause.left.id),
         });
       }
     }
@@ -855,7 +858,8 @@ export const ScriptPanel = memo(function ScriptPanel({
   const locate = useCallback(
     (point: ScriptWord) => {
       const plays = byId.get(point.id);
-      return plays?.find((word) => word.clipId === point.clipId) ?? plays?.[0];
+      if (!plays || !sameSourceWord(plays[0]!, point)) return;
+      return plays.find((word) => word.clipId === point.clipId) ?? plays[0];
     },
     [byId],
   );
@@ -1011,9 +1015,8 @@ export const ScriptPanel = memo(function ScriptPanel({
         before.some((word, i) => {
           const next = words[i]!;
           return (
-            word.id !== next.id ||
+            !sameSourceWord(word, next) ||
             word.cut !== next.cut ||
-            word.text !== next.text ||
             word.clipId !== next.clipId ||
             word.timelineStart !== next.timelineStart ||
             word.timelineEnd !== next.timelineEnd ||
@@ -1464,7 +1467,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     const target = direct ?? selectedWords;
     const pause = input.action === "tighten" ? selectedPause : undefined;
     const wordIds = pause
-      ? [pause.left, pause.right]
+      ? [pause.left.id, pause.right.id]
       : target
           .filter((word) => word.cut === (input.action === "restore"))
           .map((word) => word.id);
@@ -1638,7 +1641,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                   },
             ),
           );
-          setSelectedClipKey(clipKey(imported));
+          choose(clipKey(imported));
           const cleared = imported.captionCorrectionsCleared;
           const edited = imported.captionHandEditsReplaced;
           if (imported.replaced || imported.skippedWords)
@@ -1663,7 +1666,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         .finally(() => setBusy(false));
       event.target.value = "";
     },
-    [selectedClip, active, busy, projectId, onChange],
+    [selectedClip, active, busy, projectId, onChange, choose],
   );
   // React rewrites an input's type and name on every render that makes a new element, about a
   // millisecond for this one, so a drag's renders reuse it.
@@ -2093,7 +2096,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                 event.target.hasAttribute("data-pause-after")
               ) {
                 const index = Number(event.target.dataset.pauseAfter);
-                const pause = pauses.find((item) => item.index === index);
+                const pause = pauses.find((item) => item.left.index === index);
                 if (!pause) return;
                 setSelected(pause === selectedPause ? [] : pause);
                 if (pause !== selectedPause) seekTo(words[index]);
@@ -2268,7 +2271,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       {active && (
         <div className="script-selection-bar">
           {selectedPause ? (
-            <span>Pause {markers.get(selectedPause.index)?.label}</span>
+            <span>Pause {markers.get(selectedPause.left.index)?.label}</span>
           ) : (
             <span>
               {count} {count === 1 ? "word" : "words"}
