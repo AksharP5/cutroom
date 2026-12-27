@@ -26,7 +26,7 @@ import { reportMediaLoadFailure } from "./mediaLoadFailure";
 import { createLevelTap, type LevelTap, type StereoLevel } from "./levelTap.js";
 import { clampAudioGain } from "../audioGain.js";
 import { getDebugSurface } from "./globals.js";
-import { readElementPlaybackRate, readElementRateSpec } from "./media.js";
+import { readElementPlaybackRate, readElementRateSpec, trimmedSourceEnd } from "./media.js";
 import { rateAt, sourceTimeAt, timeAtSourceTime } from "../speedRamp.js";
 import { classifyWebAudioMediaRoute, reportWebAudioMediaRoute } from "./webAudioRoute.js";
 import { assetUrl } from "./assetUrl.js";
@@ -899,10 +899,21 @@ export class WebAudioTransport {
     const opensAt = book(gate.opensAt, opensIn);
     // The media clock can report a position from inside the block already being rendered.
     const margin = finishAtClose ? RENDER_QUANTUM_FRAMES / this._ctx.sampleRate : 0;
-    const closesAt = book(gate.closesAt, closesIn === null ? null : closesIn - margin, gate.paired);
+    const booked = book(gate.closesAt, closesIn === null ? null : closesIn - margin, gate.paired);
+    // The playhead is smoothed between media clock readings. A fade booked on that
+    // clock can still be audible after the source has reached the first deleted sample.
+    const sourceEnd =
+      booked !== null && !finishAtClose && !el.paused && !el.seeking && el.playbackRate > 0
+        ? trimmedSourceEnd(el)
+        : undefined;
+    const latest = sourceEnd === undefined
+      ? Infinity
+      : now + (sourceEnd - el.currentTime) / el.playbackRate + this.heldBack(el) - GATE_RAMP_SECONDS;
+    const closesAt = booked === null ? null : Math.min(booked, latest);
     const moved = (from: number | null, to: number | null) =>
       from === null || to === null ? from !== to : Math.abs(from - to) > 0.001;
-    if (!moved(gate.opensAt, opensAt) && !moved(gate.closesAt, closesAt)) return;
+    const pastEnd = gate.closesAt !== null && gate.closesAt > latest;
+    if (!pastEnd && !moved(gate.opensAt, opensAt) && !moved(gate.closesAt, closesAt)) return;
     gate.opensAt = opensAt;
     if (gate.closesAt !== closesAt) gate.paired = false;
     gate.closesAt = closesAt;

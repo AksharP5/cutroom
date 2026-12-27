@@ -32,7 +32,7 @@ async function open(
     gpu = true,
     speeds = false,
     voiceover = false,
-    silentChannel,
+    isolated,
     busyAt,
     ntsc = false,
     sampleRate = 48_000,
@@ -40,13 +40,14 @@ async function open(
     gpu?: boolean;
     speeds?: boolean;
     voiceover?: boolean;
-    silentChannel?: "left" | "right";
+    isolated?: "clip b" | "before d" | "from d";
     busyAt?: number;
     ntsc?: boolean;
     sampleRate?: number;
   } = {},
 ) {
   // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
+  const silentChannel = isolated && (isolated === "from d" ? "right" : "left");
   const playback = { gpu, silentChannel, busyAt };
   await page.addInitScript(({ gpu, silentChannel, busyAt }) => {
     if (window === window.top) {
@@ -153,11 +154,13 @@ async function open(
   const fps = ntsc ? "30000/1001" : "30";
   // Keep the same frame numbers on both clocks.
   const time = (seconds: number) => (ntsc ? (seconds * 1001) / 1000 : seconds);
-  const tone = "0.4*sin(2*PI*(400*t+50*t*t))";
-  // In stereo, only source before clip d can be heard in the left channel.
-  const signal = silentChannel
-    ? `${tone}*lt(t\\,${time(14)})|${tone}*gte(t\\,${time(14)})`
-    : tone;
+  // Cosine makes the first removed sample nonzero, even at a whole second.
+  const tone = "0.4*cos(2*PI*(400*t+50*t*t))";
+  const left =
+    isolated === "clip b"
+      ? `gte(t\\,${time(8)})*lt(t\\,${time(11)})`
+      : `lt(t\\,${time(14)})`;
+  const signal = isolated ? `${tone}*${left}|${tone}*not(${left})` : tone;
   await promisify(execFile)("ffmpeg", [
     ...["-v", "error", "-f", "lavfi"],
     ...["-i", `testsrc2=s=320x180:r=${fps}:d=${time(40)}`, "-f", "lavfi"],
@@ -270,7 +273,9 @@ test("a ripple delete during Play leaves its sound out before a new preview arri
   request,
 }) => {
   test.setTimeout(90_000);
-  const { select, heard, playPast, next } = await open(page, request);
+  const { select, heard, playPast, next } = await open(page, request, {
+    isolated: "clip b",
+  });
   await select("b");
   await page.keyboard.press("Space");
   await playPast(3.2);
@@ -278,7 +283,7 @@ test("a ripple delete during Play leaves its sound out before a new preview arri
   await playPast(10);
   const edited = await heard();
   expect(
-    edited.filter(({ source }) => source > 8.2 && source < 10.8),
+    edited.filter(({ leak }) => leak),
     "the deleted clip is never heard",
   ).toEqual([]);
   expect(
@@ -391,7 +396,7 @@ for (const key of ["l", "/", "Space"]) {
     request,
   }) => {
     const { select, seek, heard, next, playPast } = await open(page, request, {
-      silentChannel: key === "Space" ? "left" : undefined,
+      isolated: key === "Space" ? "before d" : undefined,
     });
     const save = Promise.withResolvers<void>();
     await page.route("**/commands", async (route) => {
@@ -441,7 +446,7 @@ for (const { saved, sampleRate, ntsc } of [
       page,
       request,
       {
-        silentChannel: "right",
+        isolated: "from d",
         busyAt: ntsc ? 11.011 : 11,
         sampleRate,
         ntsc,

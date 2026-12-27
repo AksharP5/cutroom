@@ -227,7 +227,7 @@ const lastOffset = new WeakMap<HTMLMediaElement, number>();
 // backward transport seek within an audio clip.
 const lastRelativeTime = new WeakMap<HTMLMediaElement, number>();
 let lastPlayheadSeconds = 0;
-const lastClipWindow = new WeakMap<HTMLMediaElement, { start: number; end: number }>();
+const lastClipWindow = new WeakMap<HTMLMediaElement, RuntimeMediaClip>();
 
 /**
  * Cutroom: takes a sound that already plays in step with the playhead as one that was active before.
@@ -538,6 +538,14 @@ export function clipStartSeconds(el: HTMLMediaElement): number {
 /** Where `el` ends on the composition timeline from the latest sync tick, or undefined when unknown. */
 export function clipEndSeconds(el: HTMLMediaElement): number | undefined {
   return lastClipWindow.get(el)?.end;
+}
+
+/** The first source sample outside a trimmed, constant-speed recording. */
+export function trimmedSourceEnd(el: HTMLMediaElement): number | undefined {
+  const clip = lastClipWindow.get(el);
+  if (!clip || clip.loop || typeof (clip.rate ?? clip.playbackRate) !== "number") return;
+  const end = mediaSourceTimeAt(clip, clip.end);
+  return end < el.duration ? end : undefined;
 }
 
 /** Test-only seam: whether any per-source sync state is still tracked for `el`. */
@@ -854,7 +862,7 @@ export function syncRuntimeMedia(params: {
   playheadWasRunning = params.playing && params.clockAdvancing !== false;
   for (const clip of params.clips) {
     const { el } = clip;
-    lastClipWindow.set(el, { start: clip.start, end: clip.end });
+    lastClipWindow.set(el, clip);
     // Seeking a held sound would load its source, and the export mixes it from the file anyway.
     if (!el.isConnected || isHeldSound(el)) continue;
     dropSilentAudioTrack(el);
