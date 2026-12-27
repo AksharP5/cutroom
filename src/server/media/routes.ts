@@ -3,7 +3,12 @@ import { realpath, stat } from "node:fs/promises";
 import { extname, relative } from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
-import { projectPath, resolveProjectPath } from "../projects/path";
+import {
+  isMissing,
+  projectPath,
+  projectStatePath,
+  resolveProjectPath,
+} from "../projects/path";
 import type { ProjectStore } from "../projects/store";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
@@ -144,6 +149,24 @@ export function createMediaRoutes(
         c.header("retry-after", "1");
         const part =
           kind === "pcm" ? soundPartRange(c.req.header("range")) : null;
+        const pcm = (samples: Uint8Array<ArrayBuffer>) =>
+          c.body(samples, 206, { "content-type": "application/octet-stream" });
+        if (part && result.job?.partialPcm) {
+          const file = await projectStatePath(
+            project,
+            result.job.partialPcm,
+            true,
+          );
+          const bytes = await Bun.file(file)
+            .slice(part.start, part.start + part.length)
+            .bytes()
+            .catch((error: unknown) => {
+              // The worker may not have opened the file yet, or just renamed it.
+              if (!isMissing(error)) throw error;
+            });
+          // A short range would tell the player it reached the end of the recording.
+          if (bytes?.length === part.length) return pcm(bytes);
+        }
         // A part that cannot be read waits for the whole file, whose job says what is wrong.
         const samples =
           part &&
@@ -153,10 +176,7 @@ export function createMediaRoutes(
             c.req.raw.signal,
             (await media.soundFormat(project, path)) === "wav",
           ).catch(() => null));
-        if (samples)
-          return c.body(samples, 206, {
-            "content-type": "application/octet-stream",
-          });
+        if (samples) return pcm(samples);
         return c.json({ key: result.key, job: result.state }, 202);
       }
       // The Media panel probes what it shows, footage just imported included. Starting a video's

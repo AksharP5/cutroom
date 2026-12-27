@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { createMediaRoutes } from "../src/server/media/routes";
 import { createMediaService } from "../src/server/media/service";
 import { projectFixture } from "./project-fixture";
 
@@ -16,7 +17,7 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
   }
 }
 async function controlledFixture(
-  mode: "queue" | "crash" | "encode" | "frames" | "no-stream" = "queue",
+  mode: "queue" | "crash" | "encode" | "frames" | "no-stream" | "pcm" = "queue",
   failCleanup = false,
 ) {
   const fixture = await projectFixture();
@@ -49,10 +50,13 @@ if(task.kind === "probe") {
   while(!cancelled && !await Bun.file(${JSON.stringify(release)}+"-"+task.time).exists()) await Bun.sleep(5);
   if(cancelled) {console.log(JSON.stringify({type:"error",error:"cancelled"}));process.exit(0);}
  }
- if(task.kind === "filmstrip" || task.kind === "scrub") {
+ if(task.kind === "filmstrip" || task.kind === "scrub" || (mode === "pcm" && task.kind === "pcm")) {
   let cancelled=false;
   process.on("SIGTERM",()=>cancelled=true);
-  await Bun.write(join(task.directory,"partial"),"partial");
+  if(task.kind === "pcm") {
+   await Bun.write(join(task.directory,"audio.pcm"),"01234567");
+   await Bun.write(${JSON.stringify(marker)},"ready");
+  } else await Bun.write(join(task.directory,"partial"),"partial");
   while(!cancelled && !await Bun.file(${JSON.stringify(release)}+"-"+source).exists()) await Bun.sleep(5);
   if(child) {
    child.kill("SIGTERM");
@@ -103,6 +107,28 @@ console.log(JSON.stringify({type:"done"}));
     },
   };
 }
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "scrub reads can use a finished range without treating a partial write as the end of the recording",
+  async () => {
+    const f = await controlledFixture("pcm");
+    try {
+      const routes = createMediaRoutes(f.store, f.media);
+      const url = `/projects/${f.project.id}/media/pcm?path=one.mp4`;
+      const read = (range: string) =>
+        routes.request(url, { headers: { range } });
+      expect((await routes.request(url)).status).toBe(202);
+      await until(() => Bun.file(f.marker).exists(), Boolean);
+      const part = await read("bytes=2-5");
+      expect(part.status).toBe(206);
+      expect(await part.text()).toBe("2345");
+      expect((await read("bytes=4-9")).status).toBe(202);
+      expect((await routes.request(url)).status).toBe(202);
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test.skipIf(!Bun.which("ffmpeg"))(
   "long filmstrips and scrub proxies cannot occupy the peaks and visible-frame slot",

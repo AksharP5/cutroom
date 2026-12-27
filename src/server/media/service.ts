@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
   MediaInfoSchema,
@@ -113,6 +113,8 @@ type MediaJob = {
   retryAt?: number;
   work?: ProxyWork;
   film?: FilmWork;
+  /** The PCM worker appends samples in playback order until this file is published. */
+  partialPcm?: string;
   ready?: ReturnType<typeof Promise.withResolvers<boolean>>;
   /** A ramp run an export waits for: it goes ahead of the background passes. */
   foreground?: boolean;
@@ -918,6 +920,12 @@ export function createMediaService(
             join(cache, `.media-${ownerMark()}-`),
           ));
           if (machine.state.status === "cancelling") return;
+          if (kind === "pcm")
+            job.partialPcm = join(
+              cachePath,
+              basename(made),
+              mediaArtifacts.pcm,
+            );
           // A strip runs a worker per sheet, several at once; cancelling stops them all.
           const cancels = new Set<() => void>();
           job.cancel = () => {
