@@ -16,10 +16,15 @@ import {
   TrackGainPreviewSchema,
 } from "../../shared/preview";
 import { sameValue } from "./anchors";
-import type { PreviewSounds, TrackGainPreview } from "../../shared/preview";
+import type {
+  ExpectedLine,
+  PreviewSounds,
+  TrackGainPreview,
+} from "../../shared/preview";
 import type { EditorMode } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
 import { frameTime } from "../../shared/timeline/apply";
+import { isAudioKind } from "../../shared/timeline/schema";
 import type { Timeline } from "../../shared/timeline/schema";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import {
@@ -109,7 +114,7 @@ function place(start: number, end: number, size: number, focus: number) {
 /** Includes live verification, navigation, preparation, and the first fully visible paint. */
 const READY_TIMEOUT = 15_000;
 const PIPELINE_DRAW_TIMEOUT = 1_000;
-/** How far ahead of the playhead a page hears about an edit before its save, which takes well under this. */
+/** Send only the sounds near the playhead, even for a feature-length timeline. */
 const EXPECTED_SECONDS = 8;
 /**
  * Warm one candidate over the last confirmed picture. Only a visible paint can
@@ -1431,16 +1436,26 @@ export function Viewer({
     };
   }, [projectId]);
   /** Lets the playing page drop the sounds an edit took away before the edit is saved. */
-  const expectShownSounds = () => {
-    const shown = shownPreview();
+  const shownSounds = (
+    gen: number,
+    starting: boolean,
+  ): ExpectedLine | undefined => {
+    const preview = connections.current.get(gen);
     const { view } = useTimeline.getState();
     if (
-      !shown ||
+      !preview ||
       !view ||
       !usePipeline.getState().active ||
-      !mayTakeSounds(shown.gen)
+      !mayTakeSounds(gen) ||
+      (savedView() &&
+        preview.heard &&
+        pipeline.current?.plannedSource(view.revision) === preview.heard)
     )
       return;
+    // A paused refresh can take longer than Play waits. Its saved sounds may be ready already.
+    const sounds = preview.savedSounds;
+    if (starting && mayHear(gen, preview, sounds))
+      void preview.joinSounds(sounds).catch(() => {});
     const { clips, fps } = view.timeline;
     const rate = fps.num / fps.den;
     const { frame } = useTransport.getState();
@@ -1450,7 +1465,7 @@ export function Viewer({
       let fallback: string | undefined;
       for (const other of saved) {
         if (
-          other.kind !== "audio" ||
+          !isAudioKind(other.kind) ||
           other.src !== clip.src ||
           other.track !== clip.track ||
           other.volume !== clip.volume ||
@@ -1462,11 +1477,11 @@ export function Viewer({
       }
       return fallback;
     };
-    shown.preview.expectSounds(
-      clips
+    return {
+      sounds: clips
         .filter(
           ({ kind, start, duration }) =>
-            kind === "audio" &&
+            isAudioKind(kind) &&
             start + duration > frame - rate &&
             start < until,
         )
@@ -1478,20 +1493,9 @@ export function Viewer({
           mediaStart: clip.mediaStart ?? 0,
           rate: clip.playbackRate,
         })),
-      until / rate,
-    );
+      until: until / rate,
+    };
   };
-  // A paused update can outlast the time Play waits for it. Its sounds alone are ready sooner.
-  useLayoutEffect(() => {
-    transport.beforeWaitedStart(() => {
-      expectShownSounds();
-      const shown = shownPreview();
-      const sounds = shown && shown.preview.savedSounds;
-      if (shown && mayHear(shown.gen, shown.preview, sounds))
-        void shown.preview.joinSounds(sounds).catch(() => {});
-    });
-    return () => transport.beforeWaitedStart(null);
-  }, [projectId]);
   // Playback may be about to reach a saved cut, so its sounds do not wait for the file's event.
   useLayoutEffect(() => {
     let last = savedView();
@@ -1534,7 +1538,7 @@ export function Viewer({
         now.view.timeline !== before.view?.timeline &&
         useTransport.getState().state.kind === "playing"
       )
-        expectShownSounds();
+        shownPreview()?.preview.expectSounds();
       const view = savedView();
       if (view) lastSaved.current = view.timeline;
       if (!view) return goBack();
@@ -1613,7 +1617,7 @@ export function Viewer({
   }, [needsPage]);
   useLayoutEffect(() => {
     const closing = new AbortController();
-    transport.waitToStart(() => {
+    transport.waitToStart((quick) => {
       if (owner.current.needsPage) {
         const wait = (replacement.current ??= Promise.withResolvers<boolean>());
         loadRequiredPage();
@@ -1643,9 +1647,33 @@ export function Viewer({
           ),
         };
       }
-      if (!timingEligible.current) return null;
+      const native = !usePipeline.getState().active;
+      if (!native && (quick || !timingEligible.current)) return null;
       const saving = editsLanding(projectId, shownComposition.current);
-      if (!saving && !refresh.current?.busy()) return null;
+      const { confirmed } = shownHandoff.current;
+      const stale =
+        native && confirmed && confirmed.revision !== shownRevision.current;
+      if (!saving && !refresh.current?.busy() && !stale) return null;
+      // A native player cannot play a moved sound separately from its picture.
+      if (native) {
+        const editedPage = async () => {
+          await saving;
+          await refresh.current?.idle();
+          if (closing.signal.aborted) return false;
+          const page = shownHandoff.current;
+          if (page.kind === "failed") return false;
+          if (
+            page.kind === "showing" &&
+            page.confirmed?.revision === shownRevision.current
+          )
+            return true;
+          const wait = (replacement.current ??=
+            Promise.withResolvers<boolean>());
+          if (page.kind === "waiting-for-range") loadRequiredPage();
+          return wait.promise;
+        };
+        return { required: editedPage() };
+      }
       return (async () => {
         await saving;
         const shown = shownPreview();
@@ -1989,6 +2017,7 @@ export function Viewer({
       reload(revision, undefined, "native", attempt);
     };
     const preview = connectPreview(frame, {
+      shownSounds: (starting) => shownSounds(gen, starting),
       mixScope: {
         projectId,
         composition: documentCompositions.current.get(gen) ?? ROOT_COMPOSITION,

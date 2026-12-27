@@ -3282,6 +3282,7 @@ function installPreviewBridge(
         ? []
         : [{ sound, start, end }];
     });
+    if (!moved.length) return loaded;
     // Each load holds one of the browser's few connections, so only what is about to play loads.
     const load = (sound: PreviewSound, at: number) => {
       const early =
@@ -3338,7 +3339,7 @@ function installPreviewBridge(
       !retired &&
       playRequested &&
       latest() &&
-      time() <= began + RESTART_LIMIT
+      (loaded === earlySounds || time() <= began + RESTART_LIMIT)
     ) {
       // An early sound is played for as long as its save takes, past the start of the next one too.
       if (moved.map(inPlace).every(Boolean) && loaded !== earlySounds)
@@ -3490,7 +3491,12 @@ function installPreviewBridge(
     }
   };
   /** Stops what the shown timeline no longer plays, and gets what it plays instead ready. */
-  const expectSounds = (sounds: readonly ExpectedSound[], until: number) => {
+  const expectSounds = (line: ExpectedLine | undefined) => {
+    if (!line) {
+      if (expected) forgetExpected();
+      return;
+    }
+    const { sounds, until } = line;
     const rolling = earlySounds;
     earlySounds = new Map();
     forgetExpected();
@@ -3513,6 +3519,24 @@ function installPreviewBridge(
       until,
       audio: placedSounds(from, until),
     };
+    // A picture-only edit leaves the mix alone. No timers or spare media are needed.
+    if (
+      expected.audio.length === sounds.length &&
+      expected.sounds.every((sound) => {
+        const element = page.get(sound.id);
+        return (
+          element &&
+          Math.abs(Number(element.dataset.start) - sound.start) < SAME_PLACE &&
+          Math.abs(sound.start + sound.duration - endOfSound(element)) <
+            SAME_PLACE &&
+          playsSound(element, sound, Math.max(time, sound.start))
+        );
+      })
+    ) {
+      expected = null;
+      unload(rolling);
+      return;
+    }
     silenceGone();
     if (!expected) {
       unload(rolling);
@@ -3606,7 +3630,22 @@ function installPreviewBridge(
       );
       if (request === soundRequest)
         applied = take(rolls ?? (goesBack ? loaded : null), true);
-      if (applied) for (const audio of moved.values()) heardEarly.delete(audio);
+      if (applied) {
+        for (const audio of moved.values()) heardEarly.delete(audio);
+      } else if (
+        rolls &&
+        expected &&
+        playRequested &&
+        request === soundRequest
+      ) {
+        // A fresh page must take over. Keep playing the edit while it loads.
+        for (const [id, audio] of moved) {
+          if (earlySounds.has(id)) continue;
+          earlySounds.set(id, audio);
+          moved.delete(id);
+        }
+        expectSounds(expected);
+      }
       unload(moved);
       if (rollingSounds === moved) rollingSounds = new Map();
     }
@@ -5738,8 +5777,8 @@ function installPreviewBridge(
     if (data.action === "line") {
       const [line] = event.ports;
       if (line)
-        line.onmessage = ({ data }: MessageEvent<ExpectedLine>) => {
-          if (!retired) expectSounds(data.sounds, data.until);
+        line.onmessage = ({ data }: MessageEvent<ExpectedLine | undefined>) => {
+          if (!retired) expectSounds(data);
         };
       return;
     }
@@ -7857,6 +7896,8 @@ function installPreviewBridge(
           recordRuntime();
           residentAudio(false);
           playRequested = true;
+          if ("expected" in data)
+            expectSounds(data.expected as ExpectedLine | undefined);
           win.__player?.play();
           adjustment?.play(() => playRequested);
           syncAudioResidency();

@@ -25,7 +25,9 @@ export type TransportEvent =
 
 const stopped: TransportState = { kind: "stopped" };
 const START_WAIT_MS = 1000;
-type StartWait = () => Promise<void> | { required: Promise<boolean> } | null;
+type StartWait = (
+  quick: boolean,
+) => Promise<void> | { required: Promise<boolean> } | null;
 type Hold = false | "saving" | "saved";
 const doubled: Record<Speed, Speed> = { 0.5: 1, 1: 2, 2: 4, 4: 8, 8: 8 };
 
@@ -173,14 +175,13 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
   let around: { first: number; end: number; back: number } | null = null;
   /** What Play from rest waits for, such as an edit the picture is still taking. */
   let ready: StartWait | null = null;
-  let beforeStart: (() => void) | null = null;
   /** The start waiting on `ready`, until it runs or any other transport change replaces it. */
   let waiting = 0;
   let starts = 0;
   /** Set while the timeline is still being read. Placing the playhead then keeps a waiting start. */
   let opening: object | null = null;
-  /** How the start waiting on `opening` plays: at the speed the last press asked for. */
-  let opensInto = stopped;
+  /** The speed a waiting start will use, including repeated presses of L. */
+  let startsInto = stopped;
   let observer: ((now: number, stall?: string) => void) | null = null;
   let lastTick = 0;
   let waitingSince = 0;
@@ -352,8 +353,45 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     if (player) tick = requestAnimationFrame(advance);
   }
 
+  /** Space can wait briefly for a refresh. Every start needs a playable edit. */
+  function start(
+    next: TransportState,
+    quick: boolean,
+    pass?: NonNullable<typeof around>,
+  ) {
+    const play = () => {
+      if (pass) {
+        park(clamp(pass.first));
+        around = pass;
+      }
+      run(next);
+    };
+    const wait = ready?.(quick);
+    if (!wait || (quick && !("required" in wait))) return play();
+    if (pass && get().state.kind !== "stopped") park(get().frame);
+    const id = (waiting = ++starts);
+    startsInto = next;
+    set({ starting: true });
+    const result =
+      "required" in wait
+        ? wait.required
+        : Promise.race([
+            wait.catch(() => {}),
+            new Promise<void>((resolve) => setTimeout(resolve, START_WAIT_MS)),
+          ]);
+    void result.then((allowed) => {
+      if (waiting !== id) return;
+      endWait();
+      if (allowed !== false) play();
+    });
+  }
+
   const transport = {
     use,
+    /** A held shuttle key can be released before the preview is ready. */
+    get requestedState() {
+      return waiting ? startsInto : get().state;
+    },
     /** A pending jump must yield even to a seek while paused or Play waiting for an edit. */
     get commandId() {
       return commandId;
@@ -397,13 +435,13 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       // Space again before a waiting start runs takes it back.
       if (waiting && event.type === "toggle") return endWait();
       if (opening && (event.type === "toggle" || event.type === "shuttle")) {
-        opensInto = transition(waiting ? opensInto : stopped, event);
+        startsInto = transition(waiting ? startsInto : stopped, event);
         waiting = ++starts;
         set({ starting: true });
         return;
       }
       const { state, loop, range, span } = get();
-      const next = transition(state, event);
+      const next = transition(waiting ? startsInto : state, event);
       const settlingMarkedLoop =
         state.kind === "playing" &&
         next.kind === "stopped" &&
@@ -414,36 +452,13 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
           ? bounds()
           : undefined;
       around = null;
-      // Only Play waits: J and L keep their speed steps and hold-to-play.
-      const wait =
-        event.type === "toggle" && state.kind === "stopped" ? ready?.() : null;
-      if (!wait) return run(next, settlingMarkedLoop);
-      const start = (waiting = ++starts);
-      set({ starting: true });
-      const result =
-        "required" in wait
-          ? wait.required
-          : Promise.race([
-              wait.catch(() => {}),
-              new Promise<void>((resolve) =>
-                setTimeout(resolve, START_WAIT_MS),
-              ),
-            ]);
-      void result.then((play) => {
-        if (waiting !== start) return;
-        endWait();
-        if (play === false) return;
-        beforeStart?.();
-        run(next);
-      });
+      if (state.kind === "stopped" && next.kind === "playing")
+        return start(next, event.type !== "toggle");
+      run(next, settlingMarkedLoop);
     },
     /** Ordinary refreshes get one second. A required edit must be playable or cancel the start. */
     waitToStart(next: StartWait | null) {
       ready = next;
-    },
-    /** Calls `next` right before a Play that waited starts. */
-    beforeWaitedStart(next: (() => void) | null) {
-      beforeStart = next;
     },
     cancelStart,
     /**
@@ -458,9 +473,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         if (!waiting) return;
         endWait();
         // A Script edit can start as the timeline opens. Play still waits for its new picture.
-        if (opensInto.kind === "playing" && get().held === "saving")
+        if (startsInto.kind === "playing" && get().held === "saving")
           return transport.dispatch({ type: "toggle" });
-        run(opensInto);
+        run(startsInto);
       };
     },
     /** The project is closing: nothing pressed in it plays in the next one. */
@@ -499,9 +514,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         end: Math.min(Math.max(end, first + 1), duration),
         back: frame,
       };
-      park(pass.first);
-      around = pass;
-      run({ kind: "playing" });
+      start({ kind: "playing" }, true, pass);
     },
     /** Moves the playhead and stops playback; the latest seek wins. */
     seek(frame: number) {
