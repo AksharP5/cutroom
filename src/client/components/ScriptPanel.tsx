@@ -1375,13 +1375,16 @@ export const ScriptPanel = memo(function ScriptPanel({
     setPollError("");
   }, [active?.id, transcriptVersion]);
   useEffect(() => setCaptionEdit(null), [selection]);
+  function focusSelection() {
+    if (focus.current)
+      buttons.current?.[focus.current.index]?.focus({ preventScroll: true });
+  }
   /** Goes back to the edited word, unless the person has moved on while the edit saved. */
   function closeCaptionEdit() {
     setCaptionEdit(null);
     const at = document.activeElement;
     if (at !== document.body && !at?.closest(".script-selection-bar")) return;
-    if (focus.current)
-      buttons.current?.[focus.current.index]?.focus({ preventScroll: true });
+    focusSelection();
   }
 
   function saveLayout(change: CaptionLayout) {
@@ -2520,6 +2523,12 @@ export const ScriptPanel = memo(function ScriptPanel({
           {selectedWords.length > 0 && (
             <div
               className="script-word-actions"
+              onClickCapture={(event) => {
+                // Return pointer actions to the words, so X cannot lift a selected clip.
+                // Keyboard activation leaves Listen focused for a second press to stop.
+                if (event.detail && event.target !== event.currentTarget)
+                  focusSelection();
+              }}
               data-mixed={!!(kept && removed) || undefined}
               data-long={count >= 1_000 || undefined}
             >

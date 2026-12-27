@@ -425,6 +425,18 @@ test("keys cut, restore, listen to, hide and clear the selected words without to
   await expect(button("Stop")).toBeVisible();
   await page.keyboard.press("/");
   await expect(button("Listen")).toBeVisible();
+  await button("Listen").click();
+  await expect(button("Stop")).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(button("Listen")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await button("Listen").click();
+  await button("Stop").click();
+  await expect(button("delta")).toBeFocused();
+  await page.keyboard.press("x");
+  await expect(selectedClip).toHaveCount(1);
   await page.keyboard.press("h");
   await expect(cutWords).toHaveCount(0);
   await expect(panel.getByText("1 hidden")).toBeVisible();
