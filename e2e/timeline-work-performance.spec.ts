@@ -50,6 +50,11 @@ const budgets = {
     editorForced: 24, // 0 to 16
     editorRestyled: 2800, // 1846
   },
+  // Cross a dozen cuts at Fit. Inheriting the cursor on every body restyled over 30,000 elements.
+  hover: {
+    editorRestyled: 3000,
+    editorForced: 0,
+  },
   // 40 pointer moves of 2 px on a clip, then Esc.
   drag: {
     commits: 5, // selection includes a deferred inspector commit
@@ -259,6 +264,10 @@ test(
     await fit();
 
     const { x: middle, y, right } = await timelinePick(page, clip);
+    await page.mouse.move(middle, y);
+    await measure("hover", () =>
+      page.mouse.move(middle + 60, y, { steps: 40 }),
+    );
     const pointerGesture = async (x: (step: number) => number, at = y) => {
       await page.mouse.move(x(0), at);
       await page.mouse.down();
