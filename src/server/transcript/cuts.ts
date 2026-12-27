@@ -1,3 +1,4 @@
+import { fileContentVersion } from "@hyperframes/studio-server";
 import {
   TIGHTEN_LEAVE,
   tightenFrames,
@@ -598,6 +599,16 @@ function pauseSound(pieces: readonly Placed[], levels: Levels, fps: Fps) {
   };
 }
 
+// The project store shares the word array across timeline edits and replaces it whole on import.
+const versions = new WeakMap<Transcript["words"], string>();
+export function wordsVersion(words: Transcript["words"]) {
+  const known = versions.get(words);
+  if (known) return known;
+  const version = fileContentVersion(JSON.stringify(words));
+  versions.set(words, version);
+  return version;
+}
+
 /** A transcript's words as the timeline plays them, each at the place the script shows it. */
 export function transcriptView(
   transcript: PlayedTranscript,
@@ -713,6 +724,7 @@ export function transcriptView(
   const { files: _files, ...stored } = transcript;
   return {
     ...stored,
+    wordsVersion: wordsVersion(transcript.words),
     clips,
     start: clips[0]?.start ?? null,
     end: ordered.length ? reached : null,

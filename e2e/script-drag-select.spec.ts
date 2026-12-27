@@ -919,6 +919,55 @@ test("a pending restore stays on the edited word and rolls back if saving fails"
   expect(downloads).toEqual([]);
 });
 
+test("a pending cut cannot follow a reused word ID into a replacement script", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const cuts = "**/transcripts/*/cuts";
+  const continueCut = Promise.withResolvers<void>();
+  await page.route(
+    cuts,
+    async (route) => {
+      await continueCut.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const pending = page.waitForRequest(cuts);
+  const delta = panel.getByRole("button", { name: "delta", exact: true });
+  await delta.click({ modifiers: ["Shift"] });
+  const edit = await pending;
+  const url = new URL("..", edit.url()).pathname;
+  // A second editor inserts a word before delta, so delta's old ID now means "new".
+  const text = [...NAMES];
+  text.splice(3, 0, "new");
+  const replacement = await request.post(`${url}import`, {
+    data: {
+      mediaPath: "speech.webm",
+      replace: true,
+      words: text.map((word, index) => ({
+        id: `w${index}`,
+        text: word,
+        start: index * 0.4,
+        end: (index + 1) * 0.4,
+      })),
+    },
+  });
+  expect(replacement.ok()).toBe(true);
+  const response = page.waitForResponse(cuts);
+  continueCut.resolve();
+  expect((await response).status()).toBe(409);
+  await expect(panel.getByRole("alert")).toContainText("The script changed");
+  const added = panel.getByRole("button", { name: "new", exact: true });
+  await expect(added).toBeVisible();
+  await expect(panel.locator(".word-cut")).toHaveCount(0);
+  await delta.click({ modifiers: ["Shift"] });
+  await expect(delta).toHaveClass(/word-cut/);
+  await expect(added).not.toHaveClass(/word-cut/);
+});
+
 test("Shift-drag follows a cut in another timeline and waits for it before playing", async ({
   page,
   request,

@@ -82,6 +82,8 @@ export const TranscriptSchema = z.object({
   createdAt: z.string(),
 });
 export const TranscriptViewSchema = TranscriptSchema.extend({
+  /** Source words and timings, independent of where the timeline plays them. */
+  wordsVersion: z.string(),
   /** Where the file first plays on the timeline; null when it plays nowhere. */
   start: z.number().nullable(),
   end: z.number().nullable(),
@@ -333,6 +335,12 @@ export const ScriptEditFieldsSchema = z.object({
       `For tighten: the seconds of pause to keep, ${TIGHTEN_LEAVE.min} to ${TIGHTEN_LEAVE.max}`,
     ),
   expectedVersion: z.string().optional(),
+  expectedWordsVersion: z
+    .string()
+    .optional()
+    .describe(
+      "Pass the transcript's wordsVersion from transcripts_list to refuse edits if another import replaced the words.",
+    ),
 });
 export const CutWordsSchema = ScriptEditFieldsSchema.transform(
   ({ wordIds, leave, edges, ...input }, context) => {

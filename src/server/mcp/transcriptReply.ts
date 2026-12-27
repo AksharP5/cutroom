@@ -117,6 +117,7 @@ function repeatsIn(words: readonly Word[]) {
 
 const summary = (transcript: TranscriptView) => ({
   id: transcript.id,
+  wordsVersion: transcript.wordsVersion,
   mediaPath: transcript.mediaPath,
   sourceFile: transcript.sourceFile,
   language: transcript.language,

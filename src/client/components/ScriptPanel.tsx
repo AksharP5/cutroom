@@ -182,7 +182,7 @@ function lineTime(line: ScriptLine, index: number, lines: ScriptLine[]) {
 }
 
 function sameTranscript(a: TranscriptView, b: TranscriptView) {
-  return a.id === b.id && a.createdAt === b.createdAt;
+  return a.id === b.id && a.wordsVersion === b.wordsVersion;
 }
 
 type ScriptPause = { left: ScriptWord; right: ScriptWord; gap: number };
@@ -1209,7 +1209,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   }, [selected, byId, stroke, wordEdit, active]);
   useLayoutEffect(
     () => () => drag.current?.stop(),
-    [active?.id, active?.createdAt, layout, visible, busy],
+    [active?.id, active?.wordsVersion, layout, visible, busy],
   );
   const findInput = useRef<HTMLInputElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
@@ -1688,6 +1688,7 @@ export const ScriptPanel = memo(function ScriptPanel({
             ...input,
             ...(wordIds.length && { wordIds }),
             expectedVersion: source,
+            expectedWordsVersion: active.wordsVersion,
             captionTimes: [
               frameTime(frame, fps),
               word?.timelineStart ?? [],
@@ -1795,6 +1796,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         else setNotice(message);
       }
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) void refresh();
       setError(error instanceof Error ? error.message : String(error));
     } finally {
       savingWords.current = null;
