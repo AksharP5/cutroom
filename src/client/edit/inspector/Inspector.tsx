@@ -60,8 +60,11 @@ import { LayerTextFields } from "./LayerTextFields";
 import { PartSection, PartsList } from "./PartSection";
 import { TitleSection } from "./TitleSection";
 import { isTitle } from "../../../shared/timeline/title";
-import { clipName } from "../../../shared/timeline/labels";
-import { mediaName } from "../../../shared/media";
+import {
+  clipName,
+  plainWords,
+  sourceName,
+} from "../../../shared/timeline/labels";
 import { BlendRow } from "./BlendRow";
 import { MaskRows } from "./MaskRows";
 import { StyleSection } from "./StyleSection";
@@ -624,12 +627,10 @@ export function Inspector({
   const name =
     clip &&
     (clip.label?.trim() ||
-      (clip.src && mediaName(clip.src)) ||
+      (clip.src && sourceName(clip.src)) ||
       (clip.title && clip.textPreview) ||
       (clip.adjustment && clipName(clip)) ||
-      clip.id
-        .replaceAll(/[-_]+/g, " ")
-        .replace(/^./, (letter) => letter.toUpperCase()));
+      plainWords(clip.id));
   const changeClips = subject
     ? subject.members.map((member) => member.id)
     : selection.ids.size > 1
