@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   buildEncoderArgs,
   concatVideoFiles,
+  cpuBudget,
   displaySize,
   extractMediaMetadata,
   getEncoderPreset,
@@ -1512,24 +1513,48 @@ export function sourceEncoder(
   };
 }
 
-/**
- * FFmpeg's arguments to encode `frames` frames from `inputArgs` (inputs, graph and map) as one
- * closed GOP, so parts join without re-encoding.
- */
-export function partEncoderArgs(
-  encoder: EncoderOptions,
-  frames: number,
-  inputArgs: string[],
-  outputPath: string,
-) {
+/** Encodes one closed GOP so parts join without re-encoding. */
+export function partEncoderArgs({
+  encoder,
+  frames,
+  inputs,
+  graph,
+  outputPath,
+  workers,
+  cpus,
+  decodeThreads,
+}: Pick<
+  EncodePart,
+  "encoder" | "outputPath" | "workers" | "cpus" | "decodeThreads"
+> & {
+  frames: number;
+  inputs: string[][];
+  graph: string;
+}) {
+  const worker = Math.max(1, Math.floor(cpus / workers));
+  const decoder = Math.min(
+    decodeThreads ?? Infinity,
+    Math.max(1, Math.floor(worker / inputs.length)),
+  );
   const args = buildEncoderArgs(
-    { ...encoder, lockGopForChunkConcat: true, gopSize: frames },
+    {
+      ...encoder,
+      threads: { worker, decoder },
+      lockGopForChunkConcat: true,
+      gopSize: frames,
+    },
     // HyperFrames locks the GOP for libx264 only. NVENC starts each part on an IDR frame, and
     // one GOP keeps it free of later I-frames. NVENC refuses a GOP no longer than its B-frames
     // plus one (3 at p5 and p7, and H.264 allows 4), so a part of a few frames takes a GOP of 6,
     // which still ends with the part.
     [
-      ...inputArgs,
+      ...["-loglevel", "info", "-copyts"],
+      ...["-filter_complex_threads", String(worker)],
+      // The encoder sets the first input's limit. FFmpeg resets it at every -i.
+      ...inputs.flatMap((args, index) =>
+        index === 0 ? args : ["-threads", String(decoder), ...args],
+      ),
+      ...["-filter_complex", graph, "-map", "[v]"],
       ...["-frames:v", String(frames)],
       ...(encoder.useGpu ? ["-g", String(Math.max(frames, 6))] : []),
     ],
@@ -1555,6 +1580,8 @@ type EncodePart = {
   encoder: EncoderOptions;
   signal: AbortSignal;
   timeout: number;
+  cpus: number;
+  workers: number;
   decodeThreads?: number;
   onFrames: (frames: number) => void;
   cache?: NonNullable<Awaited<ReturnType<typeof sourcePartCache>>>;
@@ -1753,7 +1780,6 @@ async function encodePartAttempt(
     checks.set(index, decode);
     inputs[index] = [
       ...localMediaInputOptions,
-      ...(input.decodeThreads ? ["-threads", String(input.decodeThreads)] : []),
       ...decode.args,
       "-i",
       piece.path,
@@ -2055,9 +2081,6 @@ async function encodePartAttempt(
       const offset = piece.start - foreground.start;
       // A held picture is stored once, so start from the one showing when this piece begins.
       inputs[layer] = [
-        ...(input.decodeThreads
-          ? ["-threads", String(input.decodeThreads)]
-          : []),
         ...(offset > 0
           ? [
               ...["-noaccurate_seek", "-ss"],
@@ -2104,16 +2127,7 @@ async function encodePartAttempt(
         /(?<=:interp=tetrahedral),format=gbrp(\|gbrap)?(?=,scale=out_color_matrix)/g,
         "",
       );
-  const args = partEncoderArgs(
-    input.encoder,
-    total,
-    [
-      ...["-loglevel", "info", "-copyts"],
-      ...inputs.flat(),
-      ...["-filter_complex", graph, "-map", "[v]"],
-    ],
-    input.outputPath,
-  );
+  const args = partEncoderArgs({ ...input, frames: total, inputs, graph });
   const cached =
     input.cache &&
     !retry.size &&
@@ -2216,7 +2230,7 @@ type Encoding = {
   gpu: boolean;
   /** Parts encoding at once, fewer than `PARALLEL_ENCODES` when memory is short. */
   encoders?: number;
-  /** Threads each source decodes on, when memory is short. FFmpeg uses one per CPU otherwise. */
+  /** Additional limit per decoder when memory is short. */
   decodeThreads?: number;
   engineConfig: EngineConfig;
   partCache?: { dir: string; projectDir: string };
@@ -2331,6 +2345,12 @@ export async function encodeSourceParts(
       return { ...piece, foregrounds };
     });
   };
+  const cpus = cpuBudget();
+  const workers = Math.min(
+    input.encoders ?? PARALLEL_ENCODES,
+    parts.length,
+    cpus,
+  );
   const encodeAll = async (encoder: VideoEncoder) => {
     const options = sourceEncoder(input, encoder);
     // The first failure stops the other parts; every FFmpeg has exited once they settle.
@@ -2353,45 +2373,42 @@ export async function encodeSourceParts(
       input.signal.throwIfAborted();
       let next = 0;
       results = await Promise.allSettled(
-        Array.from(
-          {
-            length: Math.min(input.encoders ?? PARALLEL_ENCODES, parts.length),
-          },
-          async () => {
-            while (next < queue.length && !signal.aborted) {
-              const part = queue[next++]!;
-              await layered(part, signal)
-                .then((pieces) =>
-                  encodePart({
-                    pieces,
-                    outputPath: part.path,
-                    fps,
-                    width: plan.width,
-                    height: plan.height,
-                    encoder: options,
-                    signal,
-                    timeout: input.engineConfig.ffmpegEncodeTimeout,
-                    decodeThreads: input.decodeThreads,
-                    cache:
-                      cache && part.pieces.every(cacheablePiece)
-                        ? cache
-                        : undefined,
-                    onFrames: (frames) => {
-                      encoded += frames;
-                      input.onFrames(frames);
-                    },
-                  }),
-                )
-                .catch((error: unknown) => {
-                  if (!signal.aborted) {
-                    firstFailure ??= { status: "rejected", reason: error };
-                    failed.abort();
-                  }
-                  throw error;
-                });
-            }
-          },
-        ),
+        Array.from({ length: workers }, async () => {
+          while (next < queue.length && !signal.aborted) {
+            const part = queue[next++]!;
+            await layered(part, signal)
+              .then((pieces) =>
+                encodePart({
+                  pieces,
+                  outputPath: part.path,
+                  fps,
+                  width: plan.width,
+                  height: plan.height,
+                  encoder: options,
+                  signal,
+                  timeout: input.engineConfig.ffmpegEncodeTimeout,
+                  workers,
+                  cpus,
+                  decodeThreads: input.decodeThreads,
+                  cache:
+                    cache && part.pieces.every(cacheablePiece)
+                      ? cache
+                      : undefined,
+                  onFrames: (frames) => {
+                    encoded += frames;
+                    input.onFrames(frames);
+                  },
+                }),
+              )
+              .catch((error: unknown) => {
+                if (!signal.aborted) {
+                  firstFailure ??= { status: "rejected", reason: error };
+                  failed.abort();
+                }
+                throw error;
+              });
+          }
+        }),
       );
     } finally {
       unlink();

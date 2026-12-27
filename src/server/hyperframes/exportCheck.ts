@@ -4,7 +4,7 @@ import { diagnostics } from "./renderFailure";
 import { sameRender } from "./renders";
 import type { ExportChecks } from "../../shared/export";
 import { parseFps } from "@hyperframes/core";
-import { runFfprobe } from "@hyperframes/engine";
+import { cpuBudget, runFfprobe } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { localMediaInputOptions } from "../media/input";
 import {
@@ -102,6 +102,10 @@ export async function checkExport(
       "-v",
       "error",
       "-xerror",
+      // This check can run alongside the next export. Keep its full-size
+      // decoder small and write the 240 × 135 raw frames on one thread.
+      "-threads",
+      String(Math.min(4, Math.ceil(cpuBudget() / 4))),
       "-filter_threads",
       "1",
       ...localMediaInputOptions,
@@ -113,6 +117,8 @@ export async function checkExport(
       "scale=240:135:flags=neighbor,format=gray",
       "-fps_mode",
       "passthrough",
+      "-threads",
+      "1",
       "-f",
       "rawvideo",
       "pipe:1",
