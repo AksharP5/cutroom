@@ -52,6 +52,7 @@ import {
   tightenCommands,
   uncuttableClips,
   transcriptView,
+  wordsVersion,
 } from "./cuts";
 import { playedTranscript } from "./played";
 import { audibleGaps } from "./gaps";
@@ -369,6 +370,14 @@ export function createTranscriptService(
           (item) => item.id === transcriptId,
         );
         if (!stored) throw new HttpError(404, "Transcript not found.");
+        if (
+          input.expectedWordsVersion !== undefined &&
+          input.expectedWordsVersion !== wordsVersion(stored.words)
+        )
+          throw new HttpError(
+            409,
+            "The script changed. Select the words again.",
+          );
         const validIds = new Set(stored.words.map((word) => word.id));
         if (input.wordIds?.some((id) => !validIds.has(id)))
           throw new HttpError(

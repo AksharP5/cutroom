@@ -73,6 +73,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     };
     const counts = z.object({
       id: z.string(),
+      wordsVersion: z.string(),
       wordCount: z.number(),
       cutCount: z.number(),
       duration: z.number(),
@@ -145,6 +146,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     // A cut answers with the counts and the timeline revision, not the transcript.
     const cut = await call("transcript_edit", {
       transcriptId: transcript.id,
+      expectedWordsVersion: words!.wordsVersion,
       action: "cut",
       wordIds: ["cue-6-2", "cue-6-3"],
     });
@@ -157,6 +159,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
       })
       .parse(cut.result);
     expect(after.cutCount).toBe(2);
+    expect(after.wordsVersion).toBe(transcript.wordsVersion);
     // The one stretch it took, where the timeline played it.
     expect(after.removed).toHaveLength(1);
     expect(after.removed[0]!.also).toBe(false);
