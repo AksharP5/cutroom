@@ -34,12 +34,14 @@ async function open(
     voiceover = false,
     silentChannel,
     busyAt,
+    ntsc = false,
   }: {
     gpu?: boolean;
     speeds?: boolean;
     voiceover?: boolean;
     silentChannel?: "left" | "right";
     busyAt?: number;
+    ntsc?: boolean;
   } = {},
 ) {
   // The tone climbs 100 Hz each second, so what the speakers get names the source it came from.
@@ -146,15 +148,18 @@ async function open(
       })
     ).json(),
   );
+  const fps = ntsc ? "30000/1001" : "30";
+  // Keep the same frame numbers on both clocks.
+  const time = (seconds: number) => (ntsc ? (seconds * 1001) / 1000 : seconds);
   const tone = "0.4*sin(2*PI*(400*t+50*t*t))";
-  // In stereo, only source before 14 s can be heard in the left channel.
+  // In stereo, only source before clip d can be heard in the left channel.
   const signal = silentChannel
-    ? `${tone}*lt(t\\,14)|${tone}*gte(t\\,14)`
+    ? `${tone}*lt(t\\,${time(14)})|${tone}*gte(t\\,${time(14)})`
     : tone;
   await promisify(execFile)("ffmpeg", [
     ...["-v", "error", "-f", "lavfi"],
-    ...["-i", "testsrc2=s=320x180:r=30:d=40", "-f", "lavfi"],
-    ...["-i", `aevalsrc=${signal}:s=48000:d=40`],
+    ...["-i", `testsrc2=s=320x180:r=${fps}:d=${time(40)}`, "-f", "lavfi"],
+    ...["-i", `aevalsrc=${signal}:s=48000:d=${time(40)}`],
     ...["-map", "0:v", "-c:v", "libx264", "-preset", "ultrafast"],
     ...["-pix_fmt", "yuv420p", join(project.path, "picture.mp4")],
     ...["-map", "1:a", join(project.path, "tone.wav")],
@@ -168,11 +173,12 @@ async function open(
   ] as const;
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="40">${cuts
-      .map(
-        ([id, start, duration]) =>
-          `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" ${voiceover ? 'data-cutroom-kind="voiceover"' : ""} src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`,
-      )
+    `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="${fps}" data-duration="${time(40)}">${cuts
+      .map(([id, at, length]) => {
+        const start = time(at);
+        const duration = time(length);
+        return `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" ${voiceover ? 'data-cutroom-kind="voiceover"' : ""} src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`;
+      })
       .join(
         "",
       )}${speeds ? `<audio id="fast" src="tone.wav" data-start="30" data-duration="4" data-media-start="2" data-track-index="2" data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":1,"v":1},{"t":3,"v":2}]}]}'></audio>` : ""}</main></body></html>`,
@@ -424,21 +430,24 @@ for (const saved of ["before", "after"]) {
     page,
     request,
   }) => {
+    // At 30000/1001, frame 330 is 11.011 s. Dividing by a rounded rate misses the cue.
+    const ntsc = saved === "after";
     const { select, seek, playPast, heard, allowPages } = await open(
       page,
       request,
       {
         silentChannel: "right",
-        busyAt: 11,
+        busyAt: ntsc ? 11.011 : 11,
+        ntsc,
       },
     );
     await allowPages();
     await select("c");
     await page.keyboard.press("Delete");
-    // The new page plays all 37 seconds through one element, jumping to source 14 s at 11 s.
+    // One WAV plays the saved edit, jumping from the end of b to the start of d.
     await expect(
       page.frameLocator("iframe[data-live]").locator("#a-sound"),
-    ).toHaveJSProperty("duration", 37);
+    ).toHaveJSProperty("duration", ntsc ? 37.037 : 37);
     await seek("00001015");
     const save = Promise.withResolvers<void>();
     await page.route("**/history/undo", async (route) => {

@@ -1515,12 +1515,12 @@ export function Viewer({
         .map((clip) => ({
           id: clip.id,
           like: alike(clip),
-          start: clip.start / rate,
-          duration: clip.duration / rate,
+          start: frameTime(clip.start, fps),
+          duration: frameTime(clip.duration, fps),
           mediaStart: clip.mediaStart ?? 0,
           rate: clip.playbackRate,
         })),
-      until: until / rate,
+      until: frameTime(until, fps),
     };
   };
   // Playback may be about to reach a saved cut, so its sounds do not wait for the file's event.
