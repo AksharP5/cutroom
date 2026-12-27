@@ -389,8 +389,10 @@ test(
     expect((await readTimeline(request, project.id)).clips).toEqual(
       model.clips,
     );
-    await pick("talk-4");
+    await expect(outline("talk-4")).toHaveCount(1);
     await expect(outline("voice-4")).toHaveCount(1);
+    await page.mouse.click(pickAt.x, pickAt.y);
+    await expect(timeline.locator("[data-clip-outline]")).toHaveCount(0);
 
     // A large ripple lands canvas-owned followers in one frame, so the next press picks a
     // follower where the edit put it.

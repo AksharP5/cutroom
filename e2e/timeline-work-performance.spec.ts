@@ -277,9 +277,10 @@ test(
     const end = right - 1.25;
     await measure("trim", () => pointerGesture((step) => end - (step % 10)));
     await expect(page.locator('[data-clip-outline="talk-3"]')).toBeVisible();
+    await expect(page.locator('[data-clip-outline="voice-3"]')).toBeVisible();
 
-    await page.mouse.click(middle, y);
-    await expect(page.locator('[data-clip-outline="talk-3"]')).toBeVisible();
+    // Leave the trim handle without clicking the selected clip again.
+    await page.mouse.move(middle, y);
     await page.waitForTimeout(300);
     await measure("ripple delete", () =>
       edit(() => page.keyboard.press("Delete")),

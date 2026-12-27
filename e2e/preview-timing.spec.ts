@@ -344,6 +344,7 @@ test("an edit after the playhead leaves or comes back to a scene keeps the page,
   const late = preview.locator("#late");
   const start = async () => Number(await late.getAttribute("data-start"));
   const nudge = async () => {
+    await page.keyboard.press("Shift+A");
     await page.locator('[data-clip="late"]').click();
     const from = await start();
     await page.keyboard.press(".");
@@ -3021,7 +3022,6 @@ test("a refused save never changes the preview document or its picture", async (
       }),
     }),
   );
-  await page.locator('[data-clip="title"]').click({ force: true });
   const start = page.getByLabel("Start", { exact: true });
   await start.focus();
   await start.press("ArrowUp");

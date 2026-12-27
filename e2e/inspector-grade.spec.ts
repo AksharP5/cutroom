@@ -791,7 +791,6 @@ test("a vignette darkens edges while dragging, then copies and resets as one gra
   await openMenuGroup(page, "Look");
   await page.getByRole("menuitem", { name: "Paste grade" }).click();
   await expect.poll(() => grade("b")).toEqual(saved);
-  await b.click();
   await section
     .getByRole("button", { name: "Reset grade", exact: true })
     .click();
@@ -862,7 +861,6 @@ test("a grade draft, paste, reset and history keep each shot's own effects", asy
     details: { grain: 0.3 },
     effects: { scanlines: 0 },
   });
-  await second.click();
   await colour
     .getByRole("button", { name: "Reset grade", exact: true })
     .click();

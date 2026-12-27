@@ -96,7 +96,7 @@ test("Inspector, R, and MCP resize linked clips, ripple the cut, with undo for t
   ).toHaveValue("00:00:02:00");
   await undo();
 
-  await shot.click();
+  await expect(shot).toHaveClass(/\bselected\b/);
   await page.keyboard.press("r");
   await expect(speed).toBeFocused();
   await enterSpeed("200%");

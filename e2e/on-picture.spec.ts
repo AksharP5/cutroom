@@ -753,6 +753,7 @@ test("Escape, a new press, and a new revision discard an unanswered picture drag
 
   for (const cancel of ["Escape", "new press", "new revision"] as const) {
     await test.step(cancel, async () => {
+      await page.keyboard.press("Shift+A");
       await page.locator('[data-clip="title"]').click();
       await expect(selected).toHaveText("Title");
       const release = await hold(at(240, 125), at(320, 165));
@@ -1259,8 +1260,11 @@ test("arrow keys nudge the selected clip while the picture has focus", async ({
   await page.keyboard.up("Control");
   await expect.poll(async () => (await drawn("title")).left).toBe(60);
   await expect(grabbed).toHaveCount(1);
-  await page.locator('[data-clip="title"]').click();
+  const title = page.locator('[data-clip="title"]');
+  await title.click();
   await expect(grabbed).toHaveCount(0);
+  await expect(selected).toHaveCount(0);
+  await title.click();
   await page.keyboard.press("ArrowRight");
   await expect(time).toHaveText("00:00:00:01");
   await expect(x).toHaveValue("0 px");

@@ -288,7 +288,6 @@ test("an edit is refused when another element has taken the part's place, and a 
     '<p class="label">New</p>$&',
   );
   const pick = async () => {
-    await page.locator('.tl-lanes [data-clip="card"]').click();
     await inspector
       .getByRole("region", { name: "Parts" })
       .getByRole("button", { name: "Monthly" })
@@ -298,6 +297,7 @@ test("an edit is refused when another element has taken the part's place, and a 
   const size = inspector.getByRole("textbox", { name: "Size", exact: true });
 
   // An agent adds an element after the part was shown and just before its edit saves.
+  await page.locator('.tl-lanes [data-clip="card"]').click();
   await pick();
   let saving = false;
   await page.route("**/layer-text?*", async (route) => {
