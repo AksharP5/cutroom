@@ -220,7 +220,9 @@ export function ProgrammeRail({
       return;
     }
     if (active?.id !== event.pointerId) return;
-    active.next = frameAtScrubPointer(event.clientX, active, duration);
+    const next = frameAtScrubPointer(event.clientX, active, duration);
+    if (next === active.next) return;
+    active.next = next;
     if (active.request) return;
     // Pointing devices can send several moves between pictures. Only paint the latest.
     active.request = requestAnimationFrame(() => {
@@ -233,10 +235,13 @@ export function ProgrammeRail({
     const active = drag.current;
     if (active?.id !== event.pointerId) return;
     drag.current = null;
-    if (active.request) {
-      cancelAnimationFrame(active.request);
-      transport.scrub(active.next);
-    }
+    cancelAnimationFrame(active.request);
+    // A fast release can carry the last position. Cancellation has no useful coordinates.
+    const frame =
+      event.type === "pointerup"
+        ? frameAtScrubPointer(event.clientX, active, duration)
+        : active.next;
+    if (frame !== transport.use.getState().frame) transport.scrub(frame);
     onScrubChange?.(false);
     transport.release();
   }
