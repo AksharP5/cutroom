@@ -428,6 +428,9 @@ test("keys cut, restore, listen to, hide and clear the selected words without to
   await page.keyboard.press("h");
   await expect(cutWords).toHaveCount(0);
   await expect(panel.getByText("1 hidden")).toBeVisible();
+  await expect(button("echo")).toBeFocused();
+  await page.keyboard.press("x");
+  await expect(clips).toHaveCount(before + 1);
 
   await select("golf", "hotel");
   expect(await selectedWords(page)).toEqual(["golf", "hotel"]);
@@ -722,16 +725,33 @@ test("right-click selects a word without seeking and waits for a menu choice", a
   const time = await clock.textContent();
   await word("golf").click({ button: "right" });
   await expect(item("Cut")).toBeVisible();
+  const menu = page.getByRole("menu", { name: "Script words" });
+  const box = (await word("golf").boundingBox())!;
+  const actions = (await menu.boundingBox())!;
+  expect(
+    actions.y >= box.y + box.height || actions.y + actions.height <= box.y,
+  ).toBe(true);
   expect(await selectedWords(page)).toEqual(["golf"]);
   await expect(clock).toHaveText(time!);
   await page.keyboard.press("Escape");
   await expect(item("Cut")).toHaveCount(0);
   await expect(cut).toHaveCount(0);
-  await word("golf").click({ button: "right" });
-  await item("Cut").click();
+  await expect(word("golf")).toBeFocused();
+  await page.keyboard.press("Shift+F10");
+  await expect(item("Cut")).toBeFocused();
+  await page.keyboard.press("x");
   await expect(cut).toHaveText(["golf"]);
+  await waitForPreview(page);
   await word("golf").click({ button: "right" });
   await expect(item("Hide")).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(word("Stop")).toBeVisible();
+  await word("golf").click({ button: "right" });
+  await expect(item("Stop")).toBeVisible();
+  await page.keyboard.press("Home");
+  await expect(item("Hide")).toBeFocused();
+  await expect(item("Listen")).toBeVisible();
+  await expect(item("Hide")).toBeFocused();
   await item("Restore").click();
   await expect(cut).toHaveCount(0);
 });
@@ -752,11 +772,11 @@ test("the word menu keeps a mixed selection and hides just its cut words", async
   const idle = await bounds();
   await word("delta").click({ modifiers: ["Shift"] });
   await expect(word("delta")).toHaveClass(/word-cut/);
-  await dragWords(page, "echo", "charlie");
+  await dragWords(page, "hotel", "charlie");
   await page.mouse.up();
   expect(await bounds()).toEqual(idle);
   const controls = await Promise.all(
-    ["Cut 2", "Listen", "Hide 1", "Restore 1"].map((label) =>
+    ["Cut 5", "Listen", "Hide 1", "Restore 1"].map((label) =>
       word(label).boundingBox(),
     ),
   );
@@ -770,9 +790,14 @@ test("the word menu keeps a mixed selection and hides just its cut words", async
     { button: "right" },
   );
   const menu = page.getByRole("menu", { name: "Script words" });
-  await expect(menu.getByRole("menuitem", { name: "Cut 2" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Cut 5" })).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "Restore 1" })).toBeVisible();
-  expect(await selectedWords(page)).toEqual(["charlie", "delta", "echo"]);
+  expect(await selectedWords(page)).toEqual(NAMES.slice(2, 8));
+  const end = (await word("hotel").boundingBox())!;
+  const box = (await menu.boundingBox())!;
+  expect(box.y >= end.y + end.height || box.y + box.height <= left.y).toBe(
+    true,
+  );
   await menu.getByRole("menuitem", { name: "Hide 1" }).click();
   await expect(word("delta")).toHaveCount(0);
   await expect(word("1 hidden")).toBeVisible();

@@ -58,7 +58,7 @@ import { SelectMenu } from "./SelectMenu";
 import { ListenToCut } from "./ListenToCut";
 import { useHiddenCuts } from "./hiddenCuts";
 import { MenuButton } from "./MenuButton";
-import { openContextMenu } from "./ContextMenu";
+import { openMenu } from "./ContextMenu";
 import {
   CaptionControls,
   CaptionTransformFields,
@@ -83,6 +83,7 @@ import {
   isScriptKey,
   scriptButton,
   scriptKeys,
+  SCRIPT_WORD_MENU,
   scriptWordMenu,
 } from "./scriptKeys";
 import { keepCaptionLines } from "../edit/nearbyCaptions";
@@ -1087,17 +1088,31 @@ export const ScriptPanel = memo(function ScriptPanel({
         locate(anchor.current) ?? selectedWords.at(reverse ? -1 : 0)!;
       focus.current =
         locate(focus.current) ?? selectedWords.at(reverse ? 0 : -1)!;
-      if (
-        focusedButton.current &&
-        !focusedButton.current.isConnected &&
-        document.activeElement === document.body
-      )
+    }
+    const last = focusedButton.current;
+    if (last && !last.isConnected && document.activeElement === document.body) {
+      if (focus.current)
         buttons.current?.[focus.current.index]?.focus({ preventScroll: true });
+      else if (
+        positions &&
+        last.dataset.wordId &&
+        hidden.ids.has(last.dataset.wordId)
+      ) {
+        // Hide removes the focused word. Keep the keyboard in Script without seeking.
+        let at = Number(last.dataset.wordIndex) + 1;
+        while (at < positions.length && positions[at] === undefined) at++;
+        const next =
+          buttons.current?.[positions[at] ?? words.length - 1] ??
+          wordList.current?.parentElement?.querySelector<HTMLElement>(
+            ".script-hidden",
+          );
+        next?.focus({ preventScroll: true });
+      }
     }
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [locate, selectedWords]);
+  }, [locate, selectedWords, positions, hidden.ids, words.length]);
   const pressed = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
     // A word can play more than once. Mark every copy, but leave the shared part of a drag alone.
@@ -2195,19 +2210,31 @@ export const ScriptPanel = memo(function ScriptPanel({
               const index = wordAt(event.target);
               if (index === null || !(event.target instanceof HTMLElement))
                 return;
-              if (drag.current || busy) return event.preventDefault();
+              event.preventDefault();
+              if (drag.current || busy) return;
               const word = words[index]!;
               event.target.focus({ preventScroll: true });
+              let selection;
               if (!selectedIds.has(word.id)) {
                 anchor.current = focus.current = word;
                 // The menu uses the same buttons as the shortcuts. Select without seeking first.
                 flushSync(() => setSelected([word]));
+              } else if (selectedWords.length > 1 && buttons.current) {
+                const first = buttons.current[selectedWords[0]!.index]!;
+                const last = buttons.current[selectedWords.at(-1)!.index]!;
+                selection = {
+                  top: first.getBoundingClientRect().top,
+                  bottom: last.getBoundingClientRect().bottom,
+                };
               }
-              openContextMenu(
-                event,
-                "Script words",
-                scriptWordMenu(event.currentTarget.closest(".script-panel")!),
+              openMenu(
                 event.target,
+                SCRIPT_WORD_MENU,
+                scriptWordMenu(event.currentTarget.closest(".script-panel")!),
+                event.button < 0,
+                false,
+                event.target,
+                { localKeys: true, selection },
               );
             }}
             onMouseDown={(event) => {

@@ -176,6 +176,12 @@
   grid-template-columns: 32px minmax(0, 1fr) auto;
   column-gap: var(--space-2);
 }
+.context-menu[data-shortcuts] {
+  min-width: 168px;
+}
+.context-menu[data-shortcuts][data-glyphs] > button {
+  grid-template-columns: var(--icon-lg) minmax(0, 1fr) auto;
+}
 .context-menu-check {
   display: grid;
   place-items: center;

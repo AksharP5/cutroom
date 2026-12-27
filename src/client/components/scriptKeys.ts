@@ -1,3 +1,12 @@
+import { createElement } from "react";
+import {
+  ArrowCounterClockwise,
+  EyeSlash,
+  Play,
+  Scissors,
+  Stop,
+} from "@phosphor-icons/react";
+
 /** The keys that press the selection bar's buttons while the focus is in Script. */
 const keys = {
   cut: "X",
@@ -25,16 +34,32 @@ export function scriptButton(panel: Element, key: string) {
   );
 }
 
+export const SCRIPT_WORD_MENU = "Script words";
+
 export function scriptWordMenu(panel: Element) {
-  return [keys.hide, keys.cut, keys.restore, keys.listen].flatMap((key) => {
+  return (
+    [
+      [keys.hide, EyeSlash],
+      [keys.cut, Scissors],
+      [keys.restore, ArrowCounterClockwise],
+      [keys.listen, Play],
+    ] as const
+  ).flatMap(([key, icon]) => {
     const button = scriptButton(panel, key);
     if (!button) return [];
+    const label = button.textContent!;
     return [
       {
-        label: button.textContent!,
+        label,
+        glyph: createElement(label === "Stop" ? Stop : icon, {
+          size: 15,
+          "aria-hidden": true,
+        }),
         keys: key,
         disabled: button.disabled,
-        run: () => button.click(),
+        run: () => {
+          if (button.textContent === label) button.click();
+        },
       },
     ];
   });
