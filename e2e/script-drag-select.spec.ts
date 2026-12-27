@@ -814,6 +814,49 @@ test("right-click selects a word without seeking and waits for a menu choice", a
   await expect(cut).toHaveCount(0);
 });
 
+test("right-clicking during a cut keeps the next word's menu ready", async ({
+  page,
+  request,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const delta = panel.getByRole("button", { name: "delta", exact: true });
+  const echo = panel.getByRole("button", { name: "echo", exact: true });
+  const save = Promise.withResolvers<void>();
+  const cuts = "**/transcripts/*/cuts";
+  await page.route(
+    cuts,
+    async (route) => {
+      await save.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const saving = page.waitForRequest(cuts);
+  await delta.click();
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  await saving;
+  const menu = page.getByRole("menu", { name: "Script words" });
+  await delta.click({ button: "right" });
+  await expect(menu.getByRole("menuitem", { name: "Restore" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await echo.click({ button: "right" });
+  const cut = menu.getByRole("menuitem", { name: "Cut" });
+  await expect(cut).toBeVisible();
+  await expect(cut).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+F10");
+  await expect(cut).toBeVisible();
+  const before = await menu.boundingBox();
+  save.resolve();
+  await expect(cut).toBeFocused();
+  expect(await menu.boundingBox()).toEqual(before);
+  await expect(echo).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Enter");
+  await expect(panel.locator(".word-cut")).toHaveText(["delta", "echo"]);
+});
+
 test("the word menu keeps a mixed selection and hides just its cut words", async ({
   page,
   request,
