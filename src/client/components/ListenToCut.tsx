@@ -64,12 +64,14 @@ export function ListenToCut({
   path,
   passages,
   single,
+  disabled,
   onError,
 }: {
   projectId: string;
   path: string;
   passages: readonly Passage[];
   single: boolean;
+  disabled: boolean;
   onError: (message: string) => void;
 }) {
   const [playing, setPlaying] = useState(false);
@@ -80,6 +82,9 @@ export function ListenToCut({
     setPlaying(false);
   };
   useEffect(() => () => current.current?.abort(), []);
+  useEffect(() => {
+    if (disabled) stop();
+  }, [disabled]);
 
   async function listen() {
     if (current.current) return stop();
@@ -167,6 +172,7 @@ export function ListenToCut({
   return (
     <button
       className="text-button script-listen"
+      disabled={disabled}
       onClick={(event) => {
         blurPointerButton(event);
         void listen();

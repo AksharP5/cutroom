@@ -3337,14 +3337,122 @@ button.chat-steps[data-finished]:hover {
 .script-selection-bar {
   position: sticky;
   bottom: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
+  align-content: center;
+  row-gap: var(--space-1);
+  min-height: 71px;
   margin: 0 calc(-1 * var(--panel-edge));
-  padding: var(--space-2) var(--panel-edge);
+  padding: 6px var(--panel-edge) 8px;
   border-top: var(--stroke-hair) solid var(--line-subtle);
   background: var(--surface-panel);
+}
+.script-summary {
+  display: flex;
+  min-width: 0;
+  min-height: 24px;
+  gap: var(--space-1);
+  align-items: center;
+}
+.script-selection-bar > * {
+  grid-column: 1 / -1;
+}
+.script-summary:has(+ .script-ends) {
+  grid-column: 1;
+}
+.script-summary .script-count {
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-family: var(--font-num);
+  font-size: var(--type-xs);
+  white-space: nowrap;
+}
+.script-summary .icon-button {
+  --size-icon-button: 24px;
+}
+.script-summary .text-button {
+  gap: var(--space-1);
+  height: 24px;
+  padding-inline: 6px;
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-medium);
+}
+.script-summary .text-button:hover {
+  color: var(--text-primary);
+}
+/* A selection can also contain pauses. Keep the word actions under the pointer. */
+.script-word-actions[data-mixed] + .script-tighten {
+  grid-row: 1;
+}
+.script-word-actions:not([data-mixed]):has(+ .script-tighten) {
+  grid-column: 1;
+}
+.script-word-actions:not([data-mixed]) + .script-tighten {
+  grid-column: 2;
+}
+.script-word-actions {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+.script-word-actions .text-button {
+  height: var(--size-row);
+  padding-inline: var(--space-2);
+  font-weight: var(--weight-medium);
+  background: var(--surface-raised);
+}
+@container left (width >= 380px) {
+  .script-word-actions .text-button:only-child::after {
+    content: attr(data-tip-keys);
+    margin-left: var(--space-1);
+    padding: 1px 4px;
+    border-radius: var(--radius-clip);
+    background: var(--overlay-hover);
+    color: var(--text-secondary);
+    font-size: var(--type-2xs);
+  }
+}
+.script-word-actions svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+.script-word-actions .script-listen span {
+  min-width: 3em;
+  text-align: left;
+}
+@container left (width < 440px) {
+  .script-word-actions[data-mixed] .text-button {
+    padding-inline: 6px;
+    font-size: var(--type-xs);
+  }
+  .script-word-actions[data-mixed] .text-button:not(.script-listen) svg,
+  .script-ask span {
+    display: none;
+  }
+  .script-summary:has(.script-hidden) + .script-ends label span:first-of-type {
+    display: none;
+  }
+  .script-summary:has(.script-hidden) + .script-ends .script-edge-short {
+    display: block;
+  }
+}
+@container left (width < 360px) {
+  .script-summary .script-hidden svg:first-child,
+  .script-word-actions:has(+ .script-tighten) .text-button:only-child svg {
+    display: none;
+  }
+  .script-word-actions[data-mixed] .text-button {
+    padding-inline: var(--space-1);
+    gap: 2px;
+  }
+  .script-word-actions[data-mixed][data-long] .script-action-count {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 .script-stroke {
   position: absolute;
@@ -3360,42 +3468,34 @@ button.chat-steps[data-finished]:hover {
 .script-stroke strong {
   color: var(--text-primary);
 }
-.script-selection-bar > span {
-  padding-right: 6px;
-  color: var(--text-secondary);
-  font-family: var(--font-num);
-  font-size: var(--type-xs);
-  font-variant-numeric: tabular-nums;
-}
-.script-selection-bar .text-button {
-  padding-inline: 5px;
-}
-/* Keep the icon, adjacent actions and line breaks still when Listen changes to Stop. */
-.script-listen span {
-  min-width: 3em;
-  text-align: left;
-}
-.script-selection-bar .icon-button {
-  --size-icon-button: 24px;
-}
 .script-ends {
+  grid-row: 1;
+  grid-column: 2;
   display: flex;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  order: 1;
-  flex-basis: 100%;
+  gap: var(--space-2);
+  padding-left: 6px;
+}
+.script-ends label {
+  height: 24px;
+}
+.script-edge-short {
+  display: none;
 }
 .script-tighten {
   display: flex;
+  min-height: var(--size-row);
   align-items: center;
-  gap: 2px;
+  gap: var(--space-2);
+}
+.script-tighten .text-button {
+  height: var(--size-row);
+  background: var(--surface-raised);
+  font-weight: var(--weight-medium);
 }
 .script-tighten > span {
-  padding-left: 6px;
   color: var(--text-secondary);
   font-size: var(--type-xs);
 }
-/* A well on the float bar takes a ring, as the caption field beside it does. */
 .script-tighten .inspector-cell {
   width: 88px;
   height: 22px;

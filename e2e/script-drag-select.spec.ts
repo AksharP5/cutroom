@@ -629,14 +629,28 @@ test("the word menu keeps a mixed selection and hides just its cut words", async
   page,
   request,
 }) => {
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem("cutroom.leftWidth", "300");
+  });
   const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
   await waitForPreview(page);
   const word = (name: string) =>
     panel.getByRole("button", { name, exact: true });
+  const bar = panel.locator(".script-selection-bar");
+  const bounds = () => bar.boundingBox();
+  const idle = await bounds();
   await word("delta").click({ modifiers: ["Shift"] });
   await expect(word("delta")).toHaveClass(/word-cut/);
   await dragWords(page, "echo", "charlie");
   await page.mouse.up();
+  expect(await bounds()).toEqual(idle);
+  const controls = await Promise.all(
+    ["Cut 2", "Listen", "Hide 1", "Restore 1"].map((label) =>
+      word(label).boundingBox(),
+    ),
+  );
+  expect(new Set(controls.map((box) => box!.y)).size).toBe(1);
+  expect(await bar.evaluate((el) => el.scrollWidth)).toBe(idle!.width);
   const left = (await word("charlie").boundingBox())!;
   const right = (await word("delta").boundingBox())!;
   await page.mouse.click(
@@ -651,6 +665,7 @@ test("the word menu keeps a mixed selection and hides just its cut words", async
   await menu.getByRole("menuitem", { name: "Hide 1" }).click();
   await expect(word("delta")).toHaveCount(0);
   await expect(word("1 hidden")).toBeVisible();
+  expect(await bounds()).toEqual(idle);
   await expect(panel.locator(".word-cut")).toHaveCount(0);
   await expect(word("charlie")).toBeVisible();
   await expect(word("echo")).toBeVisible();
