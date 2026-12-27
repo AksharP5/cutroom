@@ -3367,6 +3367,14 @@ button.chat-steps[data-finished]:hover {
   font-size: var(--type-xs);
   font-variant-numeric: tabular-nums;
 }
+.script-selection-bar .text-button {
+  padding-inline: 5px;
+}
+/* Keep the icon, adjacent actions and line breaks still when Listen changes to Stop. */
+.script-listen span {
+  min-width: 3em;
+  text-align: left;
+}
 .script-selection-bar .icon-button {
   --size-icon-button: 24px;
 }
