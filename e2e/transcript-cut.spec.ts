@@ -1352,4 +1352,13 @@ test("Script opens the microphone transcript attached with a linked cut and impo
   await expect(
     panel.getByRole("button", { name: "New", exact: true }),
   ).toBeVisible();
+  // Both imports number their second word "word-2". Neither Restore nor Undo
+  // should carry a selection to a different piece of speech.
+  const selected = panel.locator("[data-word-id][aria-pressed=true]");
+  await expect(selected).toHaveCount(0);
+  await panel.getByRole("button", { name: "take", exact: true }).click();
+  await expect(selected).toHaveText("take");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(panel.locator(".word-cut")).toHaveText("repeat");
+  await expect(selected).toHaveCount(0);
 });

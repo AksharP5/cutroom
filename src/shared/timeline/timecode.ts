@@ -30,13 +30,22 @@ export function quietTimecode(
   return { lead, value: rest.slice(0, rest.length - tail.length), tail };
 }
 
+/** Accept a complete clock reading or the short form typed into a time field. */
+export function readTimecodeDigits(value: string): string | null {
+  if (/^\d{1,8}$/.test(value)) return value;
+  return /^\d{1,2}:\d{2}:\d{2}:\d{2}$/.test(value)
+    ? value.replaceAll(":", "")
+    : null;
+}
+
 /** Up to eight typed digits, filled from the right: `1204` is `00:00:12:04`. */
 export const timecodeDigits = (digits: string) =>
   digits.slice(-8).padStart(8, "0");
 
-/** The frame that typed digits name. Frames past the rate carry into the next second. */
-export function parseTimecode(digits: string, fps: Fps): number | null {
-  if (!/^\d{1,8}$/.test(digits)) return null;
+/** Frames past the rate carry into the next second. */
+export function parseTimecode(value: string, fps: Fps): number | null {
+  const digits = readTimecodeDigits(value);
+  if (digits === null) return null;
   const [hours = 0, minutes = 0, seconds = 0, frames = 0] = (
     timecodeDigits(digits).match(/\d\d/g) ?? []
   ).map(Number);

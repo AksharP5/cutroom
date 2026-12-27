@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
-import { seekFrame } from "./position-helpers";
+import { seekFrame, transportClashes } from "./position-helpers";
 
 test.use({ leftLayout: "focus" });
 
@@ -277,18 +277,11 @@ test.describe("in a narrow bar", () => {
       await expect
         .poll(() => bar.locator(".edit-duration").innerText())
         .toMatch(/^(00:20:00|00:20)$/);
-      const overlap = await bar.evaluate((toolbar) => {
-        const buttons = [
-          ...toolbar.querySelectorAll(".shell-transport .edit-icon"),
-        ]
-          .map((button) => button.getBoundingClientRect())
-          .filter((box) => box.width > 0);
-        return (
-          toolbar.querySelector(".shell-views")!.getBoundingClientRect().right -
-          Math.min(...buttons.map((box) => box.left))
-        );
-      });
-      expect(overlap, `${width} px wide`).toBeLessThanOrEqual(0);
+      await expect(bar.locator(".shell-views")).toBeVisible();
+      await expect(
+        bar.getByRole("button", { name: "Loop", exact: true }),
+      ).toBeVisible();
+      expect(await transportClashes(bar), `${width} px wide`).toEqual([]);
     }
   });
 });
@@ -316,33 +309,21 @@ for (const width of [1280, 1366, 1512, 1720])
         bar.getByRole("button", { name, exact: true }),
       ).toBeVisible();
     await expect(slider).toBeVisible();
-    // The longest clock and Loop, which takes room only while it is on.
-    await page.keyboard.press("Control+/");
-    await expect(
-      bar.getByRole("button", { name: "Loop", exact: true }),
-    ).toBeVisible();
-    await expect(clock).toBeVisible();
-    const clashes = await bar.evaluate((toolbar) => {
-      const whole = toolbar.getBoundingClientRect();
-      const boxes = [
-        ...toolbar.querySelectorAll("button, input, .edit-duration, .tl-zoom"),
-      ]
-        .map((element) => ({
-          name: element.getAttribute("aria-label") ?? element.className,
-          box: element.getBoundingClientRect(),
-        }))
-        .filter(({ box }) => box.width > 0);
-      return boxes.flatMap((a, index) => [
-        ...(a.box.left < whole.left || a.box.right > whole.right
-          ? [`${a.name} outside`]
-          : []),
-        ...boxes
-          .slice(index + 1)
-          .filter(({ box }) => a.box.left < box.right && box.left < a.box.right)
-          .map((b) => `${a.name} over ${b.name}`),
-      ]);
+    const loop = bar.getByRole("button", { name: "Loop", exact: true });
+    const addTitle = bar.getByRole("button", {
+      name: "Add title",
+      exact: true,
     });
-    expect(clashes).toEqual([]);
+    const zoom = bar.locator(".tl-zoom");
+    const titleAt = await addTitle.boundingBox();
+    const zoomAt = await zoom.boundingBox();
+    await expect(loop).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.press("Control+/");
+    await expect(loop).toHaveAttribute("aria-pressed", "true");
+    expect(await addTitle.boundingBox()).toEqual(titleAt);
+    expect(await zoom.boundingBox()).toEqual(zoomAt);
+    await expect(clock).toBeVisible();
+    expect(await transportClashes(bar)).toEqual([]);
   });
 
 test("Add title in the bar adds a title at the playhead, ready to type", async ({

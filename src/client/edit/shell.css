@@ -423,12 +423,21 @@
  * under the picture at any code panel or inspector width.
  */
 .shell-bar-start {
-  container: shell-bar-start / inline-size;
   grid-column: 1 / 3;
   min-width: 0;
   display: flex;
   align-items: center;
   padding-left: var(--space-3);
+}
+.shell-readout {
+  container: shell-readout / inline-size;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.shell-loop {
+  margin-right: var(--space-2);
 }
 .shell-bar-end {
   container: shell-bar-end / inline-size;
@@ -591,15 +600,12 @@
   background: var(--selection);
 }
 
-/* A narrow stage keeps the clock, the cut's length and the view switch. The width the clock keeps
-   over the track heads goes first, then the length's hours when it has none, then the switch's
-   words, then the clock's size, then the length's frames, then the clock's own leading zeros. The
-   length keeps its minutes, so 30 seconds never reads as 30 minutes. Every full time is as wide as
-   any other, so typing one never moves the switch. */
-@container shell-bar-start (width < 440px) {
+/* Keep Play centred and the clock wide enough to type a full time without moving the
+   neighbouring controls. Stack the length below the clock once even the icon switch is tight. */
+@container shell-readout (width < 440px) {
   .shell-bar .edit-now {
     width: auto;
-    margin-right: var(--space-2);
+    margin-right: var(--space-3);
   }
   .shell-bar input.edit-now {
     field-sizing: content;
@@ -608,7 +614,7 @@
     padding: 0 6px;
   }
 }
-@container shell-bar-start (width < 376px) {
+@container shell-readout (width < 376px) {
   .shell-bar .edit-duration {
     min-width: 0;
     margin-right: var(--space-2);
@@ -617,7 +623,7 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 346px) {
+@container shell-readout (width < 366px) {
   .shell-view svg {
     display: block;
   }
@@ -625,64 +631,41 @@
     display: none;
   }
 }
-@container shell-bar-start (width < 270px) {
+@container shell-readout (width < 306px) {
   .shell-bar .edit-now {
     font-size: 18px;
   }
 }
-@container shell-bar-start (width < 244px) {
-  .shell-bar .edit-length-frames {
-    display: none;
+@container shell-readout (width < 280px) {
+  .shell-bar .edit-timecode {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .shell-bar .edit-now {
+    height: 24px;
+  }
+  .shell-bar .edit-duration,
+  .shell-bar .vo-record-mark {
+    font-size: var(--type-xs);
+    line-height: 14px;
   }
 }
-@container shell-bar-start (width < 236px) {
+@container shell-readout (width < 202px) {
   .shell-bar .edit-now {
-    margin-right: var(--space-1);
     font-size: var(--type-lg);
   }
-  /* No room after the clock, so the hourglass takes the place of its dim leading zeros. */
-  .shell-bar .edit-now[data-loading] .timecode-quiet {
-    visibility: hidden;
-  }
-  .shell-bar .edit-now .clock-loading {
-    position: absolute;
-    top: calc(50% - var(--mark) / 2);
-    left: 6px;
-    margin: 0;
-  }
-  .shell-bar .edit-now .timecode-quiet:empty ~ .clock-loading {
-    display: none;
-  }
 }
-@container shell-bar-start (width < 200px) {
-  .shell-bar .edit-now .timecode-quiet,
-  .shell-bar .edit-now .clock-loading {
-    display: none;
-  }
-}
-/* While a take starts or records, its label stands where the length was unless both fit, then drops
-   its dot, then takes the view switch's room too. The clock and Play stay put. */
-@container shell-bar-start (width < 488px) {
+/* While recording, the take's status replaces the length when there isn't room for both. */
+@container shell-readout (width < 488px) {
   .shell-bar .edit-duration:has(+ .vo-record-mark) {
-    display: none;
-  }
-}
-@container shell-bar-start (width < 284px) {
-  .shell-bar .vo-record-mark svg {
-    display: none;
-  }
-}
-@container shell-bar-start (width < 244px) {
-  .edit-timecode:has(.vo-record-mark) + .shell-views {
     display: none;
   }
 }
 /* A narrow right half first closes up, then gives up the timeline's zoom, which Ctrl+= and Ctrl+-
    still reach, then the volume, which opens over its speaker, then Add title, the switches, the
-   tools and Fullscreen, which move into More, as Mute already is. Fit and More always stay. Loop, while it
-   is on, takes the room of one button. It closes up by the width of the whole bar too, so opening
-   the inspector leaves the tools under the pointer. A source's marks take the zoom's room, then
-   drop their leading zeros. */
+   tools and Fullscreen, which move into More, as Mute already is. Fit and More always stay. A source's
+   marks take the zoom's room, then drop their leading zeros. The whole bar's width also matters
+   so opening the inspector leaves the tools under the pointer. */
 @container shell-bar-end (width < 740px) {
   [data-marks] > .shell-zoom {
     display: none;
@@ -738,18 +721,8 @@
     display: none;
   }
 }
-@container shell-bar-end (width < 450px) {
-  [data-loop] > .shell-zoom {
-    display: none;
-  }
-}
 @container shell-bar-end (width < 318px) {
   .shell-tools .shell-add-title {
-    display: none;
-  }
-}
-@container shell-bar-end (width < 388px) {
-  [data-loop] > .shell-tools .shell-add-title {
     display: none;
   }
 }
@@ -764,24 +737,8 @@
     padding: 0 var(--space-1);
   }
 }
-@container shell-bar-end (width < 318px) {
-  [data-loop] > .shell-tools {
-    margin-right: 0;
-  }
-  [data-loop] > .shell-picture {
-    padding-right: 0;
-  }
-  [data-loop] > .shell-picture .shell-fit {
-    padding: 0 var(--space-1);
-  }
-}
 @container shell-bar-end (width < 276px) {
   .shell-switches {
-    display: none;
-  }
-}
-@container shell-bar-end (width < 306px) {
-  [data-loop] > .shell-switches {
     display: none;
   }
 }
@@ -790,28 +747,13 @@
     display: none;
   }
 }
-@container shell-bar-end (width < 246px) {
-  [data-loop] > .shell-tools {
-    display: none;
-  }
-}
 @container shell-bar-end (width < 128px) {
   .shell-picture .edit-icon {
     display: none;
   }
 }
-@container shell-bar-end (width < 158px) {
-  [data-loop] > .shell-picture .edit-icon {
-    display: none;
-  }
-}
 @container shell-bar-end (width < 98px) {
   .shell-bar .monitor-volume {
-    display: none;
-  }
-}
-@container shell-bar-end (width < 128px) {
-  [data-loop] > .monitor-volume {
     display: none;
   }
 }

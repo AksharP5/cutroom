@@ -38,9 +38,7 @@ test("typed digits fill from the right", () => {
 test("parse and format agree on every rate", () => {
   for (const fps of [ntsc24, ntsc30, thirty])
     for (const frame of [0, 1, 23, 24, 29, 30, 1799, 1800, 86_399])
-      expect(
-        parseTimecode(formatTimecode(frame, fps).replaceAll(":", ""), fps),
-      ).toBe(frame);
+      expect(parseTimecode(formatTimecode(frame, fps), fps)).toBe(frame);
 });
 
 test("frames past the rate carry, and nothing else parses", () => {

@@ -87,10 +87,8 @@ export function parseField(text: string, unit: FieldUnit, fps: Fps): number {
     if (/^\d+(?:\.\d+)?\s*s$/.test(input))
       return toFrames(Number.parseFloat(input), fps);
     if (/^\d+\s*f$/.test(input)) return Number.parseInt(input, 10);
-    if (/^\d{1,2}:\d{2}:\d{2}:\d{2}$/.test(input) || /^\d{1,8}$/.test(input)) {
-      const frame = parseTimecode(input.replaceAll(":", ""), fps);
-      if (frame !== null) return frame;
-    }
+    const frame = parseTimecode(input, fps);
+    if (frame !== null) return frame;
     throw new Error("Use HH:MM:SS:FF, seconds with s, or frames with f.");
   }
   if (!/^-?\d+(?:\.\d+)?\s*%?$/.test(input))

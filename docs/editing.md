@@ -29,8 +29,8 @@ Click the Cutroom logo to go to Home, with all your projects. Use the project me
 
 The bar under the picture reads left to right:
 
-1. The clock, the video's length, and Timeline or Source, which narrow windows show as icons.
-2. Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the volume, the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
+1. The clock, the video's length, and Timeline or Source. In narrow windows the length sits below the clock and the view switch uses icons.
+2. **Loop** (Ctrl+/), then Play between Previous edit and Next edit, which move the playhead to the cuts on either side, then the volume, the viewer's Fit menu and Fullscreen. The Fit menu holds Zoom and highlight, Safe zones and Grid.
 3. Select, Trim and Blade, **Add title**, snapping, linked selection and timeline zoom.
 4. **More**, for Loop, Mute, Audio scrubbing, Fit timeline, Zoom to selection, track heights or Mixer. A narrow bar drops the zoom slider first; Ctrl+= and Ctrl+- still zoom. Then the volume slider opens from its speaker, and Add title, the switches, the tools and Fullscreen move into More, in that order.
 
@@ -304,7 +304,7 @@ Ctrl+Alt+G, or Save frame as PNG in the Export dialog, saves the frame at the pl
 
 ### Playback and marks
 
-Press L to play forward, J to play backward and K to stop. Press L or J again in the same direction to double the speed, up to 8x. The arrow keys step through frames, seconds or edit points. [Every key](keyboard.md). Timecode is `HH:MM:SS:FF` at the nominal rate, without drop frames. Click it, or press `=`, to type a time: digits fill from the right, Enter seeks, and Esc cancels. Playback at 1x is audible, and Mute silences it. Reverse plays the sound backwards, and faster speeds keep its pitch.
+Press L to play forward, J to play backward and K to stop. Press L or J again in the same direction to double the speed, up to 8x. The arrow keys step through frames, seconds or edit points. [Every key](keyboard.md). Timecode is `HH:MM:SS:FF` at the nominal rate, without drop frames. Click the clock or press `=`. Paste a timecode or type digits from the right. For example, `412` gives `00:00:04:12`. Enter seeks to the displayed time and Esc cancels. Playback at 1x is audible, and Mute silences it. Reverse plays the sound backwards, and faster speeds keep its pitch.
 
 I and O set the timeline's In and Out points. Each mark is one undo step, and agents see it. The marks are white brackets, and once both are set the ruler shows the length between them beside Out. X lifts only auto-select lanes; Shift+X also closes the range on lanes that follow through Sync Lock. A faint white wash covers the marked range on the lanes X lifts, and a fainter one on the lanes only Shift+X closes, so turning auto-select or sync lock off on a track moves it between the two or out of the wash. While a clip, gap, transition or cut is selected, X and Shift+X delete that instead, so the wash goes and the marks stay. With loop on, playback repeats the range, or the whole timeline when no range is set.
 
@@ -598,7 +598,7 @@ Pending text stays in place when switching notebook tabs or hiding panels. Agent
 
 Script opens on a file with a transcript, preferring one whose sound plays in the edit. **Footage** marks files that already have a transcript.
 
-Add a video or audio clip to the timeline, then choose its file in Script's Footage menu to transcribe locally or import a transcript. When transcribing PCM audio in MKV recordings, Cutroom fills missing packets with silence so later words keep their place. Once it has words, the button beside the menu replaces them from a file. Footage lists each file the timeline plays once, however many clips a razor or a cut made of it and whichever link a clip plays it through, and names any other timeline after the file, such as `talk.mp4 (intro)`. A file has one script in each timeline: transcribing or importing it again replaces the script's words and keeps the script itself, so its captions follow the new words in the same undo step. Their word corrections and transforms are cleared then, since a fresh transcription numbers its words anew, and Script and the history row say how many words lost them. Script edits leave the original media untouched.
+Add a video or audio clip to the timeline, then choose its file in Script's Footage menu to transcribe locally or import a transcript. When transcribing PCM audio in MKV recordings, Cutroom fills missing packets with silence so later words keep their place. Once it has words, the button beside the menu replaces them from a file and clears the selection. Footage lists each file the timeline plays once, however many clips a razor or a cut made of it and whichever link a clip plays it through, and names any other timeline after the file, such as `talk.mp4 (intro)`. A file has one script in each timeline: transcribing or importing it again replaces the script's words and keeps the script itself, so its captions follow the new words in the same undo step. Their word corrections and transforms are cleared then, since a fresh transcription numbers its words anew, and Script and the history row say how many words lost them. Script edits leave the original media untouched.
 
 **Cuts** opens with a line at every clip of the chosen file, in playback order. Click a time to jump to that clip and select it. When two cuts start in the same second, both times include the frame. Hover for the full timecode. A razor starts another line even if you remove nothing. A word split by a cut goes with the clip that plays its middle. A clip with no word midpoints says **No words**.
 

@@ -37,6 +37,7 @@ import {
   formatTimecode,
   quietTimecode,
   parseTimecode,
+  readTimecodeDigits,
   timecodeDigits,
 } from "../../shared/timeline/timecode";
 import { MonitorVolume } from "./MonitorVolume";
@@ -101,6 +102,11 @@ function Timecode({
 
   useKeymap(duration ? { controlGotoTimecode: () => setDigits("") } : {});
 
+  const replaceDigits = (input: HTMLInputElement, next: string) => {
+    // Replacing a selection with the same reading won't move the caret by itself.
+    input.setSelectionRange(input.value.length, input.value.length);
+    setDigits(next.slice(-8));
+  };
   const length = formatTimecode(duration, fps);
   const finish = (seek: boolean) => {
     const frame = seek && digits ? parseTimecode(digits, fps) : null;
@@ -139,9 +145,24 @@ function Timecode({
           disabled={duration === 0}
           value={(timecodeDigits(digits).match(/\d\d/g) ?? []).join(":")}
           onBlur={() => finish(false)}
+          onPaste={(event) => {
+            event.preventDefault();
+            const pasted = readTimecodeDigits(
+              event.clipboardData.getData("text").trim(),
+            );
+            if (pasted !== null) replaceDigits(event.currentTarget, pasted);
+          }}
           onKeyDown={(event) => {
-            if (/^\d$/.test(event.key)) setDigits(digits + event.key);
-            else if (event.key === "Backspace") setDigits(digits.slice(0, -1));
+            const input = event.currentTarget;
+            const all =
+              input.selectionStart === 0 &&
+              input.selectionEnd === input.value.length;
+            const current = all ? "" : digits;
+            if (/^\d$/.test(event.key))
+              replaceDigits(input, current + event.key);
+            else if (event.key === "Backspace")
+              replaceDigits(input, current.slice(0, -1));
+            else if (event.key === "Delete" && all) replaceDigits(input, "");
             else if (event.key === "Enter") finish(true);
             else if (event.key === "Escape") finish(false);
             else return;
@@ -157,7 +178,7 @@ function Timecode({
               <span className="timecode-quiet edit-no-hours">00:</span>
             )}
             <TimecodeText timecode={length.slice(0, -3).replace(/^00:/, "")} />
-            <span className="edit-length-frames">{length.slice(-3)}</span>
+            {length.slice(-3)}
           </>
         )}
       </span>
@@ -292,6 +313,28 @@ function PlayButton({
   );
 }
 
+function LoopButton({
+  player,
+  className,
+}: {
+  player: Transport;
+  className: string;
+}) {
+  const loop = player.use((state) => state.loop);
+  return (
+    <button
+      className={className}
+      aria-label="Loop"
+      aria-pressed={loop}
+      data-tip={keymap.controlLoop.label}
+      data-tip-keys={keymap.controlLoop.keys.join(", ")}
+      onClick={() => player.toggleLoop()}
+    >
+      <Repeat weight={loop ? "fill" : "regular"} />
+    </button>
+  );
+}
+
 /** What the speed slot reads: nothing at rest or at 1x forward. */
 function speedLabel(state: TransportState) {
   if (state.kind !== "shuttle") return "";
@@ -301,8 +344,7 @@ function speedLabel(state: TransportState) {
 /**
  * The bar between the viewer and the timeline: the clock over the track heads and the timeline's
  * tools, Play centred under the picture, then the switches that change what an edit does, the
- * timeline's zoom and one menu for everything used less. A control in its usual state draws no
- * box; Loop shows only while it is on.
+ * timeline's zoom and one menu for everything used less. Loop and the speaker flank the playback buttons.
  */
 export function TransportBar({
   player,
@@ -326,8 +368,8 @@ export function TransportBar({
   picture: ReactNode;
 }) {
   // Neither the frame nor the level, so playback and a volume drag do not re-render the bar.
-  const { state, range, fps, loop } = player.use(
-    useShallow(({ state, range, fps, loop }) => ({ state, range, fps, loop })),
+  const { state, range, fps } = player.use(
+    useShallow(({ state, range, fps }) => ({ state, range, fps })),
   );
   const [volumeOpen, setVolumeOpen] = useState(false);
   const snapping = useTimeline((state) => state.snapping);
@@ -387,7 +429,7 @@ export function TransportBar({
       {
         label: keymap.controlLoop.label,
         keys: keymap.controlLoop.keys[0],
-        checked: loop,
+        checked: player.use.getState().loop,
         run: () => player.toggleLoop(),
       },
       {
@@ -440,8 +482,11 @@ export function TransportBar({
       onClick={blurPointerButton}
     >
       <div className="shell-bar-start">
-        <Timecode player={player} voiceover={voiceover} />
-        {views}
+        <div className="shell-readout">
+          <Timecode player={player} voiceover={voiceover} />
+          {views}
+        </div>
+        <LoopButton player={player} className="edit-icon shell-loop" />
       </div>
       <div className="shell-transport">
         <button
@@ -469,11 +514,7 @@ export function TransportBar({
           <SkipForward weight="fill" />
         </button>
       </div>
-      <div
-        className="shell-bar-end"
-        data-loop={loop || undefined}
-        data-marks={marks || undefined}
-      >
+      <div className="shell-bar-end" data-marks={marks || undefined}>
         <MonitorVolume
           player={player}
           className="edit-icon"
@@ -525,19 +566,6 @@ export function TransportBar({
             <TextT weight="bold" />
           </button>
         </div>
-        {/* Before the switches, so turning it on moves nothing else. */}
-        {loop && (
-          <button
-            className="edit-icon"
-            aria-label="Loop"
-            aria-pressed
-            data-tip={keymap.controlLoop.label}
-            data-tip-keys={keymap.controlLoop.keys.join(", ")}
-            onClick={() => player.toggleLoop()}
-          >
-            <Repeat weight="fill" />
-          </button>
-        )}
         <div ref={switchesRef} className="shell-switches">
           <button
             className="edit-icon shell-switch"
@@ -607,11 +635,10 @@ export function FullscreenControls({
   sourceShown: boolean;
   onExitFullscreen(): void;
 }) {
-  const { fps, duration, loop, loadingFrame } = player.use(
-    useShallow(({ fps, duration, loop, loadingFrame }) => ({
+  const { fps, duration, loadingFrame } = player.use(
+    useShallow(({ fps, duration, loadingFrame }) => ({
       fps,
       duration,
-      loop,
       loadingFrame,
     })),
   );
@@ -818,16 +845,7 @@ export function FullscreenControls({
         <span className="fs-duration" aria-label="Duration">
           <TimecodeText timecode={formatTimecode(duration, fps)} />
         </span>
-        <button
-          className="fs-btn"
-          aria-label="Loop"
-          aria-pressed={loop}
-          data-tip={keymap.controlLoop.label}
-          data-tip-keys={keymap.controlLoop.keys.join(", ")}
-          onClick={() => player.toggleLoop()}
-        >
-          <Repeat weight={loop ? "fill" : "regular"} />
-        </button>
+        <LoopButton player={player} className="fs-btn" />
         <button
           className="fs-btn"
           aria-label="Exit fullscreen"
