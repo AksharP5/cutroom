@@ -174,6 +174,10 @@ function lineTime(line: ScriptLine, index: number, lines: ScriptLine[]) {
     .replace(/^0/, "");
 }
 
+function sameTranscript(a: TranscriptView, b: TranscriptView) {
+  return a.id === b.id && a.createdAt === b.createdAt;
+}
+
 type ScriptPause = { left: ScriptWord; right: ScriptWord; gap: number };
 type PauseMarker = {
   label: string;
@@ -782,6 +786,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     layout: typeof layout;
     script: ReturnType<typeof scriptLines>;
     originalPauses: ScriptPause[];
+    keepPauses: boolean;
   } | null>(null);
   const page = useMemo(() => {
     if (!active) return null;
@@ -789,8 +794,8 @@ export const ScriptPanel = memo(function ScriptPanel({
     const before = readingLayout.current;
     const script =
       showCutWords &&
-      before?.view.id === active.id &&
-      before.view.createdAt === active.createdAt &&
+      before &&
+      sameTranscript(before.view, active) &&
       before.layout === layout
         ? keepWordRows(
             before.script,
@@ -801,14 +806,15 @@ export const ScriptPanel = memo(function ScriptPanel({
         : next;
     const pauses = checking ? [] : scriptPauses(script.words, rate);
     const originalPauses =
-      before && !before.view.checkingPauses && script !== next
-        ? before.originalPauses
-        : pauses;
+      before?.keepPauses && script !== next ? before.originalPauses : pauses;
     return { view: active, layout, script, pauses, originalPauses };
   }, [active, layout, showCutWords, rate, checking]);
+  // Once someone starts editing, late waveform results belong between the words.
+  const keepPauses = !checking || !!wordEdit || selected.length > 0;
   useLayoutEffect(() => {
-    readingLayout.current = showCutWords ? page : null;
-  }, [page, showCutWords]);
+    readingLayout.current =
+      showCutWords && page ? { ...page, keepPauses } : null;
+  }, [page, showCutWords, keepPauses]);
   const { lines, words, playing, pauses, positions } = useMemo(() => {
     if (!page)
       return { lines: [], words: [], playing: 0, pauses: [], positions: null };
@@ -1161,7 +1167,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     const editing = stroke
       ? next
       : buttonsFor(
-          wordEdit && wordEdit.savingFor === active ? wordEdit.words : noWords,
+          wordEdit?.savingFor &&
+            active &&
+            sameTranscript(wordEdit.savingFor, active)
+            ? wordEdit.words
+            : noWords,
         );
     for (const button of marked.current) {
       if (!editing.has(button)) delete button.dataset.stroke;

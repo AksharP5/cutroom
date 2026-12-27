@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import {
   ProjectSchema,
+  TranscriptListSchema,
   TranscriptSchema,
   TranscriptViewSchema,
 } from "../src/shared/project";
@@ -660,6 +661,50 @@ async function openPauses(page: Page, request: APIRequestContext) {
   const panel = page.getByRole("region", { name: "Script editor" });
   return { panel, url };
 }
+
+test("a word stays in place and struck when the waveform finishes before the cut saves", async ({
+  page,
+  request,
+}) => {
+  const peaks = Promise.withResolvers<void>();
+  const save = Promise.withResolvers<void>();
+  await page.route(
+    "**/transcripts",
+    async (route) => {
+      const response = await route.fetch();
+      const scripts = TranscriptListSchema.parse(await response.json());
+      scripts.transcripts[0]!.checkingPauses = true;
+      await route.fulfill({ json: scripts });
+    },
+    { times: 1 },
+  );
+  await page.route("**/media/peaks?path=take.webm", async (route) => {
+    if (route.request().method() !== "HEAD") return route.continue();
+    await peaks.promise;
+    await route.fulfill({ status: 200 });
+  });
+  const { panel, url } = await openPauses(page, request);
+  const cuts = `**${url}/transcripts/*/cuts`;
+  await page.route(cuts, async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  await panel.getByRole("button", { name: "Cuts", exact: true }).click();
+  const word = panel.getByRole("button", { name: "we", exact: true });
+  const pause = panel.getByRole("button", { name: "Pause 0.8 s" });
+  const saving = page.waitForRequest(cuts);
+  await word.click({ modifiers: ["Shift"] });
+  await saving;
+  await expect(pause).toHaveCount(0);
+  await expect(word).toHaveCSS("text-decoration-line", "line-through");
+  const initial = await word.boundingBox();
+  peaks.resolve();
+  await expect(pause).toBeVisible();
+  expect(await word.boundingBox()).toEqual(initial);
+  await expect(word).toHaveCSS("text-decoration-line", "line-through");
+  save.resolve();
+  await expect(word).toHaveClass(/word-cut/);
+});
 
 test("select and shorten one pause after restoring words with Shift-drag", async ({
   page,
