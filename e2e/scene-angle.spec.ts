@@ -230,7 +230,9 @@ for (const scenario of [
     if (scenario === "cut") {
       await page.keyboard.press("Space");
       const cut = page.waitForResponse("**/transcripts/*/cuts");
-      await script.getByRole("button", { name: "w5" }).click();
+      await script
+        .getByRole("button", { name: "w5" })
+        .click({ modifiers: ["Shift"] });
       expect((await cut).ok()).toBe(true);
     }
     await page.waitForTimeout(300);

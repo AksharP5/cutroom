@@ -3147,23 +3147,6 @@ button.chat-steps[data-finished]:hover {
   background: var(--surface-panel);
   padding: 6px 0 12px;
 }
-.script-quick {
-  height: var(--size-row);
-  padding: 0 6px;
-  gap: 4px;
-  color: var(--text-secondary);
-  font-weight: var(--weight-medium);
-  font-size: var(--type-xs);
-}
-.script-quick[aria-pressed="true"] {
-  background: var(--surface-active);
-  color: var(--text-primary);
-}
-@container left (width < 414px) {
-  .script-quick span {
-    display: none;
-  }
-}
 .script-full-short {
   display: none;
 }
@@ -3311,6 +3294,12 @@ button.chat-steps[data-finished]:hover {
     0.2em 0 var(--text-primary);
   color: var(--surface-ground);
 }
+/* Include the painted space between selected words in the click target. */
+.script-run:hover .word-selected::after {
+  content: "";
+  position: absolute;
+  inset: 0 -0.2em;
+}
 /* A paper ring would cover a narrow word on a paper band. */
 .transcript-words button.word-selected:focus-visible {
   outline: var(--stroke-hair) solid var(--surface-ground);
@@ -3338,12 +3327,6 @@ button.chat-steps[data-finished]:hover {
   text-decoration: line-through;
   text-decoration-color: currentColor;
   text-decoration-thickness: 1px;
-}
-.transcript-words[data-quick] [data-word-id] {
-  cursor: pointer;
-}
-.transcript-words[data-quick][aria-busy="true"] [data-word-id] {
-  cursor: progress;
 }
 .transcript-words[data-stroke="cut"] button.word-selected {
   text-decoration: line-through;

@@ -93,9 +93,7 @@ test("Esc while composing a caption keeps the edit", async ({
   expect(generated.ok(), await generated.text()).toBe(true);
   await open(page);
   await page.getByRole("button", { name: "Script", exact: true }).click();
-  await page
-    .locator(".transcript-words button", { hasText: /^room/ })
-    .click({ modifiers: ["Shift"] });
+  await page.locator(".transcript-words button", { hasText: /^room/ }).click();
   await page.getByRole("button", { name: "Caption", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit caption" }).click();
   const field = page.getByRole("textbox", { name: "Caption text" });

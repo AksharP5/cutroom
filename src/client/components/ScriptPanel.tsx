@@ -18,7 +18,6 @@ import {
   ClosedCaptioning,
   FileArrowUp,
   MagnifyingGlass,
-  Scissors,
   Waveform,
   X,
 } from "@phosphor-icons/react";
@@ -55,6 +54,7 @@ import { SelectMenu } from "./SelectMenu";
 import { ListenToCut } from "./ListenToCut";
 import { useHiddenCuts } from "./hiddenCuts";
 import { MenuButton } from "./MenuButton";
+import { openContextMenu } from "./ContextMenu";
 import {
   CaptionControls,
   CaptionTransformFields,
@@ -74,7 +74,12 @@ import {
 } from "../edit/timeline";
 import { transport, velocity } from "../edit/transport";
 import { comboOf, isTyping, reachedByKeyboard, runAction } from "../keymap";
-import { isScriptKey, scriptKeys } from "./scriptKeys";
+import {
+  isScriptKey,
+  scriptButton,
+  scriptKeys,
+  scriptWordMenu,
+} from "./scriptKeys";
 import { keepCaptionLines } from "../edit/nearbyCaptions";
 import { frameTime } from "../../shared/timeline/time";
 import { durationLabel } from "../home";
@@ -506,7 +511,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     if (captionEdit || selection !== seekSelection.current)
       seekSelection.current = null;
   }, [captionEdit, selection]);
-  /** The end of the selection that Shift-click, a drag, and Shift+Left/Right move. */
+  /** The moving end of the selection, opposite the anchor. */
   const focus = useRef<ScriptWord | null>(null);
   const focusedButton = useRef<HTMLElement | null>(null);
   const ignoreClick = useRef(false);
@@ -727,7 +732,6 @@ export const ScriptPanel = memo(function ScriptPanel({
       ? pendingLayout?.change
       : undefined;
   const layout = useWorkspace((state) => state.scriptLayout);
-  const quickEdit = useWorkspace((state) => state.scriptQuickEdit);
   const showCutWords = useWorkspace((state) => state.showCutWords);
   const hidden = useHiddenCuts(projectId, active);
   const rate = useFps();
@@ -1049,7 +1053,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   }, [selected, byId, stroke]);
   useLayoutEffect(
     () => () => drag.current?.stop(),
-    [active?.id, active?.createdAt, layout, visible, quickEdit, busy],
+    [active?.id, active?.createdAt, layout, visible, busy],
   );
   const [query, setQuery] = useState<string | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
@@ -1660,9 +1664,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     const word = words[index]!;
     const time = word.timelineStart;
     const where = time === null ? "Cut from the timeline" : timecode(time);
-    target.title = quickEdit
-      ? `${word.cut ? "Restore" : "Cut"} · Shift to select · ${where}`
-      : where;
+    target.title = `${where} · Right-click for actions · Shift-click to ${word.cut ? "restore" : "cut"}`;
   };
   return (
     <section
@@ -1718,12 +1720,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           // A key whose button isn't offered does nothing, rather than edit the timeline.
           event.preventDefault();
           event.stopPropagation();
-          if (!event.repeat)
-            event.currentTarget
-              .querySelector<HTMLButtonElement>(
-                `.script-selection-bar [data-tip-keys="${combo}"]`,
-              )
-              ?.click();
+          if (!event.repeat) scriptButton(event.currentTarget, combo)?.click();
           return;
         }
         if (
@@ -1954,18 +1951,6 @@ export const ScriptPanel = memo(function ScriptPanel({
                 </button>
               ))}
             </div>
-            <button
-              className="text-button script-quick"
-              aria-label="Quick edit"
-              aria-pressed={quickEdit}
-              data-tip="Click or drag to cut or restore words. Hold Shift to select."
-              onClick={() =>
-                useWorkspace.setState({ scriptQuickEdit: !quickEdit })
-              }
-            >
-              <Scissors size={15} />
-              <span>Quick edit</span>
-            </button>
             <label className="script-full">
               <input
                 type="checkbox"
@@ -2067,7 +2052,6 @@ export const ScriptPanel = memo(function ScriptPanel({
             className="transcript-words"
             style={{ "--time-width": `${timeWidth}ch` }}
             aria-label="Transcript words"
-            data-quick={quickEdit || undefined}
             data-selecting={hasSelection || !!stroke || undefined}
             data-stroke={stroke?.action}
             aria-busy={busy}
@@ -2097,7 +2081,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               if (index !== null)
                 onWordClick(
                   words[index]!,
-                  event.shiftKey,
+                  event.ctrlKey || event.metaKey,
                   event.detail > 0 &&
                     !event.shiftKey &&
                     !event.ctrlKey &&
@@ -2139,6 +2123,25 @@ export const ScriptPanel = memo(function ScriptPanel({
                   .join(" "),
               );
             }}
+            onContextMenu={(event) => {
+              const index = wordAt(event.target);
+              if (index === null || !(event.target instanceof HTMLElement))
+                return;
+              if (drag.current || busy) return event.preventDefault();
+              const word = words[index]!;
+              event.target.focus({ preventScroll: true });
+              if (!selectedIds.has(word.id)) {
+                anchor.current = focus.current = word;
+                // The menu uses the same buttons as the shortcuts. Select without seeking first.
+                flushSync(() => setSelected([word]));
+              }
+              openContextMenu(
+                event,
+                "Script words",
+                scriptWordMenu(event.currentTarget.closest(".script-panel")!),
+                event.target,
+              );
+            }}
             onMouseDown={(event) => {
               const start = wordAt(event.target);
               if (event.button !== 0) return;
@@ -2151,18 +2154,12 @@ export const ScriptPanel = memo(function ScriptPanel({
               if (event.target instanceof Element)
                 event.target.closest("button")?.focus({ preventScroll: true });
               const list = event.currentTarget;
-              const direct =
-                quickEdit &&
-                !event.shiftKey &&
-                !event.altKey &&
-                !event.metaKey &&
-                !event.ctrlKey;
+              const extend = event.ctrlKey || event.metaKey;
+              const direct = event.shiftKey && !extend && !event.altKey;
               drag.current?.stop();
               ignoreClick.current = direct;
               if (direct && busy) return;
               const first = words[start]!;
-              const extend =
-                !quickEdit && event.shiftKey && anchor.current !== null;
               const from = { x: event.clientX, y: event.clientY };
               const action = first.cut ? "restore" : "cut";
               let over: number | null = null;
@@ -2199,7 +2196,8 @@ export const ScriptPanel = memo(function ScriptPanel({
                   );
                   setStroke({ action, words: target });
                 } else {
-                  if (over === null && !extend) anchor.current = first;
+                  if (over === null && (!extend || !anchor.current))
+                    anchor.current = first;
                   extendTo(word);
                 }
                 over = word;

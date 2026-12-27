@@ -59,17 +59,6 @@ export const test = base.extend<{ leftLayout: "focus" | "split" | null }>({
 });
 export { expect } from "@playwright/test";
 
-/** Start in selection mode for caption and selection toolbar commands. */
-export async function selectScriptWords({ page }: { page: Page }) {
-  await page.addInitScript(() => {
-    if (
-      window === window.top &&
-      localStorage.getItem("cutroom.scriptQuickEdit") === null
-    )
-      localStorage.setItem("cutroom.scriptQuickEdit", "false");
-  });
-}
-
 export async function openAgentEdits(page: Page) {
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: "Agent edits", exact: true }).click();
