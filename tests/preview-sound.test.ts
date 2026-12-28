@@ -471,6 +471,30 @@ test.each<
   expect(response.status).toBe(204);
 });
 
+test("two open projects keep separate sounds while rebuilding the same clip IDs", async () => {
+  const voice = (volume: number) => page([sound("voice", 0, 8, { volume })]);
+  const projects = await Promise.all([
+    readings(voice(1), voice(0.25)),
+    readings(voice(1), voice(0.75)),
+  ]);
+  const close = [];
+  try {
+    for (const { project } of projects)
+      close.push(await editor.subscribe(project.id, () => {}));
+
+    const mixes = await Promise.all(
+      projects.map(async ({ load, response }) => {
+        const fresh = await load("reopened");
+        expect(fresh.sounds).toEqual(await played(response));
+        return fresh.sounds[0]!["data-volume"];
+      }),
+    );
+    expect(mixes).toEqual(["0.25", "0.75"]);
+  } finally {
+    for (const stop of close) stop();
+  }
+});
+
 test("an Undo gives back the loaded page's own mix, and only the page that holds it", async () => {
   const { response, loaded, read, write } = await readings(before, after);
   const edited = PreviewSoundsSchema.parse(await response.json());

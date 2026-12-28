@@ -9,6 +9,7 @@ import { formatValidationError } from "../shared/validationError";
 import { HttpError } from "../shared/errors";
 import { NO_ENV_FILE } from "../local/server";
 import { version } from "../shared/version";
+import { AGENT_HEADER } from "../shared/review";
 import { createAgentRoutes, createAgentService } from "./agents";
 import { createHyperframesApi } from "./hyperframes/api";
 import { sweepStaging } from "./hyperframes/ownedDirectories";
@@ -163,6 +164,7 @@ export async function createApp(
     await next();
   });
   app.use("/api/*", async (c, next) => {
+    if (c.req.header(AGENT_HEADER) !== undefined) editor.serveAgents();
     const { id: entryId, warnings } = await trackEditReceipt(next);
     if (entryId && !c.res.headers.has(EDIT_HISTORY_HEADER))
       c.header(EDIT_HISTORY_HEADER, entryId);

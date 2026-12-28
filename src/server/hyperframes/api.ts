@@ -65,10 +65,7 @@ import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
-import {
-  bundleToSingleHtml,
-  isTemplateEntry,
-} from "@hyperframes/core/compiler";
+import { isTemplateEntry } from "@hyperframes/core/compiler";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { createPreviewFontFetch } from "./previewFonts";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
@@ -85,7 +82,6 @@ import { parseSingleByteRange } from "@hyperframes/studio-server/media-range";
 import { createLinter } from "./lint";
 import { declaredFonts } from "../timeline/titles";
 import {
-  PREVIEW_BUNDLE_OPTIONS,
   STUDIO_SIGNATURE_MANIFEST_PATHS,
   affectsPreview,
   affectsProjectSignature,
@@ -138,7 +134,7 @@ import { probeNvenc } from "./nvenc";
 import { exportFolder, nextExportName, sidecarNames } from "./exportName";
 import { chaptersText } from "../timeline/chapters";
 import { lintCaptions } from "../captions/lint";
-import { mountedCaptions } from "../captions/mounted";
+import { createPreviewCompiler } from "./previewCompiler";
 import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
@@ -151,10 +147,9 @@ import {
   layerSources,
 } from "../resolve/layers";
 import { previewPolicy } from "./isolation";
-import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy";
+import { APP_STATE_DIR } from "./previewTimingPolicy";
 import {
   captionStyleUpdate,
-  prepareFootagePreview,
   previewDependencies,
   previewSourceTiming,
   sourceRegionCss,
@@ -182,7 +177,6 @@ import type { Project } from "../../shared/project";
 import {
   livePictureTable,
   prepareLivePictures,
-  previewDocument,
   previewScene,
   withPreviewClipIdentities,
 } from "./previewBridge";
@@ -868,6 +862,7 @@ export function createHyperframesApi(
   }>();
   setMediaHeaderReader(mediaHeader);
   const linter = createLinter();
+  const compiler = createPreviewCompiler();
   const timelineLints = new Map<
     string,
     { hash: string; result: Awaited<ReturnType<typeof lintHyperframeHtml>> }
@@ -1897,23 +1892,11 @@ export function createHyperframesApi(
     },
     history: (project) => store.historyForDir(project.dir),
     async bundle(dir, options) {
-      const policy = previewTimingPolicy(dir);
-      const html = await bundleToSingleHtml(dir, {
-        ...PREVIEW_BUNDLE_OPTIONS,
-        ...options,
-        prepareEntry(document) {
-          if (policy.contract()) prepareFootagePreview(document);
-        },
-        transformMount: mountedCaptions,
-        onRead: (path) => {
-          options?.onRead?.(path);
-          policy.read(path);
-        },
-      });
+      const { html, allowed } = await compiler.bundle(dir, options);
       const build = timingBuild.getStore();
       // Live timing approves index.html's build alone: another timeline's says nothing about it.
       if (build && (options?.entryFile ?? "index.html") === "index.html") {
-        build.allowed = policy.contract() === "attributes";
+        build.allowed = allowed;
         if (build.signature) {
           const key = `${dir}\0${build.signature}`;
           timingPolicies.delete(key);
@@ -3231,7 +3214,8 @@ export function createHyperframesApi(
     // The HTTP CSP applies before any authored markup, including malformed documents.
     // The root HTML is compared after masking timing. Other files, including nested
     // sources and assets, must remain identical even if their watcher event is late.
-    const document = previewDocument(
+    const document = await compiler.run(
+      "document",
       served,
       activeCompositionPath,
       dependencies,
@@ -3261,7 +3245,8 @@ export function createHyperframesApi(
       )
         return;
       const ids = new Set(compiled.clips.map(({ id }) => id));
-      const authored = previewSourceTiming(
+      const authored = await compiler.run(
+        "timing",
         sourceBefore.content,
         ids,
         undefined,
@@ -3899,7 +3884,12 @@ export function createHyperframesApi(
       for (const scope of [`/${name}`, `/${name}/*`])
         api.use(scope, onlyStudioRoutes);
   api.route("/", studio);
+  let servingAgents = false;
   return Object.assign(api, {
+    serveAgents() {
+      servingAgents = true;
+      if (watchers.size) compiler.warm();
+    },
     checkPlacement: ((target, page, ...args) =>
       timingDocuments.get(page)?.placement?.check(target, page, ...args) ??
       Promise.resolve(undefined)) satisfies PlacementCheck,
@@ -3959,12 +3949,15 @@ export function createHyperframesApi(
           }),
         };
         watchers.set(project.path, entry);
+        if (servingAgents || watchers.size > 1) compiler.warm();
       }
       const shared = entry;
       shared.users++;
       const release = () => {
         if (--shared.users) return;
         watchers.delete(project.path);
+        if (!watchers.size) servingAgents = false;
+        if (!servingAgents && watchers.size < 2) compiler.release();
         signatures.delete(project.path);
         for (const key of fullLints.keys())
           if (key.startsWith(`${project.path}\0`)) fullLints.delete(key);
@@ -4005,7 +3998,7 @@ export function createHyperframesApi(
       await Promise.all([resolveJobs.close(), renders.cancelAll()]);
       await receipts.close();
       await thumbnails.close();
-      await linter.close();
+      await Promise.all([linter.close(), compiler.close()]);
     },
   });
 }
