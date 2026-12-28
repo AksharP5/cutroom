@@ -437,7 +437,7 @@ A title is words on screen with a preset entrance and exit: a lower third, a nam
 | `in`       | `{ "preset": "none" \| "fade" \| "slide" \| "scale" \| "wipe", "frames": n }`                               | fade, 0.4 s  |
 | `out`      | the same                                                                                                    | fade, 0.3 s  |
 
-When a title you add or change looks to cover the speaker's head in a synced camera's picture, the reply's `notices` names the title and the time. The head is where the file's `head` box is (see `setSource`), or the middle of the picture when it has none.
+If a title may cover the speaker's head, `notices` gives the title and time. This applies to new titles, changes with `setClip` or `setClips`, and titles you turn back on with `setClipsEnabled`. Cutroom uses the camera's `head` box from `setSource` when available and otherwise assumes the centre of the picture. Check the frame with `timeline_view`.
 
 A title added in the editor with Alt+Shift+T has `"in": { "preset": "none" }` and the default `out`, so it is visible from its first frame. Send the same `in` to match its entrance.
 

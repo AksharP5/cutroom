@@ -1254,11 +1254,15 @@ export function createTimelineRoutes(
       }
     }
     if (agent) {
-      const named = new Set(
-        batch.commands.flatMap((command) =>
-          command.type === "setClip" ? [command.clipId] : [],
-        ),
-      );
+      const named = new Set<string>();
+      for (const command of batch.commands) {
+        if (command.type === "setClip") named.add(command.clipId);
+        if (
+          command.type === "setClips" ||
+          (command.type === "setClipsEnabled" && command.enabled)
+        )
+          for (const id of command.clipIds) named.add(id);
+      }
       for (const [id, origin] of origins) if ("insert" in origin) named.add(id);
       for (const notice of titleNotices(written, size ?? frame, named))
         notices.add(notice);

@@ -69,11 +69,24 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 
       expect(await edit([title("The hardware", 0)])).toEqual([]);
       expect(await edit([title("Run it every night", 0)])).toEqual([]);
-      expect(
-        await edit([title("I had a backup.", 30, { position: "center" })]),
-      ).toEqual([
-        '"I had a backup." looks to cover the speaker\'s head at 1 seconds. Check it with timeline_view, and shorten it, break it onto two lines or move it if so. The head is taken to be in the middle of cam.mp4; setSource head says where it is.',
-      ]);
+      const backup = title("I had a backup.", 30, { position: "center" });
+      const [warning] = await edit([backup]);
+      expect(warning).toContain(
+        `"I had a backup." may cover the speaker's head at 1s`,
+      );
+      expect(warning).toContain("timeline_view");
+      expect(warning).toContain("setSource");
+      const other = title("Next", 90, { position: "center" });
+      const [next] = await edit([other]);
+      expect(next).toContain(`"Next" may cover the speaker's head at 3s`);
+      const clipIds = [backup.clip.id, other.clip.id];
+      const move = (x: number) => edit([{ type: "setClips", clipIds, x }]);
+      expect(await move(650)).toEqual([]);
+      expect(await move(0)).toEqual([warning, next]);
+      const show = (enabled: boolean) =>
+        edit([{ type: "setClipsEnabled", clipIds, enabled }]);
+      expect(await show(false)).toEqual([]);
+      expect(await show(true)).toEqual([warning, next]);
       const long = "The copy somewhere else";
       expect(await edit([title(long, 90)])).toHaveLength(1);
       // The screen alone shows here, and later another video covers the camera.
@@ -92,7 +105,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const [known] = await edit([
         title(long, 210, { position: "lower-right" }),
       ]);
-      expect(known).toStartWith(`"${long}" looks to cover the speaker's head`);
+      expect(known).toStartWith(`"${long}" may cover the speaker's head`);
       expect(known).not.toContain("setSource");
     } finally {
       await fixture.close();
