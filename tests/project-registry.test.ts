@@ -568,6 +568,8 @@ test("a project whose folder moved keeps its id, name and history, and a copy ne
     expect(before).toContain("Edit index.html");
     const second = join(fixture.directory, "Holiday 2026");
     await rename(first, second);
+    await Bun.write(first, "A file now occupies the old address");
+    expect((await fixture.request(`/projects/${id}`)).status).toBe(404);
 
     // A failed registration must leave the move discoverable on retry.
     const registry = join(fixture.store.dataDir, "projects.json");
@@ -586,6 +588,9 @@ test("a project whose folder moved keeps its id, name and history, and a copy ne
       path: second,
     });
     expect(await entries()).toEqual(before);
+    expect(await readFile(first, "utf8")).toBe(
+      "A file now occupies the old address",
+    );
 
     // A move to another disk is a new folder, so its owner names it; another project's is refused.
     const third = join(fixture.directory, "Holiday on the drive");
