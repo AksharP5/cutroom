@@ -124,9 +124,12 @@ export async function checkServerBusy(
   baseUrl: string,
   options: { timeoutMs?: number } = {},
 ): Promise<string | null> {
-  const body: unknown = await fetch(`${baseUrl}/api/cutroom/status`, {
-    signal: AbortSignal.timeout(options.timeoutMs ?? 1_500),
-  })
+  const body: unknown = await fetch(
+    `${baseUrl}/api/cutroom/status?detail=work`,
+    {
+      signal: AbortSignal.timeout(options.timeoutMs ?? 1_500),
+    },
+  )
     .then((response) => (response.ok ? response.json() : undefined))
     .catch(() => undefined);
   const { data } = StatusSchema.safeParse(body);
