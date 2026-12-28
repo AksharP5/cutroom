@@ -10,8 +10,8 @@ const by = z.enum(["human", "agent", "external"]);
 
 /**
  * Header Cutroom's MCP bridge adds to every request it forwards. A native agent's bridge
- * sends the server's agent token; any other MCP client sends `external`. Requests from the
- * Review panel carry no header.
+ * sends the server's agent token. Outside clients send a per-session credential.
+ * Older bridges send `external`. The Review panel sends no header.
  */
 export const AGENT_HEADER = "x-cutroom-agent";
 export const AGENT_NAME_HEADER = "x-cutroom-agent-name";

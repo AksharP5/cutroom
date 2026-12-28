@@ -16,12 +16,15 @@ export const ownerWho = {
   key: "owner",
 } satisfies HistoryWho;
 
-// One credential per bridge or HTTP MCP session. Only its digest goes into history.
+// One credential per bridge or HTTP MCP session. Only its digest goes on disk.
 export const externalHistoryCredential = () => `external:${randomUUID()}`;
 export const isExternalHistoryCredential = (token: string) =>
   /^external:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
     token,
   );
+
+export const agentSessionKey = (token: string) =>
+  `session:${createHash("sha256").update(token).digest("hex")}`;
 
 export function historyActor(
   reviews: ReviewService,
@@ -44,7 +47,7 @@ export function historyActor(
   }
   const key =
     actor.turn.kind === "message" || isExternalHistoryCredential(token)
-      ? `session:${createHash("sha256").update(token).digest("hex")}`
+      ? agentSessionKey(token)
       : undefined;
   const who: HistoryWho = { kind: "agent", name, ...(key && { key }) };
   return { who, review: actor };

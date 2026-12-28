@@ -1030,7 +1030,7 @@ Claim a note before working on it, then complete it with a short note or block i
 
 An outside client may also accept, send back, answer, reorder, restore and release notes. `review_accept_all` clears agent edit marks in a `composition` or the whole project and returns `{ accepted }`. The edits are already applied. Clearing marks preserves the edits, Undo history and note statuses. Cutroom's own agent may release its claim but cannot accept, send back, answer, reorder or restore. `review_reorder` takes `noteId` and `beforeId`, another unfinished note or `null` for the end.
 
-When a run has several claimed notes, pass `noteId` to each tool that edits a timeline, scene or script, such as `source_write`, `timeline_edit` or `captions_edit`. With one claimed note it is automatic, and ambiguous edits are refused before writing, so accepting one note never accepts another note's clips.
+Each MCP session associates edits with its own claims. If you reconnect and need to continue a note from an earlier session, use `review_release` and `review_claim` on that note. When a session has several claimed notes, pass `noteId` to each tool that edits a timeline, scene or script, such as `source_write`, `timeline_edit` or `captions_edit`. With one claimed note it is automatic, and ambiguous edits are refused before writing, so accepting one note never accepts another note's clips.
 
 ## Export
 

@@ -63,7 +63,7 @@ export function registerReviewTools(
     "review_claim",
     {
       description:
-        "Start work on a new or queued note. To resume a blocked note the owner's message answered, pass that answer; it is saved with the note. A claim returns to the queue if this run ends first.",
+        "Start work on a new or queued note. To resume a blocked note the owner's message answered, pass that answer; it is saved with the note. Only this session's edits attach to the claim. For a note left working by a previous session, release it before claiming it again.",
       inputSchema: reviewActions.claim.omit({ type: true }).extend(note),
       annotations,
     },

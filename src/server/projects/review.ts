@@ -52,7 +52,7 @@ import { posix } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { inMediaTrash, isMediaItem } from "../../shared/media";
 import { moveSourceMarks, projectViews } from "./view";
-import { isExternalHistoryCredential } from "./historyActor";
+import { agentSessionKey, isExternalHistoryCredential } from "./historyActor";
 import {
   LedgerSchema,
   LegacyEditSchema,
@@ -219,7 +219,7 @@ function find(items: ReviewItem[], id: string) {
 export function createReviewService(store: ProjectStore) {
   const turns = new Map<string, ReviewTurn>();
   const queues = new Map<string, Promise<unknown>>();
-  // Outside MCP clients act in this server's lifetime; their claims return to the queue after a restart.
+  // An outside claim belongs to one MCP session, and expires on server restart.
   const external: ReviewTurn = {
     id: `external:${randomUUID()}`,
     kind: "external",
@@ -401,7 +401,7 @@ export function createReviewService(store: ProjectStore) {
     // cutroom.json, or history could run when it should be blocked.
     const state = await readState(project);
     const document = await store.document(project);
-    const live = [external.id, turns.get(project.id)?.id];
+    const currentTurn = turns.get(project.id)?.id;
     const annotations = new Map(
       document.annotations.map(({ status, position, ...content }) => [
         content.id,
@@ -449,7 +449,12 @@ export function createReviewService(store: ProjectStore) {
             ),
           };
         // A claim whose run has ended (finished, crashed, or a previous server) returns to the queue.
-        if (review.status === "working" && !live.includes(review.turnId))
+        if (
+          review.status === "working" &&
+          review.turnId !== currentTurn &&
+          review.turnId !== external.id &&
+          !review.turnId.startsWith(`${external.id}:`)
+        )
           return {
             ...request,
             ...transition(
@@ -593,10 +598,15 @@ export function createReviewService(store: ProjectStore) {
   const agent = (
     project: Project,
     token: string | undefined,
-  ): Extract<ReviewActor, { kind: "agent" }> => ({
-    kind: "agent",
-    turn: authorize(token, project.id) ?? external,
-  });
+  ): Extract<ReviewActor, { kind: "agent" }> => {
+    const turn = authorize(token, project.id);
+    if (token && isExternalHistoryCredential(token))
+      return {
+        kind: "agent",
+        turn: { ...external, id: `${external.id}:${agentSessionKey(token)}` },
+      };
+    return { kind: "agent", turn: turn ?? external };
+  };
 
   /** Project the active history onto the ledger. Undo changes visibility, never approval. */
   const readLedger = async (project: Project, ledger: Ledger) => {
