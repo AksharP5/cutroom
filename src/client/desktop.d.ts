@@ -1,6 +1,6 @@
 import type { MediaImportProgress } from "../local/mediaImport";
 import type { MediaImportResult } from "../shared/media";
-import type { DesktopUpdateState } from "../desktop/updater";
+import type { DesktopUpdateState, RestartResult } from "../desktop/updater";
 
 declare global {
   interface Window {
@@ -21,9 +21,7 @@ declare global {
         getState(): Promise<DesktopUpdateState>;
         setEnabled(enabled: boolean): Promise<DesktopUpdateState>;
         checkNow(): Promise<DesktopUpdateState>;
-        restartToUpdate(): Promise<
-          { ok: true } | { ok: false; reason: string }
-        >;
+        restartToUpdate(): Promise<RestartResult>;
         subscribe(listener: (state: DesktopUpdateState) => void): () => void;
       };
     };

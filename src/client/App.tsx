@@ -34,6 +34,7 @@ import type {
   EditorReviewDraft,
 } from "../shared/editor";
 import type { DesktopUpdateState } from "../desktop/updater";
+import { WorkStatusSchema, updateWaitReason } from "../shared/activeWork";
 import { ApiError, api, json, subscribeProjectEvents } from "./api";
 import { EventStream } from "./eventStream";
 import { toFrames } from "../shared/timeline/apply";
@@ -323,7 +324,32 @@ export function App() {
     null,
   );
   const [restartingUpdate, setRestartingUpdate] = useState(false);
-  const [updateIssue, setUpdateIssue] = useState<string | null>(null);
+  const [updateIssue, setUpdateIssue] = useState<{
+    message: string;
+    waiting?: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (dialog !== "settings" || !updateIssue?.waiting) return;
+    const controller = new AbortController();
+    const check = async () => {
+      const work = await api("/status?detail=work", WorkStatusSchema, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]),
+      }).catch(() => null);
+      if (controller.signal.aborted) return;
+      const message = updateWaitReason(work?.activeWork);
+      if (message !== updateIssue.message) {
+        const next = message ? { message, waiting: true } : null;
+        setUpdateIssue((issue) => (issue === updateIssue ? next : issue));
+        return;
+      }
+      timer = window.setTimeout(check, 1000);
+    };
+    let timer = window.setTimeout(check, 1000);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [dialog, updateIssue]);
   useEffect(() => {
     if (!restartingUpdate) return;
     // The desktop accepts the restart before an unsaved edit can veto closing.
@@ -815,9 +841,9 @@ export function App() {
   const checkingUpdate =
     desktopUpdate?.status === "checking" ||
     desktopUpdate?.status === "downloading";
-  const reportUpdateIssue = (error: unknown) => {
+  const reportUpdateIssue = (error: unknown, waiting = false) => {
     const message = error instanceof Error ? error.message : String(error);
-    if (dialog === "settings") setUpdateIssue(message);
+    if (dialog === "settings") setUpdateIssue({ message, waiting });
     else showToast(message);
   };
   const restartToUpdate = async () => {
@@ -828,7 +854,7 @@ export function App() {
     try {
       const result = await updates.restartToUpdate();
       if (result.ok) return;
-      reportUpdateIssue(result.reason);
+      reportUpdateIssue(result.reason, result.waiting);
     } catch (error) {
       reportUpdateIssue(error);
     }
@@ -1505,7 +1531,7 @@ export function App() {
                 </div>
                 {updateIssue && (
                   <p className="field-help" role="alert">
-                    {updateIssue}
+                    {updateIssue.message}
                   </p>
                 )}
                 {desktopUpdate.lastRolledBackVersion && (

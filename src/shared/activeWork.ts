@@ -11,6 +11,7 @@ export const ActiveWorkSchema = z.object({
   changing: z.boolean().default(false),
 });
 export type ActiveWork = z.infer<typeof ActiveWorkSchema>;
+export const WorkStatusSchema = z.object({ activeWork: ActiveWorkSchema });
 
 const names = {
   exporting: "an export",
@@ -30,3 +31,13 @@ export const workNames = (work: ActiveWork) =>
 /** Such as "an export and a transcription"; empty when nothing is running. */
 export const describeWork = (work: ActiveWork) =>
   new Intl.ListFormat("en").format(workNames(work));
+
+export const workStatusUnavailable =
+  "Could not confirm Cutroom is idle. Wait a moment and try again.";
+
+/** Only an explicit idle response clears a blocked restart. */
+export function updateWaitReason(work?: ActiveWork) {
+  if (!work) return workStatusUnavailable;
+  const running = describeWork(work);
+  return running ? `Wait for ${running} to finish before updating.` : null;
+}

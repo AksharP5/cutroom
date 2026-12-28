@@ -18,13 +18,14 @@ import {
   requestStop,
 } from "../local/server";
 import type { LocalServer } from "../local/server";
+import { workStatusUnavailable, updateWaitReason } from "../shared/activeWork";
 import { MediaImportSchema } from "../shared/media";
 import { desktopPermission } from "./permissions";
 import { isApplicationUrl } from "./runtime";
 import {
   checkServerBusy,
   createDesktopUpdater,
-  waitBeforeUpdating,
+  type RestartResult,
   type DesktopUpdateState,
 } from "./updater";
 
@@ -105,7 +106,7 @@ async function stopForUpdate({
     "window",
   );
   if (answer === "stopping") return null;
-  return waitBeforeUpdating(answer?.work);
+  return updateWaitReason(answer?.work) ?? workStatusUnavailable;
 }
 
 /** Leaves the port free for the version a failed update goes back to. */
@@ -342,17 +343,20 @@ async function start() {
       throw new Error("Only Cutroom can check for updates.");
     return updater?.checkNow({ manual: true });
   });
-  ipcMain.handle("cutroom:update-restart", async (event) => {
-    if (!fromCutroom(event))
-      throw new Error("Only Cutroom can restart to apply an update.");
-    if (!updater?.hasPendingUpdate())
-      return { ok: false, reason: "No update is ready to install." };
-    const reason = await checkServerBusy(baseUrl);
-    if (reason) return { ok: false, reason };
-    restartForUpdate = true;
-    window?.close();
-    return { ok: true };
-  });
+  ipcMain.handle(
+    "cutroom:update-restart",
+    async (event): Promise<RestartResult> => {
+      if (!fromCutroom(event))
+        throw new Error("Only Cutroom can restart to apply an update.");
+      if (!updater?.hasPendingUpdate())
+        return { ok: false, reason: "No update is ready to install." };
+      const reason = await checkServerBusy(baseUrl);
+      if (reason) return { ok: false, reason, waiting: true };
+      restartForUpdate = true;
+      window?.close();
+      return { ok: true };
+    },
+  );
   window.webContents.setAudioMuted(process.env.CUTROOM_MUTE_AUDIO === "1");
   window.webContents.session.setPermissionRequestHandler(
     (_contents, permission, callback, details) =>

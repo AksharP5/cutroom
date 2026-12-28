@@ -250,7 +250,8 @@ test("Settings explains a failed download and lets you retry and restart in plac
             busy = false;
             return {
               ok: false,
-              reason: "Wait for the export to finish before updating.",
+              reason: "Wait for an export to finish before updating.",
+              waiting: true,
             };
           },
         },
@@ -269,13 +270,15 @@ test("Settings explains a failed download and lets you retry and restart in plac
   await expect(restart).toBeFocused();
   await restart.click();
   await expect(dialog).toContainText(
-    "Wait for the export to finish before updating.",
+    "Wait for an export to finish before updating.",
   );
+  // The server is now idle. The warning clears without another click or an automatic restart.
+  await expect(dialog).not.toContainText("Wait for an export");
+  await expect(restart).toBeEnabled();
   await restart.click();
   await expect(
     dialog.getByRole("button", { name: "Restarting…" }),
   ).toBeDisabled();
-  await expect(dialog).not.toContainText("Wait for the export");
   // The editor can still block the close to protect an unsaved edit.
   await page.evaluate(() => {
     const closing = new Event("beforeunload", { cancelable: true });
