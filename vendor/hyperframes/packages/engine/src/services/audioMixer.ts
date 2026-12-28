@@ -10,7 +10,11 @@ import { renameWithRetry } from "@hyperframes/core/rename-retry";
 import { removeScratch } from "@hyperframes/core/remove-scratch";
 import { join, dirname, isAbsolute, relative } from "path";
 import { parseHTML } from "@hyperframes/parsers/linkedom";
-import { audioClockFilter } from "@hyperframes/parsers/media-streams";
+import {
+  alignSoundPackets,
+  audioClockFilter,
+  OPUS_FRAME_SAMPLES,
+} from "@hyperframes/parsers/media-streams";
 import {
   extractAudioMetadata,
   ffmpegSeekSeconds,
@@ -761,20 +765,27 @@ export function exactAudioRead(
   file: Pick<
     AudioMetadata,
     "startSeconds" | "latestStreamLeadSeconds" | "roundedAudioStartSeconds"
-  > & Partial<Pick<AudioMetadata, "audioCodec">>,
+  > &
+    Partial<Pick<AudioMetadata, "audioCodec">>,
 ) {
   const time = (value: number) => String(Number(value.toFixed(6)));
   const seek = from - SEEK_PREROLL;
   const at = (file.startSeconds ?? 0) + from;
+  const readEarlier = seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0);
+  const origin = file.roundedAudioStartSeconds;
+  // Let Opus decode a whole packet before trimming. An accurate input seek
+  // discards the packet boundary we need to recover its unrounded timestamp.
+  const opus = origin !== undefined && file.audioCodec === "opus";
   return {
     input: [
       "-copyts",
-      ...(seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0) ? ["-ss", time(seek)] : []),
+      ...(readEarlier ? ["-ss", time(seek)] : []),
+      ...(readEarlier && opus ? ["-noaccurate_seek"] : []),
     ],
     filter: [
-      ...(file.roundedAudioStartSeconds === undefined
+      ...(origin === undefined
         ? []
-        : [packetGridFilter(file.roundedAudioStartSeconds)]),
+        : [opus ? alignSoundPackets(origin, OPUS_FRAME_SAMPLES) : packetGridFilter(origin)]),
       `atrim=start=${time(at)}:end=${time(at + seconds)}`,
       `asetpts=PTS-${time(at)}/TB`,
       audioClockFilter(file.audioCodec),

@@ -300,10 +300,12 @@ test
   60_000,
 );
 
-test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
-  "S1 AAC audio-only through-cuts match the decoded source at zero sample lag",
-  async () => {
-    const dir = await mkdtemp(join(tmpdir(), "aac-cuts-"));
+test
+  .skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))
+  .each(["source.m4a", "source.webm"])(
+  "%s through-cuts match the decoded source at zero sample lag",
+  async (name) => {
+    const dir = await mkdtemp(join(tmpdir(), "audio-cuts-"));
     try {
       const raw = Buffer.alloc(192_000 * 4);
       let seed = 1729;
@@ -315,11 +317,24 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
       }
       await writeFile(join(dir, "source.raw"), raw);
       await writeFile(join(dir, "scene.html"), "");
-      const m4a = join(dir, "source.m4a");
+      const source = join(dir, name);
+      const opus = name === "source.webm";
       await command([
         "ffmpeg",
         "-v",
         "error",
+        // The first decoded Opus sample starts after the picture. Older FFmpeg
+        // versions report the earlier packet timestamp before removing priming.
+        ...(opus
+          ? [
+              "-f",
+              "lavfi",
+              "-i",
+              "color=s=64x36:r=30:d=5",
+              "-itsoffset",
+              "0.253",
+            ]
+          : []),
         "-f",
         "s16le",
         "-ar",
@@ -328,11 +343,12 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
         "2",
         "-i",
         join(dir, "source.raw"),
+        ...(opus ? ["-c:v", "libvpx", "-g", "30"] : []),
         "-c:a",
-        "aac",
+        opus ? "libopus" : "aac",
         "-b:a",
         "192k",
-        m4a,
+        source,
       ]);
       const decodedPath = join(dir, "decoded.raw");
       await command([
@@ -340,13 +356,14 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
         "-v",
         "error",
         "-i",
-        m4a,
+        source,
+        ...(opus ? ["-af", "aresample=async=1:first_pts=0"] : []),
         "-f",
         "s16le",
         decodedPath,
       ]);
       const decoded = await readFile(decodedPath);
-      const sourceOffset = 2626;
+      const sourceOffset = opus ? 50_626 : 2626;
       const edges = [0, 1, 2, 3, 4, 5, 30, 45];
       const clip = (from: number, to: number) =>
         audio(
@@ -354,10 +371,11 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
           seconds(from).toFixed(6),
           `data-duration="${seconds(to - from).toFixed(6)}"`,
           (seconds(from) + sourceOffset / 48000).toFixed(6),
-        ).replace("source.wav", "source.m4a");
+          name,
+        );
       const split = await mixed(
         dir,
-        "aac-split",
+        "split",
         ntsc,
         45,
         edges
@@ -365,7 +383,7 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
           .map((from, i) => clip(from, edges[i + 1]!))
           .join(""),
       );
-      const whole = await mixed(dir, "aac-whole", ntsc, 45, clip(0, 45));
+      const whole = await mixed(dir, "whole", ntsc, 45, clip(0, 45));
       for (const frame of edges.slice(0, -1)) {
         const at = Math.round(frame * 1601.6) + 160;
         for (const pcm of [whole, split]) {

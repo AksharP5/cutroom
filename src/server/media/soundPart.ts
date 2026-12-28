@@ -1,5 +1,9 @@
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
-import { PCM_CLOCK_FILTER } from "@hyperframes/parsers/media-streams";
+import {
+  alignSoundPackets,
+  OPUS_FRAME_SAMPLES,
+  PCM_CLOCK_FILTER,
+} from "@hyperframes/parsers/media-streams";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
 import { localMediaInputOptions } from "./input";
 import { firstSoundFrames } from "./pictureIndex";
@@ -52,8 +56,7 @@ async function packetClock(path: string, signal: AbortSignal, job?: object) {
   )
     return;
   const opus = stream.codec_name === "opus";
-  // Opus frames span multiples of 2.5 ms at 48 kHz. The first frame can lose samples to priming.
-  const samples = opus ? 120 : first.nb_samples;
+  const samples = opus ? OPUS_FRAME_SAMPLES : first.nb_samples;
   if (
     !samples ||
     (!opus &&
@@ -96,10 +99,7 @@ export async function decodeSoundPart(
     matroska && seek ? await packetClock(path, signal, job) : undefined;
   const filters: string[] = [];
   if (clock) {
-    // Round the first packet relative to the audio track, then keep all subsequent timestamps.
-    const snapped = `round((STARTPTS-SR*(${clock.start}))/${clock.samples})*${clock.samples}`;
-    const skipTo = seek - Math.max(0, clock.start);
-    filters.push(`asetpts=PTS-STARTPTS+${snapped}-SR*(${skipTo})`);
+    filters.push(alignSoundPackets(clock.start, clock.samples, seek));
   } else if (seek && fromZero) {
     // FFmpeg's accurate seek would trim on the first stream's clock, even with -seek_timestamp.
     filters.push(`asetpts=PTS-SR*${seek}`, "atrim=start=0");

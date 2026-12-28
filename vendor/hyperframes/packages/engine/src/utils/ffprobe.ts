@@ -29,7 +29,11 @@ import {
   TextArtMediaError,
   playlistLeavesItsFolder,
 } from "./notMediaPayload.js";
-import { decodableAudioStream, misstatesPcmByteRate } from "@hyperframes/parsers/media-streams";
+import {
+  decodableAudioStream,
+  matroskaAudioStart,
+  misstatesPcmByteRate,
+} from "@hyperframes/parsers/media-streams";
 import { inspectPcmWavFile } from "../services/wavChunks.js";
 import { runFfmpeg } from "./runFfmpeg.js";
 import {
@@ -1749,22 +1753,29 @@ async function probeAudioMetadata(
   const streamDuration = audioStream.duration ? parseFloat(audioStream.duration) : undefined;
   const sampleRate = audioStream.sample_rate ? parseInt(audioStream.sample_rate) : 44100;
   const audioCodec = audioStream.codec_name || "unknown";
-  // Container summaries can undercount intact audio, so the decoded last frame wins.
-  // The probe returns null instead of throwing: a throw here drops the audio element.
-  if (sampleRate > 0) {
-    const decoded = await probeDecodedAudioDuration(
-      filePath,
-      audioStreamIndex,
-      sampleRate,
-      audioStartSeconds(audioStream, output.format),
-      durationSeconds,
-      signal,
-      inputArgs,
-    );
-    if (decoded !== null) {
-      durationSeconds = reconcileAudioDuration(durationSeconds, decoded, output.format);
-    }
-  }
+  // The first playable sample and the decoded tail are independent. Probe both
+  // once per file, so a long edit pays neither cost again at the next cut.
+  const start = audioStartSeconds(audioStream, output.format);
+  const [decoded, roundedAudioStartSeconds] = await Promise.all([
+    sampleRate > 0
+      ? probeDecodedAudioDuration(
+          filePath,
+          audioStreamIndex,
+          sampleRate,
+          start,
+          durationSeconds,
+          signal,
+          inputArgs,
+        )
+      : null,
+    output.format.format_name?.includes("matroska")
+      ? matroskaAudioStart(audioCodec, audioStreamIndex, start, (args) =>
+          runFfprobe(filePath, [...args, ...inputArgs], signal),
+        )
+      : undefined,
+  ]);
+  if (decoded !== null)
+    durationSeconds = reconcileAudioDuration(durationSeconds, decoded, output.format);
 
   return {
     durationSeconds,
@@ -1778,9 +1789,7 @@ async function probeAudioMetadata(
     audioStreamLeadSeconds: streamLeadSeconds(output, audioStream),
     mediaTimeOffsetSeconds: mediaTimeOffsetSeconds(output),
     startSeconds: startSeconds(output),
-    ...(output.format.format_name?.includes("matroska") && {
-      roundedAudioStartSeconds: audioStartSeconds(audioStream, output.format),
-    }),
+    roundedAudioStartSeconds,
     audioStreamCount: audioStreams.length,
     audioStream: audioStreamIndex,
     misstatedByteRate: misstatesPcmByteRate(audioStream),

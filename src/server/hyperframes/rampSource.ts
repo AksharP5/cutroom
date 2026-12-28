@@ -2,7 +2,10 @@ import { mkdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { exactAudioRead, runFfmpeg, runFfprobe } from "@hyperframes/engine";
 import type { RenderHost } from "@hyperframes/engine";
-import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
+import {
+  decodableAudioStream,
+  matroskaAudioStart,
+} from "@hyperframes/parsers/media-streams";
 import { sourceTimeAt } from "@hyperframes/core";
 import type { RateSpec } from "@hyperframes/core";
 import { z } from "zod";
@@ -84,9 +87,17 @@ async function localDecoder(
     ? Math.max(0, first)
     : 0;
   const soundStart = Number.parseFloat(sound?.start_time ?? "");
-  const rounded =
+  const roundedAudioStartSeconds =
     probe.format.format_name?.includes("matroska") &&
-    Number.isFinite(soundStart);
+    Number.isFinite(soundStart)
+      ? await matroskaAudioStart(
+          sound?.codec_name,
+          stream,
+          soundStart,
+          (args) =>
+            runFfprobe(source, [...localMediaInputOptions, ...args], signal),
+        )
+      : undefined;
   return async (
     outputPath: string,
     start: number,
@@ -98,7 +109,7 @@ async function localDecoder(
       startSeconds: Math.max(0, first),
       latestStreamLeadSeconds: latest,
       audioCodec: sound?.codec_name,
-      ...(rounded && { roundedAudioStartSeconds: soundStart }),
+      roundedAudioStartSeconds,
     });
     const time = (value: number) => String(Number(value.toFixed(6)));
     const filters = [
