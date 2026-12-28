@@ -23,8 +23,16 @@ import type { ResolveExport } from "../../shared/export";
 import type { Project } from "../../shared/project";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
-import { clipPlacement, elementBounds } from "../../shared/timeline/clipTiming";
-import { secondsOf } from "../../shared/timeline/piece";
+import {
+  clipPlacement,
+  elementBounds,
+  resolveClip,
+} from "../../shared/timeline/clipTiming";
+import {
+  secondsOf,
+  soundSource,
+  sourceSeconds,
+} from "../../shared/timeline/piece";
 import { documentRampRuns, runId } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import { speedPoints, withRateLane } from "../../shared/timeline/speed";
@@ -217,17 +225,32 @@ const needsWav = ({ channels, codec }: NonNullable<MediaFacts["audio"]>) =>
   channels === 1 ||
   (process.platform === "linux" && SILENT_ON_LINUX.has(codec));
 
+type SoundCopy = NonNullable<MediaFacts["audio"]> & { minimumSamples?: number };
+
 function soundCopies(
   clips: readonly Clip[],
   media: ReadonlyMap<string, ClipMedia>,
+  fps: Timeline["fps"],
 ) {
-  const files = new Map<string, NonNullable<MediaFacts["audio"]>>();
+  const files = new Map<string, SoundCopy>();
   for (const clip of clips) {
     if (!clip.hasAudio || !clip.enabled || clip.audioMuted) continue;
     const entry = media.get(clip.id);
     if (entry?.kind !== "file") continue;
-    const { audio, path } = entry.facts;
-    if (audio && needsWav(audio)) files.set(path, audio);
+    const { audio, path, video, duration } = entry.facts;
+    if (!audio || !needsWav(audio)) continue;
+    const copy = files.get(path) ?? { ...audio };
+    // The camera can outlast the mic. Cover every cut in the shared WAV
+    // without adding silence for unused footage at the end of a long take.
+    if (video) {
+      const { end } = soundSource(resolveClip(clip, fps, true));
+      const until = Math.min(duration, sourceSeconds(end));
+      copy.minimumSamples = Math.max(
+        copy.minimumSamples ?? 0,
+        Math.round(until * audio.sampleRate),
+      );
+    }
+    files.set(path, copy);
   }
   return files;
 }
@@ -239,7 +262,7 @@ function soundCopies(
 async function prepareSound(
   folder: string,
   media: Map<string, ClipMedia>,
-  files: ReadonlyMap<string, NonNullable<MediaFacts["audio"]>>,
+  files: ReadonlyMap<string, SoundCopy>,
   onStage?: (stage: string) => void,
 ) {
   if (!files.size) return [];
@@ -269,6 +292,8 @@ async function prepareSound(
     ];
     // Cutroom's MP4 plays mono at full level on both sides. Resolve's mono pan reduces each side by 3 dB.
     if (audio.channels === 1) filters.push("pan=stereo|FL=c0|FR=c0");
+    if (audio.minimumSamples)
+      filters.push(`apad=whole_len=${audio.minimumSamples}`);
     const child = Bun.spawn(
       tied([
         ffmpeg,
@@ -392,6 +417,7 @@ export async function exportResolve(
   const sound = soundCopies(
     clips.filter((clip) => !ramped.has(clip.id)),
     found.media,
+    source.timeline.fps,
   );
   const variable = clips.find((clip) => {
     if (baked.has(clip.id) || ramped.has(clip.id)) return false;
@@ -636,7 +662,7 @@ async function writePackage(
   folder: string,
   { media, offline }: Awaited<ReturnType<typeof clipMedia>>,
   layers: readonly LayerTrack[],
-  sound: ReadonlyMap<string, NonNullable<MediaFacts["audio"]>>,
+  sound: ReadonlyMap<string, SoundCopy>,
   ramped: ReadonlySet<string>,
 ): Promise<ResolveExport> {
   const decoded = await prepareSound(
@@ -714,7 +740,7 @@ async function writePackage(
   const placed = (clip: Clip) =>
     `"${oneLine(label(clip))}" at ${formatTimecode(clip.start, fps)}`;
   const sceneNotes: string[] = [];
-  const layerSound = new Map<string, NonNullable<MediaFacts["audio"]>>();
+  const layerSound = new Map<string, SoundCopy>();
   for (const [index, layer] of layers.entries()) {
     options.signal?.throwIfAborted();
     const count = (layerCounts.get(layer.track) ?? 0) + 1;

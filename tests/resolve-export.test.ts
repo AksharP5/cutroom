@@ -36,6 +36,16 @@ async function run(args: string[]) {
   if (code !== 0) throw new Error(error);
 }
 
+async function readSamples(path: string) {
+  const child = Bun.spawn(
+    ["ffmpeg", "-v", "error", "-i", path, "-f", "s32le", "-"],
+    { stdout: "pipe" },
+  );
+  const raw = await new Response(child.stdout).arrayBuffer();
+  expect(await child.exited).toBe(0);
+  return new Int32Array(raw);
+}
+
 /** Two seconds of picture and AAC sound at 29.97, as cameras and screen recorders write it. */
 const clip = (path: string, colour: string) =>
   run([
@@ -113,18 +123,9 @@ test.skipIf(!Bun.which("ffmpeg")).each(["pcm_s24le", "flac"])(
         "use the audio fade handles in Resolve to add a 6-frame fade-in",
       );
 
-      const samples = async (path: string) => {
-        const child = Bun.spawn(
-          ["ffmpeg", "-v", "error", "-i", path, "-f", "s32le", "-"],
-          { stdout: "pipe" },
-        );
-        const raw = await new Response(child.stdout).arrayBuffer();
-        expect(await child.exited).toBe(0);
-        return new Int32Array(raw);
-      };
       const [source, copied] = await Promise.all([
-        samples(mono),
-        samples(join(sound, "mic sound.wav")),
+        readSamples(mono),
+        readSamples(join(sound, "mic sound.wav")),
       ]);
       // The two missing 10 ms packets leave silence on both channels.
       expect(copied.length).toBe(2 * 48000);
@@ -142,6 +143,53 @@ test.skipIf(!Bun.which("ffmpeg")).each(["pcm_s24le", "flac"])(
           exported.importScript!,
           stereo,
         ]);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "Resolve's WAV reaches the last source frame used when a camera outlasts its mic",
+  async () => {
+    const f = await projectFixture();
+    f.app.route("/api", createHyperframesApi(f.store, f.review));
+    try {
+      const project = await f.store.create({
+        name: "Early mic stop",
+        duration: 2,
+      });
+      await run([
+        "ffmpeg",
+        "-v",
+        "error",
+        ...["-f", "lavfi", "-i", "color=s=320x240:r=24:d=3"],
+        ...["-f", "lavfi", "-i", "aevalsrc=0.25:s=48000:d=1.5"],
+        ...["-c:v", "libx264", "-c:a", "pcm_s16le"],
+        join(project.path, "camera.mkv"),
+      ]);
+      // The later source range comes first. The last second of picture is unused.
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="2">
+          <audio id="end" src="camera.mkv" data-media-start="1" data-start="0" data-duration="1" data-track-index="0"></audio>
+          <audio id="start" src="camera.mkv" data-start="1" data-duration="1" data-track-index="0"></audio>
+        </main>`,
+      );
+      const response = await f.app.request(
+        `/api/projects/${project.id}/export`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ format: "resolve" }),
+        },
+      );
+      const exported = ResolveExportSchema.parse(await response.json());
+      const wav = join(exported.outputPath, "Sound", "camera sound.wav");
+      const samples = await readSamples(wav);
+      expect(samples.length).toBe(2 * 96000);
+      expect(samples[2 * 72000 - 1]).toBe(1 << 29);
+      expect(samples.subarray(2 * 72000).every((v) => v === 0)).toBe(true);
     } finally {
       await f.close();
     }
