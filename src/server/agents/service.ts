@@ -237,7 +237,11 @@ export class AgentService {
     let latest: AgentSessionSummary | undefined;
     for (const session of this.sessions.values()) {
       if (projectId !== undefined && projectId !== session.projectId) continue;
-      if (session.status !== "running" && session.status !== "waiting")
+      if (
+        session.status !== "running" &&
+        session.status !== "waiting" &&
+        this.operations.get(session.id)?.kind !== "turn"
+      )
         continue;
       if (!latest || session.updatedAt > latest.updatedAt) latest = session;
     }
