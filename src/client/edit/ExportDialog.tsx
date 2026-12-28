@@ -257,9 +257,11 @@ const measuredProgress = (job: ResolveExportJob | null) =>
 export function ExportControl({
   projectId,
   projectName,
+  savingScript,
 }: {
   projectId: string;
   projectName: string;
+  savingScript: boolean;
 }) {
   const [dialog, setDialog] = useState<"closed" | "open" | "hidden">("closed");
   const ready = useTimeline(
@@ -358,6 +360,7 @@ export function ExportControl({
           visible={dialog === "open"}
           projectId={projectId}
           projectName={projectName}
+          savingScript={savingScript}
           onCapture={capture}
           onSeek={(frame) => {
             showSource(false);
@@ -549,6 +552,7 @@ function ExportDialog({
   visible,
   projectId,
   projectName,
+  savingScript,
   onSetup,
   onCapture,
   onSeek,
@@ -557,6 +561,7 @@ function ExportDialog({
   visible: boolean;
   projectId: string;
   projectName: string;
+  savingScript: boolean;
   onSetup(): void;
   onCapture(): void;
   onSeek(frame: number): void;
@@ -875,6 +880,18 @@ function ExportDialog({
   ]);
   // A job's range is in its own frames; the dialog's is in the composition's.
   const framesFps = job ? job.fps : (timeline?.fps ?? { num: 30, den: 1 });
+  const updatingRange = savingScript && (!job || job.status === "starting");
+  const span = frames && (
+    <>
+      <TimecodeText timecode={formatTimecode(frames.start, framesFps)} /> to{" "}
+      <TimecodeText timecode={formatTimecode(frames.end - 1, framesFps)} />
+    </>
+  );
+  const duration = frames && (
+    <TimecodeText
+      timecode={formatTimecode(frames.end - frames.start, framesFps)}
+    />
+  );
   const loop =
     format === "gif"
       ? GifLoopSchema.safeParse(gifLoop.trim() ? Number(gifLoop) : NaN)
@@ -1118,20 +1135,13 @@ function ExportDialog({
                 </div>
                 {timeline && frames && (
                   <div className="export-range-meta mono">
-                    <TimecodeText
-                      timecode={formatTimecode(frames.start, framesFps)}
-                    />{" "}
-                    to{" "}
-                    <TimecodeText
-                      timecode={formatTimecode(frames.end - 1, framesFps)}
-                    />
-                    {" · "}
-                    <TimecodeText
-                      timecode={formatTimecode(
-                        frames.end - frames.start,
-                        framesFps,
-                      )}
-                    />
+                    {updatingRange ? (
+                      "Updating range…"
+                    ) : (
+                      <>
+                        {span} · {duration}
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -1578,22 +1588,15 @@ function ExportDialog({
                   <dl className="export-summary">
                     <dt>Range</dt>
                     <dd className="mono">
-                      <TimecodeText
-                        timecode={formatTimecode(frames.start, framesFps)}
-                      />{" "}
-                      to{" "}
-                      <TimecodeText
-                        timecode={formatTimecode(frames.end - 1, framesFps)}
-                      />
+                      {updatingRange
+                        ? job.range
+                          ? "In to out"
+                          : "Whole timeline"
+                        : span}
                     </dd>
                     <dt>Duration</dt>
                     <dd className="mono">
-                      <TimecodeText
-                        timecode={formatTimecode(
-                          frames.end - frames.start,
-                          framesFps,
-                        )}
-                      />
+                      {updatingRange ? "Updating…" : duration}
                     </dd>
                     <dt>Output</dt>
                     <dd className="mono">

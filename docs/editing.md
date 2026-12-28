@@ -618,7 +618,7 @@ Click the same word again to clear a single selection without moving the playhea
 
 **Shift-click** a word to cut it or a struck word to restore it. Shift-drag to edit a passage in one undo step. Start on a struck word to restore only struck words, or on a word that plays to cut only words that play. The highlight previews the edit. Release in the text or just past the end of a line to apply it. Press Esc or drag outside the transcript to cancel.
 
-You can cut or restore the next selection while a previous edit saves. This works with the menu, the buttons, keyboard shortcuts and Shift-click or Shift-drag. Hide and Listen wait until the words are saved. Each edit appears immediately and gets its own Undo. Play waits for the last edit. If a save fails, Cutroom cancels the edits that depended on it.
+You can cut or restore the next selection while a previous edit saves. This works with the menu, the buttons, keyboard shortcuts and Shift-click or Shift-drag. Hide and Listen wait until the words are saved. Each edit appears immediately and gets its own Undo. Play and Export wait for the last edit. If a save fails, Cutroom cancels the edits and export that depended on it.
 
 **Listen** is available when the selection includes cut words. It pauses the viewer and plays the whole selection from the original recording, skipping hidden words and the gaps between separate matches. In a mixed selection, the time labelled “kept” counts only the speech on the edited timeline. Select one word to hear up to 0.75 seconds on either side. That extra audio stops at the nearest hidden word. Playing the timeline or source again stops Listen.
 

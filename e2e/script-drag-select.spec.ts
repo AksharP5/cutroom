@@ -1024,6 +1024,97 @@ test("rapid Shift-clicks stay visible and each gets its own Undo", async ({
   await expect(removed).toHaveText(["delta"]);
 });
 
+async function exportDuringCuts(
+  page: Page,
+  request: APIRequestContext,
+  refuse = false,
+) {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const cuts = "**/transcripts/*/cuts";
+  const save = Promise.withResolvers<void>();
+  await page.route(cuts, async (route) => {
+    await save.promise;
+    if (refuse)
+      await route.fulfill({
+        status: 409,
+        json: { error: "The composition changed." },
+      });
+    else await route.continue();
+  });
+  const saving = page.waitForRequest(cuts);
+  for (const name of ["delta", "hotel"])
+    await panel
+      .getByRole("button", { name, exact: true })
+      .click({ modifiers: ["Shift"] });
+  await saving;
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  return { dialog, save };
+}
+
+test("Export WAV includes the last two Script cuts even while they save", async ({
+  page,
+  request,
+}) => {
+  const { dialog, save } = await exportDuringCuts(page, request);
+  try {
+    await page.getByRole("option", { name: "WAV, sound only" }).click();
+    await expect(dialog).toContainText("Updating range");
+    await dialog.getByRole("button", { name: "Export WAV" }).click();
+    await expect(dialog).toContainText("Waiting for edits");
+    await expect(dialog).not.toContainText("00:00:06:00");
+  } finally {
+    save.resolve();
+  }
+  await expect(dialog).toContainText("Finished", { timeout: 30_000 });
+  await expect(dialog).toContainText("00:00:05:00");
+  const file = await dialog
+    .getByRole("link", { name: "Open" })
+    .getAttribute("href");
+  const wav = await request.get(file!);
+  const audio = execFileSync(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      "pipe:0",
+      "-ac",
+      "1",
+      "-ar",
+      "48000",
+      "-f",
+      "s16le",
+      "pipe:1",
+    ],
+    { input: await wav.body() },
+  );
+  // Six seconds minus two half-second words. Check the file a person actually opens.
+  expect(audio.length).toBe(5 * 48_000 * 2);
+});
+
+test("a refused Script cut stops the waiting Resolve export", async ({
+  page,
+  request,
+}) => {
+  const { dialog, save } = await exportDuringCuts(page, request, true);
+  const exports: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/export"))
+      exports.push(req.url());
+  });
+  try {
+    await page.getByRole("option", { name: /^DaVinci Resolve/ }).click();
+    await dialog.getByRole("button", { name: "Export for Resolve" }).click();
+  } finally {
+    save.resolve();
+  }
+  await expect(dialog).toContainText("The composition changed.");
+  expect(exports).toEqual([]);
+});
+
 test("a pending restore stays on the edited word and rolls back if saving fails", async ({
   page,
   request,
