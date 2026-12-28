@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { createApp } from "../src/server/app";
 import { agentSessionSchema } from "../src/shared/agent";
 import { projectFixture } from "./project-fixture";
+import { expectCopiedCommandToList } from "./copied-command";
 import { reservePort } from "./reserve-port";
 
 test("shutdown drains admitted timeline reads before releasing project history", async () => {
@@ -97,10 +98,6 @@ test("starting removes the model download of a Cutroom that was killed, and no o
 });
 
 test("the copied external MCP command connects to the selected local port", async () => {
-  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
-  const { StdioClientTransport } =
-    await import("@modelcontextprotocol/sdk/client/stdio.js");
-  const { z } = await import("zod");
   const root = await mkdtemp(join(tmpdir(), "cutroom-custom-port-"));
   const port = await reservePort();
   const runtime = await createApp({
@@ -113,25 +110,12 @@ test("the copied external MCP command connects to the selected local port", asyn
     port,
     fetch: runtime.app.fetch,
   });
-  const client = new Client({ name: "cutroom-port-test", version: "1" });
   try {
-    await runtime.projects.create({ name: "Custom port project" });
-    const response = await fetch(`${server.url}api/cutroom/status`);
-    const { mcpCommand } = z
-      .object({ mcpCommand: z.string() })
-      .parse(await response.json());
-    await client.connect(
-      new StdioClientTransport({
-        command: "/bin/sh",
-        args: ["-c", mcpCommand],
-        stderr: "ignore",
-      }),
-    );
-    const result = await client.callTool({ name: "projects_list" });
-    expect(result.isError).not.toBe(true);
-    expect(JSON.stringify(result)).toContain("Custom port project");
+    const project = await runtime.projects.create({
+      name: "Custom port project",
+    });
+    await expectCopiedCommandToList(port, project.id);
   } finally {
-    await client.close();
     await runtime.dispose();
     await server.stop(true);
     await rm(root, { recursive: true, force: true });
