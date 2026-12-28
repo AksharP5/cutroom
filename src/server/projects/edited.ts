@@ -1,5 +1,4 @@
-import type { Stats } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
@@ -9,6 +8,7 @@ import { localMediaPath } from "../../shared/media.ts";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors.ts";
 import { projectSourceTypes } from "../../shared/sourcePaths.ts";
+import { cachedSource } from "./cachedSource.ts";
 import {
   projectWritePath,
   rootHtmlFiles,
@@ -93,26 +93,7 @@ function authoringLinks(source: string, path: string) {
   return { links, composition: /data-composition-id\s*=/.test(source) };
 }
 
-const parsed = new Map<
-  string,
-  { version: string; read: Promise<ReturnType<typeof authoringLinks>> }
->();
-
-/** Concurrent windows and agents share the read, but each checks the current file. */
-function readLinks(absolute: string, path: string, info: Stats) {
-  const version = `${info.dev}:${info.ino}:${info.ctimeMs}:${info.mtimeMs}:${info.size}:${path}`;
-  const cached = parsed.get(absolute);
-  if (cached?.version === version) return cached.read;
-  const read = readFile(absolute, "utf8").then((source) =>
-    authoringLinks(source, path),
-  );
-  parsed.set(absolute, { version, read });
-  if (parsed.size > 4096) parsed.delete(parsed.keys().next().value!);
-  void read.catch(() => {
-    if (parsed.get(absolute)?.read === read) parsed.delete(absolute);
-  });
-  return read;
-}
+const readLinks = cachedSource(authoringLinks);
 
 /** Follow authoring dependencies, never directory listings or media bytes. */
 export async function projectEditedAt(project: Project) {
