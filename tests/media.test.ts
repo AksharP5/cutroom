@@ -17,6 +17,7 @@ import { createMediaRoutes } from "../src/server/media/routes";
 import { createMediaService } from "../src/server/media/service";
 import { readLevels } from "../src/server/media/levels";
 import { decodeSoundPart } from "../src/server/media/soundPart";
+import { soundOffset } from "../src/server/media/sync";
 import { encodePeaks } from "../src/server/media/peaks";
 import { FilmstripSchema } from "../src/server/media/protocol";
 import { JobStateSchema } from "../src/shared/jobs";
@@ -1169,6 +1170,13 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "anoisesrc=color=pink:amplitude=0.4:duration=7:sample_rate=48000:seed=42",
       ];
       const shifted = ["-itsoffset", "4.25"];
+      const mic = join(project.path, "mic.wav");
+      await ffmpeg([
+        ...sound,
+        "-af",
+        "asetnsamples=480,volume='pow(random(1),3)':eval=frame",
+        mic,
+      ]);
       for (const [name, args] of [
         [
           "speech.webm",
@@ -1194,7 +1202,8 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
             ...picture,
             "-itsoffset",
             "0.253",
-            ...sound,
+            "-i",
+            mic,
             "-c:v",
             "libvpx",
             "-c:a",
@@ -1228,6 +1237,15 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
           const peaks = await audioArtifact(media, project, name, "peaks");
           const levels = await readLevels(peaks.file);
           expect(levels.peak(0.1, 0.102)).toBeGreaterThan(-12);
+        }
+        if (name === "late.mkv") {
+          const peaks = await audioArtifact(media, project, name, "peaks");
+          const levels = await readLevels(peaks.file);
+          expect(levels.peak(0, 0.25)).toBeLessThan(-90);
+          expect(levels.peak(0.26, 1)).toBeGreaterThan(-30);
+          // Sync keeps the exact lead even between two waveform buckets.
+          const match = await soundOffset(media, project, name, "mic.wav");
+          expect(match.offset).toBe(0.253);
         }
         for (const start of [0, 524288]) {
           const part = await decodeSoundPart(

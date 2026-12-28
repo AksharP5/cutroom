@@ -21,7 +21,7 @@ import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import type { JobState } from "../../shared/jobs";
 import type { Project } from "../../shared/project";
-import { isMkvRecording } from "./input";
+import { isMkvRecording, needsSoundTime } from "./input";
 import { projectPath } from "../projects/store";
 import { projectStatePath } from "../projects/path";
 import {
@@ -799,21 +799,18 @@ export function createMediaService(
     }
     // Editing proxies count from FFmpeg's start, never below zero. Those made before counted
     // from a start FFmpeg 7 put on Matroska's priming, before zero: only those are made again.
-    const clockMoved =
+    let variant: string | number = frame ?? "";
+    if (ramp) variant = JSON.stringify(ramp.run);
+    else if (
       (kind === "proxy" || kind === "pieces") &&
-      info?.video?.proxyOffset !== info?.video?.ffmpegOffset;
-    const trimPriming =
-      (kind === "pcm" || kind === "peaks") &&
-      isMkvRecording(path) &&
-      !info?.soundCopy;
-    const key = mediaCacheKey(
-      kind,
-      identity,
-      ramp
-        ? JSON.stringify(ramp.run)
-        : (frame ??
-            (clockMoved ? "clamped-start" : trimPriming ? "priming" : "")),
-    );
+      info?.video?.proxyOffset !== info?.video?.ffmpegOffset
+    )
+      variant = "clamped-start";
+    else if (kind === "pcm" && isMkvRecording(path) && !info?.soundCopy)
+      variant = "priming";
+    else if (kind === "peaks" && needsSoundTime(source, info))
+      variant = "media-time";
+    const key = mediaCacheKey(kind, identity, variant);
     if (typeof requested !== "string" && key !== requested.completedProbe)
       throw new HttpError(409, "The source changed during its probe.");
     const cachePath = mediaCacheFolder(kind);
