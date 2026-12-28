@@ -89,8 +89,13 @@ export function registerCaptionTools(
       annotations: edit,
     },
     ({ projectId: id, ...input }) =>
-      request(`${project(id)}/transcripts/subtitles`, "POST", input, {
-        reply: transcriptImported,
-      }),
+      request(
+        `${project(id)}/transcripts/subtitles?detail=summary`,
+        "POST",
+        input,
+        {
+          reply: transcriptImported,
+        },
+      ),
   );
 }

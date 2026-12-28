@@ -66,7 +66,12 @@ import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
 import { exportFolder, nextExportName } from "../hyperframes/exportName";
 import { revalidatedJson } from "../revalidate";
-import { TranscriptReadSchema, transcriptsReply } from "../mcp/transcriptReply";
+import {
+  editSummary,
+  importSummary,
+  TranscriptReadSchema,
+  transcriptsReply,
+} from "../mcp/transcriptReply";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { sweepLeftovers } from "./leftovers";
@@ -805,7 +810,11 @@ export function createProjectRoutes(
       who: agentWho(c, project),
       replace,
     });
-    return c.json({ ...imported, ...(skippedWords && { skippedWords }) }, 201);
+    const view = { ...imported, ...(skippedWords && { skippedWords }) };
+    return c.json(
+      c.req.query("detail") === "summary" ? importSummary(view) : view,
+      201,
+    );
   });
   api.post("/projects/:id/transcribe", async (c) => {
     const project = await store.get(c.req.param("id"));
@@ -842,6 +851,7 @@ export function createProjectRoutes(
     const transcriptId = c.req.param("transcriptId");
     const body: unknown = await c.req.json();
     const input = parseInput(CutWordsSchema, body);
+    const summaryOnly = c.req.query("detail") === "summary";
     const { captionTimes, positionsOnly } = parseInput(
       z.object({
         captionTimes: CaptionTimesSchema,
@@ -865,7 +875,7 @@ export function createProjectRoutes(
           transcriptId,
           input,
           agentWho(c, project),
-          captionTimes,
+          { captionTimes, summaryOnly },
         );
         review = result.review;
         label = result.label;
@@ -881,6 +891,7 @@ export function createProjectRoutes(
     );
     // The sentence that names other tracks the cut reached, as a timeline edit's reply has it.
     if (label) c.header(EDIT_SUMMARY_HEADER, encodeURIComponent(label));
+    if (summaryOnly) return c.json(editSummary(view, input.action));
     if (positionsOnly && input.expectedWordsVersion === view.wordsVersion) {
       const { words, ...edit } = view;
       const positions = words.map(editedPosition);

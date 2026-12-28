@@ -2,9 +2,13 @@ import { z } from "zod";
 import { cueOf } from "../captions/subtitles.ts";
 import {
   TranscriptImportedSchema,
-  TranscriptViewSchema,
+  TranscriptEditSchema,
 } from "../../shared/project.ts";
-import type { TranscriptList, TranscriptView } from "../../shared/project.ts";
+import type {
+  CutWords,
+  TranscriptList,
+  TranscriptView,
+} from "../../shared/project.ts";
 import { findRepeats } from "../../shared/repeats.ts";
 
 export const TranscriptReadSchema = z.object({
@@ -185,19 +189,41 @@ export function transcriptsReply(
   };
 }
 
-/** What an import or a script cut left: the transcript's counts and length, not its words. */
-export const transcriptChange = (result: unknown) =>
-  summary(TranscriptViewSchema.parse(result));
+export function editSummary(
+  view: z.output<typeof TranscriptEditSchema>,
+  action: CutWords["action"],
+) {
+  const { removed, revision, notices, left } = view;
+  const edit =
+    action === "tighten"
+      ? {
+          tightened: removed.length,
+          left,
+          removedSeconds:
+            Math.round(
+              removed.reduce(
+                (total, { start, end }) => total + end - start,
+                0,
+              ) * 1000,
+            ) / 1000,
+        }
+      : { removed };
+  return {
+    ...summary(view),
+    ...edit,
+    ...(notices && { notices }),
+    revision,
+  };
+}
 
 /** An import's counts, and whether it replaced the file's words and cleared caption corrections. */
-export const transcriptImported = (result: unknown) => {
+export function importSummary(view: z.output<typeof TranscriptImportedSchema>) {
   const {
     replaced,
     skippedWords,
     captionCorrectionsCleared,
     captionHandEditsReplaced,
-    ...view
-  } = TranscriptImportedSchema.parse(result);
+  } = view;
   return {
     ...summary(view),
     next: "Keep every take in the transcript. Use transcript_edit to cut or restore words by id, not another import.",
@@ -206,4 +232,20 @@ export const transcriptImported = (result: unknown) => {
     captionCorrectionsCleared,
     ...(captionHandEditsReplaced.length && { captionHandEditsReplaced }),
   };
-};
+}
+
+// Older servers ignore the requested detail and return the full editor view.
+const hasSummary = (result: unknown) =>
+  !!result && typeof result === "object" && "wordCount" in result;
+export const transcriptImported = (result: unknown) =>
+  hasSummary(result)
+    ? result
+    : importSummary(TranscriptImportedSchema.parse(result));
+
+export const transcriptEdited = (
+  result: unknown,
+  action: CutWords["action"],
+) =>
+  hasSummary(result)
+    ? result
+    : editSummary(TranscriptEditSchema.parse(result), action);
