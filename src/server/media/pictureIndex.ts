@@ -146,15 +146,17 @@ export function mediaClock(raw: string) {
   return { av, format, ...mediaClockOrigin(av, format?.format_name) };
 }
 
+const playsFromZero = (format?: string) => /\b(mp4|webm)\b/.test(format ?? "");
+
 /** Media time of a file's first decoded sound, after any priming the container trims. */
 export async function firstSoundTime(
   probe: (args: string[]) => Promise<string>,
   streams?: string,
 ) {
-  const { zero } = mediaClock(streams ?? (await probe(mediaStreamsArgs)));
   const {
     frames,
     timeBase: units,
+    format,
     discardSamples,
   } = await firstSoundFrames((args) =>
     probe([...localMediaInputOptions, ...args]),
@@ -162,7 +164,14 @@ export async function firstSoundTime(
   const base = timeBase(units);
   if (!frames[0] || !base)
     throw new Error("The audio stream has no timestamps.");
-  return { time: subtract(ticks(frames[0].pts, base), zero), discardSamples };
+  const start = ticks(frames[0].pts, base);
+  const time = playsFromZero(format)
+    ? start
+    : subtract(
+        start,
+        mediaClock(streams ?? (await probe(mediaStreamsArgs))).zero,
+      );
+  return { time, discardSamples };
 }
 
 export function mediaClockOrigin(
@@ -182,7 +191,7 @@ export function mediaClockOrigin(
           : first,
       undefined,
     );
-  const fromZero = /\b(mp4|webm)\b/.test(formatName ?? "");
+  const fromZero = playsFromZero(formatName);
   const zero =
     !earliest || fromZero || earliest.time.n < 0n
       ? fraction(0n)

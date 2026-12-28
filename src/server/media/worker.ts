@@ -5,7 +5,6 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import {
-  firstSoundFrames,
   PCM_CLOCK_FILTER,
   WAV_CODECS,
 } from "@hyperframes/parsers/media-streams";
@@ -35,7 +34,7 @@ import {
   readMp4Keyframes,
 } from "./filmstrip";
 import { chromeColourGuess } from "../hyperframes/videoColour";
-import { isMkvRecording, localMediaInputOptions } from "./input";
+import { localMediaInputOptions, needsSoundTime } from "./input";
 import { mediaArtifacts } from "./cacheKeys";
 import {
   firstSoundTime,
@@ -53,19 +52,6 @@ import {
 } from "../../shared/timeline/piece";
 
 const task = MediaTaskSchema.parse(await Bun.stdin.json());
-// Match the zero-start PCM tracks prepared as WAV. Other formats can have irregular
-// packet times (DVD audio) or a separate lead that the scrub cache pads below.
-function alignPcm(discardSamples: number) {
-  if (discardSamples) return ["-af", `atrim=start_sample=${discardSamples}`];
-  return task.info?.soundCopy && task.info.soundCopy !== "m4a"
-    ? ["-af", PCM_CLOCK_FILTER]
-    : [];
-}
-
-const probeSound = (args: string[]) =>
-  run([task.ffprobe, "-v", "error", ...args, task.source]).then((raw) =>
-    z.string().parse(raw),
-  );
 const abort = new AbortController();
 let cancelled = false;
 let child: ReturnType<typeof Bun.spawn> | undefined;
@@ -165,6 +151,12 @@ const rational = (value: string | undefined, separator: string) => {
   const [num, den] = value.split(separator).map(Number);
   return num && den ? num / den : 0;
 };
+
+async function probeFile(args: string[]) {
+  const raw = await run([task.ffprobe, "-v", "error", ...args, task.source]);
+  return z.string().parse(raw);
+}
+
 /**
  * Tags every frame with the colours Chrome draws the source with: its own tags, and Chrome's
  * guess for those it lacks, since Chrome's guess for an untagged proxy of another size can differ
@@ -396,17 +388,20 @@ try {
       "mp4",
       join(task.directory, mediaArtifacts.copy),
     ]);
-  } else if (task.kind === "peaks") {
+  } else if (task.kind === "peaks" || task.kind === "pcm") {
     const channels = task.info?.channels;
     if (!channels) throw new Error("The media has no audio stream.");
-    const discardSamples =
-      !task.info?.soundCopy && isMkvRecording(task.source)
-        ? (
-            await firstSoundFrames((args) =>
-              probeSound([...localMediaInputOptions, ...args]),
-            )
-          ).discardSamples
-        : 0;
+    const waveform = task.kind === "peaks";
+    const rate = waveform ? peakSampleRate : AUDIO_SAMPLE_RATE;
+    const sound = needsSoundTime(task.source, task.info)
+      ? await firstSoundTime(probeFile)
+      : undefined;
+    const copyPcm = task.info?.soundCopy && task.info.soundCopy !== "m4a";
+    const filter = copyPcm
+      ? PCM_CLOCK_FILTER
+      : sound?.discardSamples
+        ? `atrim=start_sample=${sound.discardSamples}`
+        : undefined;
     await run(
       [
         ...ffmpeg,
@@ -416,9 +411,10 @@ try {
         "-map",
         "0:a:0",
         "-vn",
-        ...alignPcm(discardSamples),
+        ...(filter ? ["-af", filter] : []),
         "-ar",
-        String(peakSampleRate),
+        String(rate),
+        ...(waveform ? [] : ["-ac", "1"]),
         "-c:a",
         "pcm_s16le",
         "-f",
@@ -427,53 +423,35 @@ try {
       ],
       {
         consume: async (stream) => {
-          await writeFile(
-            join(task.directory, "peaks.bin"),
-            await encodePeaks(stream, channels),
-          );
-        },
-      },
-    );
-  } else if (task.kind === "pcm") {
-    if (!task.info?.channels) throw new Error("The media has no audio stream.");
-    // Sample k is media time k / 48000, so the time before the first sound is silence.
-    const { time, discardSamples } = await firstSoundTime(probeSound);
-    const lead = sampleOf(time);
-    const file = Bun.file(join(task.directory, "audio.pcm")).writer();
-    const silence = new Uint8Array(1 << 20);
-    for (let bytes = lead > 0n ? Number(lead) * 2 : 0; bytes > 0;) {
-      const size = Math.min(bytes, silence.length);
-      file.write(silence.subarray(0, size));
-      await file.flush();
-      bytes -= size;
-    }
-    await run(
-      [
-        ...ffmpeg,
-        ...localMediaInputOptions,
-        "-i",
-        task.source,
-        "-map",
-        "0:a:0",
-        "-vn",
-        ...alignPcm(discardSamples),
-        "-ar",
-        String(AUDIO_SAMPLE_RATE),
-        "-ac",
-        "1",
-        "-c:a",
-        "pcm_s16le",
-        "-f",
-        "s16le",
-        "pipe:1",
-      ],
-      {
-        consume: async (stream) => {
-          for await (const chunk of stream) {
-            file.write(chunk);
-            await file.flush();
+          const path = join(task.directory, mediaArtifacts[task.kind]);
+          if (waveform) {
+            await writeFile(
+              path,
+              await encodePeaks(
+                stream,
+                channels,
+                sound ? secondsOf(sound.time) : 0,
+              ),
+            );
+            return;
           }
-          await file.end();
+          const file = Bun.file(path).writer();
+          try {
+            const lead = sound ? Math.max(0, Number(sampleOf(sound.time))) : 0;
+            const silence = new Uint8Array(Math.min(lead * 2, 1 << 20));
+            for (let bytes = lead * 2; bytes > 0;) {
+              const size = Math.min(bytes, silence.length);
+              file.write(silence.subarray(0, size));
+              await file.flush();
+              bytes -= size;
+            }
+            for await (const chunk of stream) {
+              file.write(chunk);
+              await file.flush();
+            }
+          } finally {
+            await file.end();
+          }
         },
       },
     );
@@ -519,20 +497,14 @@ try {
         "scrub.mp4",
       ]);
     } else if (task.kind === "pieces") {
-      const probe = async (args: string[]) =>
-        z
-          .string()
-          .parse(
-            await run([task.ffprobe, "-v", "error", ...args, task.source]),
-          );
       const pictures = await sourcePictures(task.source, {
         projectDir: task.projectDir,
         signal: abort.signal,
-        probe,
+        probe: probeFile,
       });
       if (!pictures)
         throw new Error("The video has no presentation timestamps.");
-      const { av, format } = mediaClock(await probe(mediaStreamsArgs));
+      const { av, format } = mediaClock(await probeFile(mediaStreamsArgs));
       const ffmpegStart = Number(format?.start_time) || 0;
       const start = Math.max(0, ffmpegStart);
       const tick = secondsOf(pictures.tick);

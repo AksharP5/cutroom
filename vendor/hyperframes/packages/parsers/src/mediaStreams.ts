@@ -36,6 +36,7 @@ export async function firstSoundFrames(probe: (args: string[]) => Promise<string
     "compact",
   ]);
   const stream = probeRecords(raw, "stream").next().value;
+  const format = probeRecords(raw, "format").next().value?.format_name;
   const frames: { pts: bigint; samples: number }[] = [];
   for (const frame of probeRecords(raw, "frame")) {
     const pts = frame.best_effort_timestamp;
@@ -52,11 +53,11 @@ export async function firstSoundFrames(probe: (args: string[]) => Promise<string
     first.samples > 0 &&
     first.samples === Number(stream.initial_padding) &&
     String(first.pts) === probeRecords(raw, "packet").next().value?.pts &&
-    probeRecords(raw, "format").next().value?.format_name?.includes("matroska")
+    format?.includes("matroska")
       ? first.samples
       : 0;
   if (discardSamples) frames.shift();
-  return { codec: stream?.codec_name, timeBase: stream?.time_base, frames, discardSamples };
+  return { codec: stream?.codec_name, timeBase: stream?.time_base, format, frames, discardSamples };
 }
 
 /** FFmpeg versions disagree on whether a stream starts before or after its priming. */

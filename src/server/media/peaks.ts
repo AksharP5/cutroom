@@ -12,17 +12,27 @@ const INITIAL_BASE_CAPACITY = 16384;
 const SCRATCH_SAMPLES = 32768;
 const hostLittleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
+/** Shift by whole 2 ms buckets so Sync by sound can still match the original recording. */
+export function leadingPeakBuckets(seconds: number) {
+  return Math.max(
+    0,
+    Math.round((seconds * peakSampleRate) / peakBucketSamples),
+  );
+}
+
 /** CRPK v2: little-endian header, level directory, then signed int16 min/max pairs. */
 export async function encodePeaks(
   stream: ReadableStream<Uint8Array>,
   channels = 1,
+  startSeconds = 0,
 ) {
   if (!Number.isInteger(channels) || channels < 1)
     throw new Error("Audio channel count must be a positive integer.");
 
   const bucketSize = peakBucketSamples * channels;
-  let base = new Int16Array(INITIAL_BASE_CAPACITY);
-  let baseLength = 0;
+  const lead = leadingPeakBuckets(startSeconds);
+  let baseLength = lead * 2;
+  let base = new Int16Array(Math.max(INITIAL_BASE_CAPACITY, baseLength));
   let minimum = INT16_MAX;
   let maximum = INT16_MIN;
   let inBucket = 0;
@@ -188,7 +198,8 @@ export async function encodePeaks(
     throw new Error("Truncated PCM audio.");
   const totalSamples =
     (baseLength / 2) * peakBucketSamples + inBucket / channels;
-  if (!totalSamples) throw new Error("The media has no decoded audio samples.");
+  if (totalSamples === lead * peakBucketSamples)
+    throw new Error("The media has no decoded audio samples.");
   if (inBucket > 0) pushBucket(minimum, maximum);
 
   const basePairs = baseLength / 2;

@@ -9,6 +9,7 @@ import type { ProjectStore } from "../projects/store";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { secondsOf } from "../../shared/timeline/piece";
 import { canonicalProjectPath, projectPath } from "../projects/path";
+import { leadingPeakBuckets } from "./peaks";
 import { firstSoundTime } from "./pictureIndex";
 import type { MediaService } from "./service";
 
@@ -35,10 +36,19 @@ async function envelope(media: MediaService, project: Project, path: string) {
     await Bun.sleep(100);
     result = await media.request(project, path, "peaks");
   }
+  const source = await projectPath(project, path);
+  const ffprobe = Bun.which("ffprobe")!;
+  const { time } = await firstSoundTime((args) =>
+    Bun.$`${ffprobe} -v error ${args} ${source}`.text(),
+  );
+  const start = secondsOf(time);
   const file = Bun.file(result.artifact);
   const header = Buffer.from(await file.slice(0, 48).arrayBuffer());
-  const pairs = header.readUInt32LE(36);
-  const offset = header.readUInt32LE(40);
+  // Match from the mic's first sound. Its exact lead belongs in the final
+  // offset, not in the correlation rounded to 2 ms.
+  const skipped = leadingPeakBuckets(start);
+  const pairs = Math.max(0, header.readUInt32LE(36) - skipped);
+  const offset = header.readUInt32LE(40) + skipped * 4;
   const samples = new Int16Array(
     await file.slice(offset, offset + pairs * 4).arrayBuffer(),
   );
@@ -51,12 +61,7 @@ async function envelope(media: MediaService, project: Project, path: string) {
     );
     levels[index] = Math.max(0, 20 * Math.log10(peak / 32768) - floorDb);
   }
-  const source = await projectPath(project, path);
-  const ffprobe = Bun.which("ffprobe")!;
-  const start = await firstSoundTime((args) =>
-    Bun.$`${ffprobe} -v error ${args} ${source}`.text(),
-  );
-  return { levels, start: secondsOf(start.time) };
+  return { levels, start };
 }
 
 /** In-place radix-2 FFT; `inverse` leaves the result unscaled. */
