@@ -594,6 +594,7 @@ export function createRenderWorkers(configuration: {
   gpu?: () => Promise<boolean>;
   sourceOverrides?: (
     projectId: string,
+    composition: string,
     sources?: Record<string, string>,
   ) => Promise<Record<string, string>>;
   /**
@@ -910,6 +911,7 @@ export function createRenderWorkers(configuration: {
           ? output.sourceSnapshot
           : await configuration.sourceOverrides?.(
               options.project.id,
+              state.composition,
               output?.sourceSnapshot,
             );
         if (isCancelling()) return;
