@@ -1,6 +1,6 @@
 import { displaySize, extractMediaMetadata } from "@hyperframes/engine";
 import { pooled } from "../pooled.ts";
-import { projectPath } from "../projects/path.ts";
+import { projectSourcePath } from "../projects/path.ts";
 import type { Size } from "./directPlacement.ts";
 import type { DirectPlan, DirectPlanRefusal } from "./directSchema.ts";
 
@@ -39,8 +39,7 @@ export async function planWithShapes(
     const unread = [...videosOf(planned)].filter((src) => !read.has(src));
     await pooled(unread, async (src) => {
       read.add(src);
-      const metadata = await Promise.resolve()
-        .then(() => projectPath({ path: projectDir }, decodeURIComponent(src)))
+      const metadata = await projectSourcePath(projectDir, src)
         .then((path) => extractMediaMetadata(path))
         .catch(() => undefined);
       if (!metadata) return;

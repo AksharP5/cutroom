@@ -1,5 +1,5 @@
 import { open, readFile } from "node:fs/promises";
-import { projectPath } from "../projects/path.ts";
+import { projectSourcePath } from "../projects/path.ts";
 import {
   contentRect,
   coversFrame,
@@ -248,11 +248,7 @@ async function place(
     const { placement } = layer;
     let still = stills.get(layer.src);
     if (still === undefined) {
-      // The browser asks the capture server for the decoded path, which this same boundary checks.
-      still = await Promise.resolve()
-        .then(() =>
-          projectPath({ path: projectDir }, decodeURIComponent(layer.src)),
-        )
+      still = await projectSourcePath(projectDir, layer.src)
         .then((path) => readStill(path, painter, vectors.get(layer.src)))
         .catch((error: unknown) => {
           signal?.throwIfAborted();
