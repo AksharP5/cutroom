@@ -20,6 +20,7 @@ import {
   secondsAtSource,
   secondsOf,
   sourceAt,
+  sourceLine,
   sourceSeconds,
   subtract,
 } from "./piece";
@@ -482,13 +483,16 @@ export function durationAfter(
 // Plain clips have no persisted source in-point. Track their window only while observing a batch.
 const animationSource = Symbol("animation source offset");
 type ObservedClip = Clip & { [animationSource]?: number };
-export const animationOrigin = (clip: ObservedClip, fps: Fps) =>
-  canonicalSeconds(
-    clip.mediaStart === null
-      ? frameTime(clip.start, fps) -
-          (clip[animationSource] ?? 0) / clip.playbackRate
-      : secondsOf(positionAtSource(resolveClip(clip, fps), micros(0))),
-  );
+export function animationOrigin(clip: ObservedClip, fps: Fps) {
+  if (clip.mediaStart === null)
+    return canonicalSeconds(
+      frameTime(clip.start, fps) -
+        (clip[animationSource] ?? 0) / clip.playbackRate,
+    );
+  const { stored, curve } = readClipSource(clip);
+  const line = sourceLine(stored, curve, frames(clip.start, fps), fps);
+  return canonicalSeconds(secondsOf(positionAtSource(line, micros(0))));
+}
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -915,15 +919,16 @@ export function applyAll(
       onCreate(id, resolved);
     },
   };
-  const observed = onApply
-    ? {
-        ...timeline,
-        clips: timeline.clips.map((clip) => ({
-          ...clip,
-          [animationSource]: 0,
-        })),
-      }
-    : timeline;
+  // Footage already records its source offset. Keep those clip objects and their cached timing.
+  const observed =
+    onApply && timeline.clips.some((clip) => clip.mediaStart === null)
+      ? {
+          ...timeline,
+          clips: timeline.clips.map((clip) =>
+            clip.mediaStart === null ? { ...clip, [animationSource]: 0 } : clip,
+          ),
+        }
+      : timeline;
   const result = commands.reduce((current, command, index) => {
     try {
       const next = applyIn(current, command, batch);
@@ -944,10 +949,11 @@ export function applyAll(
   if (result === observed) return timeline;
   // A roll trims both sides of a cut in turn, so transitions are settled once the batch is done.
   const fitted = settleTaken(updateVersionFits(fitTransitions(result)));
-  if (!onApply) return fitted;
+  if (observed === timeline) return fitted;
   return {
     ...fitted,
     clips: fitted.clips.map((clip: ObservedClip) => {
+      if (clip[animationSource] === undefined) return clip;
       const { [animationSource]: _offset, ...written } = clip;
       return written;
     }),
