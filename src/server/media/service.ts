@@ -32,7 +32,12 @@ import {
   mediaFingerprint,
 } from "./cacheKeys";
 import { footageHeader, needsMkvCopy } from "./header";
-import { FilmstripSchema, PiecesSchema, filmstripLayout } from "./protocol";
+import {
+  FilmstripSchema,
+  MediaProbeSchema,
+  PiecesSchema,
+  filmstripLayout,
+} from "./protocol";
 import type {
   Filmstrip,
   MediaKind,
@@ -748,12 +753,12 @@ export function createMediaService(
     const requestSequence = sequence++;
     const source = await projectPath(project, path);
     const identity = await fingerprint(source);
-    let info: z.infer<typeof MediaInfoSchema> | undefined;
+    let info: z.infer<typeof MediaProbeSchema> | undefined;
     let frame: number | undefined;
     if (kind !== "probe" && kind !== "ramp") {
       const probe = await request(project, path, "probe");
       if (!probe.artifact) return probe;
-      info = MediaInfoSchema.parse(await Bun.file(probe.artifact).json());
+      info = MediaProbeSchema.parse(await Bun.file(probe.artifact).json());
       if ((kind === "peaks" || kind === "pcm") && !info.channels)
         throw new HttpError(422, "The media has no audio stream.");
       if (

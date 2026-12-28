@@ -13,6 +13,8 @@ import { encodePeaks, peakSampleRate } from "./peaks";
 import {
   filmstripLayout,
   MediaEventSchema,
+  MediaProbeSchema,
+  VideoColourSchema,
   MediaTaskSchema,
   PiecesSchema,
 } from "./protocol";
@@ -25,7 +27,7 @@ import {
   proxySamplesFile,
   streamBoxes,
 } from "./pieces";
-import { MediaInfoSchema, makesProxy, mediaSettings } from "../../shared/media";
+import { makesProxy, mediaSettings } from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
@@ -33,7 +35,10 @@ import {
   planFilmstripSheet,
   readMp4Keyframes,
 } from "./filmstrip";
-import { chromeColourGuess } from "../hyperframes/videoColour";
+import {
+  chromeColourGuess,
+  chromeSdrColourFilters,
+} from "../hyperframes/videoColour";
 import {
   isMatroska,
   localMediaInputOptions,
@@ -162,39 +167,9 @@ async function probeFile(args: string[]) {
   return z.string().parse(raw);
 }
 
-/**
- * Tags every frame with the colours Chrome draws the source with: its own tags, and Chrome's
- * guess for those it lacks, since Chrome's guess for an untagged proxy of another size can differ
- * from its guess for the source. The frames carry them, because FFmpeg 8 and later write the
- * frames' tags over `-color_primaries` and `-color_trc`. Only FFmpeg's own names reach the graph.
- */
-async function colourTags(video: { height: number; codec: string }) {
-  const raw = await run([
-    task.ffprobe,
-    "-v",
-    "error",
-    ...localMediaInputOptions,
-    "-select_streams",
-    "v:0",
-    "-show_entries",
-    "stream=color_space,color_primaries,color_transfer,color_range",
-    "-of",
-    "json",
-    task.source,
-  ]);
-  const stream = z
-    .object({
-      streams: z.tuple([
-        z.object({
-          color_space: z.string().optional(),
-          color_primaries: z.string().optional(),
-          color_transfer: z.string().optional(),
-          color_range: z.string().optional(),
-        }),
-      ]),
-    })
-    .parse(JSON.parse(z.string().parse(raw))).streams[0];
-  const guess = chromeColourGuess(video.height, video.codec);
+function videoColour(video: { height: number; codec: string }) {
+  const stream = task.info?.colour;
+  const guess = chromeColourGuess(stream?.height ?? video.height, video.codec);
   const tag = (value: string | undefined, fallback: string) =>
     value &&
     value !== "unknown" &&
@@ -202,12 +177,14 @@ async function colourTags(video: { height: number; codec: string }) {
     /^[a-z0-9-]+$/.test(value)
       ? value
       : fallback;
-  const matrix = tag(stream.color_space, guess);
-  const primaries = tag(
-    stream.color_primaries,
-    matrix === "bt709" ? "bt709" : guess,
+  const colorSpace = tag(stream?.color_space, guess);
+  const colorPrimaries = tag(
+    stream?.color_primaries,
+    colorSpace === "bt709" ? "bt709" : guess,
   );
-  return `setparams=colorspace=${matrix}:color_primaries=${primaries}:color_trc=${tag(stream.color_transfer, "bt709")}:range=${stream.color_range === "pc" ? "pc" : "tv"}`;
+  const colorTransfer = tag(stream?.color_transfer, "bt709");
+  const colorRange = stream?.color_range === "pc" ? "pc" : "tv";
+  return { colorSpace, colorPrimaries, colorTransfer, colorRange };
 }
 try {
   if (task.kind === "probe") {
@@ -219,7 +196,7 @@ try {
         "error",
         ...localMediaInputOptions,
         "-show_entries",
-        "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
+        "format=format_name,start_time,duration:stream=codec_type,codec_name,pix_fmt,color_transfer,color_space,color_primaries,color_range,channels,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,start_time,duration,bit_rate:stream_tags=alpha_mode,DURATION:stream_disposition=attached_pic:stream_side_data=rotation",
         "-of",
         "json",
         task.source,
@@ -227,11 +204,10 @@ try {
     const probe = z
       .object({
         streams: z.array(
-          z.object({
+          VideoColourSchema.extend({
             codec_type: z.string(),
             codec_name: z.string().optional(),
             pix_fmt: z.string().optional(),
-            color_transfer: z.string().optional(),
             tags: z
               .object({
                 alpha_mode: z.string().optional(),
@@ -240,7 +216,6 @@ try {
               .optional(),
             channels: z.number().optional(),
             width: z.number().optional(),
-            height: z.number().optional(),
             avg_frame_rate: z.string().optional(),
             r_frame_rate: z.string().optional(),
             sample_aspect_ratio: z.string().optional(),
@@ -310,7 +285,8 @@ try {
       formatStart === 0 &&
       ((Number(audio?.bit_rate) || Infinity) * (duration || Infinity)) / 8 <
         2 ** 32 - 2 ** 20;
-    const info = MediaInfoSchema.parse({
+    const info = MediaProbeSchema.parse({
+      colour: video,
       duration:
         Number.isFinite(duration) && duration > 0 ? duration : undefined,
       channels: audio?.channels,
@@ -483,6 +459,24 @@ try {
   } else {
     const video = task.info?.video;
     if (!video) throw new Error("The media has no video stream.");
+    const colour = videoColour(video);
+    // FFmpeg 8+ copies frame tags over encoder options. Keep the original colour tags on resized proxies.
+    const tags = `setparams=colorspace=${colour.colorSpace}:color_primaries=${colour.colorPrimaries}:color_trc=${colour.colorTransfer}:range=${colour.colorRange}`;
+    const thumbnailFilter = (scale: string) =>
+      [
+        scale,
+        ...chromeSdrColourFilters(
+          {
+            height: video.height,
+            videoCodec: video.codec,
+            colorSpace: colour,
+            colorRange: colour.colorRange,
+            hasAlpha: video.alpha,
+            alphaPlaneDecoded: video.alpha,
+          },
+          "jpeg",
+        ),
+      ].join(",");
     if (task.kind === "scrub") {
       // A scrub proxy takes minutes: it gives way to the preview's own work.
       setPriority(19);
@@ -502,7 +496,7 @@ try {
         "-sn",
         "-dn",
         "-vf",
-        `${await colourTags(video)},${scrubFilter(video)}`,
+        `${tags},${scrubFilter(video)}`,
         "-fps_mode",
         "passthrough",
         "-c:v",
@@ -578,7 +572,7 @@ try {
         const ffmpegStart = pieces.ffmpegStart ?? pieces.start;
         const filters = [
           ...(from === undefined ? [] : [`trim=start=${from}`]),
-          await colourTags(video),
+          tags,
           proxyFilter(video),
           "format=yuv420p",
         ];
@@ -808,7 +802,7 @@ try {
         "0:v:0",
         "-an",
         "-vf",
-        scaleFilter(video),
+        thumbnailFilter(scaleFilter(video)),
         "-frames:v",
         "1",
         "-threads",
@@ -830,7 +824,7 @@ try {
       const from = sheet.start * interval;
       const span = Math.min(sheet.count * interval, video.duration - from);
       const sprite = `sprite-${sheet.index}.jpg`;
-      const scale = filmstripScaleFilter(video);
+      const scale = thumbnailFilter(filmstripScaleFilter(video));
       const tile = `tile=${sheet.columns}x${sheet.rows}:nb_frames=${sheet.count}`;
       const tileW = tileWidth(video);
 
@@ -1104,7 +1098,8 @@ try {
               "-i",
               task.source,
               "-filter_complex",
-              `[0:v]setpts=0[base];[1:v]${scale},setpts=0,showinfo=checksum=0[tile];[base][tile]overlay=x=${col * tileW}:y=${row * mediaSettings.tileHeight}:eof_action=endall`,
+              // FFmpeg 7's default overlay mixes a limited-range tile into the full-range JPEG.
+              `[0:v]setpts=0[base];[1:v]${scale},setpts=0,showinfo=checksum=0[tile];[base][tile]overlay=x=${col * tileW}:y=${row * mediaSettings.tileHeight}:eof_action=endall:format=auto`,
               "-frames:v",
               "1",
               "-threads",

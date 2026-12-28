@@ -61,7 +61,10 @@ export { chromeColourGuess };
  * transfer to sRGB. HyperFrames copies only the matrix guess, so BT.601 footage, including every
  * untagged SD H.264 file, exported more saturated than the editor showed it.
  */
-export function chromeSdrColourFilters(metadata: SdrSource) {
+export function chromeSdrColourFilters(
+  metadata: SdrSource,
+  output: "rgb" | "jpeg" = "rgb",
+) {
   const guess = chromeColourGuess(metadata.height, metadata.videoCodec);
   const taggedMatrix = tagged(metadata.colorSpace?.colorSpace);
   const matrix = taggedMatrix ?? guess;
@@ -80,12 +83,20 @@ export function chromeSdrColourFilters(metadata: SdrSource) {
     matrices.has(matrix) &&
     primaries.has(primary) &&
     transfers.has(transfer);
-  if (drawnAsIs || !convertible)
+  if ((drawnAsIs && output === "rgb") || !convertible)
     return taggedMatrix ? [] : [`setparams=colorspace=${matrix}`];
   const range = metadata.colorRange === "pc" ? "pc" : "tv";
   const sourceTransfer = srgbTransfers.has(transfer) ? "srgb" : transfer;
+  // Browsers decode a JPEG as full-range BT.601, regardless of the source's matrix.
+  const destination =
+    output === "jpeg"
+      ? "space=smpte170m:primaries=bt709:trc=srgb:range=pc"
+      : "space=bt709:primaries=bt709:trc=srgb:range=tv";
   return [
-    `colorspace=ispace=${matrix}:iprimaries=${primary}:itrc=${sourceTransfer}:irange=${range}:space=bt709:primaries=bt709:trc=srgb:range=tv`,
+    // FFmpeg 7 can negotiate full-range JPEG pixels at the preceding scale.
+    // Keep limited-range input limited until colorspace expands it.
+    ...(output === "jpeg" && range === "tv" ? ["format=yuv420p"] : []),
+    `colorspace=ispace=${matrix}:iprimaries=${primary}:itrc=${sourceTransfer}:irange=${range}:${destination}`,
   ];
 }
 
