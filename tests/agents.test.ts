@@ -706,7 +706,10 @@ describe("agent conversations", () => {
     });
     await discovery;
     try {
+      expect(service.working(project.id)).toBeDefined();
+      expect(service.working("another-project")).toBeUndefined();
       await service.interrupt(session.id);
+      expect(service.working(project.id)).toBeUndefined();
       expect(
         await Promise.race([
           pending.then(() => true),
