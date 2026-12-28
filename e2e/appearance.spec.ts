@@ -215,7 +215,7 @@ test("an agent draft survives workspace tabs and resizing", async ({
   await expect(composer).toHaveValue(agentDraft);
 });
 
-test("Settings says which update did not download, why, and what to do next", async ({
+test("Settings explains a failed download and lets you retry and restart in place", async ({
   page,
   request,
 }) => {
@@ -224,7 +224,7 @@ test("Settings says which update did not download, why, and what to do next", as
   await page.addInitScript((error) => {
     const state = {
       supported: true,
-      enabled: true,
+      enabled: false,
       currentVersion: "0.2.0",
       status: "error",
       checked: false,
@@ -233,9 +233,27 @@ test("Settings says which update did not download, why, and what to do next", as
       lastRolledBackVersion: null,
       switchError: null,
     };
+    let busy = true;
     Object.assign(window, {
       cutroomDesktop: {
-        updates: { getState: async () => state, subscribe: () => () => {} },
+        updates: {
+          getState: async () => state,
+          subscribe: () => () => {},
+          checkNow: async () => ({
+            ...state,
+            status: "ready",
+            checked: true,
+            error: null,
+          }),
+          restartToUpdate: async () => {
+            if (!busy) return { ok: true };
+            busy = false;
+            return {
+              ok: false,
+              reason: "Wait for the export to finish before updating.",
+            };
+          },
+        },
       },
     });
   }, error);
@@ -244,7 +262,27 @@ test("Settings says which update did not download, why, and what to do next", as
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toContainText("Couldn't download 0.2.1");
   await expect(dialog).toContainText(error);
-  await expect(dialog.getByRole("button", { name: "Check now" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Check now" }).click();
+  await expect(dialog).not.toContainText(error);
+  await expect(dialog).toContainText("0.2.1 ready");
+  const restart = dialog.getByRole("button", { name: "Restart to update" });
+  await expect(restart).toBeFocused();
+  await restart.click();
+  await expect(dialog).toContainText(
+    "Wait for the export to finish before updating.",
+  );
+  await restart.click();
+  await expect(
+    dialog.getByRole("button", { name: "Restarting…" }),
+  ).toBeDisabled();
+  await expect(dialog).not.toContainText("Wait for the export");
+  // The editor can still block the close to protect an unsaved edit.
+  await page.evaluate(() => {
+    const closing = new Event("beforeunload", { cancelable: true });
+    closing.preventDefault();
+    window.dispatchEvent(closing);
+  });
+  await expect(restart).toBeEnabled();
 });
 
 test("Settings copies both named folder paths and keeps the external agent command", async ({
