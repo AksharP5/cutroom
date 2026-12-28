@@ -353,6 +353,51 @@ test("project shutdown drains admitted edits and refuses new mutations", async (
   }
 });
 
+test("alternating projects keeps unchanged script words and picks up external corrections", async () => {
+  const { store, close } = await projectFixture();
+  try {
+    const interview = await store.create({ name: "Interview" });
+    const trailer = await store.create({ name: "Trailer" });
+    const save = (path: string, text: string) =>
+      writeFile(
+        join(path, "cutroom.json"),
+        JSON.stringify({
+          schemaVersion: 2,
+          annotations: [],
+          timelines: {},
+          transcripts: [
+            {
+              id: "mic",
+              mediaPath: "mic.wav",
+              sourceFile: "index.html",
+              language: "en",
+              createdAt: "2026-01-01",
+              words: [{ id: "first", text, start: 0, end: 1 }],
+            },
+          ],
+        }),
+      );
+    await save(interview.path, "Blue");
+    await save(trailer.path, "Gold");
+    const original = (await store.document(interview)).transcripts[0]!;
+    original.language = "fr";
+    await store.document(trailer);
+    const again = (await store.document(interview)).transcripts[0]!;
+    expect(again.language).toBe("en");
+    // Script versions and laid-out captions are keyed by the immutable word list.
+    expect(again.words).toBe(original.words);
+    await save(interview.path, "Teal");
+    expect(
+      (await store.document(interview)).transcripts[0]?.words[0]?.text,
+    ).toBe("Teal");
+    expect((await store.document(trailer)).transcripts[0]?.words[0]?.text).toBe(
+      "Gold",
+    );
+  } finally {
+    await close();
+  }
+});
+
 test("last edited uses the newest composition or document mtime, not registry activity", async () => {
   const f = await projectFixture();
   try {

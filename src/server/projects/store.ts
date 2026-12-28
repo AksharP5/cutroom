@@ -272,7 +272,8 @@ export async function createProjectStore(options: {
   const documentReads = new WeakMap<ProjectDocument, string | null>();
   // Readers may change the document they get, so each gets its own copy of the validated one. The
   // copies share each transcript's words, which are replaced whole and never changed in place.
-  let validated: { raw: string; value: ProjectDocument } | undefined;
+  type Validated = { raw: string; value: ProjectDocument };
+  const documents = new Map<string, Validated>();
   const queues = new Map<string, Promise<unknown>>();
   const operations = new Set<Promise<unknown>>();
   let closing: Promise<void> | undefined;
@@ -340,6 +341,7 @@ export async function createProjectStore(options: {
     const from = project.path;
     const opened = histories.peek(from);
     histories.forget(from);
+    documents.delete(from);
     await opened?.then((history) => history?.close()).catch(() => {});
     if (!followFolder(from, path, historyRoot))
       throw new HttpError(
@@ -583,12 +585,17 @@ export async function createProjectStore(options: {
       if (isMissing(error)) return null;
       throw error;
     });
+    const previous = documents.get(project.path);
+    documents.delete(project.path);
     if (raw === null) {
       const value = emptyProjectDocument();
       documentReads.set(value, null);
       return value;
     }
-    if (validated?.raw === raw) return copyDocument(validated);
+    if (previous?.raw === raw) {
+      documents.set(project.path, previous);
+      return copyDocument(previous);
+    }
     let json: unknown;
     try {
       json = JSON.parse(raw);
@@ -598,22 +605,26 @@ export async function createProjectStore(options: {
     const parsed = ProjectDocumentSchema.safeParse(json);
     if (!parsed.success) throw new ProjectDocumentError("is invalid");
     const known = new Map(
-      validated?.value.transcripts.map(({ id, words }) => [id, words]),
+      previous?.value.transcripts.map(({ id, words }) => [id, words]),
     );
     for (const transcript of parsed.data.transcripts) {
       const words = known.get(transcript.id);
       if (Bun.deepEquals(words, transcript.words)) transcript.words = words!;
     }
-    validated = { raw, value: parsed.data };
+    // Keep the latest document even for a very long recording. Bound the others by
+    // both project count and serialized size so a shelf of large scripts can age out.
+    let characters = raw.length;
+    for (const entry of documents.values()) characters += entry.raw.length;
+    for (const [path, entry] of documents) {
+      if (documents.size < 8 && characters <= 16 * 1024 * 1024) break;
+      documents.delete(path);
+      characters -= entry.raw.length;
+    }
+    const validated = { raw, value: parsed.data };
+    documents.set(project.path, validated);
     return copyDocument(validated);
   };
-  const copyDocument = ({
-    raw,
-    value,
-  }: {
-    raw: string;
-    value: ProjectDocument;
-  }) => {
+  const copyDocument = ({ raw, value }: Validated) => {
     const { transcripts, ...rest } = value;
     const copy: ProjectDocument = {
       ...structuredClone(rest),
@@ -904,6 +915,7 @@ export async function createProjectStore(options: {
         });
         const opened = histories.peek(project.path);
         histories.forget(project.path);
+        documents.delete(project.path);
         await opened?.then((history) => history?.close());
         return project;
       });
@@ -913,6 +925,7 @@ export async function createProjectStore(options: {
         await Promise.allSettled([...operations]);
         await registryQueue;
         await histories.closeAll();
+        documents.clear();
       })();
       return closing;
     },
