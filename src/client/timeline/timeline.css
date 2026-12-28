@@ -1018,8 +1018,13 @@ input.tl-track-gain {
 
 /* Selection: a paper outline inside the clip, above the bodies and transitions, with its name strip
    in paper. A dark line inside the outline keeps it whole on white footage. Instant. */
-.tl-selected {
+.tl-outlines {
+  position: absolute;
+  inset: 0;
   z-index: var(--z-clip-selected);
+  pointer-events: none;
+}
+.tl-selected {
   box-shadow:
     inset 0 0 0 2px var(--selection),
     inset 0 0 0 3px var(--scrim);
@@ -1036,7 +1041,7 @@ input.tl-track-gain {
     inset 0 -3px var(--scrim);
 }
 /* A shadow draws over a background, so round the strip the dark line is a background too. */
-.tl-row[data-labels="strip"] > .tl-selected[data-media]:not([data-compact]) {
+.tl-row[data-labels="strip"] .tl-selected[data-media]:not([data-compact]) {
   --strip: calc(var(--stroke-rail) + var(--size-clip-name));
   box-shadow: inset 0 0 0 2px var(--selection);
   background:

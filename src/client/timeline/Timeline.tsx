@@ -2865,17 +2865,23 @@ export function Timeline({
                         />
                       )}
                       {/* Brackets sit above the transitions they may cross. */}
-                      {rowClips.map(
-                        ({ clip, row }) =>
-                          selection.ids.has(clip.id) && (
-                            <ClipOutline
-                              key={clip.id}
-                              clip={clip}
-                              row={row}
-                              gap={clipGap(clip.duration, zoom)}
-                              multiple={soleOnTrack.get(clip.track) === null}
-                            />
-                          ),
+                      {soleOnTrack.has(row.track.index) && (
+                        <div className="tl-outlines">
+                          {rowClips.map(
+                            ({ clip, row }) =>
+                              selection.ids.has(clip.id) && (
+                                <ClipOutline
+                                  key={clip.id}
+                                  clip={clip}
+                                  row={row}
+                                  gap={clipGap(clip.duration, zoom)}
+                                  multiple={
+                                    soleOnTrack.get(clip.track) === null
+                                  }
+                                />
+                              ),
+                          )}
+                        </div>
                       )}
                     </div>
                   );

@@ -273,10 +273,48 @@ function findTransitionCut(
 interface ClipDomIndex {
   root: HTMLElement;
   byId: Map<string, HTMLElement[]>;
+  outlines: Map<HTMLElement, string[]>;
   observer: MutationObserver | null;
   dirty: boolean;
   checkedBase: readonly Clip[] | null;
   orphans: string[];
+}
+
+type Placement = Offset & { scale: number; height: number; duration: number };
+
+// Move a selection's outlines together when they share a translation.
+// A trim or a split destination can still position each one separately.
+function placeOutlineLayers(
+  layers: ClipDomIndex["outlines"],
+  next: ReadonlyMap<string, Placement> | null,
+) {
+  const grouped = new Set<HTMLElement>();
+  for (const [layer, ids] of layers) {
+    const at = ids.length > 1 && next?.get(ids[0]!);
+    if (
+      next &&
+      at &&
+      ids.every((id) => {
+        const shift = next.get(id);
+        return (
+          shift?.scale === 1 &&
+          shift.x === at.x &&
+          shift.y === at.y &&
+          shift.height === at.height
+        );
+      })
+    ) {
+      grouped.add(layer);
+      layer.style.transform = `translate(${at.x}px, ${at.y}px)`;
+      layer.style.height = `${at.height}px`;
+      layer.toggleAttribute("data-held", true);
+    } else if (layer.hasAttribute("data-held")) {
+      layer.style.transform = "";
+      layer.style.height = "";
+      layer.removeAttribute("data-held");
+    }
+  }
+  return grouped;
 }
 
 interface SlidingCandidate {
@@ -599,6 +637,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
     if (state && !state.dirty && state.observer) return state;
 
     const byId = new Map<string, HTMLElement[]>();
+    const outlines = new Map<HTMLElement, string[]>();
     for (const element of root.querySelectorAll<HTMLElement>(CLIP_TARGETS)) {
       const id = clipElementId(element);
       let list = byId.get(id);
@@ -607,6 +646,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
         byId.set(id, list);
       }
       list.push(element);
+      const layer =
+        element.dataset.clipOutline !== undefined && element.parentElement;
+      if (layer && layer.classList.contains("tl-outlines")) {
+        const ids = outlines.get(layer);
+        if (ids) ids.push(id);
+        else outlines.set(layer, [id]);
+      }
       if (element.hidden) hiddenIds.current.add(id);
       if (written.current.get(element) && !placed.current.has(id))
         staleStyled.current.add(id);
@@ -618,6 +664,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       const nextState: ClipDomIndex = {
         root,
         byId,
+        outlines,
         observer: null,
         dirty: !Observer,
         checkedBase: null,
@@ -639,6 +686,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       return nextState;
     }
     state.byId = byId;
+    state.outlines = outlines;
     state.dirty = false;
     state.checkedBase = null;
     state.orphans = [];
@@ -700,10 +748,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       rowMap.get(track) ??
       (dest && dest.track.index === track ? dest : undefined);
     const before = clipsById(base.clips);
-    const next = new Map<
-      string,
-      Offset & { scale: number; height: number; duration: number }
-    >();
+    const next = new Map<string, Placement>();
     const speedChanged: Clip[] = [];
     const mixChanged: Clip[] = [];
     const remixing = new Set<string>();
@@ -822,9 +867,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       const applyPlacement = (
         element: HTMLElement,
         id: string,
-        at:
-          | (Offset & { scale: number; height: number; duration: number })
-          | undefined,
+        at: Placement | undefined,
       ) => {
         const move = at ? `translate(${at.x}px, ${at.y}px)` : "";
         const held = at ? `${move} scaleX(${at.scale})` : "";
@@ -897,9 +940,14 @@ export function useLaneGestures(options: LaneGestureOptions) {
         text.nodeValue = quiet ? value : lead + value;
       };
 
+      const movingClips = drag.current?.intent.kind === "move";
+      const grouped = placeOutlineLayers(
+        dom.outlines,
+        movingClips ? next : null,
+      );
+
       // The timeline keeps extra clips mounted for scrolling. A scroll redraws the drag.
       // Leave those elements at rest when both positions are beyond the same edge.
-      const movingClips = drag.current?.intent.kind === "move";
       const left = frames.from * ppf - 12;
       const right = frames.to * ppf + 12;
       for (const [id, at] of next) {
@@ -916,7 +964,10 @@ export function useLaneGestures(options: LaneGestureOptions) {
           applyPlacement(
             element,
             id,
-            outside && element.dataset.run === undefined ? undefined : at,
+            (outside && element.dataset.run === undefined) ||
+              (grouped.size && grouped.has(element.parentElement!))
+              ? undefined
+              : at,
           );
       }
       if (placed.current.size) {
