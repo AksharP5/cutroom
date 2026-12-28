@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
@@ -216,6 +216,32 @@ test("bus solo and Main gain are saved, named in the export notice and heard in 
   expect(await encodedPeak(outputPath, 0.5)).toBeLessThan(0.001);
   const db = 20 * Math.log10((await encodedPeak(outputPath, 2.5)) / amplitude);
   expect(db).toBeCloseTo(-6, 1);
+});
+
+test("Main remeasures a replacement recording without a timeline edit", async ({
+  page,
+  request,
+}) => {
+  const { project } = await bench(request, "New recording");
+  const source = join(project.path, "b.wav");
+  const louder = join(project.path, "louder.wav");
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    source,
+    "-af",
+    "volume=4",
+    louder,
+  ]);
+  const mixer = await openMixer(page, project.id);
+  const reading = mixer.getByRole("button", { name: "Loudness stretches" });
+  await expect(reading).toBeEnabled();
+  await expect(reading).toContainText(/-18\.\d dBTP/);
+  await rename(louder, source);
+  await expect(reading).toBeDisabled();
+  await expect(reading).toContainText(/-6\.\d dBTP/);
+  await expect(reading).toBeEnabled();
 });
 
 test("switching compositions discards a pending keyboard fader change", async ({

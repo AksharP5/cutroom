@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -20,6 +21,7 @@ import {
   audioDbToGain,
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
+import { mediaKind } from "../../shared/media";
 import { MIN_MAIN_VOLUME } from "../../shared/timeline/schema";
 import {
   LoudnessReportSchema,
@@ -34,6 +36,7 @@ import type {
 } from "../../shared/timeline/schema";
 import type { FxInput, FxNode } from "../../shared/timeline/fx";
 import { mixSilences, trackMix } from "../../shared/timeline/tracks";
+import { subscribePreviewChanges } from "../api";
 import { openContextMenu } from "../components/ContextMenu";
 import type { MenuItem } from "../components/menu";
 import { SILENCE_DB, parseGain } from "../edit/inspector/fields";
@@ -662,6 +665,34 @@ function MainLoudness({ scope }: { scope: MixScope }) {
   const [stale, setStale] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const asked = useRef(false);
+  const [mediaRevision, mediaChanged] = useReducer(
+    (value: number) => value + 1,
+    0,
+  );
+  // Replacing a take or editing a mounted scene can leave the timeline itself unchanged.
+  useEffect(
+    () =>
+      subscribePreviewChanges(
+        scope.projectId,
+        ({ path, affectedCompositions }) => {
+          if (
+            affectedCompositions &&
+            !affectedCompositions.includes(scope.composition)
+          )
+            return;
+          const kind = mediaKind(path)?.kind;
+          if (
+            kind === "audio" ||
+            kind === "video" ||
+            (path !== scope.composition && /\.html?$/i.test(path))
+          ) {
+            setStale(true);
+            mediaChanged();
+          }
+        },
+      ),
+    [scope.projectId, scope.composition],
+  );
   useEffect(() => {
     if (!timeline) return;
     const controller = new AbortController();
@@ -705,7 +736,7 @@ function MainLoudness({ scope }: { scope: MixScope }) {
       window.clearTimeout(dim);
       controller.abort();
     };
-  }, [timeline, scope.projectId, scope.composition]);
+  }, [timeline, mediaRevision, scope.projectId, scope.composition]);
   const fps = timeline?.fps;
   const row =
     (name: string) =>
@@ -729,7 +760,7 @@ function MainLoudness({ scope }: { scope: MixScope }) {
       data-stale={stale || failure || !report ? "" : undefined}
       aria-label="Loudness stretches"
       title={failure ?? undefined}
-      disabled={!items.length}
+      disabled={stale || !!failure || !items.length}
       onClick={(event) =>
         openContextMenu(event, "Loudness", items, event.currentTarget)
       }
