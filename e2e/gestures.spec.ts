@@ -506,6 +506,48 @@ test("dragging a clip moves it along its track and onto another, one undo step e
   }
 });
 
+test("a group keeps its outlines when crossing tracks and returning to its original row", async ({
+  page,
+  request,
+}) => {
+  const { timeline, read, at, drag, initial } = await open(
+    page,
+    request,
+    "Group outline",
+    true,
+  );
+  const body = (id: string) => timeline.locator(`[data-clip="${id}"]`);
+  const outline = (id: string) =>
+    timeline.locator(`[data-clip-outline="${id}"]`);
+  const grip = (await page
+    .getByRole("separator", { name: "Height V2" })
+    .boundingBox())!;
+  await page.mouse.move(grip.x + 60, grip.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 60, grip.y - 26, { steps: 5 });
+  await page.mouse.up();
+  await body("shot-3").click();
+  await body("shot-4").click({ modifiers: ["ControlOrMeta"] });
+  const origin = (await outline("shot-3").boundingBox())!;
+  const from = await at(300);
+  const to = await at(360, "V2");
+  await drag(from, to, false);
+  await expect
+    .poll(async () => (await outline("shot-3").boundingBox())!.y)
+    .toBeLessThan(origin.y);
+  for (const id of ["shot-3", "shot-4", "partner"])
+    expect(await outline(id).boundingBox()).toEqual(
+      await body(id).boundingBox(),
+    );
+  expect((await outline("shot-3").boundingBox())!.height).not.toBe(
+    origin.height,
+  );
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(() => outline("shot-3").boundingBox()).toEqual(origin);
+  expect(await read()).toEqual(initial);
+});
+
 test("a drag overwrites and splits the covered clip, with one undo step", async ({
   page,
   request,

@@ -31,7 +31,8 @@
 .tl-lanes[data-refused] [data-cursor-target] {
   cursor: not-allowed;
 }
-.tl-lanes[data-refused] :is(.tl-selected[data-held], .tl-ghost) {
+.tl-lanes[data-refused]
+  :is(.tl-selected[data-held], .tl-outlines[data-held], .tl-ghost) {
   --selection: var(--danger);
 }
 
