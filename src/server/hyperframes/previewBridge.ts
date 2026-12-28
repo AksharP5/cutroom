@@ -3957,6 +3957,7 @@ function installPreviewBridge(
   };
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
+    `:where(video[data-cutroom-sd]) { filter: ${canvasColourFilter}; }` +
     // Keep Chromium painting the video beneath the still. A hidden video can report
     // a decoded frame before its layer is ready to take over on Play. One pixel is enough, and
     // blending the whole masked video on a computer without a GPU would delay that frame.
@@ -4074,6 +4075,35 @@ function installPreviewBridge(
     gl?.getExtension("WEBGL_lose_context")?.loseContext();
     return managedPlayback;
   };
+  // A software video layer does not perform the primaries conversion of a
+  // hardware one. Keep the colour of its live picture in step with its hold.
+  const nativeColour = (event: Event) => {
+    const video = event.target;
+    if (!(video instanceof HTMLVideoElement)) return;
+    if (video.readyState < 2) {
+      video.removeAttribute("data-cutroom-sd");
+      return;
+    }
+    if (managedPlayback || !video.videoWidth) return;
+    let frame: VideoFrame;
+    try {
+      frame = new VideoFrame(video);
+    } catch (error) {
+      if (
+        error instanceof DOMException &&
+        (error.name === "InvalidStateError" || error.name === "SecurityError")
+      )
+        return;
+      throw error;
+    }
+    const sd = frame.colorSpace.primaries === "smpte170m";
+    frame.close();
+    video.toggleAttribute("data-cutroom-sd", sd && !managedNativeVideo());
+  };
+  if (!capturePage && !managedPlayback) {
+    for (const type of ["loadeddata", "emptied"])
+      document.addEventListener(type, nativeColour, true);
+  }
   /** Draws `frame` in place of `video`; the hold then owns the frame. */
   const showHold = (
     video: HTMLVideoElement,
@@ -4162,8 +4192,10 @@ function installPreviewBridge(
         throw new Error("The preview could not hold the video frame.");
       if (!drawn) {
         if (!proxy) context.clearRect(0, 0, canvas.width, canvas.height);
+        // The canvas inherits the native layer's CSS, including its software colour conversion.
         context.filter =
-          frame.colorSpace.primaries === "smpte170m" && managedNativeVideo()
+          frame.colorSpace.primaries === "smpte170m" &&
+          canvas.style.filter !== canvasColourFilter
             ? canvasColourFilter
             : "none";
         context.drawImage(frame, 0, 0, canvas.width, canvas.height);
