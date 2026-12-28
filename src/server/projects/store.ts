@@ -291,16 +291,27 @@ export async function createProjectStore(options: {
     return pending;
   };
   let registryQueue: Promise<unknown> = Promise.resolve();
-  const saveRegistry = () => {
-    const pending = registryQueue.then(() =>
-      writeFileAtomically(
-        registryPath,
-        `${JSON.stringify({ schemaVersion: 1, projects }, null, 2)}\n`,
-        0o600,
-      ),
-    );
+  // The check for an existing folder and its registration must be one operation.
+  // Keep the last saved list readable while the next one is being written.
+  const editRegistry = <T>(change: () => Promise<T>) => {
+    const pending = registryQueue.then(change);
     registryQueue = pending.catch(() => undefined);
     return pending;
+  };
+  const saveRegistry = async (next: Project[]) => {
+    await writeFileAtomically(
+      registryPath,
+      `${JSON.stringify({ schemaVersion: 1, projects: next }, null, 2)}\n`,
+      0o600,
+    );
+    projects = next;
+  };
+  const saveProject = async (project: Project) => {
+    const index = projects.findIndex((item) => item.id === project.id);
+    await saveRegistry(
+      index < 0 ? [...projects, project] : projects.with(index, project),
+    );
+    return project;
   };
   const find = (id: string) => {
     const project = projects.find((item) => item.id === id);
@@ -348,12 +359,7 @@ export async function createProjectStore(options: {
         409,
         `That folder is another project, not "${project.name}". Use Open folder to open it.`,
       );
-    project.path = path;
-    await saveRegistry().catch((error: unknown) => {
-      project.path = from;
-      throw error;
-    });
-    return project;
+    return saveProject({ ...project, path });
   };
   const historyForDir = (dir: string) =>
     histories.get(dir).catch((error: unknown) => {
@@ -370,7 +376,13 @@ export async function createProjectStore(options: {
   const serializeMutation = <T>(project: Project, change: () => Promise<T>) =>
     track(async () => {
       const previous = queues.get(project.path) ?? Promise.resolve();
-      const pending = previous.catch(() => undefined).then(change);
+      const pending = previous
+        .catch(() => undefined)
+        .then(() => {
+          if (find(project.id).path !== project.path)
+            throw new ProjectFolderChangedError();
+          return change();
+        });
       queues.set(project.path, pending);
       try {
         return await pending;
@@ -546,8 +558,10 @@ export async function createProjectStore(options: {
             });
       }
       scope.check();
-      project.updatedAt = new Date().toISOString();
-      await saveRegistry().catch((error: unknown) =>
+      const updatedAt = new Date().toISOString();
+      await editRegistry(() =>
+        saveProject({ ...find(project.id), updatedAt }),
+      ).catch((error: unknown) =>
         console.warn(
           "Cutroom could not update the project registry after saving an edit:",
           error instanceof Error ? error.message : String(error),
@@ -838,65 +852,60 @@ export async function createProjectStore(options: {
           createdAt: now,
           updatedAt: now,
         };
-        projects.push(project);
-        await saveRegistry();
-        return project;
+        return editRegistry(() => saveProject(project));
       });
     },
     async importProject(input: { path: string; name?: string }) {
       return track(async () => {
         const path = await compositionFolder(input.path);
-        const existing = projects.find((project) => project.path === path);
-        if (existing) return existing;
-        const from = movedFrom(path, historyRoot);
-        const moved = projects.find((project) => project.path === from);
-        if (moved && (await folderGone(moved.path)))
-          return relocate(moved, path);
-        const now = new Date().toISOString();
-        const project: Project = {
-          id: randomUUID(),
-          name: input.name ?? basename(path),
-          path,
-          createdAt: now,
-          updatedAt: now,
-        };
-        projects.push(project);
-        await saveRegistry();
-        return project;
+        return editRegistry(async () => {
+          const existing = projects.find((project) => project.path === path);
+          if (existing) return existing;
+          const from = movedFrom(path, historyRoot);
+          const moved = projects.find((project) => project.path === from);
+          if (moved && (await folderGone(moved.path)))
+            return relocate(moved, path);
+          const now = new Date().toISOString();
+          const project: Project = {
+            id: randomUUID(),
+            name: input.name ?? basename(path),
+            path,
+            createdAt: now,
+            updatedAt: now,
+          };
+          return saveProject(project);
+        });
       });
     },
     /** Follows a project whose folder is gone to the folder its owner names. */
     async relocate(id: string, folder: string) {
       return track(async () => {
-        const project = find(id);
         const path = await compositionFolder(folder);
-        if (project.path === path) return project;
-        if (!(await folderGone(project.path)))
-          throw new HttpError(
-            409,
-            `"${project.name}" is still at ${project.path}.`,
-          );
-        const taken = projects.find((item) => item.path === path);
-        if (taken)
-          throw new HttpError(
-            409,
-            `That folder is already on the list as "${taken.name}". Remove that one from the list first to use it for "${project.name}".`,
-          );
-        return relocate(project, path);
+        return editRegistry(async () => {
+          const project = find(id);
+          if (project.path === path) return project;
+          if (!(await folderGone(project.path)))
+            throw new HttpError(
+              409,
+              `"${project.name}" is still at ${project.path}.`,
+            );
+          const taken = projects.find((item) => item.path === path);
+          if (taken)
+            throw new HttpError(
+              409,
+              `That folder is already on the list as "${taken.name}". Remove that one from the list first to use it for "${project.name}".`,
+            );
+          return relocate(project, path);
+        });
       });
     },
     /** Changes only the display name. The folder, its history and every agent keep their keys. */
     async rename(id: string, name: string) {
-      return track(async () => {
-        const project = find(id);
-        const previous = project.name;
-        project.name = ProjectNameSchema.parse(name);
-        await saveRegistry().catch((error: unknown) => {
-          project.name = previous;
-          throw error;
-        });
-        return project;
-      });
+      return track(() =>
+        editRegistry(() =>
+          saveProject({ ...find(id), name: ProjectNameSchema.parse(name) }),
+        ),
+      );
     },
     /**
      * Takes a project off the list and leaves its folder and history on disk, so importing the
@@ -906,20 +915,21 @@ export async function createProjectStore(options: {
       return track(async () => {
         const project = find(id);
         // Edits already admitted finish first; later ones find no project.
-        await serializeMutation(project, async () => {
-          const reason = busy(project);
-          if (reason) throw new HttpError(409, reason);
-          projects = projects.filter((item) => item !== project);
-          await saveRegistry().catch((error: unknown) => {
-            projects = [...projects, project];
-            throw error;
-          });
-        });
-        const opened = histories.peek(project.path);
-        histories.forget(project.path);
-        documents.delete(project.path);
-        await opened?.then((history) => history?.close());
-        return project;
+        return serializeMutation(project, () =>
+          editRegistry(async () => {
+            const current = find(id);
+            if (current.path !== project.path)
+              throw new ProjectFolderChangedError();
+            const reason = busy(current);
+            if (reason) throw new HttpError(409, reason);
+            await saveRegistry(projects.filter((item) => item.id !== id));
+            const opened = histories.peek(current.path);
+            histories.forget(current.path);
+            documents.delete(current.path);
+            await opened?.then((history) => history?.close());
+            return current;
+          }),
+        );
       });
     },
     close() {
