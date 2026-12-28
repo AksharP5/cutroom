@@ -26,6 +26,8 @@ import {
   readTimelineReply,
 } from "./timelineReply";
 import {
+  CLIPBOARD_HISTORY,
+  CLIPBOARD_PROJECTS,
   MAX_BATCH_COMMANDS,
   CommandBatchSchema,
   CommandSchema,
@@ -767,8 +769,7 @@ export function registerTimelineTools(
   server.registerTool(
     "timeline_copy",
     {
-      description:
-        "Copy selected clips and linked partners into a project-scoped in-app clipboard snapshot. No history write. Pass its id as clipboardId to a timeline_edit paste command. The snapshot survives cuts and timeline switches until this server restarts or 32 newer copies replace it. Source-restricted clips refuse the whole copy.",
+      description: `Copy selected clips and linked partners into a project-scoped snapshot. No history write. Pass its id as clipboardId to a timeline_edit paste command. Until restart the server keeps the last ${CLIPBOARD_HISTORY} copies across projects, plus the latest copy in each of the ${CLIPBOARD_PROJECTS} most recently copied projects. Cuts and timeline switches leave snapshots intact. Source-restricted clips refuse the whole copy.`,
       inputSchema: CopyClipsSchema.extend({ projectId: input.projectId }),
       annotations: readOnly,
     },

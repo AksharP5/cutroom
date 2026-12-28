@@ -986,6 +986,9 @@ const pieceIds = z
     "New ids for the pieces this command cuts off, keyed by source clip id in cut order (a ripple through several ranges cuts last range first); unnamed pieces get random ids, and an id ever used in the project is refused with duplicate_id",
   );
 
+export const CLIPBOARD_HISTORY = 32;
+export const CLIPBOARD_PROJECTS = 32;
+
 export const ClipboardSchema = z.object({
   id: z.string().min(1),
   clips: z.array(ClipSchema).min(1).max(10_000),
