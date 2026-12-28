@@ -1305,8 +1305,8 @@ export function connectPreview(
     const shown = Object.values(timingScenes)
       .map((hash) => `&cutroom-scene=${encodeURIComponent(hash)}`)
       .join("");
-    const revision = shown
-      ? `&cutroom-revision=${encodeURIComponent(timingRevision ?? "")}`
+    const revision = timingRevision
+      ? `&cutroom-revision=${encodeURIComponent(timingRevision)}`
       : "";
     const response = await fetch(
       `${frame.src}&cutroom-timing=1${shown}${revision}${playing ? "&cutroom-playing=1" : ""}`,

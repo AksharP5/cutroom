@@ -182,6 +182,7 @@ import type {
 import type { Project } from "../../shared/project";
 import {
   livePictureTable,
+  liveUpdatePlan,
   prepareLivePictures,
   previewScene,
   withPreviewClipIdentities,
@@ -2747,6 +2748,19 @@ export function createHyperframesApi(
             timing === prior.compiled
               ? prior.mix
               : { ...prior.mix, signature: `timing:${timing.revision}` };
+          // Only clips the shown page must insert need markup. It may have skipped a
+          // reply (or just undone one), so match its revision before replacing the history.
+          const shown = revision
+            ? [prior, ...(prior.retimed ?? [])].find(
+                ({ compiled }) => compiled.revision === revision,
+              )
+            : undefined;
+          const change =
+            shown && liveUpdatePlan(shown.compiled.clips, timing.clips);
+          const added =
+            change && "insert" in change
+              ? new Set(change.insert.map(({ id }) => id))
+              : null;
           if (mix !== prior.mix)
             prior.retimed = [
               ...(prior.retimed ?? []).slice(-1),
@@ -2769,7 +2783,14 @@ export function createHyperframesApi(
           );
           return c.json({
             version: sourceBefore.version,
-            timing,
+            timing: added
+              ? {
+                  ...timing,
+                  clips: timing.clips.map((clip) =>
+                    added.has(clip.id) ? clip : { ...clip, html: null },
+                  ),
+                }
+              : timing,
             scenes: changedScenes(timing, parts),
             pictures: livePictureTable(prior.served, timing),
             mix,
