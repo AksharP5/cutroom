@@ -2966,7 +2966,9 @@ export function Viewer({
           onSave={onSaveNote}
         />
       )}
-      {live && width > 0 && !fullscreen && <EmptyProject box={box} />}
+      {live && width > 0 && !fullscreen && (
+        <EmptyProject projectId={projectId} box={box} />
+      )}
       {hand && (
         <div
           className="edit-hand"

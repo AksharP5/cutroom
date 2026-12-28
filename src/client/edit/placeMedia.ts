@@ -152,12 +152,13 @@ export async function placeImported(
  * destination, sound on the audio one, a video's own sound included. A locked destination
  * refuses the edit. Insert and Overwrite then move the playhead to the end of the new clip, so the
  * next placement follows it. Placing on top leaves it, since the clip joins what plays there, and
- * selects the clip, ready to size, move or turn down.
+ * selects the clip, ready to size, move or turn down. A first drop in the empty viewer starts
+ * at zero and leaves the new clip selected with its opening frame visible.
  */
 export function placeAtPlayhead(
   projectId: string,
   media: MediaDrag,
-  mode: SourcePlacement,
+  placement: SourcePlacement | "first",
   /** Runs with the accepted preview, before the server replies. */
   onPlace?: () => void,
   sourceTime?: ExactTime,
@@ -167,7 +168,9 @@ export function placeAtPlayhead(
   },
 ) {
   const { frame } = useTransport.getState();
-  const targetAt = options?.at ?? playheadPlacementFrame();
+  const first = placement === "first";
+  const mode = first ? "insert" : placement;
+  const targetAt = first ? 0 : (options?.at ?? playheadPlacementFrame());
   let end = targetAt;
   let saved = () => {};
   return editTimeline(
@@ -326,7 +329,7 @@ export function placeAtPlayhead(
     undefined,
     (timeline, commands) => {
       const id = commands.find((command) => command.type === "insert")?.clip.id;
-      if (mode !== "top") saved = transport.follow(end);
+      if (!first && mode !== "top") saved = transport.follow(end);
       else if (id)
         useTimeline.setState(({ selection, linkedSelection }) => ({
           selection: clickSelection(
@@ -340,5 +343,8 @@ export function placeAtPlayhead(
         }));
       onPlace?.();
     },
+    first
+      ? matchOffer(projectId, useTimeline.getState().view, media.format)
+      : undefined,
   ).finally(() => saved());
 }
