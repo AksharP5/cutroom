@@ -125,6 +125,7 @@ import { useLaneGestures } from "./lanes";
 import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
 import { syncMotion } from "./motion";
 import type { LaneGestureOptions } from "./lanes";
+import type { ClipNames } from "./names";
 import { selectedEditEdges, selectedSpan } from "./selection";
 import type { Selection } from "./selection";
 import { createViewport } from "./view";
@@ -385,6 +386,7 @@ const ClipOutline = memo(function ClipOutline({
 });
 
 const ClipLabel = memo(function ClipLabel({
+  names,
   clip,
   row,
   fps,
@@ -416,6 +418,7 @@ const ClipLabel = memo(function ClipLabel({
   preparing: number | undefined;
   /** Whether its keyframe rows show. */
   opened: boolean;
+  names?: ClipNames;
 }) {
   const end = clip.start + clip.duration;
   const disclosure = clip.keyframes && (
@@ -468,6 +471,7 @@ const ClipLabel = memo(function ClipLabel({
   }
   return (
     <div
+      ref={names ? (node) => names.follow(node, clip) : undefined}
       className={className}
       data-media={clip.src !== null || undefined}
       data-captions={!!clip.captions || undefined}
@@ -672,6 +676,8 @@ const RunLabel = memo(function RunLabel({
   run,
   row,
   selected,
+  names,
+  namedClip,
   showCount,
   offline,
   preparing,
@@ -679,6 +685,8 @@ const RunLabel = memo(function RunLabel({
   run: ClipRun;
   row: Row;
   selected: boolean;
+  names: ClipNames;
+  namedClip: Clip | undefined;
   showCount: boolean;
   offline: boolean;
   /** As on a clip's label: its footage is being prepared, and the run says how far. */
@@ -687,6 +695,7 @@ const RunLabel = memo(function RunLabel({
   return (
     <div
       className={`tl-label run on-${row.track.kind}${selected ? " selected" : ""}${row.track.locked ? " locked" : ""}${run.clips.some((clip) => clip.enabled) ? "" : " disabled"}${offline ? " offline" : ""}`}
+      ref={(node) => names.follow(node, { run, selected: namedClip })}
       data-run={run.first.id}
       data-clip-label={selected ? run.first.id : undefined}
       data-kind={run.first.kind}
@@ -2033,7 +2042,7 @@ export function Timeline({
             totalFramesRef.current,
           );
         }
-        refreshDrag.current();
+        refreshDrag.current(state);
       },
       () => skimController.current?.dismiss(true),
     );
@@ -2327,13 +2336,13 @@ export function Timeline({
       })
     : [];
 
-  const soleOnTrack = new Map<number, string | null>();
+  const soleOnTrack = new Map<number, Clip | null>();
   for (const { clip } of clips) {
     if (!selection.ids.has(clip.id)) continue;
-    soleOnTrack.set(clip.track, soleOnTrack.has(clip.track) ? null : clip.id);
+    soleOnTrack.set(clip.track, soleOnTrack.has(clip.track) ? null : clip);
   }
   const soleSelected = (clip: Clip) => {
-    if (soleOnTrack.get(clip.track) !== clip.id) return false;
+    if (soleOnTrack.get(clip.track)?.id !== clip.id) return false;
     if (clip.title || clip.textPreview || clip.versions || offsets.has(clip.id))
       return false;
     const picture = synced.get(clip.id);
@@ -2342,6 +2351,17 @@ export function Timeline({
       picture.src === clip.src &&
       selection.ids.has(picture.id)
     );
+  };
+
+  const selectedInRun = (run: ClipRun) => {
+    const clip = soleOnTrack.get(run.first.track);
+    if (
+      clip &&
+      clip.start > run.start &&
+      clip.start < run.end &&
+      soleSelected(clip)
+    )
+      return clip;
   };
 
   return (
@@ -2905,6 +2925,8 @@ export function Timeline({
                           <RunLabel
                             key={run.first.id}
                             run={run}
+                            names={gestures.names}
+                            namedClip={selectedInRun(run)}
                             selected={run.clips.every((clip) =>
                               selection.ids.has(clip.id),
                             )}
@@ -2956,6 +2978,7 @@ export function Timeline({
                                       : PREPARING_MIN_WIDTH)
                                 }
                                 tag={tag}
+                                names={tag ? gestures.names : undefined}
                                 hideName={!named && !tag}
                                 selected={selected}
                                 offline={offlineClip}

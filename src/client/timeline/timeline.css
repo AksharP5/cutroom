@@ -905,6 +905,7 @@ input.tl-track-gain {
 .tl-label.tag {
   z-index: 2;
   width: max-content;
+  max-width: min(var(--view), 320px);
   border-radius: var(--radius-clip);
   background: var(--clip-name-backing);
   box-shadow: 0 0 0 var(--stroke-hair) var(--line);

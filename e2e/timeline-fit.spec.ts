@@ -258,6 +258,8 @@ test(
     };
     await pick("talk-4");
     await expect(outline("voice-4")).toHaveCount(1);
+    await expect(name("talk-4")).toBeVisible();
+    await expect(run).toBeHidden();
     await page.getByRole("region", { name: "Viewer", exact: true }).click();
     const wheel = await timelineFrames(page, "wheel");
     expect(wheel.inputs).toBe(16);
