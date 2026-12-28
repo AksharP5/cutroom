@@ -12,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -20,6 +21,7 @@ import {
   installDesktop,
   stageInstallVersion,
 } from "../scripts/install";
+import { checkServerBusy } from "../src/desktop/updater";
 import { importSocketPath } from "../src/local/mediaImport";
 import { connectLocalServer, requestStop } from "../src/local/server";
 import type { LocalServer } from "../src/local/server";
@@ -119,6 +121,50 @@ test("a window and an agent that start together share one server, which outlives
   expect(await answers(baseUrl)).toBe(true);
   expect((await log()).match(/Cutroom is ready/g)).toHaveLength(1);
 }, 30_000);
+
+test("Restart to update waits for the edit arriving from another window", async () => {
+  const { baseUrl, env } = await workspace();
+  const window = await connectLocalServer({
+    root: repository,
+    client: "window",
+    baseUrl,
+    env,
+  });
+  const saved = Promise.withResolvers<number>();
+  const body = JSON.stringify({ name: "Interview" });
+  const edit = request(
+    `${baseUrl}/api/cutroom/projects`,
+    {
+      method: "POST",
+      headers: {
+        origin: baseUrl,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+      },
+    },
+    (response) => {
+      response.resume();
+      saved.resolve(response.statusCode ?? 0);
+    },
+  );
+  edit.on("error", saved.reject);
+  try {
+    // Hold the final byte so the edit is admitted but cannot finish.
+    await new Promise<void>((resolve, reject) =>
+      edit.write(body.slice(0, -1), (error) =>
+        error ? reject(error) : resolve(),
+      ),
+    );
+    const reason = await checkServerBusy(baseUrl);
+    edit.end(body.slice(-1));
+    expect(await saved.promise).toBe(201);
+    expect(reason).toContain("an edit");
+    expect(await checkServerBusy(baseUrl)).toBeNull();
+  } finally {
+    edit.destroy();
+    await window.stop();
+  }
+}, 15_000);
 
 test("a second server never opens the same projects, on this port or another", async () => {
   const { baseUrl, env } = await workspace();

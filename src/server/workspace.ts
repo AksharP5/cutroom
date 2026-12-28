@@ -59,7 +59,7 @@ export function createWorkspaceRoutes(options: {
   >["subscribeExports"];
   subscribeVariables?: ReturnType<typeof createVariableRoutes>["subscribe"];
   subscribeMattes?: MatteService["subscribe"];
-  activeWork?: () => Promise<Omit<ActiveWork, "changing">>;
+  activeWork?: () => Promise<ActiveWork>;
   watch?: (
     path: string,
     options: { recursive: true },
@@ -71,17 +71,19 @@ export function createWorkspaceRoutes(options: {
 }) {
   const app = new Hono();
   app.use("/projects/:id/*", projectMutationGuard(options.review));
-  app.get("/status", async (c) =>
-    c.json({
+  app.get("/status", async (c) => {
+    // Restart checks must not wait for FFmpeg or for its installation to be repaired.
+    if (c.req.query("detail") === "work")
+      return c.json({ version, activeWork: await options.activeWork?.() });
+    return c.json({
       version,
       dataDir: options.dataDir,
       projectsDir: options.projectsDir,
       mcpCommand: options.mcpCommand,
-      // Read on each request, so an install while Cutroom runs is found.
       ffmpeg: await ffmpegReady(),
-      ...(options.activeWork ? { activeWork: await options.activeWork() } : {}),
-    }),
-  );
+      activeWork: await options.activeWork?.(),
+    });
+  });
   app.get("/browse", async (c) => {
     const input = c.req.query("path") || options.projectsDir;
     if (!input.startsWith("/"))

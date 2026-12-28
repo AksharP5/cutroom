@@ -92,6 +92,7 @@ try {
     dataDir,
     port,
     allowDevOrigin: process.env.CUTROOM_DEV === "1",
+    isChanging: lifetime.isChanging,
   });
   stopImports = await listenLocally(importSocketPath(baseUrl, dataDir)).catch(
     (error: unknown) => {

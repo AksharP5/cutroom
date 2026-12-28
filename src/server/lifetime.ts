@@ -54,9 +54,10 @@ export function createLifetime(options: {
   }
 
   const connected = () => clients.size > 0 || options.connected();
+  const isChanging = () => changing > 0;
 
   async function decide(source: StopSource): Promise<StopRefusal | undefined> {
-    const work = { ...(await options.work()), changing: changing > 0 };
+    const work = { ...(await options.work()), changing: isChanging() };
     // A new client can arrive while we check for unfinished work.
     if (source === "idle" && connected()) {
       quietSince = Date.now();
@@ -123,6 +124,7 @@ export function createLifetime(options: {
 
   return {
     close,
+    isChanging,
     /** Every request to the public port passes here. */
     async admit(
       request: Request,

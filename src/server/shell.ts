@@ -238,7 +238,7 @@ const StatusSchema = z.object({
 });
 
 async function readStatus() {
-  const response = await fetch(`${baseUrl}/api/cutroom/status`, {
+  const response = await fetch(`${baseUrl}/api/cutroom/status?detail=work`, {
     signal: AbortSignal.timeout(5_000),
   }).catch((error: unknown) => {
     if (isConnectionRefused(error)) return undefined;

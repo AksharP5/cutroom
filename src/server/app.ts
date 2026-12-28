@@ -60,6 +60,7 @@ export async function createApp(
     port?: number;
     staticDir?: string;
     allowDevOrigin?: boolean;
+    isChanging?: () => boolean;
   } = {},
 ) {
   process.env.HYPERFRAMES_NO_TELEMETRY = "1";
@@ -257,6 +258,7 @@ export async function createApp(
     importing: mediaImport.running() || webMedia.running(),
     removingBackground: matteService.running(),
     duplicating: duplicates.running(),
+    changing: options.isChanging?.() ?? false,
   });
   app.route(
     "/api/cutroom",
