@@ -1168,8 +1168,10 @@ export function createHyperframesApi(
             return result;
           }),
       );
-      if (c.req.query("background") === "1")
+      if (c.req.query("background") === "1") {
+        await queue.captured(project.id);
         return c.json({ jobId: job.state.jobId }, 202);
+      }
       return c.json(
         await job.done.catch((error: unknown) => {
           if (job.state.status === "cancelled")
@@ -1346,6 +1348,11 @@ export function createHyperframesApi(
           throw error;
       }
     }
+  });
+  api.use("/projects/:id/render", async (c, next) => {
+    await next();
+    if (c.req.method === "POST" && c.res.ok)
+      await queue.captured(c.req.param("id"));
   });
   // Extend Studio's one job registry, progress stream and cancel route with Cutroom's output intent.
   api.use("/projects/:id/render", async (c, next) => {

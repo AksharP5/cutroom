@@ -1425,13 +1425,24 @@ test("agents queue other projects and cancel only the requested export", async (
     await cancel(second.jobId);
     expect(f.editor.runningExport(beta.id)).toBeUndefined();
     expect((await status(first.jobId)).status).toBe("rendering");
-    const changed = await start(gamma.id);
-    const next = await start(beta.id);
     const file = join(gamma.path, "index.html");
+    const style = join(gamma.path, "look.css");
     await writeFile(
       file,
-      (await readFile(file, "utf8")) + "\n<!-- newer edit -->",
+      (await readFile(file, "utf8")).replace(
+        "</head>",
+        '<link rel="stylesheet" href="look.css"></head>',
+      ),
     );
+    for (let i = 0; i < 12; i++)
+      await writeFile(
+        join(gamma.path, `animation-${i}.css`),
+        "main { color: blue }",
+      );
+    await writeFile(style, "body { color: red }");
+    const changed = await start(gamma.id);
+    await writeFile(style, "body { color: tan }");
+    const next = await start(beta.id);
     await cancel(first.jobId);
     for (
       let i = 0;
