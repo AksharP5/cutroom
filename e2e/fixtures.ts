@@ -1,4 +1,6 @@
 import { test as base, type BrowserContext, type Page } from "@playwright/test";
+import { z } from "zod";
+import { ExportJobSchema } from "../src/shared/export";
 import { ProjectSchema } from "../src/shared/project";
 import { addStarterClips } from "../tests/starter-clips";
 
@@ -41,7 +43,8 @@ export const test = base.extend<{ leftLayout: "focus" | "split" | null }>({
     );
     await use(context);
   },
-  request: async ({ playwright, baseURL }, use) => {
+  request: async ({ playwright, baseURL }, use, testInfo) => {
+    const projects = new Set<string>();
     const request = await playwright.request.newContext({
       baseURL,
       extraHTTPHeaders: { origin: new URL(baseURL!).origin },
@@ -51,12 +54,34 @@ export const test = base.extend<{ leftLayout: "focus" | "split" | null }>({
     const post = request.post.bind(request);
     request.post = async (url, options) => {
       const response = await post(url, options);
-      if (url === "/api/cutroom/projects" && response.ok())
-        await addStarterClips(ProjectSchema.parse(await response.json()));
+      if (url === "/api/cutroom/projects" && response.ok()) {
+        const project = ProjectSchema.parse(await response.json());
+        projects.add(project.id);
+        await addStarterClips(project);
+      }
       return response;
     };
     try {
       await use(request);
+      // A long render left by a failed test takes over the next editor's Export button.
+      if (projects.size && testInfo.status !== "passed") {
+        const response = await request.get("/api/export-jobs");
+        const { jobs } = z
+          .object({ jobs: z.array(ExportJobSchema) })
+          .parse(await response.json());
+        await Promise.all(
+          jobs
+            .filter((job) => projects.has(job.projectId))
+            .map((job) =>
+              request.post(
+                `/api/render/${encodeURIComponent(job.jobId)}/cancel`,
+                {
+                  failOnStatusCode: true,
+                },
+              ),
+            ),
+        );
+      }
     } finally {
       await request.dispose();
     }
