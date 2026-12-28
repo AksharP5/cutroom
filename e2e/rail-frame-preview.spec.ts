@@ -101,22 +101,37 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
     });
   });
   const view = await read();
+  const labelReads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/review/changes"))
+      labelReads.push(request.url());
+  });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  const rail = page.locator(".programme-rail");
+  const card = page.locator(".frame-preview-position");
+  const previewCredits = async () => {
+    const box = (await rail.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.9, box.y + box.height / 2);
+    await expect(card).toHaveAttribute("data-visible", "");
+    await expect(card.locator(".frame-preview-label")).toHaveText("Outro");
+  };
+
+  await previewCredits();
+  expect(labelReads).toEqual([]);
   const labels = page.waitForResponse(
     (response) => response.url().endsWith("/review/changes") && response.ok(),
   );
-  await page.goto(`/#project/${project.id}`);
-  await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
+  await openAgentEdits(page);
   const details = await labels;
   expect(details.request().postDataJSON()).toEqual({
     composition: "index.html",
     entries: view.reviewEntries,
   });
-  await openAgentEdits(page);
   await filmstripSettle(page, view.timeline.clips);
+  expect(labelReads).toHaveLength(1);
 
-  const rail = page.locator(".programme-rail");
   const stage = page.locator(".edit-stage");
-  const card = page.locator(".frame-preview-position");
   const canvas = card.locator("canvas");
   const clock = page.getByRole("button", { name: /^Current time/ });
   const parked = await clock.textContent();
@@ -220,6 +235,9 @@ test("the rail borrows cached tiles, clamps the card, and names the chapter or a
     await expect(card.locator(".frame-preview-label")).toHaveText("Opening");
     await expect(card).toHaveAttribute("data-visible", "");
   });
+
+  await page.getByRole("button", { name: "Agent edits", exact: true }).click();
+  await previewCredits();
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(card.locator(".frame-preview-card")).toHaveCSS("scale", "1");
