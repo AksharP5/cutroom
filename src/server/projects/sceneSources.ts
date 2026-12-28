@@ -17,6 +17,7 @@ import {
 } from "@hyperframes/parsers";
 import { parseDeclarations } from "../../shared/variables.ts";
 import { isTimelinePath } from "../../shared/sourcePaths.ts";
+import { cachedSource } from "./cachedSource.ts";
 import { rootHtmlFiles } from "./path.ts";
 
 /** Both compilers read the document defaults, then the root selected by the mount. */
@@ -162,23 +163,7 @@ interface SceneContents {
   footage: boolean;
 }
 
-// What each file holds, kept while its size and modification time stay the same.
-const contentsByFile = new Map<
-  string,
-  SceneContents & { mtimeMs: number; size: number }
->();
-
-/** What `path` holds itself; nothing when the file is missing or unreadable. */
-async function sceneContents(
-  projectDir: string,
-  path: string,
-): Promise<SceneContents> {
-  const absolute = join(projectDir, path);
-  const info = await stat(absolute).catch(() => null);
-  if (!info?.isFile()) return { sources: [], footage: false };
-  const known = contentsByFile.get(absolute);
-  if (known?.mtimeMs === info.mtimeMs && known.size === info.size) return known;
-  const html = await readFile(absolute, "utf8").catch(() => "");
+const readScene = cachedSource((html): SceneContents => {
   const sources = new Set<string>();
   let footage = false;
   if (/data-composition-src|<(?:video|audio)\b/i.test(html))
@@ -190,14 +175,21 @@ async function sceneContents(
       if (attr?.kind === "value")
         sources.add(decodeAuthoredAttribute(attr.value));
     }
-  const contents = {
-    mtimeMs: info.mtimeMs,
-    size: info.size,
-    sources: [...sources],
-    footage,
-  };
-  contentsByFile.set(absolute, contents);
-  return contents;
+  return { sources: [...sources], footage };
+});
+
+/** What `path` holds itself; nothing when the file is missing or unreadable. */
+async function sceneContents(
+  projectDir: string,
+  path: string,
+): Promise<SceneContents> {
+  const absolute = join(projectDir, path);
+  const info = await stat(absolute).catch(() => null);
+  if (!info?.isFile()) return { sources: [], footage: false };
+  return readScene(absolute, path, info).catch(() => ({
+    sources: [],
+    footage: false,
+  }));
 }
 
 /** The project files `path` mounts directly. Which file a source names depends on what exists now. */

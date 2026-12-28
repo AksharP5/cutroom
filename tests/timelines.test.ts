@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -576,6 +583,32 @@ test("a long project name still gives its main timeline's duplicate a name that 
   expect(response.status).toBe(201);
   const { composition } = DuplicateSchema.parse(await response.json());
   expect(Buffer.byteLength(composition)).toBeLessThanOrEqual(205);
+});
+
+test("an agent can replace a scene while preserving its timestamp and file size", async () => {
+  const mount =
+    '<div class="clip" data-composition-id="a" data-composition-src="intro.html" data-start="0" data-duration="2" data-track-index="1"></div>';
+  await writeFile(
+    at("index.html"),
+    source.replace("</main>", mount + "</main>"),
+  );
+  const replace = async (body: string) => {
+    const next = at("next.tmp");
+    const stamp = new Date("2025-06-01");
+    await writeFile(
+      next,
+      `<template><div data-composition-id="a" data-duration="2">${body.padEnd(100)}</div></template>`,
+    );
+    await utimes(next, stamp, stamp);
+    await rename(next, at("intro.html"));
+    return TimelineViewSchema.parse(await json("/timeline")).timeline
+      .footageScenes;
+  };
+
+  expect(await replace("<p>Opening</p>")).toBeUndefined();
+  expect(await replace('<video src="talk.mp4"></video>')).toEqual([
+    "intro.html",
+  ]);
 });
 
 test("a change to a scene two timelines play shows in both of them", async () => {
