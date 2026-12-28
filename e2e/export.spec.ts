@@ -2304,7 +2304,7 @@ test("Export dialog keeps radio focus with selection and returns focus to Change
   const change = dialog.getByRole("button", { name: "Change", exact: true });
   await change.click();
   const picker = page.getByRole("dialog", {
-    name: "Open a project folder",
+    name: "Choose export folder",
     exact: true,
   });
   await expect(picker).toBeVisible();
@@ -2319,4 +2319,16 @@ test("Export dialog keeps radio focus with selection and returns focus to Change
   await picker.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(picker).toBeHidden();
   await expect(change).toBeFocused();
+
+  const delivery = join(project.path, "Delivery");
+  await mkdir(delivery);
+  await change.click();
+  const path = picker.getByLabel("Folder path", { exact: true });
+  await path.fill(delivery);
+  await path.press("Enter");
+  await picker.getByRole("button", { name: "Use this folder" }).click();
+  await expect(change).toBeFocused();
+  await expect(dialog.getByLabel("Folder", { exact: true })).toHaveValue(
+    delivery,
+  );
 });

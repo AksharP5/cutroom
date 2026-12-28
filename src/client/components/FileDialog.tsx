@@ -35,12 +35,14 @@ export function FileDialog({
   initialPath,
   kind,
   title = titles[kind],
+  action = actions[kind],
   onSelect,
   onClose,
 }: {
   initialPath: string;
   kind: "file" | "directory";
   title?: string;
+  action?: string;
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
@@ -179,7 +181,7 @@ export function FileDialog({
           onClick={() => choice && onSelect(choice)}
         >
           <FolderOpen />
-          {actions[kind]}
+          {action}
         </button>
       </footer>
     </Modal>
