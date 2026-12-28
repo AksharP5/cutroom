@@ -4013,12 +4013,14 @@ button.chat-steps[data-finished]:hover {
   font-stretch: var(--stretch-code);
   font-size: var(--type-2xs);
 }
-.file-location + .inline-error {
-  margin: 0 var(--modal-inset) var(--space-3);
+.file-location button:last-child {
+  min-width: 46px;
+}
+.file-list > .inline-error {
+  margin: var(--space-3);
 }
 .file-list {
-  min-height: 210px;
-  max-height: 400px;
+  height: clamp(112px, 100dvh - 240px, 364px);
   overflow-y: auto;
   padding: 0 var(--space-3);
 }
@@ -4053,7 +4055,7 @@ button.chat-steps[data-finished]:hover {
 }
 
 /* The project and file dialogs keep their unavailable actions readable. */
-:where(.project-form, .modal:has(.file-location)) button:disabled {
+:is(.project-form, .modal:has(.file-location)) button:disabled {
   background: var(--surface-active);
   color: var(--text-tertiary);
   opacity: 1;

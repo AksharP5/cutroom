@@ -468,19 +468,35 @@ test("Go reads a folder again once its drive is connected", async ({
 }) => {
   const project = await create(request, { name: `Drive ${Date.now()}` });
   const drive = `${project.path}-drive`;
+  const listing = Promise.withResolvers<void>();
+  await page.route(
+    "**/api/cutroom/browse?**",
+    async (route) => {
+      await listing.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.goto("/");
   await page.getByRole("button", { name: "Open folder", exact: true }).click();
   const field = page.getByLabel("Folder path", { exact: true });
-  await field.fill(drive);
-  await field.press("Enter");
   const dialog = page.getByRole("dialog");
+  const open = dialog.getByRole("button", { name: "Open this folder" });
+  await expect(field).toBeFocused();
+  await field.fill(drive);
+  listing.resolve();
+  await expect(dialog.locator(".file-list")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  await expect(field).toHaveValue(drive);
+  await expect(open).toBeDisabled();
+  await field.press("Enter");
   await expect(dialog.getByRole("alert")).toBeVisible();
   await rename(project.path, drive);
   await dialog.getByRole("button", { name: "Go", exact: true }).click();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
-  await expect(
-    dialog.getByRole("button", { name: "Open this folder" }),
-  ).toBeEnabled();
+  await expect(open).toBeEnabled();
 });
 
 test("a copy's progress goes on after a request that failed, on one tile", async ({
