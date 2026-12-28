@@ -184,8 +184,12 @@ async function isManagedInstall(installRoot: string, currentVersion: string) {
   );
 }
 
-async function listTarEntries(archivePath: string): Promise<string[]> {
+async function listTarEntries(
+  archivePath: string,
+  signal: AbortSignal,
+): Promise<string[]> {
   const { stdout } = await execFileAsync("tar", ["-tzf", archivePath], {
+    signal,
     maxBuffer: 64 * 1024 * 1024,
   });
   return stdout
@@ -427,6 +431,10 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     checkOptions: { manual?: boolean } = {},
   ): Promise<DesktopUpdateState> {
     const manual = Boolean(checkOptions.manual);
+    // A cancelled check can still be unwinding after Settings enables Check now.
+    // Let it finish cleanup before admitting the retry.
+    if (activeCheckPromise && (!activeRun || activeRun.signal.aborted))
+      await activeCheckPromise;
     if (disposed || !supported) return snapshot();
     if (!manual && !persisted.autoUpdate) return snapshot();
     if (activeRun) return snapshot();
@@ -540,7 +548,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       });
 
       const expectedRoot = `cutroom-${nextVersion}-linux-${arch}`;
-      const entries = await listTarEntries(archivePath);
+      const entries = await listTarEntries(archivePath, controller.signal);
       validateArchiveEntries(entries, expectedRoot);
 
       const extractDir = join(stagingDir, "extract");
