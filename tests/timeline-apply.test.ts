@@ -3505,6 +3505,31 @@ test("linked paste needs room for the whole J-cut sound span and skips locked or
   );
 });
 
+test("appended voices share a free track unless their audio overlaps", () => {
+  const state = timeline(
+    [clip("music", 1, 0, 120, { kind: "audio" })],
+    [{ index: 2, kind: "audio", locked: true }],
+  );
+  for (const second of [59, 60]) {
+    const source = [
+      clip("one", 0, 0, 60, { link: "first" }),
+      clip("two", 0, 60, 60, { link: "second" }),
+      clip("intro", 3, 0, 60, { kind: "audio", link: "first" }),
+      clip("answer", 4, second, 60, { kind: "audio", link: "second" }),
+    ];
+    const pasted = applyAll(
+      state,
+      [CommandSchema.parse({ type: "paste", clipboardId: "copy", at: 120 })],
+      { clipboards: new Map([["copy", source]]), newId: countingIds },
+    );
+    expect(positions(pasted)).toMatchObject({
+      music: [1, 0, 120],
+      "intro-2": [3, 120, 60],
+      "answer-2": [second === 60 ? 3 : 4, 120 + second, 60],
+    });
+  }
+});
+
 test("standalone audio paste keeps the same overwrite semantics as an audio drop", () => {
   const state = timeline([
     clip("sound", 1, 0, 30, { kind: "audio", hasAudio: true }),

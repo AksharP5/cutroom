@@ -767,7 +767,8 @@ export function createTimelineRoutes(
     >();
     const snapshots = new Map<string, ParsedComposition>();
     for (const command of batch.commands) {
-      if (command.type !== "paste") continue;
+      if (command.type !== "paste" || snapshots.has(command.clipboardId))
+        continue;
       const copied = clipboards.get(command.clipboardId);
       const snapshot =
         copies?.get(command.clipboardId) ??
@@ -792,13 +793,12 @@ export function createTimelineRoutes(
         snapshot.composition,
         composition,
       );
+      const selected = new Set(snapshot.clipIds);
       snapshots.set(command.clipboardId, {
         ...rebased,
         timeline: {
           ...rebased.timeline,
-          clips: rebased.timeline.clips.filter((clip) =>
-            snapshot.clipIds.includes(clip.id),
-          ),
+          clips: rebased.timeline.clips.filter((clip) => selected.has(clip.id)),
         },
       });
     }

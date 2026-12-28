@@ -1,4 +1,5 @@
 import { frameTime } from "./time";
+import { groupClips } from "./tailShift";
 import {
   framesAfterOut,
   framesBeforeIn,
@@ -2740,44 +2741,53 @@ function run(
       if (command.mode === "overwrite") {
         const pictures = added.filter((clip) => !isAudioKind(clip.kind));
         const sound = added.filter((clip) => isAudioKind(clip.kind));
-        const standalone = sound.filter(
-          (clip) =>
-            !pictures.some(
-              (picture) => clip.link !== null && picture.link === clip.link,
-            ),
-        );
-        // Place picture first. Sound routing reads its overwritten links from the input timeline.
-        for (const clip of pictures)
-          next = clearRange(
-            next,
-            clip.track,
-            clip.start,
-            clipEnd(clip),
-            fps,
-            mint,
-          );
-        // Keep the pasted group outside the cutter so it can never erase its own copies.
-        const placed = [...pictures, ...standalone];
-        for (const clip of standalone) {
-          next = clearRange(
-            next,
-            clip.track,
-            clip.start,
-            clipEnd(clip),
-            fps,
-            mint,
-          );
-        }
-        // A different composition may not have the copied picture or standalone audio tracks yet.
-        let tracks = normalizeTimeline({
-          ...timeline,
-          clips: [...next, ...placed],
-        }).tracks;
+        const byLink = groupClips(pictures, (picture) => picture.link);
+        const placed = [...pictures];
+        const linked: { clip: Clip; partners: Clip[] }[] = [];
         for (const clip of sound) {
-          const partners = clip.link
-            ? pictures.filter((picture) => picture.link === clip.link)
-            : [];
-          if (!partners.length) continue;
+          const partners = clip.link && byLink.get(clip.link);
+          if (partners) linked.push({ clip, partners });
+          else placed.push(clip);
+        }
+        // Keep the pasted group outside the cutter so it cannot erase its own copies.
+        const append = command.at >= (state?.contentEnd ?? maxClipEnd(clips));
+        if (!append)
+          for (const clip of placed)
+            next = clearRange(
+              next,
+              clip.track,
+              clip.start,
+              clipEnd(clip),
+              fps,
+              mint,
+            );
+        // A different composition may not have the picture or standalone audio tracks yet.
+        const base = [...next, ...placed];
+        let tracks = normalizeTimeline({ ...timeline, clips: base }).tracks;
+        // Past the last clip, consecutive linked voices all fit the same free
+        // track. Choose it once, still reserving music and respecting locks.
+        const first = linked[0];
+        if (
+          append &&
+          first &&
+          linked.every(
+            ({ clip, partners }, i) =>
+              (!i || clip.start >= clipEnd(linked[i - 1]!.clip)) &&
+              partners.some((picture) => picture.kind === "video"),
+          )
+        ) {
+          const routed = routePictureSound(
+            timeline,
+            { clips: base, tracks },
+            first.partners,
+            first.clip,
+            false,
+          );
+          for (const { clip } of linked)
+            base.push({ ...clip, track: routed.track });
+          return { ...timeline, tracks: routed.tracks, clips: base };
+        }
+        for (const { clip, partners } of linked) {
           const routed = routePictureSound(
             timeline,
             { clips: [...next, ...placed], tracks },
@@ -8057,8 +8067,9 @@ function slug(src: string, fallback: string): string {
 
 /** Snapshot a selection with its linked partners; copies must own their source bytes. */
 export function copyClips(timeline: Timeline, ids: readonly string[]): Clip[] {
+  const byId = new Map(timeline.clips.map((clip) => [clip.id, clip]));
   const named = ids.map((id) => {
-    const clip = timeline.clips.find((clip) => clip.id === id);
+    const clip = byId.get(id);
     if (!clip) throw new TimelineError("not_found", `No clip has id ${id}.`);
     return clip;
   });
