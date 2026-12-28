@@ -9,6 +9,7 @@ import {
 } from "../src/server/media/filmstrip";
 import { createMediaService } from "../src/server/media/service";
 import { projectFixture } from "./project-fixture";
+import { expectSdBlue, rgbAt } from "./media-pixel";
 
 async function ffmpeg(args: string[]) {
   const child = Bun.spawn(
@@ -39,30 +40,6 @@ async function spriteDims(path: string) {
   const out = (await new Response(child.stdout).text()).trim();
   expect(await child.exited).toBe(0);
   return out;
-}
-
-async function rgbAt(path: string, x: number, y: number) {
-  const child = Bun.spawn(
-    [
-      "ffmpeg",
-      "-nostdin",
-      "-v",
-      "error",
-      "-i",
-      path,
-      "-vf",
-      `crop=2:2:${x}:${y},format=rgb24`,
-      "-frames:v",
-      "1",
-      "-f",
-      "rawvideo",
-      "pipe:1",
-    ],
-    { stdout: "pipe", stderr: "ignore" },
-  );
-  const pixels = new Uint8Array(await new Response(child.stdout).arrayBuffer());
-  expect(await child.exited).toBe(0);
-  return [pixels[0]!, pixels[1]!, pixels[2]!] as const;
 }
 
 test("planFilmstripSheet chooses keyframe mode for dense GOPs and builds compact GOP-tail drops for long or mixed GOPs", () => {
@@ -263,9 +240,7 @@ process.exitCode = await child.exited;
       expect(calls60.length).toBeLessThanOrEqual(2);
       const sprite60 = (await media.sprite(project, res.key, 0))!;
       expect(await spriteDims(sprite60)).toBe("800,90");
-      const [r60, , b60] = await rgbAt(sprite60, 2 * 160 + 20, 45);
-      expect(b60).toBeGreaterThan(230);
-      expect(r60).toBeLessThan(20);
+      expectSdBlue(await rgbAt(sprite60, 2 * 160 + 20, 45));
 
       // 2. 4.17s GOP MP4 (25s = 13 tiles, partial 10x2 sheet)
       const g250 = join(project.path, "g250.mp4");
@@ -318,9 +293,7 @@ process.exitCode = await child.exited;
         [160 + 20, 45],
         [2 * 160 + 20, 90 + 45],
       ] as const) {
-        const [r, , b] = await rgbAt(sprite250, x, y);
-        expect(b).toBeGreaterThan(230);
-        expect(r).toBeLessThan(20);
+        expectSdBlue(await rgbAt(sprite250, x, y));
       }
     } finally {
       await media.dispose();
@@ -432,9 +405,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       const mkvSprite = (await media.sprite(project, mkvRes.key, 0))!;
       expect(await spriteDims(mkvSprite)).toBe("1280,90");
       for (const tile of [1, 5]) {
-        const [r, , b] = await rgbAt(mkvSprite, tile * 160 + 20, 45);
-        expect(b).toBeGreaterThan(230);
-        expect(r).toBeLessThan(20);
+        expectSdBlue(await rgbAt(mkvSprite, tile * 160 + 20, 45));
       }
 
       // All-intra VFR MP4 (no stss box): red through ~0.267s, then a ~2.633s gap until blue at 2.900s..5s.
@@ -571,9 +542,7 @@ process.exitCode = await child.exited;
       expect(calls[1]!.includes("-bsf:v")).toBe(false);
       const sprite = (await media.sprite(project, res.key, 0))!;
       expect(await spriteDims(sprite)).toBe("800,90");
-      const [r, , b] = await rgbAt(sprite, 2 * 160 + 20, 45);
-      expect(b).toBeGreaterThan(230);
-      expect(r).toBeLessThan(20);
+      expectSdBlue(await rgbAt(sprite, 2 * 160 + 20, 45));
     } finally {
       await media.dispose();
       await f.close();

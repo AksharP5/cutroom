@@ -18,6 +18,7 @@ import { encodePeaks } from "../src/server/media/peaks";
 import { createMediaService } from "../src/server/media/service";
 import { createMediaRoutes } from "../src/server/media/routes";
 import { projectFixture } from "./project-fixture";
+import { expectSdBlue, rgbAt } from "./media-pixel";
 
 async function ffmpeg(args: string[]) {
   const child = Bun.spawn(
@@ -196,6 +197,39 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
+  "a BT.709 video keeps its red when Media converts it to JPEG",
+  async () => {
+    const f = await fixture();
+    try {
+      await ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:size=640x360:rate=5:duration=1",
+        "-vf",
+        "scale=in_color_matrix=bt601:out_color_matrix=bt709,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        join(f.project.path, "red.mp4"),
+      ]);
+      const response = await ready(() =>
+        f.request(`${f.url}/thumbnail?path=red.mp4`),
+      );
+      expect(response.status).toBe(200);
+      const path = join(f.directory, "thumb.jpg");
+      await Bun.write(path, response);
+      const [red, green, blue] = await rgbAt(path, 80, 44);
+      expect(red).toBeGreaterThan(245);
+      expect(Math.max(green, blue)).toBeLessThan(10);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
   "precise frames reach a blue shot inside a two-second overview tile",
   async () => {
     const f = await fixture();
@@ -222,29 +256,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(response.headers.get("content-type")).toBe("image/jpeg");
       const imagePath = join(f.directory, "frame.jpg");
       await Bun.write(imagePath, response);
-      const decoder = Bun.spawn(
-        [
-          "ffmpeg",
-          "-v",
-          "error",
-          "-i",
-          imagePath,
-          "-vf",
-          "crop=2:2:0:0,format=rgb24",
-          "-frames:v",
-          "1",
-          "-f",
-          "rawvideo",
-          "pipe:1",
-        ],
-        { stdout: "pipe", stderr: "ignore" },
-      );
-      const pixel = new Uint8Array(
-        await new Response(decoder.stdout).arrayBuffer(),
-      );
-      expect(await decoder.exited).toBe(0);
-      expect(pixel[2]).toBeGreaterThan(230);
-      expect(pixel[0]).toBeLessThan(20);
+      expectSdBlue(await rgbAt(imagePath, 0, 0));
       const near = await f.request(`${f.url}/frame?path=shot.mp4&time=1.001`);
       expect(near.status).toBe(200);
       expect(near.headers.get("etag")).toBe(response.headers.get("etag"));
@@ -329,29 +341,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
         path,
         await ready(() => f.app.request(result.sheets[0]!.spriteUrl)),
       );
-      const decoder = Bun.spawn(
-        [
-          "ffmpeg",
-          "-v",
-          "error",
-          "-i",
-          path,
-          "-vf",
-          "crop=2:2:160:0,format=rgb24",
-          "-frames:v",
-          "1",
-          "-f",
-          "rawvideo",
-          "pipe:1",
-        ],
-        { stdout: "pipe", stderr: "ignore" },
-      );
-      const pixel = new Uint8Array(
-        await new Response(decoder.stdout).arrayBuffer(),
-      );
-      expect(await decoder.exited).toBe(0);
-      expect(pixel[2]).toBeGreaterThan(230);
-      expect(pixel[0]).toBeLessThan(20);
+      expectSdBlue(await rgbAt(path, 160, 0));
     } finally {
       await f.close();
     }
@@ -503,8 +493,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       );
       expect(await decoder.exited).toBe(0);
       for (const x of [160, 640, 1120]) {
-        expect(pixels[x * 3 + 2]).toBeGreaterThan(230);
-        expect(pixels[x * 3]).toBeLessThan(20);
+        expectSdBlue(pixels, x * 3);
       }
     } finally {
       await f.close();
@@ -634,8 +623,7 @@ process.exitCode=await child.exited;
         );
         expect(await decoder.exited).toBe(0);
         for (const offset of [160 * 3, 90 * 1600 * 3]) {
-          expect(pixels[offset + 2]).toBeGreaterThan(230);
-          expect(pixels[offset]).toBeLessThan(20);
+          expectSdBlue(pixels, offset);
         }
       }
     } finally {

@@ -70,6 +70,18 @@ export const PiecesSchema = z.object({
   end: z.number().positive(),
 });
 export type Pieces = z.infer<typeof PiecesSchema>;
+/** Keep the coded height: a rotated video can have a different display height. */
+export const VideoColourSchema = z.object({
+  height: z.number().optional(),
+  color_space: z.string().optional(),
+  color_primaries: z.string().optional(),
+  color_transfer: z.string().optional(),
+  color_range: z.string().optional(),
+});
+export const MediaProbeSchema = MediaInfoSchema.extend({
+  colour: VideoColourSchema.optional(),
+});
+
 export const MediaTaskSchema = z.object({
   kind: MediaKindSchema,
   source: z.string(),
@@ -80,7 +92,7 @@ export const MediaTaskSchema = z.object({
   /** The source's header as the server read it; a probe without one runs ffprobe itself. */
   header: z.string().optional(),
   copyAudio: z.boolean().optional(),
-  info: MediaInfoSchema.optional(),
+  info: MediaProbeSchema.optional(),
   time: z.number().nonnegative().optional(),
   ramp: RampTaskSchema.optional(),
   encoder: z.enum(["nvenc", "x264"]).optional(),
