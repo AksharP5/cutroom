@@ -1377,8 +1377,17 @@ export function attachPipeline(
     ) => {
       const target = compositor;
       if (!target) return;
-      const canPaint = () =>
-        !interrupted && isCurrent() && target.isAvailable();
+      const canPaint = () => {
+        if (interrupted || !isCurrent() || !target.isAvailable()) return false;
+        // A seek during decoding, shader linking or upload can leave the preview
+        // showing a newer picture. Only take over at the current resting frame.
+        if (usePipeline.getState().active) return true;
+        const latest = useTransport.getState();
+        return (
+          latest.frame === frame ||
+          (state.kind !== "stopped" && latest.state.kind !== "stopped")
+        );
+      };
       if (!canPaint()) return;
       blocked = () => ({ stage: "grade" });
       const baked = await textures;
@@ -1395,26 +1404,6 @@ export function attachPipeline(
         auditionAtDraw.hovered !== currentAudition.hovered
       )
         return;
-      // Taking over at rest, a picture for a playhead that has since moved would cover the
-      // preview's newer one. The draw already waiting shows the new playhead.
-      if (
-        state.kind === "stopped" &&
-        !usePipeline.getState().active &&
-        useTransport.getState().frame !== frame
-      )
-        return;
-      // Taking over during Play, the first picture decoded from a cold start is already behind
-      // the preview's. Skip it once: the next draw starts from the frames decoded on from it.
-      if (
-        playing &&
-        !usePipeline.getState().active &&
-        !skippedBehind &&
-        useTransport.getState().frame - frame > 1
-      ) {
-        skippedBehind = true;
-        return;
-      }
-      skippedBehind = false;
       // An opaque full-frame shot without its own grade needs no intermediate copy.
       const single = effects?.[0];
       const fused =
@@ -1512,9 +1501,21 @@ export function attachPipeline(
           );
         if (!canPaint()) return;
         if (!overlay.isAvailable()) return stop(contextLost);
-        aboveDrawn = upper.length > 0;
-        aboveCanvas.hidden = !aboveDrawn;
       }
+      // Taking over during Play, the first picture decoded from a cold start is already behind
+      // the preview's. Skip it once: the next draw starts from the frames decoded on from it.
+      if (
+        playing &&
+        !usePipeline.getState().active &&
+        !skippedBehind &&
+        useTransport.getState().frame - frame > 1
+      ) {
+        skippedBehind = true;
+        return;
+      }
+      skippedBehind = false;
+      aboveDrawn = upper.length > 0;
+      aboveCanvas.toggleAttribute("hidden", !aboveDrawn);
       directCanvas.toggleAttribute("hidden", !direct);
       still =
         state.kind === "stopped" && !standIn
