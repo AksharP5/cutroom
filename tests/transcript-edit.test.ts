@@ -236,14 +236,16 @@ test("a script cut is a ripple delete of the words' frames, one undo step, and r
           wordIds: ["three", "four"],
           action,
           expectedWordsVersion: before.wordsVersion,
-          positionsOnly: true,
+          positionsOnly: action === "cut" ? "runs" : true,
         },
       );
       expect(response.status).toBe(200);
       const changes = transcriptChangesSchema(before).parse(
         await response.json(),
       );
-      expect(changes.words).toEqual((await readScript()).words);
+      const current = await readScript();
+      expect(changes.words).toEqual(current.words);
+      expect(changes.clips).toEqual(current.clips);
     };
     const timeline = async () =>
       TimelineViewSchema.parse(
@@ -1721,10 +1723,22 @@ test("word seeking follows outside trims and playback-rate changes, and restorin
     ]);
     expect(current.duration).toBe(7);
     // The clip plays on from earlier at its own rate; "two" stays cut, and the rest ripple later.
-    const { value: restored } = await service.cutWords(project, transcript.id, {
-      wordIds: ["one"],
-      action: "restore",
-    });
+    const response = await fixture.request(
+      `/projects/${project.id}/transcripts/${transcript.id}/cuts`,
+      "POST",
+      {
+        wordIds: ["one"],
+        action: "restore",
+        expectedWordsVersion: current.wordsVersion,
+        positionsOnly: "runs",
+      },
+    );
+    const restored = transcriptChangesSchema(current).parse(
+      await response.json(),
+    );
+    expect(restored.words).toEqual(
+      (await service.list(project)).transcripts[0]!.words,
+    );
     expect(restored.words.map((word) => word.timelineStart)).toEqual([
       5,
       null,
@@ -2790,10 +2804,22 @@ test("a Script cut of a thousand separate stretches is one edit, and one past th
     );
     expect(await readFile(index, "utf8")).toBe(before);
 
-    await service.cutWords(project, transcript.id, {
-      action: "cut",
-      wordIds: odd.slice(0, 1001),
-    });
+    const reply = await fixture.request(
+      `/projects/${project.id}/transcripts/${transcript.id}/cuts`,
+      "POST",
+      {
+        action: "cut",
+        wordIds: odd.slice(0, 1001),
+        expectedWordsVersion: transcript.wordsVersion,
+        positionsOnly: "runs",
+      },
+    );
+    const edited = transcriptChangesSchema(transcript).parse(
+      await reply.json(),
+    );
+    const current = (await service.list(project)).transcripts[0]!;
+    expect(edited.words).toEqual(current.words);
+    expect(edited.clips).toEqual(current.clips);
     const cut = await readFile(index, "utf8");
     expect((await lanes()).sound).toHaveLength(1002);
     const history = (step: "undo" | "redo") =>
