@@ -179,14 +179,16 @@ function JobProgress({
   const [now, setNow] = useState(Date.now());
   const active = exportActive(job);
   const angle = angleProgress(job);
+  const queued = job.stage === "Queued" && job.status === "rendering";
   useEffect(() => {
-    if (!active) return;
+    if (!active || queued) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [active]);
+  }, [active, queued]);
   const elapsed = (job.finishedAt ?? now) - job.startedAt;
   const remaining = job.status === "rendering" ? job.estimate : null;
-  const percent = job.progress === null ? null : Math.floor(job.progress);
+  const percent =
+    queued || job.progress === null ? null : Math.floor(job.progress);
   const stageFrames =
     active &&
     job.stageProgress?.code !== "process_audio" &&
@@ -207,11 +209,13 @@ function JobProgress({
           <span>
             {job.status === "cancelling"
               ? "Stopping and removing partial output"
-              : job.status === "complete"
-                ? "Finished"
-                : angle
-                  ? `${angle} · ${job.stage}`
-                  : job.stage}
+              : queued
+                ? "Waiting for the current export to finish"
+                : job.status === "complete"
+                  ? "Finished"
+                  : angle
+                    ? `${angle} · ${job.stage}`
+                    : job.stage}
           </span>
           {stageFrames && !stageCounts && (
             <span className="export-progress-frames mono">{stageFrames}</span>
@@ -233,18 +237,20 @@ function JobProgress({
           <span style={{ transform: `scaleX(${percent / 100})` }} />
         </div>
       )}
-      <div className="export-clock mono">
-        <span>
-          {job.status === "complete"
-            ? `Took ${humanDuration(elapsed)}`
-            : `${humanDuration(elapsed)} so far`}
-        </span>
-        {remaining && (
+      {!queued && (
+        <div className="export-clock mono">
           <span>
-            {`about ${humanDuration(remaining.milliseconds)} left in this step`}
+            {job.status === "complete"
+              ? `Took ${humanDuration(elapsed)}`
+              : `${humanDuration(elapsed)} so far`}
           </span>
-        )}
-      </div>
+          {remaining && (
+            <span>
+              {`about ${humanDuration(remaining.milliseconds)} left in this step`}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -274,15 +280,21 @@ export function ExportControl({
   const resolveOutcome = useExport((state) => state.resolveExports[projectId]);
   const resolving = resolveJob !== null || resolveOutcome === "working";
   const active = resolving || exportActive(job);
-  const observedProject =
-    job && (exportActive(job) || checkingExport(job))
-      ? job.projectId
-      : ready
-        ? projectId
-        : null;
+  const previous =
+    job &&
+    job.projectId !== projectId &&
+    (exportActive(job) || checkingExport(job))
+      ? job
+      : null;
+  const previousId = previous?.jobId;
+  const previousProject = previous?.projectId;
   useEffect(() => {
-    if (observedProject) return observeExports(observedProject);
-  }, [observedProject]);
+    if (ready) return observeExports(projectId);
+  }, [ready, projectId]);
+  useEffect(() => {
+    if (previousProject && previousId)
+      return observeExports(previousProject, previousId);
+  }, [previousProject, previousId]);
   useEffect(() => {
     const { job } = useExport.getState();
     if (job && !exportActive(job) && job.projectId !== projectId)
@@ -294,7 +306,9 @@ export function ExportControl({
   const show = () => setDialog("open");
   const capture = () => void captureFrame(projectId);
   const progress = resolving ? measuredProgress(resolveJob) : job?.progress;
-  const percent = active && progress != null ? Math.floor(progress) : null;
+  const queued = active && (resolving ? resolveJob : job)?.stage === "Queued";
+  const percent =
+    active && !queued && progress != null ? Math.floor(progress) : null;
   const angle = resolving ? undefined : angleProgress(job);
   const failed =
     !active && (job?.status === "failed" || resolveOutcome instanceof Error);
@@ -316,19 +330,21 @@ export function ExportControl({
         className="edit-export export-indicator"
         aria-haspopup="dialog"
         aria-label={
-          active
-            ? [
-                "Exporting",
-                angle && `${angle} ·`,
-                percent !== null && `${percent}%`,
-              ]
-                .filter(Boolean)
-                .join(" ")
-            : complete
-              ? (partial ?? "Export complete")
-              : failed
-                ? "Export failed"
-                : "Export"
+          queued
+            ? "Export queued"
+            : active
+              ? [
+                  "Exporting",
+                  angle && `${angle} ·`,
+                  percent !== null && `${percent}%`,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+              : complete
+                ? (partial ?? "Export complete")
+                : failed
+                  ? "Export failed"
+                  : "Export"
         }
         data-active={active || undefined}
         data-failed={failed || undefined}
@@ -337,7 +353,7 @@ export function ExportControl({
       >
         {active ? (
           <span className="export-indicator-active">
-            <span>{angle ?? "Exporting"}</span>
+            <span>{queued ? "Queued" : (angle ?? "Exporting")}</span>
             {percent !== null && (
               <span className="export-indicator-percent mono">{percent}%</span>
             )}
@@ -367,7 +383,10 @@ export function ExportControl({
             transport.seek(frame);
             setDialog("hidden");
           }}
-          onSetup={() => useExport.setState({ job: null, controlError: "" })}
+          onSetup={() => {
+            useExport.setState({ job: null, controlError: "" });
+            useWorkspace.setState({ exporting: false });
+          }}
           onClose={(resolving) => {
             const job = useExport.getState().job;
             setDialog(
@@ -1721,9 +1740,11 @@ function ExportDialog({
                     <div role="status" className="export-result">
                       {job.status === "complete"
                         ? savedAs
-                        : job.angles
-                          ? "Export stopped. Finished files were kept."
-                          : "Export cancelled. Partial output removed."}
+                        : job.stage === "Queued"
+                          ? "Export removed from the queue."
+                          : job.angles
+                            ? "Export stopped. Finished files were kept."
+                            : "Export cancelled. Partial output removed."}
                     </div>
                   )}
                 {job.status !== "complete" && job.captureNotes && (
@@ -1806,7 +1827,11 @@ function ExportDialog({
                       );
                     }}
                   >
-                    {stopping === resolveJob.jobId ? "Stopping" : "Stop"}
+                    {stopping === resolveJob.jobId
+                      ? "Stopping"
+                      : resolveJob.stage === "Queued"
+                        ? "Remove from queue"
+                        : "Stop"}
                   </button>
                 )}
                 <button
@@ -1826,8 +1851,21 @@ function ExportDialog({
                     disabled={!job.jobId || job.status === "cancelling"}
                     onClick={() => void cancelExport()}
                   >
-                    {job.status === "cancelling" ? "Stopping" : "Stop"}
+                    {job.status === "cancelling"
+                      ? "Stopping"
+                      : job.stage === "Queued"
+                        ? "Remove from queue"
+                        : "Stop"}
                   </button>
+                  {job.projectId !== projectId && (
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={resetScene}
+                    >
+                      Export this project
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="secondary-button"

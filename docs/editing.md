@@ -73,6 +73,8 @@ If several ranges need whole-frame capture because a crop falls between pixels, 
 
 MOV, WebM and GIF leave areas the composition doesn't draw transparent. Hide or remove full-frame background clips to export a transparent title or overlay. MP4 and WebM offer Draft, Standard and High quality. Export at the composition's size or at a compatible 1080p or 4K size. Frame rate can match the composition or use 24, 25, 30 or 60 fps; changing it keeps the times set by In and Out.
 
+You can keep editing and start an export in another project while the first one renders. If the dialog shows the other project's progress, choose **Export this project**. Each project can have one active export. **Queued** means it will start automatically when the renderer is free. **Remove from queue** leaves the running export alone. If you change a queued timeline or its source files, start a new export after the edit. Cutroom checks for changes before rendering a queued job.
+
 Progress names the current step. A time estimate, when shown, covers that step, not the whole export. The dialog keeps its place while an export runs: its top edge stays put, and Stop sits on the left, away from where you clicked to start. **Hide** closes the dialog and keeps the export running.
 
 You can open a finished MP4, MOV or WebM while Cutroom checks the saved file. The dialog shows the dimensions and frame rate it read, compares the decoded frame count with the exported range and reports whether picture and sound start at zero. That checks timestamps, not lip sync.

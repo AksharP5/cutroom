@@ -19,6 +19,7 @@ import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import { encoderJobOptions } from "@hyperframes/studio-server/encoder-options";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import type { RenderRequestOptions } from "@hyperframes/producer";
+import { ExportQueue } from "../exportQueue";
 import { browserExecutable } from "./render";
 import { diagnostics, renderFailure } from "./renderFailure";
 import { checkExport } from "./exportCheck";
@@ -562,11 +563,12 @@ function renderAngles(
     job.finishedAt = Date.now();
     announce(job);
   })();
-  return job;
+  return { state: job, task: finished };
 }
 
 /** Producer runs in Node because its HTTP adapter changes globals that Bun's API server owns. */
 export function createRenderWorkers(configuration: {
+  queue?: ExportQueue;
   /** Holds each export's working files. Keep it off RAM-backed /tmp. */
   scratchDir: string;
   legacyScratchDir?: string;
@@ -636,6 +638,7 @@ export function createRenderWorkers(configuration: {
   startupTimeoutMs?: number;
   removeScratch?: (path: string) => Promise<void>;
 }) {
+  const queue = configuration.queue ?? new ExportQueue();
   const jobs = new Map<string, RenderState>();
   let gpu: Promise<boolean> | undefined;
   const remove = configuration.removeScratch ?? removeRenderScratch;
@@ -676,8 +679,12 @@ export function createRenderWorkers(configuration: {
         jobs.delete(id);
     }
   };
-  const active = () =>
-    [...jobs.values()].find((job) => job.status === "rendering");
+  const active = (projectId?: string) =>
+    [...jobs.values()].find(
+      (job) =>
+        job.status === "rendering" &&
+        (projectId === undefined || job.projectId === projectId),
+    );
   const closing = new AbortController();
   let checking = Promise.resolve();
   function queueCheck(
@@ -705,6 +712,7 @@ export function createRenderWorkers(configuration: {
   };
   const worker = {
     run(
+      turn: ReturnType<ExportQueue["reserve"]> | undefined,
       options: RenderOptions | SoundOptions,
       output: ExportRequest | undefined,
       packageLayer: boolean,
@@ -845,7 +853,7 @@ export function createRenderWorkers(configuration: {
             : undefined,
         cancel,
       };
-      const started = performance.now();
+      let started = performance.now();
       const publish = async (
         delivery: string,
         files: { staged: string; path: string }[],
@@ -879,6 +887,13 @@ export function createRenderWorkers(configuration: {
         state.stage = "Finished";
       };
       task = (async () => {
+        if (turn?.waiting) {
+          state.stage = "Queued";
+          await turn.wait(cancellation.signal);
+          if (isCancelling()) return;
+          started = performance.now();
+          state.stage = "Preparing";
+        }
         if (problem) throw new Error(problem);
         const node = Bun.which("node");
         if (!node)
@@ -1510,7 +1525,7 @@ export function createRenderWorkers(configuration: {
             await errors;
             const cleanup: Promise<unknown>[] = [];
             // Cleanup touches only what this job made; the destination is the user's once linked.
-            if (metadataPath && (isCancelling() || failure))
+            if (!turn?.waiting && metadataPath && (isCancelling() || failure))
               cleanup.push(rm(metadataPath, { force: true }));
             if (scratch) cleanup.push(remove(scratch));
             if (matteCleanup) cleanup.push(matteCleanup());
@@ -1598,6 +1613,10 @@ export function createRenderWorkers(configuration: {
       );
     },
     active,
+    running: () =>
+      [...jobs.values()].filter(
+        (job) => !job.packageLayer && job.status === "rendering",
+      ),
     /** Whether NVENC works, probed once. False when the server keeps exports on the CPU. */
     gpuAvailable: () =>
       configuration.gpu
@@ -1616,15 +1635,24 @@ export function createRenderWorkers(configuration: {
     ): RenderState {
       if (closing.signal.aborted)
         throw new HttpError(503, "The renderer is shutting down.");
-      const running = active();
+      const running = active(options.project.id);
       if (running)
         throw new HttpError(
           409,
-          `Export "${running.name}" to "${basename(running.outputPath)}" is running. Please wait for it to finish or cancel it with export_cancel using jobId "${running.id}".`,
+          `Export "${running.name}" to "${basename(running.outputPath)}" is ${running.stage === "Queued" ? "queued" : "running"}. Please wait for it to finish or cancel it with export_cancel using jobId "${running.id}".`,
         );
-      const state = output?.passes?.length
-        ? renderAngles(options, output, output.passes, announce, worker.run)
-        : worker.run(options, output, packageLayer, announce).state;
+      // The parent Resolve package already owns the renderer for these layers.
+      const turn = packageLayer
+        ? undefined
+        : queue.reserve(
+            options.project.id,
+            options.composition ?? "index.html",
+          );
+      const run = worker.run.bind(worker, turn);
+      const { state, task } = output?.passes?.length
+        ? renderAngles(options, output, output.passes, announce, run)
+        : run(options, output, packageLayer, announce);
+      if (turn) void task.then(turn.release, turn.release);
       prune();
       jobs.set(options.jobId, state);
       announce(state);

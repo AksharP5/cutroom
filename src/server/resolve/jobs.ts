@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { HttpError } from "../../shared/errors";
+import type { ExportQueue } from "../exportQueue";
 import type { ResolveExport, ResolveExportJob } from "../../shared/export";
 
 type ResolveJob = {
@@ -16,9 +17,9 @@ type ResolveJobControl = {
   update: (stage: string, progress?: number) => void;
 };
 
-export function createResolveJobs() {
+export function createResolveJobs(queue: ExportQueue) {
   const jobs = new Map<string, ResolveJob>();
-  let running: ResolveJob | undefined;
+  const running = new Map<string, ResolveJob>();
   let closing = false;
   const prune = () => {
     for (const [id, { state }] of jobs) {
@@ -27,7 +28,7 @@ export function createResolveJobs() {
     }
   };
   return {
-    active: () => running,
+    active: (projectId: string) => running.get(projectId),
     get(jobId: string) {
       prune();
       return jobs.get(jobId);
@@ -47,13 +48,14 @@ export function createResolveJobs() {
       if (closing) throw new HttpError(503, "The renderer is shutting down.");
       prune();
       const cancel = new AbortController();
+      const turn = queue.reserve(projectId, composition);
       const state: ResolveExportJob = {
         jobId: randomUUID(),
         projectId,
         name,
         format: "resolve",
         status: "rendering",
-        stage: "Preparing Resolve export",
+        stage: turn.waiting ? "Queued" : "Preparing Resolve export",
         progress: 0,
         outputPath: null,
         error: null,
@@ -61,9 +63,15 @@ export function createResolveJobs() {
         finishedAt: null,
       };
       const done = (async () => {
-        // Acknowledging admission does not wait for source probing, copying, or rendering.
-        await Bun.sleep(0);
         try {
+          if (turn.waiting) {
+            await turn.wait(cancel.signal);
+            state.stage = "Preparing Resolve export";
+          } else {
+            // Acknowledge admission before probing, copying or rendering.
+            await Bun.sleep(0);
+          }
+          cancel.signal.throwIfAborted();
           const result = await exportPackage({
             jobId: state.jobId,
             signal: cancel.signal,
@@ -90,7 +98,8 @@ export function createResolveJobs() {
           throw error;
         } finally {
           state.finishedAt = Date.now();
-          running = undefined;
+          running.delete(projectId);
+          turn.release();
         }
       })();
       // MCP callers poll state. The dialog still awaits the same job's final package.
@@ -105,12 +114,12 @@ export function createResolveJobs() {
         },
       };
       jobs.set(state.jobId, job);
-      running = job;
+      running.set(projectId, job);
       return job;
     },
     async close() {
       closing = true;
-      await running?.cancel();
+      await Promise.all([...running.values()].map((job) => job.cancel()));
     },
   };
 }

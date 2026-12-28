@@ -143,6 +143,7 @@ import { placedCaptions, transcriptCues } from "../captions/project";
 import { formatSubtitles } from "../captions/subtitles";
 import { exportResolve } from "../resolve/export";
 import { createResolveJobs } from "../resolve/jobs";
+import { ExportQueue } from "../exportQueue";
 import {
   isScene,
   layerHtml,
@@ -760,7 +761,27 @@ export function createHyperframesApi(
   const thumbnails = createThumbnailRenderer();
   const renderIndex = createRenderIndex();
   let openWindows = 0;
+  // A delayed render must not combine the requested range and sidecars with a later edit.
+  const queue = new ExportQueue(async (id, composition) => {
+    const project = await store.get(id);
+    const [source, document, dependencies] = await Promise.all([
+      readSource(project, composition),
+      store.document(project),
+      previewDependencies(project.path, composition),
+    ]);
+    if (dependencies === null)
+      throw new Error(
+        "Could not verify the queued export's files. Check the project and export again.",
+      );
+    return JSON.stringify([
+      source.version,
+      document.timelines[composition],
+      trackMixStamp(document),
+      dependencies,
+    ]);
+  });
   const renders = createRenderWorkers({
+    queue,
     ...renderCacheConfig(),
     releaseMemory: () => thumbnails.release(),
     prepareMattes: async ({ projectId, ...input }) =>
@@ -815,14 +836,14 @@ export function createHyperframesApi(
       };
     },
   });
-  const resolveJobs = createResolveJobs();
+  const resolveJobs = createResolveJobs(queue);
   const resolveScope = new AsyncLocalStorage<string>();
-  const checkResolveJob = () => {
-    const job = resolveJobs.active()?.state;
+  const checkResolveJob = (projectId: string) => {
+    const job = resolveJobs.active(projectId)?.state;
     if (job && job.jobId !== resolveScope.getStore())
       throw new HttpError(
         409,
-        `Export "${job.name}" is running. Wait for it or cancel it with export_cancel using jobId "${job.jobId}".`,
+        `Export "${job.name}" is ${job.stage === "Queued" ? "queued" : "running"}. Wait for it or cancel it with export_cancel using jobId "${job.jobId}".`,
       );
   };
   const exportRequest = new AsyncLocalStorage<ExportRequest>();
@@ -954,12 +975,12 @@ export function createHyperframesApi(
             ? 'In and Out are marked, and a DaVinci Resolve export covers the whole timeline. Pass range: "timeline" to export all of it, or choose another format to export In to Out.'
             : 'A DaVinci Resolve export covers the whole timeline. Pass range: "timeline", or choose another format to export a range.',
         );
-      checkResolveJob();
-      const running = renders.active();
+      checkResolveJob(project.id);
+      const running = renders.active(project.id);
       if (running)
         throw new HttpError(
           409,
-          `Export "${running.name}" is running. Wait for it or cancel it with export_cancel using jobId "${running.id}".`,
+          `Export "${running.name}" is ${running.stage === "Queued" ? "queued" : "running"}. Wait for it or cancel it with export_cancel using jobId "${running.id}".`,
         );
       const requestUrl = c.req.url;
       // Authorization belongs to the admitted package, including layers after the client leaves.
@@ -1491,7 +1512,7 @@ export function createHyperframesApi(
         ".cutroom/cache/loudness",
         true,
       );
-      checkResolveJob();
+      checkResolveJob(project.id);
       const job = renders.start(
         {
           project: { id: project.id, dir: project.path, title: project.name },
@@ -2128,7 +2149,7 @@ export function createHyperframesApi(
       });
     },
     startRender: (options) => {
-      checkResolveJob();
+      checkResolveJob(options.project.id);
       return renders.start(
         options,
         exportRequest.getStore(),
@@ -3728,11 +3749,9 @@ export function createHyperframesApi(
     c.header("Cache-Control", "no-store");
     return c.json({ available: await renders.gpuAvailable() });
   });
-  // One export runs at a time across projects, so any editor can find and control it.
   api.get("/export-jobs", (c) => {
     c.header("Cache-Control", "no-store");
-    const job = renders.active();
-    return c.json({ jobs: job ? [snapshot(job)] : [] });
+    return c.json({ jobs: renders.running().map(snapshot) });
   });
   api.get("/render/:jobId", async (c) => {
     c.header("Cache-Control", "no-store");
@@ -3871,19 +3890,15 @@ export function createHyperframesApi(
     checkPlacement: ((target, page, ...args) =>
       timingDocuments.get(page)?.placement?.check(target, page, ...args) ??
       Promise.resolve(undefined)) satisfies PlacementCheck,
-    /** The export running for this project, if any. One export runs at a time across projects. */
+    /** A queued export also keeps its project and server alive. */
     runningExport(projectId: string) {
-      const packageJob = resolveJobs.active();
-      if (packageJob?.state.projectId === projectId) return packageJob;
-      const job = renders.active();
-      return job?.projectId === projectId ? job : undefined;
+      return resolveJobs.active(projectId) ?? renders.active(projectId);
     },
     subscribeExports(
       projectId: string,
       listener: (job: ReturnType<typeof snapshot> | ResolveExportJob) => void,
     ) {
-      let current = renders.active();
-      if (current?.projectId !== projectId) current = undefined;
+      let current = renders.active(projectId);
       const notify = (job: NonNullable<ReturnType<typeof renders.get>>) => {
         if (job.projectId !== projectId) return;
         if (job.status === "rendering") current = job;
@@ -3895,8 +3910,8 @@ export function createHyperframesApi(
       if (current) notify(current);
       let packageJob: ResolveExportJob | undefined;
       const followPackage = () => {
-        const running = resolveJobs.active()?.state;
-        if (running?.projectId === projectId) packageJob = running;
+        const running = resolveJobs.active(projectId)?.state;
+        if (running) packageJob = running;
         if (!packageJob) return;
         listener(packageJob);
         if (packageJob.status !== "rendering") packageJob = undefined;
@@ -3974,8 +3989,7 @@ export function createHyperframesApi(
       for (const cancel of pendingSettles.values()) cancel();
       watchers.clear();
       pendingSettles.clear();
-      await resolveJobs.close();
-      await renders.cancelAll();
+      await Promise.all([resolveJobs.close(), renders.cancelAll()]);
       await receipts.close();
       await thumbnails.close();
       await linter.close();
