@@ -271,6 +271,7 @@ export type SourceMap = { c: number; tau: number; zero: number };
 export type StoredSource = { mediaStart: number; offset?: number };
 
 export function decimalFraction(value: string | number): ExactTime {
+  if (value === 1 || value === "1") return ONE;
   const [decimal = "", exponent] = String(value)
     .trim()
     .toLowerCase()
@@ -447,15 +448,16 @@ type Line =
   | { kind: "ramp"; rate: Ramp; curveZero: ExactTime };
 type IndexWindow = { start: bigint; end: bigint };
 
+type SourceLine = SourceMap & { line: Line };
+
 export type Piece = Placement &
-  SourceMap & {
+  SourceLine & {
     id: string;
     src: string;
     curve: Curve;
     frames: IndexWindow;
     samples: IndexWindow;
     loop: Loop | null;
-    line: Line;
   };
 
 function lineAt(line: Line, zero: number, position: ExactTime): SourceTime {
@@ -463,6 +465,26 @@ function lineAt(line: Line, zero: number, position: ExactTime): SourceTime {
   if (line.kind === "exact")
     return add(micros(zero), multiply(line.rate, elapsed));
   return zero / Number(MICROS) + sourceTimeAt(line.rate, secondsOf(elapsed));
+}
+
+/** A clip's unwrapped source clock, before cutting it into output frames or audio samples. */
+export function sourceLine(
+  stored: StoredSource,
+  curve: Curve,
+  start: ExactTime,
+  fps: Fps,
+  anchor = start,
+): SourceLine {
+  const map = decode(stored, curve, start, fps);
+  const at = frames(map.c, fps);
+  const zero = map.tau ? add(at, micros(map.tau)) : at;
+  const curveZero =
+    anchor === start ? zero : add(subtract(anchor, start), zero);
+  const line: Line =
+    typeof curve === "object"
+      ? { kind: "ramp", rate: curve, curveZero }
+      : { kind: "exact", rate: decimalFraction(curve), curveZero };
+  return { ...map, line };
 }
 
 export function resolvePiece(
@@ -481,20 +503,12 @@ export function resolvePiece(
     played = edge,
     curve,
   } = media;
-  const map = decode(media.stored, curve, local.start, ownFps);
   // A trimmed mount restarts a loop at the played edge with its original in-point.
   const anchor = media.loop ? played.start : edge.start;
-  const curveZero = add(
-    subtract(anchor, local.start),
-    add(frames(map.c, ownFps), micros(map.tau)),
-  );
-  const line: Line =
-    typeof curve === "object"
-      ? { kind: "ramp", rate: curve, curveZero }
-      : { kind: "exact", rate: decimalFraction(curve), curveZero };
+  const map = sourceLine(media.stored, curve, local.start, ownFps, anchor);
   let loop: Loop | null = null;
   if (media.loop) {
-    const start = lineAt(line, map.zero, anchor);
+    const start = lineAt(map.line, map.zero, anchor);
     if (typeof start === "number") {
       const length =
         playableEnd === undefined ? 0 : secondsOf(playableEnd) - start;
@@ -517,7 +531,6 @@ export function resolvePiece(
     played,
     ...map,
     curve,
-    line,
     loop,
     frames: {
       start: firstFrame(played.start, rootFps),
@@ -596,7 +609,7 @@ export const curvePosition = (piece: Piece, curveTime: number) =>
   add(piece.line.curveZero, decimalFraction(curveTime));
 
 /** Curve seconds at a source time in seconds, on the unwrapped, monotone line. */
-function curveSecondsAt({ line, zero }: Piece, source: number) {
+function curveSecondsAt({ line, zero }: SourceLine, source: number) {
   const elapsed = source - zero / Number(MICROS);
   return line.kind === "exact"
     ? (elapsed * Number(line.rate.d)) / Number(line.rate.n)
@@ -611,7 +624,10 @@ export const secondsAtSource = (piece: Piece, source: number) =>
   secondsOf(piece.line.curveZero) + curveSecondsAt(piece, source);
 
 /** Timeline position at a source time on the unwrapped, monotone line. */
-export function positionAtSource(piece: Piece, source: SourceTime): ExactTime {
+export function positionAtSource(
+  piece: SourceLine,
+  source: SourceTime,
+): ExactTime {
   const { line } = piece;
   if (typeof source === "number")
     return add(line.curveZero, decimalFraction(curveSecondsAt(piece, source)));
