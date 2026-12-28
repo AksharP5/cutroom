@@ -33,6 +33,7 @@ import {
   sweepStaleInstallTemps,
   validateArchiveEntries,
 } from "../src/desktop/updater";
+import { waitFor } from "./history/waitFor";
 import { reservePort } from "./reserve-port";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
@@ -778,6 +779,7 @@ test("a download that is cut off says so, and what to do next", async () => {
   });
   const archiveName = `cutroom-0.1.3-linux-${process.arch}.tar.gz`;
   let online = true;
+  const cutOff = Promise.withResolvers<void>();
   const feedServer = createHttpServer((request, response) => {
     const origin = `http://${request.headers.host}`;
     if (!online) return void response.destroy();
@@ -797,7 +799,8 @@ test("a download that is cut off says so, and what to do next", async () => {
     if (request.url === "/sha")
       return void response.end(`${"0".repeat(64)}  ${archiveName}\n`);
     response.writeHead(200, { "Content-Length": 1_000_000 });
-    response.write(Buffer.alloc(100_000), () => response.destroy());
+    response.write(Buffer.alloc(100_000));
+    void cutOff.promise.then(() => response.destroy());
   });
   await new Promise<void>((done) => feedServer.listen(0, "127.0.0.1", done));
   try {
@@ -811,12 +814,24 @@ test("a download that is cut off says so, and what to do next", async () => {
       isPackaged: true,
     });
     await updater.init();
-    expect(await updater.checkNow()).toMatchObject({
+    const check = updater.checkNow();
+    try {
+      await waitFor(() =>
+        expect(updater.getState().download).toEqual({
+          received: 100_000,
+          total: 1_000_000,
+        }),
+      );
+    } finally {
+      cutOff.resolve();
+    }
+    expect(await check).toMatchObject({
       status: "error",
       availableVersion: "0.1.3",
       error:
         "The download stopped before it finished. Check your connection, then choose Check now to try again.",
     });
+    expect(updater.getState().download).toBeUndefined();
     online = false;
     expect(await updater.checkNow()).toMatchObject({
       status: "error",

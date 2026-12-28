@@ -201,6 +201,52 @@ const folderGone = (projectId: string) =>
     (error: unknown) => error instanceof ApiError && error.status === 404,
   );
 
+function DownloadProgress() {
+  const [progress, setProgress] = useState<DesktopUpdateState["download"]>();
+  // Read progress only while Settings is visible. Broadcasting each chunk would
+  // update the whole editor during an automatic download.
+  useEffect(() => {
+    const updates = window.cutroomDesktop?.updates;
+    if (!updates) return;
+    let active = true;
+    let timer: number;
+    const read = async () => {
+      const state = await updates.getState().catch(() => null);
+      if (!active) return;
+      if (state) setProgress(state.download);
+      timer = window.setTimeout(read, 500);
+    };
+    void read();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+  if (!progress?.received) return null;
+  const { received, total } = progress;
+  const percent =
+    total && received <= total
+      ? Math.floor((received * 100) / total)
+      : undefined;
+  const label =
+    percent !== undefined
+      ? `${percent}%`
+      : received < 1_000_000
+        ? "<1 MB"
+        : `${Math.floor(received / 1_000_000)} MB`;
+  return (
+    <span
+      role="progressbar"
+      aria-label="Update download"
+      aria-valuenow={percent}
+      aria-valuetext={label}
+    >
+      {" · "}
+      {label}
+    </span>
+  );
+}
+
 function updateStatus({
   status,
   availableVersion,
@@ -211,8 +257,12 @@ function updateStatus({
       return "Checking…";
     case "downloading":
       return availableVersion
-        ? `Downloading ${availableVersion}…`
+        ? `Downloading ${availableVersion}`
         : "Downloading…";
+    case "preparing":
+      return availableVersion
+        ? `Preparing ${availableVersion}…`
+        : "Preparing update…";
     case "ready":
       return availableVersion && `${availableVersion} ready`;
     case "error":
@@ -874,7 +924,8 @@ export function App() {
     desktopUpdate?.status === "ready" ? desktopUpdate.availableVersion : null;
   const checkingUpdate =
     desktopUpdate?.status === "checking" ||
-    desktopUpdate?.status === "downloading";
+    desktopUpdate?.status === "downloading" ||
+    desktopUpdate?.status === "preparing";
   const reportUpdateIssue = (error: unknown, waiting = false) => {
     const message = error instanceof Error ? error.message : String(error);
     if (dialog === "settings") setUpdateIssue({ message, waiting });
@@ -1539,8 +1590,11 @@ export function App() {
                 <div className="settings-row">
                   <span className="settings-agent-info">
                     <span>Version {desktopUpdate.currentVersion}</span>
-                    <span className="settings-agent-status" role="status">
-                      {updateStatus(desktopUpdate)}
+                    <span className="settings-agent-status">
+                      <span role="status">{updateStatus(desktopUpdate)}</span>
+                      {desktopUpdate.status === "downloading" && (
+                        <DownloadProgress />
+                      )}
                     </span>
                   </span>
                   {readyVersion ? (
