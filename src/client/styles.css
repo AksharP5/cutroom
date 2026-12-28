@@ -4024,6 +4024,11 @@ button.chat-steps[data-finished]:hover {
   overflow-y: auto;
   padding: 0 var(--space-3);
 }
+.file-page {
+  content-visibility: auto;
+  contain-intrinsic-block-size: calc(var(--size-row) * var(--rows));
+  overflow-clip-margin: 4px;
+}
 .file-row {
   display: flex;
   align-items: center;
