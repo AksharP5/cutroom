@@ -102,7 +102,7 @@ export type ExportRequest = Omit<
     filename: string;
     html: string;
     heldLayouts: ExportRequest["heldLayouts"];
-    sidecars: ExportRequest["sidecars"];
+    sidecars?: ExportRequest["sidecars"];
     error?: string;
   }[];
   wav?: {
@@ -137,6 +137,8 @@ type RenderState = ReturnType<StudioApiAdapter["startRender"]> & {
   finishedAt: number | null;
   /** Renders one layer of a Resolve package, whose own job is the export. */
   packageLayer: boolean;
+  /** All names promised at start, including angles that have not run yet. */
+  reserved?: { directory: string; files: string[] };
   estimate: ReturnType<typeof estimateExportStage>;
   stageProgress?: z.infer<typeof ExportStageSchema>;
   /** How the frames were drawn: from the sources, by capturing the browser, or both. */
@@ -1615,6 +1617,13 @@ export function createRenderWorkers(configuration: {
       );
     },
     active,
+    reservedNames(directory: string) {
+      const names: string[] = [];
+      for (const job of jobs.values())
+        if (job.status === "rendering" && job.reserved?.directory === directory)
+          names.push(...job.reserved.files);
+      return names;
+    },
     running: () =>
       [...jobs.values()].filter(
         (job) => !job.packageLayer && job.status === "rendering",
@@ -1654,6 +1663,17 @@ export function createRenderWorkers(configuration: {
       const { state, task } = output?.passes?.length
         ? renderAngles(options, output, output.passes, announce, run)
         : run(options, output, packageLayer, announce);
+      if (output && !packageLayer)
+        state.reserved = {
+          directory: output.directory,
+          files: [
+            ...(output.passes ?? [output]).flatMap((pass) => [
+              pass.filename,
+              ...(pass.sidecars ?? []).map((file) => file.filename),
+            ]),
+            ...(output.wav?.stems ?? []).map((stem) => stem.filename),
+          ],
+        };
       if (turn) void task.then(turn.release, turn.release);
       prune();
       jobs.set(options.jobId, state);

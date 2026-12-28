@@ -30,6 +30,7 @@ export interface ExportJob {
   name: string;
   jobId: string | null;
   outputPath: string;
+  suggestedName?: string;
   files?: string[];
   /** The export's own rate, which its frames count in. */
   fps: Fps;
@@ -142,6 +143,7 @@ function receiveExport(job: z.infer<typeof ExportJobSchema>) {
     controlError: "",
     job: {
       ...job,
+      suggestedName: sameJob ? current.suggestedName : undefined,
       status:
         sameJob && current.status === "cancelling" && job.status === "rendering"
           ? "cancelling"
@@ -377,6 +379,8 @@ export async function exportProject(
       name,
       jobId: null,
       outputPath: `${options.directory}/${options.filename}`,
+      suggestedName:
+        options.automaticName && !options.angles ? options.filename : undefined,
       fps: output.fps,
       size: output.size,
       frames: retimeFrames(frames, timeline.fps, output.fps),

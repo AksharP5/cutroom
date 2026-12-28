@@ -717,9 +717,6 @@ function ExportDialog({
     value: string;
     raw: boolean;
   } | null>(null);
-  const [renamed, setRenamed] = useState<{ from: string; to: string } | null>(
-    null,
-  );
   const [directory, setDirectory] = useState<string | null>(null);
   const [destination, setDestination] = useState<ExportDefaults | null>(null);
   const [destinationError, setDestinationError] = useState("");
@@ -994,7 +991,8 @@ function ExportDialog({
       setFilename({ value: submittedStem, raw: false });
     const candidateFilename = withFormatExt(submittedStem, format);
     const parsed = ExportOptionsSchema.safeParse({
-      filename: candidateFilename,
+      filename: filename === null ? baseFilename : candidateFilename,
+      automaticName: filename === null,
       directory: directory ?? destination?.directory,
       range: null,
       gpu,
@@ -1020,11 +1018,6 @@ function ExportDialog({
     setError("");
     dismissedFailure.current = null;
     if (!outputFps) return;
-    setRenamed(
-      filename === null && parsed.data.filename !== baseFilename
-        ? { from: baseFilename, to: parsed.data.filename }
-        : null,
-    );
     void exportProject(projectId, name, parsed.data, choice, {
       variables,
       quality,
@@ -1057,11 +1050,13 @@ function ExportDialog({
   const rawFailure = destinationError || failed;
   const failure = exportFailure(rawFailure);
   const destinationFailed = failure !== rawFailure;
+  const savedName = job?.outputPath.split(/[\\/]/).at(-1);
   const savedAs =
     job?.projectId === projectId &&
-    renamed &&
-    job.outputPath.split(/[\\/]/).at(-1) === renamed.to
-      ? `Saved as ${renamed.to} because ${renamed.from} already exists.`
+    job.suggestedName &&
+    savedName &&
+    savedName !== job.suggestedName
+      ? `Saved as ${savedName} because ${job.suggestedName} already exists.`
       : null;
   useEffect(() => {
     if (scene !== "multiple" && job?.status === "complete") {

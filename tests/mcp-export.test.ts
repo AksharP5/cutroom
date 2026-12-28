@@ -1215,39 +1215,6 @@ test("exports accept chosen presets and folders, refuse invalid destinations/ran
     expect(
       await (await f.app.request("/api/export-jobs")).json(),
     ).toMatchObject({ jobs: [] });
-    // A name taken after that check still never overwrites the file.
-    const taken = Started.parse(
-      await (
-        await f.app.request(`/api/projects/${p.id}/export`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ directory, filename: "taken.mp4" }),
-        })
-      ).json(),
-    );
-    let failed = result(
-      ExportJobSchema,
-      await f.client.callTool({
-        name: "export_status",
-        arguments: { jobId: taken.jobId },
-      }),
-    );
-    const deadline = Date.now() + 3000;
-    while (failed.status === "rendering") {
-      if (Date.now() > deadline)
-        throw new Error("A taken output did not fail.");
-      await Bun.sleep(10);
-      failed = result(
-        ExportJobSchema,
-        await f.client.callTool({
-          name: "export_status",
-          arguments: { jobId: taken.jobId },
-        }),
-      );
-    }
-    expect(failed.status).toBe("failed");
-    expect(failed.error).toContain("already there");
-    expect(failed.sizeBytes).toBeNull();
     expect(await readFile(destination, "utf8")).toBe("previous export");
     for (const input of [
       { directory: "relative" },
@@ -1360,6 +1327,79 @@ test("native cancellation authorizes the job's project and owner-started jobs ar
     ).toBe(200);
   } finally {
     await turn.end();
+    await f.close();
+  }
+});
+
+test("simultaneous exports reserve distinct names until cancelled and never overwrite a late arrival", async () => {
+  const f = await fixture();
+  try {
+    const directory = join(f.directory, "shared");
+    await mkdir(directory);
+    const create = async () => {
+      const project = await f.store.create({
+        name: "Talk",
+        duration: 600,
+        width: 320,
+        height: 240,
+      });
+      await addStarterClips(project);
+      return project.id;
+    };
+    const [a, b, c] = await Promise.all([create(), create(), create()]);
+    const start = (projectId: string, filename?: string) =>
+      f.client.callTool({
+        name: "export_start",
+        arguments: { projectId, directory, filename },
+      });
+    const cancel = async (jobId: string) =>
+      result(
+        z.object({ status: z.literal("cancelled") }),
+        await f.client.callTool({
+          name: "export_cancel",
+          arguments: { jobId },
+        }),
+      );
+    const jobs = (await Promise.all([start(a), start(b)])).map((job) =>
+      result(Started, job),
+    );
+    expect(jobs.map((job) => job.outputPath).sort()).toEqual([
+      join(directory, "Talk 2.mp4"),
+      join(directory, "Talk.mp4"),
+    ]);
+    const conflict = await start(c, "Talk.mp4");
+    expect(conflict.isError).toBe(true);
+    expect(JSON.stringify(conflict.content)).toContain("Talk 3.mp4");
+    const first = jobs.find(
+      (job) => job.outputPath === join(directory, "Talk.mp4"),
+    )!;
+    const queued = jobs.find((job) => job !== first)!;
+    await cancel(queued.jobId);
+    const replacement = result(Started, await start(c, "Talk 2.mp4"));
+    expect(replacement.outputPath).toBe(queued.outputPath);
+    await writeFile(replacement.outputPath, "other app");
+    await cancel(first.jobId);
+    const deadline = Date.now() + 3000;
+    for (;;) {
+      const receipt = result(
+        ExportJobSchema,
+        await f.client.callTool({
+          name: "export_status",
+          arguments: { jobId: replacement.jobId },
+        }),
+      );
+      if (receipt.status !== "rendering") {
+        expect(receipt.status).toBe("failed");
+        expect(receipt.error).toContain("already there");
+        expect(receipt.sizeBytes).toBeNull();
+        break;
+      }
+      if (Date.now() > deadline)
+        throw new Error("A taken output did not fail.");
+      await Bun.sleep(10);
+    }
+    expect(await readFile(replacement.outputPath, "utf8")).toBe("other app");
+  } finally {
     await f.close();
   }
 });
