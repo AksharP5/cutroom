@@ -10,6 +10,7 @@ import {
 } from "react";
 import { z } from "zod";
 import { flushSync } from "react-dom";
+import { MAX_FX_TAIL_SECONDS } from "@hyperframes/core/audio-fx-tail";
 import {
   PREVIEW_FRAME_TIMEOUT,
   PREVIEW_TIMING_TIMEOUT_MS,
@@ -27,6 +28,8 @@ import type { ReviewItem } from "../../shared/review";
 import { frameTime } from "../../shared/timeline/apply";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Timeline } from "../../shared/timeline/schema";
+import type { FxNode } from "../../shared/timeline/fx";
+import { mixSilences, trackMix } from "../../shared/timeline/tracks";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import {
   compositionFps,
@@ -118,6 +121,42 @@ const READY_TIMEOUT = 15_000;
 const PIPELINE_DRAW_TIMEOUT = 1_000;
 /** Send only the sounds near the playhead, even for a feature-length timeline. */
 const EXPECTED_SECONDS = 8;
+
+function delayMs(chain: readonly FxNode[] | undefined) {
+  let ms = 0;
+  for (const { enabled, type, params } of chain ?? [])
+    if (enabled && type === "delay" && Number(params.mix) > 0)
+      ms += Number(params.time);
+  return ms;
+}
+
+/** Each path needs time to fill its delays before a new page can take over the sound. */
+function activeDelayMs(timeline: Timeline, frame: number) {
+  const mix = trackMix(timeline);
+  let longest = 0;
+  for (const clip of timeline.clips) {
+    if (
+      !clip.hasAudio ||
+      !clip.enabled ||
+      clip.start >= frame ||
+      clip.start + clip.duration <= frame ||
+      mixSilences(mix, clip)
+    )
+      continue;
+    const bus = clip.authoredAudioGroupId
+      ? timeline.authoredAudioGroups?.find(
+          ({ id }) => id === clip.authoredAudioGroupId,
+        )
+      : timeline.tracks.find(({ index }) => index === clip.track);
+    if (bus?.muted) continue;
+    longest = Math.max(longest, delayMs(clip.fx) + delayMs(bus?.fx));
+  }
+  return Math.min(
+    MAX_FX_TAIL_SECONDS * 1000,
+    longest + delayMs(timeline.main?.fx),
+  );
+}
+
 /** A visual-only save can leave the native player with exactly the right audio. */
 function nativeSoundMatches(before: Timeline, after: Timeline, from: number) {
   const sounds = (clip: Timeline["clips"][number]) =>
@@ -2439,6 +2478,26 @@ export function Viewer({
               started.time + (now() - started.at) / 1000;
             const beforeRangeEnd = () =>
               preview.player.playing() && playingTime() < frameTime(end, fps);
+            // Only keep hearing the old page while the new one fills its delays
+            // if the old page is already playing the saved edit.
+            const view = savedView();
+            if (
+              view &&
+              preview.saved?.timeline === view.revision &&
+              outgoing.heard === preview.saved.source
+            ) {
+              const delay = activeDelayMs(view.timeline, target);
+              const needed = startupLead + delay / 1000;
+              if (frameTime(end - first - 1, fps) <= needed && samePass()) {
+                transition({ type: "wait-for-range", gen, lead: needed });
+                return;
+              }
+              const ready = started.at + delay;
+              while (now() < ready && samePass() && beforeRangeEnd()) {
+                await nextFrame();
+                signal.throwIfAborted();
+              }
+            }
             if (!samePass() || !beforeRangeEnd()) continue;
             // Read both clocks at the same instant. Without a running old clock, as while it
             // buffers, the replacement cannot be shown to have caught up.

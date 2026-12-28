@@ -32,6 +32,7 @@ async function open(
     gpu = true,
     speeds = false,
     voiceover = false,
+    delayLast = false,
     isolated,
     busyAt,
     ntsc = false,
@@ -40,6 +41,7 @@ async function open(
     gpu?: boolean;
     speeds?: boolean;
     voiceover?: boolean;
+    delayLast?: boolean;
     isolated?: "clip b" | "before d" | "from d";
     busyAt?: number;
     ntsc?: boolean;
@@ -182,7 +184,11 @@ async function open(
       .map(([id, at, length]) => {
         const start = time(at);
         const duration = time(length);
-        return `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound" ${voiceover ? 'data-cutroom-kind="voiceover"' : ""} src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`;
+        const effect =
+          id === "e" && delayLast
+            ? ` data-fx-chain='{"version":1,"nodes":[{"id":"echo","type":"delay","params":{"time":1200,"mix":1,"feedback":0.01}}]}'`
+            : "";
+        return `<video id="${id}" class="clip" muted src="picture.mp4" style="position:absolute;inset:0;width:100%;height:100%" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="0" data-link="${id}"></video><audio id="${id}-sound"${effect} ${voiceover ? 'data-cutroom-kind="voiceover"' : ""} src="tone.wav" data-start="${start}" data-duration="${duration}" data-media-start="${start}" data-track-index="1" data-link="${id}"></audio>`;
       })
       .join(
         "",
@@ -334,6 +340,50 @@ test("a ripple delete during Play leaves its sound out before a new preview arri
   expect(new Set((await heard()).map((sample) => sample.page))).toEqual(
     new Set(["1"]),
   );
+});
+
+test("a playing clip keeps its echo through a ripple save and the next preview", async ({
+  page,
+  request,
+}) => {
+  const { select, seek, heard, playPast, next, allowPages } = await open(
+    page,
+    request,
+    {
+      delayLast: true,
+    },
+  );
+  await allowPages();
+  const save = Promise.withResolvers<void>();
+  await page.route("**/commands", async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  try {
+    await select("b");
+    await seek("00001800");
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("l");
+    await playPast(20);
+  } finally {
+    save.resolve();
+  }
+  await expect(
+    page.frameLocator("iframe[data-live]").locator("#e-sound"),
+  ).toHaveAttribute("data-start", "14");
+  await expect
+    .poll(async () => new Set((await heard()).map((s) => s.page)).size)
+    .toBe(2);
+  await next(0);
+  await page.keyboard.press("k");
+  const edited = (await heard()).filter(({ time }) => time > 19.6);
+  // Three seconds cut, heard through a 1.2 second delay. Rebuilding the
+  // effect at save leaves a full delay's worth of silence in the output.
+  expect(misplaced(edited, () => 1.8)).toEqual([]);
+  const intervals = edited
+    .slice(1)
+    .map(({ time }, index) => time - edited[index]!.time);
+  expect(Math.max(...intervals)).toBeLessThan(0.8);
 });
 
 test("a ripple delete behind the playhead moves the sound during Play, and Undo moves it back", async ({
