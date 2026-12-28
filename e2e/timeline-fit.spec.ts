@@ -162,6 +162,15 @@ test("the first footage on an empty timeline zooms out to show all of it, and la
   await insert(1, 1200, voice);
   await expect.poll(() => clips.count()).toBe(3);
   expect(await zoom()).toBe(fitted);
+
+  // Clearing the timeline and then undoing it is not another first import.
+  await clips.first().click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await expect(clips).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(clips).toHaveCount(3);
+  expect(await zoom()).toBe(fitted);
 });
 
 test(
