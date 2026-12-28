@@ -427,6 +427,8 @@ export function createHyperframesApi(
   // Bound to a parent-owned navigation, never to a claim made by composition code.
   type TimingDocument = {
     pcm: PcmPreview;
+    placement?: Placement;
+    confirmPlacement?: () => Promise<void>;
     revision?: PreviewRevision;
     footage?: { mix: TrackGainPreview; rest: string };
     projectId: string;
@@ -452,14 +454,14 @@ export function createHyperframesApi(
     layouts?: SceneLayouts | null;
   };
   type Placement = {
-    record: TimingDocument;
     check: PlacementCheck;
     level: (id: string) => string | null | undefined;
     copied: ReadonlySet<string>;
   };
-  let placement: Placement | undefined;
-  let pendingPlacement:
-    (Placement & { confirm: () => Promise<boolean> }) | undefined;
+  const retirePlacement = (record: TimingDocument) => {
+    record.placement = undefined;
+    record.confirmPlacement = undefined;
+  };
   const timingDocuments = new Map<string, TimingDocument>();
   /** The documents still being compiled for a page that opens. */
   const openingDocuments = new Map<string, Promise<unknown>>();
@@ -2357,27 +2359,14 @@ export function createHyperframesApi(
     }
     if (url.searchParams.has("cutroom-status")) {
       c.header("Cache-Control", "no-store");
-      const candidate = pendingPlacement;
-      if (
-        candidate &&
-        candidate.record === timingDocuments.get(documentId ?? "") &&
-        candidate.record.projectId === projectId &&
-        url.searchParams.has("cutroom-layout")
-      ) {
-        const verified = await candidate.confirm().catch(() => false);
-        if (pendingPlacement === candidate) {
-          pendingPlacement = undefined;
-          if (verified)
-            placement = {
-              record: candidate.record,
-              check: candidate.check,
-              level: candidate.level,
-              copied: candidate.copied,
-            };
-        }
-      }
-      // Asked before the page has its document, this answers once that is compiled.
+      // A status read can arrive while this page is still being compiled.
       await openingDocuments.get(documentId ?? "")?.catch(() => {});
+      const candidate = timingDocuments.get(documentId ?? "");
+      if (
+        candidate?.projectId === projectId &&
+        url.searchParams.has("cutroom-layout")
+      )
+        await candidate.confirmPlacement?.();
       const record = timingDocuments.get(documentId ?? "");
       return c.json({
         allowed: record?.projectId === projectId && record.allowed,
@@ -2385,7 +2374,7 @@ export function createHyperframesApi(
           url.searchParams.has("cutroom-layout") && {
             revision: record.revision,
             linked: !!record.footage,
-            placement: placement?.record === record,
+            placement: !!record.placement,
           }),
       });
     }
@@ -3029,8 +3018,9 @@ export function createHyperframesApi(
               const boxes = await linkedBoxes(project, parsed, facts.sizes);
               const projection =
                 expected?.clip &&
-                original?.footage &&
-                placement?.record === original &&
+                original?.projectId === projectId &&
+                original.footage &&
+                original.placement &&
                 !facts.footageRefusals.size &&
                 parsed.timeline.clips.some(
                   (c) =>
@@ -3047,8 +3037,8 @@ export function createHyperframesApi(
                       original.footage.mix.signature,
                       url.searchParams.get("cutroom-shown") ?? "",
                       expected.clip.id,
-                      placement.level(expected.clip.id),
-                      placement.copied,
+                      original.placement.level(expected.clip.id),
+                      original.placement.copied,
                       true,
                     )
                   : undefined;
@@ -3157,7 +3147,7 @@ export function createHyperframesApi(
         saved &&
         footage?.rest === original.footage.rest &&
         (linked?.clip
-          ? placement?.record === original && previewKeys.get(projectId) === key
+          ? original.placement && previewKeys.get(projectId) === key
           : original.footage.mix.signature ===
             url.searchParams.get("cutroom-shown"))
       )
@@ -3384,11 +3374,12 @@ export function createHyperframesApi(
         };
         timingDocuments.set(documentId, record);
         // The project's newest preview is the open one: what it names stays through cache eviction.
-        rampPreviews.get(projectId)?.pins?.release();
+        const previous = rampPreviews.get(projectId);
+        if (previous) {
+          previous.pins?.release();
+          retirePlacement(previous);
+        }
         rampPreviews.set(projectId, record);
-        if (placement?.record.projectId === projectId) placement = undefined;
-        if (pendingPlacement?.record.projectId === projectId)
-          pendingPlacement = undefined;
         if (
           identities &&
           record.footage &&
@@ -3436,7 +3427,7 @@ export function createHyperframesApi(
                 expected,
                 levelId,
               );
-              if (!checked || !current() || placement?.record !== record)
+              if (!checked || !current() || record.placement?.check !== check)
                 return;
               return {
                 page,
@@ -3452,22 +3443,26 @@ export function createHyperframesApi(
             const pending = [...soundChecks.values()].filter(
               (value) => value !== true,
             );
-            const ready = { record, check, level: verify.level, copied };
+            const ready = { check, level: verify.level, copied };
             if (pending.length) {
-              let confirmation: Promise<boolean> | undefined;
-              const confirm = () =>
-                (confirmation ??= Promise.all(
+              let confirmation: Promise<void> | undefined;
+              record.confirmPlacement = () =>
+                (confirmation ??= Promise.allSettled(
                   pending.map((read) => read()),
-                ).then((results) => results.every(Boolean) && current()));
-              pendingPlacement = { ...ready, confirm };
-            } else {
-              pendingPlacement = undefined;
-              placement = ready;
-            }
+                ).then((results) => {
+                  record.confirmPlacement = undefined;
+                  if (
+                    results.every((r) => r.status === "fulfilled" && r.value) &&
+                    current()
+                  )
+                    record.placement = ready;
+                }));
+            } else record.placement = ready;
           }
         }
         if (timingDocuments.size > 64) {
           const oldest = timingDocuments.keys().next().value!;
+          retirePlacement(timingDocuments.get(oldest)!);
           timingDocuments.delete(oldest);
           sourceTimings.delete(oldest);
         }
@@ -3873,8 +3868,8 @@ export function createHyperframesApi(
         api.use(scope, onlyStudioRoutes);
   api.route("/", studio);
   return Object.assign(api, {
-    checkPlacement: ((...args) =>
-      placement?.check(...args) ??
+    checkPlacement: ((target, page, ...args) =>
+      timingDocuments.get(page)?.placement?.check(target, page, ...args) ??
       Promise.resolve(undefined)) satisfies PlacementCheck,
     /** The export running for this project, if any. One export runs at a time across projects. */
     runningExport(projectId: string) {

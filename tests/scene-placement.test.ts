@@ -382,10 +382,14 @@ async function switchScene(
             : undefined;
       expect(await status()).toMatchObject({
         linked: true,
-        placement: sound === "original" || levels,
+        placement: sound === "original" || sound === "late" || levels,
       });
       if (newer)
         expect(await newer.status()).toMatchObject({ placement: true });
+      if (sound === "late" && newer) {
+        await newer.switchCamera();
+        expect((await newer.plan()).placement?.page).toBe("other");
+      }
       if (active) {
         await active.switchCamera();
         expect((await active.plan()).placement?.page).toBe("other");
@@ -458,7 +462,7 @@ async function switchScene(
       return;
     }
     if (sound) {
-      expect(!!target.placement).toBe(sound === "original");
+      expect(!!target.placement).toBe(sound === "original" || sound === "late");
       return;
     }
     const comparison = await fetch(
