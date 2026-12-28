@@ -33,6 +33,7 @@ import type { MediaImportResult } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import { heicToJpeg, jpegName } from "../media/heic";
 import { pooled } from "../pooled";
+import { SerialQueue } from "../serialQueue";
 import { mediaRefusal } from "../timeline/media";
 import { projectStatePath, unavailableProjectFile } from "./path";
 import type { ReviewService } from "./review";
@@ -103,16 +104,20 @@ export async function sweepMediaImports(project: Pick<Project, "path">) {
 }
 
 // Copies across all projects share a disk-space check. Hard links can still land immediately.
-let copyQueue = Promise.resolve();
+const copyQueue = new SerialQueue();
 
-/** Runs one batch of byte copies after every batch queued before it, across imports and duplicates. */
-export function onCopyQueue<T>(run: () => Promise<T>): Promise<T> {
-  const pending = copyQueue.then(run);
-  copyQueue = pending.then(
-    () => {},
-    () => {},
-  );
-  return pending;
+export async function onCopyQueue<T>(
+  run: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const turn = copyQueue.reserve();
+  try {
+    await turn.wait(signal);
+    signal?.throwIfAborted();
+    return await run();
+  } finally {
+    turn.release();
+  }
 }
 
 export async function importMedia(
@@ -226,14 +231,13 @@ export async function importMedia(
     const copies = staged.filter((entry) => !entry.ready);
     if (copies.length) {
       await onCopyQueue(async () => {
-        signal.throwIfAborted();
         try {
           await copyMedia(pinned, copies, options);
         } catch (error) {
           await Promise.all(copies.map(({ temp }) => discard(temp)));
           throw error;
         }
-      });
+      }, signal);
     }
 
     const label =

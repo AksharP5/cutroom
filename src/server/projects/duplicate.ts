@@ -768,7 +768,7 @@ export function createDuplicateRoutes(
             found.flatMap(({ files }) => files),
           );
           return keptCache(root, stage, found, dropped);
-        });
+        }, signal);
         signal.throwIfAborted();
         await rebaseMatteManifest(stage, snapshotCopy.entries);
         signal.throwIfAborted();
@@ -826,13 +826,14 @@ export function createDuplicateRoutes(
         machine.transition({ status: "done", progress: 1 });
       } catch (error) {
         const { status, progress } = machine.state;
-        const failure = publicError(error);
-        if (status !== "cancelling")
+        if (status !== "cancelling") {
+          const failure = publicError(error);
           machine.transition({
             status: "failed",
             progress,
             error: failure instanceof Error ? failure.message : String(failure),
           });
+        }
       } finally {
         const cleaned = await cleanup().then(
           () => true,
