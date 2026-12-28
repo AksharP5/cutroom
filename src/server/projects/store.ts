@@ -354,12 +354,15 @@ export async function createProjectStore(options: {
     histories.forget(from);
     documents.delete(from);
     await opened?.then((history) => history?.close()).catch(() => {});
-    if (!followFolder(from, path, historyRoot))
+    const moved = await followFolder(from, path, historyRoot, () =>
+      saveProject({ ...project, path }),
+    );
+    if (!moved)
       throw new HttpError(
         409,
         `That folder is another project, not "${project.name}". Use Open folder to open it.`,
       );
-    return saveProject({ ...project, path });
+    return moved;
   };
   const historyForDir = (dir: string) =>
     histories.get(dir).catch((error: unknown) => {

@@ -49,9 +49,14 @@ export function isRecordedFolder(
   return !isCopyOf0878Folder(was!.dir as string, basename(historyDir), folder);
 }
 
-export function readRecord(
-  historyDir: string,
-): { dir?: unknown; ino?: unknown; born?: number; dev?: unknown } | null {
+type ProjectRecord = {
+  dir?: unknown;
+  ino?: unknown;
+  born?: number;
+  dev?: unknown;
+};
+
+export function readRecord(historyDir: string): ProjectRecord | null {
   try {
     return JSON.parse(readFileSync(join(historyDir, "project.json"), "utf-8"));
   } catch {
@@ -119,22 +124,42 @@ export function movedFrom(
 
 /**
  * Lets the folder at `to` keep the history of the project that was at `from`, on its owner's word:
- * a move to another disk is a copy to the file system. False when it holds another project's.
+ * a move to another disk is a copy to the file system. Refuse another project's history.
  */
-export function followFolder(
+export async function followFolder<T>(
   from: string,
   to: string,
   historyRoot: string,
-): boolean {
+  register: () => Promise<T>,
+): Promise<T | null> {
   const id = readId(to);
-  if (!id || !readRecord(join(historyRoot, id))) return true;
-  const known = readdirSync(historyRoot).filter(
-    (name) =>
-      isHistoryId(name) && readRecord(join(historyRoot, name))?.dir === from,
-  );
-  if (known.length && !known.includes(id)) return false;
-  recordProject(join(historyRoot, id), resolve(to), statSync(to));
-  return true;
+  if (!id) return register();
+  const home = join(historyRoot, id);
+  const previous = readRecord(home);
+  if (!previous) return register();
+  if (
+    previous.dir !== from &&
+    readdirSync(historyRoot).some(
+      (name) =>
+        isHistoryId(name) && readRecord(join(historyRoot, name))?.dir === from,
+    )
+  )
+    return null;
+  recordProject(home, resolve(to), statSync(to));
+  try {
+    return await register();
+  } catch (error) {
+    // The next Open folder needs the old address to rediscover this move.
+    try {
+      writeRecord(home, previous);
+    } catch (restoreError) {
+      throw new AggregateError(
+        [error, restoreError],
+        "Could not save the new project location or restore its previous history address.",
+      );
+    }
+    throw error;
+  }
 }
 
 export class HistoryIdError extends Error {
@@ -175,6 +200,10 @@ export function recordProject(
     return;
   }
   mkdirSync(historyDir, { recursive: true });
+  writeRecord(historyDir, record);
+}
+
+function writeRecord(historyDir: string, record: ProjectRecord) {
   replaceFileAtomically(
     join(historyDir, "project.json"),
     JSON.stringify(record),

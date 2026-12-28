@@ -568,6 +568,18 @@ test("a project whose folder moved keeps its id, name and history, and a copy ne
     expect(before).toContain("Edit index.html");
     const second = join(fixture.directory, "Holiday 2026");
     await rename(first, second);
+
+    // A failed registration must leave the move discoverable on retry.
+    const registry = join(fixture.store.dataDir, "projects.json");
+    const saved = join(fixture.directory, "saved-projects.json");
+    await rename(registry, saved);
+    await mkdir(registry);
+    await expect(
+      fixture.store.importProject({ path: second }),
+    ).rejects.toThrow();
+    await rm(registry, { recursive: true });
+    await rename(saved, registry);
+
     expect(await open(second)).toMatchObject({
       id,
       name: "Holiday",
