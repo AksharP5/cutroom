@@ -22,7 +22,7 @@ import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import type { JobState } from "../../shared/jobs";
 import type { Project } from "../../shared/project";
-import { needsSoundTime } from "./input";
+import { isMatroska, needsSoundTime } from "./input";
 import { projectPath } from "../projects/store";
 import { projectStatePath } from "../projects/path";
 import {
@@ -811,7 +811,7 @@ export function createMediaService(
       variant = "clamped-start";
     else if (
       (kind === "pcm" || kind === "peaks") &&
-      isMkvRecording(path) &&
+      isMatroska(path) &&
       !info?.soundCopy
     )
       variant = "recording-clock";

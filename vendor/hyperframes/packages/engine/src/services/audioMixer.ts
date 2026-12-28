@@ -14,6 +14,7 @@ import {
   alignSoundPackets,
   audioClockFilter,
   OPUS_FRAME_SAMPLES,
+  ROUNDED_TIMES_SECONDS,
 } from "@hyperframes/parsers/media-streams";
 import {
   extractAudioMetadata,
@@ -733,9 +734,6 @@ const FAIL_ON_READ_ERROR_INSTEAD_OF_ENDING_THERE = ["-xerror"];
 const SIDECAR_WARM_UP_SECONDS = 1;
 const LONGEST_OPUS_PACKET_SECONDS = 0.12;
 
-/** Two times rounded to the millisecond can be this far from the distance between them. */
-const ROUNDED_TIMES_SECONDS = 0.0011;
-
 /**
  * Puts sound whose packet times were rounded back on its own samples. Packets of one length start at whole multiples of
  * it, so the nearest multiple is the true time. One further off than rounding explains, as after a gap, keeps its time.
@@ -789,7 +787,7 @@ export function exactAudioRead(
         : [opus ? alignSoundPackets(origin, OPUS_FRAME_SAMPLES) : packetGridFilter(origin)]),
       `atrim=start=${time(trimStart)}:end=${time(at + seconds)}`,
       `asetpts=PTS-${time(at)}/TB`,
-      audioClockFilter(file.audioCodec),
+      audioClockFilter(file.audioCodec, origin !== undefined),
     ].join(","),
   };
 }

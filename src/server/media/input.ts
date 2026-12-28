@@ -1,4 +1,26 @@
+import { PCM_CLOCK_FILTER } from "@hyperframes/parsers/media-streams";
 import type { MediaInfo } from "../../shared/media";
+
+export const isMatroska = (path: string) => /\.(mkv|webm)$/i.test(path);
+
+// FFmpeg 7 can put the first AAC frame a fraction of a millisecond late
+// after priming. Correct that frame only. A later dropout has its own time.
+export function trimPriming(discardSamples: number, start: number) {
+  return `atrim=start_sample=${discardSamples},asetpts='if(eq(N,0),round(SR*${Math.max(0, start)}),PTS)'`;
+}
+
+export function recordingFilter(
+  discardSamples: number,
+  start: number,
+  origin: "media" | "mic",
+) {
+  return [
+    ...(discardSamples ? [trimPriming(discardSamples, start)] : []),
+    // Peaks and scrub audio place the mic's lead separately.
+    origin === "mic" ? "asetpts=PTS-STARTPTS" : "asetpts=PTS-min(0\\,STARTPTS)",
+    PCM_CLOCK_FILTER,
+  ].join(",");
+}
 
 /** A WAV file or a PCM track eligible for a WAV copy already starts at zero. */
 export function needsSoundTime(path: string, info: MediaInfo | undefined) {
