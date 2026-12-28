@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { firstRangeEndingAfter } from "../../shared/timeline/apply";
 import type { Clip, Command, Timeline } from "../../shared/timeline/schema";
 
 /** A lane an edit changed, and the frame its mark goes at. */
@@ -125,43 +126,55 @@ export function seamsOf(
     );
   };
 
+  const markCuts = (timeline: Timeline, ranges: [number, number][]) => {
+    // The first cut reaching each clip wins. A range inside an earlier one
+    // cannot win, so the remaining ranges are sorted by both start and end.
+    const candidates: [number, number][] = [];
+    for (const range of ranges.sort(([a], [b]) => a - b))
+      if (range[1] > (candidates.at(-1)?.[1] ?? -Infinity))
+        candidates.push(range);
+    if (!candidates.length) return;
+    for (const clip of timeline.clips) {
+      const range = candidates[firstRangeEndingAfter(candidates, clip.start)];
+      if (range && range[0] < end(clip) && changed(timeline, clip)) {
+        mark(clip.track, range[0]);
+        handled.add(clip.id);
+      }
+    }
+  };
   for (const command of commands) {
-    const ranges: { timeline: Timeline; from: number; to: number }[] = [];
     if (command.type === "remove" && command.ripple) {
-      const ids = withPartners(command.clipIds, timelines);
+      const ids =
+        commands.length === 1
+          ? named
+          : withPartners(command.clipIds, timelines);
       // The removed clips are in `before` for the edit and in `after` for its Undo.
       const timeline = before.clips.some((clip) => ids.has(clip.id))
         ? before
         : after;
+      const ranges: [number, number][] = [];
       for (const clip of timeline.clips)
-        if (ids.has(clip.id))
-          ranges.push({ timeline, from: clip.start, to: end(clip) });
+        if (ids.has(clip.id)) ranges.push([clip.start, end(clip)]);
+      markCuts(timeline, ranges);
     }
     // A range is cut out of the longer timeline: the edit's before, or its Undo's after.
-    if (command.type === "removeRange" || command.type === "removeRanges")
-      for (const { from, to } of command.type === "removeRange"
-        ? [command]
-        : command.ranges)
-        ranges.push({
-          timeline: length(after) > length(before) ? after : before,
-          from,
-          to,
-        });
+    if (command.type === "removeRange" || command.type === "removeRanges") {
+      const ranges =
+        command.type === "removeRange" ? [command] : command.ranges;
+      markCuts(
+        length(after) > length(before) ? after : before,
+        ranges.map(({ from, to }) => [from, to]),
+      );
+    }
     if (command.type === "closeGap")
       for (const timeline of timelines) {
         const gap = gapAt(timeline, command.track, command.at);
         if (gap) {
-          ranges.push({ timeline, ...gap });
           mark(command.track, gap.from);
+          markCuts(timeline, [[gap.from, gap.to]]);
           break;
         }
       }
-    for (const { timeline, from, to } of ranges)
-      for (const clip of timeline.clips)
-        if (clip.start < to && end(clip) > from && changed(timeline, clip)) {
-          mark(clip.track, from);
-          handled.add(clip.id);
-        }
   }
 
   const previous = new Map(before.clips.map((clip) => [clip.id, clip]));

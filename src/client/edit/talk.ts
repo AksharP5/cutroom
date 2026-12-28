@@ -1,10 +1,11 @@
 import {
   clipEnd,
+  firstRangeEndingAfter,
   mergeRanges,
   rippleTracks,
   trackName,
 } from "../../shared/timeline/apply";
-import { clipStems } from "../../shared/timeline/loudness";
+import { clipStem, linkedPictures } from "../../shared/timeline/loudness";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { keymap } from "../keymap";
@@ -40,7 +41,7 @@ export function closingTime(
   const leaves = ({ id, link }: Clip) =>
     ids.has(id) || (link !== null && links.has(link));
 
-  const stems = clipStems(timeline);
+  const pictures = linkedPictures(clips);
   const tracks = new Map(timeline.tracks.map((track) => [track.index, track]));
   const heard = ({ track: index, audioMuted }: Clip) => {
     const track = tracks.get(index);
@@ -48,8 +49,8 @@ export function closingTime(
   };
   const talkOf = (clip: Clip) => {
     const track = tracks.get(clip.track);
-    const stem = stems[clip.id]?.stem;
-    if (!clip.enabled || !track || !stem) return null;
+    if (!clip.enabled || !track || !clip.hasAudio) return null;
+    const stem = clipStem(clip, track.role, pictures);
     if (track.role) return stem === "dialogue" ? "voice" : null;
     if (clip.kind === "voiceover" || (clip.src && cutWords?.[clip.src]))
       return "voice";
@@ -63,12 +64,11 @@ export function closingTime(
     named.map(({ track }) => track),
   );
   const ranges = rangesOf(leaving);
-  const cut = clips.filter(
-    (clip) =>
-      rippling.has(clip.track) &&
-      ranges.some(([from, to]) => clip.start < to && from < clipEnd(clip)) &&
-      !leaves(clip),
-  );
+  const cut = clips.filter((clip) => {
+    if (!rippling.has(clip.track) || leaves(clip)) return false;
+    const range = ranges[firstRangeEndingAfter(ranges, clip.start)];
+    return range && range[0] < clipEnd(clip);
+  });
   const talk = cut.filter(talkOf);
   const footage = leaving.filter((clip) => talkOf(clip) === "footage");
   const keepsTime = {
@@ -99,10 +99,6 @@ export function closingTime(
     };
   }
 
-  const pictures = new Map<string, number>();
-  for (const { kind, link, track } of clips)
-    if (kind === "video" && link !== null)
-      pictures.set(link, Math.min(track, pictures.get(link) ?? track));
   const lowestPicture = ({ link, track }: Clip) =>
     link === null ? track : (pictures.get(link) ?? track);
   const lowest = Math.min(...footage.map(lowestPicture));

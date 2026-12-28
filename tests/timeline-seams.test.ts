@@ -85,6 +85,19 @@ test("a ripple delete marks the cut, and a sync-locked lane only where it had ma
   expect(across.undo).toEqual(across.edit);
 });
 
+test("adjacent cuts mark each lane where its material first changes, also on Undo", () => {
+  const seams = both(cut([...abc(), ["d", 1, 120, 90]]), {
+    type: "remove",
+    clipIds: ["c", "b"],
+    ripple: true,
+  });
+  expect(seams.edit).toEqual([
+    { track: 0, frame: 60 },
+    { track: 1, frame: 120 },
+  ]);
+  expect(seams.undo).toEqual(seams.edit);
+});
+
 test("a ripple delete leaves a locked lane and a lane without sync lock unmarked", () => {
   const seams = both(
     cut([...abc(), ["locked", 2, 45, 30], ["free", 3, 45, 30]]),

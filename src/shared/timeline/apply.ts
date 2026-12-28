@@ -4594,6 +4594,21 @@ function gapObserver(
   return { report, tell };
 }
 
+/** First range that ends past this frame, or ranges.length. Ends must be sorted. */
+export function firstRangeEndingAfter(
+  ranges: readonly (readonly [number, number])[],
+  frame: number,
+) {
+  let low = 0;
+  let high = ranges.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (ranges[mid]![1] <= frame) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 /**
  * Maps each sorted disjoint range to the clips on `tracks` that overlap it, preserving `clips`
  * order inside every bucket in O(N log R + K).
@@ -4608,14 +4623,8 @@ function collectReachedByRange(
   for (const clip of clips) {
     if (!tracks.has(clip.track)) continue;
     const end = clipEnd(clip);
-    let low = 0;
-    let high = ranges.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (ranges[mid]![1] <= clip.start) low = mid + 1;
-      else high = mid;
-    }
-    for (let i = low; i < ranges.length && ranges[i]![0] < end; i++)
+    const first = firstRangeEndingAfter(ranges, clip.start);
+    for (let i = first; i < ranges.length && ranges[i]![0] < end; i++)
       reached[i]!.push(clip);
   }
   return reached;
@@ -4686,6 +4695,7 @@ function longSelected(
   named: readonly Clip[],
   whole: ReadonlyMap<number, readonly Clip[]>,
 ): Clip[][] {
+  if (!whole.size || named.length < 2) return [];
   const removed = [...whole.values()].flat();
   const groups = [
     ...new Map(
