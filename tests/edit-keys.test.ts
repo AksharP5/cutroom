@@ -374,11 +374,21 @@ test("with the Trim tool, comma and period slip the picture the way they point, 
       frame: 0,
       trim: mode,
     });
-  // One command per linked group: the partner follows.
-  expect(trim("editNudgeTrimStepNudgeForward", "slip")).toEqual([
-    { type: "slip", clipId: "a", by: -1 },
-    { type: "slip", clipId: "b", by: -1 },
-  ]);
+  const slipped = apply(
+    timeline,
+    trim("editNudgeTrimStepNudgeReverse", "slip"),
+  );
+  expect(
+    Object.fromEntries(
+      slipped.clips.map(({ id, mediaStart }) => [id, mediaStart]),
+    ),
+  ).toEqual({
+    a: 0.033333,
+    "a-sound": 0.033333,
+    b: 0.033333,
+    music: 0,
+    title: 0,
+  });
   // The selection slides as one block.
   expect(trim("editNudgeTrimStepTrimMultiFrameLeft", "slide")).toEqual([
     { type: "slide", clipIds: ["a", "b", "a-sound"], by: -5 },
@@ -387,6 +397,41 @@ test("with the Trim tool, comma and period slip the picture the way they point, 
   expect(
     press("editSlipAudioOneFrameForward", timeline, 0, ["a", "a-sound"]),
   ).toEqual([{ type: "slip", clipId: "a-sound", by: -1, linked: false }]);
+});
+
+test("Alt+period slips all selected sound once and stops at the shortest handle", () => {
+  const clips = Array.from({ length: 1001 }, (_, i) => [
+    clip(`shot-${i}`, 0, i * 30, 30, { link: `pair-${i}`, mediaStart: 1 }),
+    clip(`mic-${i}`, 2, i * 30, 30, {
+      link: `pair-${i}`,
+      mediaStart: i === 410 ? 1 / 30 : 1,
+    }),
+  ]).flat();
+  const timeline = { ...sequence(), clips, duration: 1001 * 30 };
+  const slip = (state: Timeline) => {
+    const { commands } = CommandBatchSchema.parse({
+      expectedRevision: "before",
+      commands: press(
+        "editSlipAudioOneFrameForward",
+        state,
+        0,
+        clips.map(({ id }) => id),
+      ),
+    });
+    return applyAll(state, commands);
+  };
+  const changed = slip(timeline);
+  expect(
+    changed.clips
+      .filter((item) => item.track === 0)
+      .every((item) => item.mediaStart === 1),
+  ).toBe(true);
+  const sound = changed.clips.filter((item) => item.track === 2);
+  expect(sound.filter((item) => item.mediaStart === 0.966667)).toHaveLength(
+    1000,
+  );
+  expect(sound.find((item) => item.id === "mic-410")?.mediaStart).toBe(0);
+  expect(() => slip(changed)).toThrow("cannot slip earlier");
 });
 
 test("Delete closes a selected gap, and Ctrl+Alt+L unlinks linked clips or links the rest", () => {

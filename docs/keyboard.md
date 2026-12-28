@@ -235,7 +235,7 @@ Alt+\ joins a selected through edit or all matching cuts between selected pieces
 
 Ctrl+Shift+, and Ctrl+Shift+. swap one selected clip with the clip next to it on the left or right, with linked partners. Remove transitions touching the clips first. Alt+Up and Alt+Down move the selected clips to the next track of their kind. A move that would cover another clip is refused.
 
-`,` and `.` nudge the selected clips and their linked partners one frame, and Shift+`,` and Shift+`.` five, overwriting what they land on. With the Trim tool they slip the selected clips instead, so `.` shows one frame earlier of the source. S switches them between slip and slide, which moves the clips between their neighbours. Alt+`,` and Alt+`.` slip only the selected sound, which puts it out of sync with its picture. Holding any of these keys repeats, and the whole hold is one undo step.
+`,` and `.` nudge the selected clips and their linked partners one frame, and Shift+`,` and Shift+`.` five, overwriting what they land on. With the Trim tool they slip the selected clips instead, so `.` shows one frame earlier of the source. S switches them between slip and slide, which moves the clips between their neighbours. Alt+`,` and Alt+`.` slip only the selected sound, which puts it out of sync with its picture. If even one clip would run past the start or end of its source, the whole selection stays put. Holding any of these keys repeats, and the whole hold is one undo step.
 
 With an edit point selected, `,` and `.` trim it one frame, or five with Shift. With Trim a one-sided trim ripples. With Select it leaves a gap when shortened and stops at the neighbour when extended.
 

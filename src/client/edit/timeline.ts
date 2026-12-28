@@ -549,7 +549,7 @@ const pendingHistory = new Map<string, Set<Promise<unknown>>>();
 
 type RepeatedCommand = Extract<
   Command,
-  { type: "move" | "roll" | "slide" | "slip" | "trim" }
+  { type: "move" | "roll" | "slide" | "slip" | "slipClips" | "trim" }
 >;
 
 type OnEditApplied = (
@@ -635,6 +635,7 @@ function repeatedEdit(physicalKey: string, commands: Command[]) {
     command.type === "roll" ||
     command.type === "slide" ||
     command.type === "slip" ||
+    command.type === "slipClips" ||
     command.type === "trim";
   if (!commands.every(eligible)) return;
   const targets = commands.map((command) => {

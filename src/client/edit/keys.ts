@@ -501,6 +501,19 @@ function onePerLink(clips: readonly Clip[]) {
   });
 }
 
+function slipSelection(
+  clips: Clip[],
+  by: number,
+  linked = true,
+): CommandInput[] {
+  if (!clips.length) return [];
+  const ids = (linked ? onePerLink(clips) : clips).map((clip) => clip.id);
+  const options = { by, ...(!linked && { linked }) };
+  return ids.length === 1
+    ? [{ type: "slip", clipId: ids[0]!, ...options }]
+    : [{ type: "slipClips", clipIds: ids, ...options }];
+}
+
 /**
  * Nudge moves the selected clips and their linked partners, overwriting what they land on. With
  * the Trim tool it slips each of them, or slides them as one block: a slip moves
@@ -521,14 +534,7 @@ const nudge =
       const sourced = selected.filter((clip) => clip.mediaStart !== null);
       // With nothing to slip, the engine says why about the first clip.
       const clips = sourced.length ? sourced : selected.slice(0, 1);
-      return (target.linked === false ? clips : onePerLink(clips)).map(
-        (clip) => ({
-          type: "slip",
-          clipId: clip.id,
-          by: -by,
-          ...(target.linked === false && { linked: false }),
-        }),
-      );
+      return slipSelection(clips, -by, target.linked);
     }
     const clipIds = selected.map((clip) => clip.id);
     return clipIds.length
@@ -547,14 +553,13 @@ const nudge =
 const slipSound =
   (by: number) =>
   (timeline: Timeline, target: EditTarget): CommandInput[] =>
-    selectedIn(timeline, target)
-      .filter((clip) => isAudioKind(clip.kind) && clip.mediaStart !== null)
-      .map((clip) => ({
-        type: "slip",
-        clipId: clip.id,
-        by: -by,
-        linked: false,
-      }));
+    slipSelection(
+      selectedIn(timeline, target).filter(
+        (clip) => isAudioKind(clip.kind) && clip.mediaStart !== null,
+      ),
+      -by,
+      false,
+    );
 
 /** Ctrl+Alt+L unlinks the selected clips when any is linked, otherwise links them. */
 const toggleLink = (timeline: Timeline, target: EditTarget): CommandInput[] => {

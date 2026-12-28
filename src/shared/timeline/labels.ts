@@ -237,7 +237,7 @@ export function editLabel(
   const clips = timeline?.clips ?? [];
   const target = (ids: readonly string[]) => {
     if (!ids.length) return "auto-selected clips";
-    const names = ids.map((id) => {
+    const name = (id: string) => {
       const clip = clips.find((clip) => clip.id === id);
       return clip
         ? (clip.label ??
@@ -246,10 +246,10 @@ export function editLabel(
               (clip.adjustment && clipName(clip)) ||
               `a ${clip.kind === "element" ? "text" : clip.kind} clip`))
         : "a clip";
-    });
-    return names.length > 2
-      ? `${names[0]} and ${names.length - 1} more clips`
-      : names.join(" and ");
+    };
+    return ids.length > 2
+      ? `${name(ids[0]!)} and ${ids.length - 1} more clips`
+      : ids.map(name).join(" and ");
   };
   /** A length as people say it: tenths of a second when exact or past ten seconds, or frames. */
   const span = (frames: number) => {
@@ -357,7 +357,16 @@ export function editLabel(
           return `Closed ${length} gap${length === 1 ? "" : "s"}`;
         }
         case "slip":
-          return `${pending ? "Slip" : "Slipped"}${named ? ` ${target([command.clipId])}` : ""} ${span(Math.abs(command.by))} ${command.by > 0 ? "later" : "earlier"} in its source${command.linked ? "" : ", without its linked clips"}`;
+        case "slipClips": {
+          const ids =
+            command.type === "slip" ? [command.clipId] : command.clipIds;
+          const source = ids.length === 1 ? "its source" : "their sources";
+          const alone =
+            ids.length === 1
+              ? ", without its linked clips"
+              : ", without their linked clips";
+          return `${pending ? "Slip" : "Slipped"}${named ? ` ${target(ids)}` : ""} ${span(Math.abs(command.by))} ${command.by > 0 ? "later" : "earlier"} in ${source}${command.linked ? "" : alone}`;
+        }
         case "slide":
           return `${pending ? "Slide" : "Slid"}${named ? ` ${target(command.clipIds)}` : ""} ${span(Math.abs(command.by))} ${command.by > 0 ? "right" : "left"} between ${command.clipIds.length > 1 ? "their" : "its"} neighbours`;
         case "link":
