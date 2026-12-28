@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, sdColourTags, test } from "./fixtures";
 import {
   afterPaint,
   createPositionProject,
@@ -312,6 +312,7 @@ test("a paused video's held picture is cropped and rotated like the video, with 
     "lavfi",
     "-i",
     "color=0x00ff00:s=200x100:r=30:d=2",
+    ...sdColourTags,
     "-c:v",
     "libx264",
     "-preset",

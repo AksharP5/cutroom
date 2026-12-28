@@ -21,7 +21,7 @@ import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
 import { gradeDefaults, mergeGrade } from "../../shared/timeline/grade";
 import { canonicalText } from "../../shared/timeline/schema";
-import { smpte170mFilter } from "../../shared/videoColour";
+import { SOFTWARE_RENDERER, smpte170mFilter } from "../../shared/videoColour";
 import { useFreezeExportSources } from "./freezeSources";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
@@ -296,6 +296,7 @@ function installPreviewBridge(
    * gain stage's ceiling, which a fader set in place must stay under.
    */
   [minRate, maxRate, maxGain]: [number, number, number],
+  softwareRenderer: RegExp,
   canvasColourFilter: string,
   texts: [string, string[]][],
   initialTiming:
@@ -4056,6 +4057,23 @@ function installPreviewBridge(
       throw error;
     }
   };
+  // Chromium converts the primaries of a native video layer only with hardware compositing.
+  const compositing = new URL(location.href).searchParams.get("cutroom-gpu");
+  let managedPlayback = compositing === null ? undefined : compositing === "1";
+  const managedNativeVideo = () => {
+    if (managedPlayback !== undefined) return managedPlayback;
+    // Outside the desktop app only check when a native video needs a colour conversion.
+    const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    managedPlayback =
+      !!gl &&
+      !!info &&
+      !softwareRenderer.test(
+        String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)),
+      );
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return managedPlayback;
+  };
   /** Draws `frame` in place of `video`; the hold then owns the frame. */
   const showHold = (
     video: HTMLVideoElement,
@@ -4145,7 +4163,7 @@ function installPreviewBridge(
       if (!drawn) {
         if (!proxy) context.clearRect(0, 0, canvas.width, canvas.height);
         context.filter =
-          frame.colorSpace.primaries === "smpte170m"
+          frame.colorSpace.primaries === "smpte170m" && managedNativeVideo()
             ? canvasColourFilter
             : "none";
         context.drawImage(frame, 0, 0, canvas.width, canvas.height);
@@ -8798,7 +8816,7 @@ export function previewDocument(
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
-  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${mergeGrade.toString()}, ${JSON.stringify(gradeDefaults)}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
+  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${mergeGrade.toString()}, ${JSON.stringify(gradeDefaults)}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ${SOFTWARE_RENDERER}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
   return {

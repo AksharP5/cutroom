@@ -2,6 +2,7 @@ import { GRADE_CACHE_SIZE } from "./grades";
 import type { GradeTexture } from "./grades";
 import type { vignetteParameters } from "../../shared/timeline/grade";
 import {
+  SOFTWARE_RENDERER,
   smpte170mFilter,
   smpte170mToSrgb,
   usesPreviewColourMatrix,
@@ -1418,7 +1419,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       if (software !== undefined) return software;
       if (compiling()) return false;
       const named = gl.getExtension("WEBGL_debug_renderer_info");
-      software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(
+      software = SOFTWARE_RENDERER.test(
         String(gl.getParameter(named?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)),
       );
       return software;

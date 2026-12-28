@@ -5,6 +5,7 @@ import type { DesktopUpdateState, RestartResult } from "../desktop/updater";
 declare global {
   interface Window {
     cutroomDesktop?: {
+      gpuCompositing?: "0" | "1";
       importMedia(
         id: string,
         projectId: string,

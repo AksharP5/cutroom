@@ -811,6 +811,7 @@ export function Viewer({
   const documentVariables = useRef(new Map<number, string>());
   /** The clip whose versions each document carries, to switch them within a frame. */
   const documentAuditions = useRef(new Map<number, string | null>());
+  const compositing = window.cutroomDesktop?.gpuCompositing;
   const previewQuery = (gen: number) => {
     const shown = documentCompositions.current.get(gen) ?? ROOT_COMPOSITION;
     return `${
@@ -2881,7 +2882,7 @@ export function Viewer({
               tabIndex={-1}
               sandbox="allow-scripts"
               allow="autoplay"
-              src={`/api/projects/${encodeURIComponent(projectId)}/isolated-preview?v=${gen}&document=${documentId.current}-${gen}${previewQuery(gen)}${separateFrom(gen, handoff.confirmed?.gen) ? `&${SEPARATE_PAGE_PARAM}=1` : ""}`}
+              src={`/api/projects/${encodeURIComponent(projectId)}/isolated-preview?v=${gen}&document=${documentId.current}-${gen}${compositing ? `&cutroom-gpu=${compositing}` : ""}${previewQuery(gen)}${separateFrom(gen, handoff.confirmed?.gen) ? `&${SEPARATE_PAGE_PARAM}=1` : ""}`}
               data-live={gen === live?.gen || undefined}
               data-held={Boolean(retained) || undefined}
               data-retiring={gen === handoff.retiring || undefined}

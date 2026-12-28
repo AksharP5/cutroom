@@ -239,6 +239,7 @@ async function start() {
 
   const { baseUrl } = await connect(root, currentVersion);
   if (quitting) return;
+  const compositing = app.getGPUFeatureStatus().gpu_compositing;
   window = new BrowserWindow({
     title: "Cutroom",
     width: 1640,
@@ -250,6 +251,9 @@ async function start() {
     show: false,
     icon: join(root, "src", "desktop", "icon.png"),
     webPreferences: {
+      additionalArguments: compositing
+        ? [`--cutroom-gpu=${compositing.startsWith("enabled") ? 1 : 0}`]
+        : [],
       preload: resolve(
         app.getAppPath(),
         app.isPackaged ? "desktop/preload.cjs" : "preload.cjs",
