@@ -12,7 +12,7 @@ export const sourceId = ({ path, version }: SourceKey) => `${path}\n${version}`;
  * Where output sample `n` reads its source, in 48 kHz source samples.
  * - `line`: a 1x piece reads `n + offset`, one integer for every piece on the line.
  * - `rate`: other constant speeds read `start + (n - samples.start) * rate`.
- * - `table`: a ramp's source position every RAMP_STEP samples from `samples.start`.
+ * - `table`: a ramp's source position every RAMP_STEP samples, then at the exact end.
  */
 export type SourceMap =
   | { kind: "line"; offset: number }
@@ -38,11 +38,13 @@ export function unwrappedSourcePosition({ map, samples }: Segment, n: number) {
   if (map.kind === "line") return n + map.offset;
   if (map.kind === "rate") return map.start + (n - samples.start) * map.rate;
   const { positions } = map;
-  const at = (n - samples.start) / RAMP_STEP;
-  const step = Math.max(0, Math.min(positions.length - 2, Math.floor(at)));
+  const tick = Math.floor((n - samples.start) / RAMP_STEP);
+  const step = Math.max(0, Math.min(positions.length - 2, tick));
+  const start = samples.start + step * RAMP_STEP;
+  const length = Math.min(RAMP_STEP, samples.end - start);
   const from = positions[step]!;
   const to = positions[step + 1] ?? from;
-  return from + (to - from) * (at - step);
+  return from + (to - from) * ((n - start) / length);
 }
 
 export function sourcePosition(segment: Segment, n: number) {

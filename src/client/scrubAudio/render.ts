@@ -1,9 +1,4 @@
-import {
-  gainAt,
-  sourcePosition,
-  unwrappedSourcePosition,
-  wrapPosition,
-} from "./segment";
+import { gainAt, unwrappedSourcePosition, wrapPosition } from "./segment";
 import type { Segment } from "./segment";
 
 /** Samples per PCM chunk: 5.5 s, 512 KB. */
@@ -35,6 +30,17 @@ export type Voice = {
   segment: Segment;
   chunks: ReadonlyMap<number, Int16Array>;
 };
+
+type CutVoice = Voice & { first: number; last: number };
+
+/** Keep the fractional loop period, but never mix in the sample before its in-point. */
+function loopPosition(loop: Segment["loop"], at: number) {
+  return loop ? Math.max(Math.round(loop.start), wrapPosition(loop, at)) : at;
+}
+
+function nextSample(loop: Segment["loop"], source: number) {
+  return Math.floor(loopPosition(loop, Math.ceil(source)));
+}
 
 /**
  * What the player read: the last block's peak, the last source sample a voice read, and the
@@ -129,7 +135,7 @@ class Lane {
   render(
     out: Float32Array,
     frame: number,
-    voices: readonly Voice[],
+    voices: readonly CutVoice[],
     reading: Reading,
   ) {
     const { position, velocity } = this.motion!;
@@ -141,8 +147,9 @@ class Lane {
     const high = Math.max(start, end) + reach;
     let count = 0;
     for (let v = 0; v < voices.length && count < MAX_VOICES; v++) {
-      const { samples } = voices[v]!.segment;
-      if (samples.start <= high && samples.end > low)
+      const { segment, first, last } = voices[v]!;
+      const { samples } = segment;
+      if (first <= last && samples.start <= high && samples.end > low)
         this.sounding[count++] = v;
     }
     out.fill(0);
@@ -159,13 +166,15 @@ class Lane {
         }
         for (let c = 0; c < count; c++) {
           const v = this.sounding[c]!;
-          const { segment, chunks } = voices[v]!;
+          const { segment, chunks, first, last } = voices[v]!;
           if (n < segment.samples.start || n >= segment.samples.end) continue;
-          const source = sourcePosition(segment, n);
+          const position = unwrappedSourcePosition(segment, n);
+          const source = loopPosition(
+            segment.loop,
+            Math.max(first, Math.min(last, position)),
+          );
           const at = Math.floor(source);
-          const next = segment.loop
-            ? Math.floor(wrapPosition(segment.loop, Math.ceil(source)))
-            : at + 1;
+          const next = nextSample(segment.loop, source);
           let value: number;
           if (held(chunks, at) && held(chunks, next)) {
             value = read(chunks, source, at, next);
@@ -198,23 +207,52 @@ class Lane {
 
 /** A grain anchored at output sample `anchor`, `phase` samples in. */
 function grain(
-  { segment, chunks }: Voice,
+  voice: CutVoice,
   anchor: number,
   phase: number,
   direction: number,
   reading: Reading,
 ) {
+  const { segment, chunks, first, last } = voice;
+  const { samples, loop } = segment;
   const n = anchor + direction * phase;
-  if (n < segment.samples.start || n >= segment.samples.end) return 0;
-  const first = unwrappedSourcePosition(segment, anchor);
-  const { loop } = segment;
-  const last = wrapPosition(loop, first + direction * GRAIN);
-  if (!held(chunks, wrapPosition(loop, first)) || !held(chunks, last)) return 0;
-  const source = wrapPosition(loop, first + direction * phase);
+  if (n < samples.start || n >= samples.end) return 0;
+  let start = unwrappedSourcePosition(segment, anchor);
+  let end = start + direction * GRAIN;
+  let raw = start + direction * phase;
+  if (Math.min(start, end) < first || Math.max(start, end) > last) {
+    // Fit the audible portion of a pitch-preserving grain inside the cut.
+    // If the source itself is shorter, follow the clip's own rate instead.
+    const from = Math.max(
+      samples.start,
+      direction > 0 ? anchor : anchor - GRAIN + 1,
+    );
+    const to = Math.min(
+      samples.end - 1,
+      direction > 0 ? anchor + GRAIN - 1 : anchor,
+    );
+    const low = first - from;
+    const high = last - to;
+    if (low > high) {
+      start = first;
+      end = last;
+      raw = unwrappedSourcePosition(segment, n);
+    } else {
+      const offset = Math.max(low, Math.min(high, start - anchor));
+      start = from + offset;
+      end = to + offset;
+      raw = n + offset;
+    }
+    raw = Math.max(first, Math.min(last, raw));
+  }
+  if (
+    !held(chunks, loopPosition(loop, start)) ||
+    !held(chunks, loopPosition(loop, end))
+  )
+    return 0;
+  const source = loopPosition(loop, raw);
   const at = Math.floor(source);
-  const next = loop
-    ? Math.floor(wrapPosition(loop, Math.ceil(source)))
-    : at + 1;
+  const next = nextSample(loop, source);
   if (loop && (!held(chunks, at) || !held(chunks, next))) return 0;
   note(reading, at);
   return (
@@ -229,7 +267,7 @@ function grain(
  * allocated up front, so a block allocates nothing.
  */
 export class Player {
-  voices: readonly Voice[] = [];
+  voices: readonly CutVoice[] = [];
   readonly reading: Reading = {
     peak: 0,
     source: null,
@@ -251,7 +289,15 @@ export class Player {
   private then = new Float32Array(128);
 
   setVoices(voices: readonly Voice[]) {
-    this.voices = voices;
+    this.voices = voices.map(({ segment, chunks }) => ({
+      segment,
+      chunks,
+      first: Math.round(
+        unwrappedSourcePosition(segment, segment.samples.start),
+      ),
+      last:
+        Math.round(unwrappedSourcePosition(segment, segment.samples.end)) - 1,
+    }));
     for (const lane of [this.current, this.previous])
       if (lane.motion)
         lane.start(lane.motion, voices.length, lane.tape, lane.limit);

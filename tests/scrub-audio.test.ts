@@ -527,3 +527,55 @@ test("the chunks a window needs follow each clip's source map, nearest the playh
   );
   expect(near.map(({ index }) => index)).toEqual([0, 1, 5]);
 });
+
+test("shuttling across a cut never reads the removed sound on either side", () => {
+  for (const rate of [0.5, 2]) {
+    // The kept second of the timeline is silent. The discarded recording is loud.
+    const kept = segment(1, { kind: "rate", start: 48_000, rate });
+    kept.samples = { start: 48_000, end: 96_000 };
+    const chunks = chunk((k) =>
+      k < 48_000 || k >= 48_000 * (1 + rate) ? 16_384 : 0,
+    );
+    for (const velocity of [-2, 2]) {
+      for (const cut of [48_000, 96_000]) {
+        const { out } = play([{ segment: kept, chunks }], 4_800, {
+          position: cut - Math.sign(velocity) * 4_800,
+          frame: 0,
+          velocity,
+        });
+        expect(out.every((sample) => sample === 0)).toBe(true);
+      }
+    }
+  }
+});
+
+test("a fractional loop never blends the discarded sample into the repeat", () => {
+  const kept = segment(1, { kind: "line", offset: 48_001 });
+  kept.loop = { start: 48_000.75, length: 47_999.25 };
+  const chunks = chunk((k) => (k === 48_000 ? -16_384 : 8_192));
+  const { out } = play([{ segment: kept, chunks }], 1_024, {
+    position: 47_487,
+    frame: 0,
+    velocity: 1,
+  });
+  expect(steady(out).every((sample) => sample === 8_192)).toBe(true);
+});
+
+test("a half-speed step and a fractional seek stop interpolating at the last kept sample", () => {
+  const chunks = chunk((k) => (k === 48_000 ? 16_384 : 0));
+  for (const rate of [0.5, 1]) {
+    const kept = segment(
+      1,
+      rate === 1
+        ? { kind: "line", offset: 0 }
+        : { kind: "rate", start: 0, rate },
+    );
+    kept.samples.end = 48_000 / rate;
+    const { out } = play([{ segment: kept, chunks }], 1_024, {
+      position: kept.samples.end - 512 + (rate === 1 ? 0.5 : 0),
+      frame: 0,
+      velocity: 1,
+    });
+    expect(out.every((sample) => sample === 0)).toBe(true);
+  }
+});
