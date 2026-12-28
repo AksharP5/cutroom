@@ -83,7 +83,7 @@ export function useMotion({
           { signal: closing.signal },
         );
       },
-      { waitForRelease: true },
+      { passiveRead: true },
     )
       .then((snapshot) => {
         if (closing.signal.aborted) return;
