@@ -1,4 +1,5 @@
 import { create, createStore } from "zustand";
+import type { TranscriptView } from "../../shared/project";
 import { noNotes, notesReducer } from "./notes";
 import type { NoteEvent, Notes } from "./notes";
 
@@ -17,6 +18,12 @@ export function dispatchNote(projectId: string, event: NoteEvent) {
 }
 
 const changes = new Map<string, Promise<void>>();
+// A later word edit depends on the preceding one, including its failure. Keep the
+// actual result for Export, since the history queue recovers after a refusal.
+export const savingScript = new Map<
+  string,
+  Promise<{ view: TranscriptView }>
+>();
 export type ScriptRevision = "saving" | number;
 export const scriptEdits = createStore<{
   projectId: string;
@@ -79,7 +86,7 @@ export function queueNoteChange<T>(
 }
 
 /**
- * Starts a history step at its keypress. `start` joins the timeline queue at once, so an edit
+ * Starts an Undo, Redo or export at its keypress. `start` joins the timeline queue at once, so an edit
  * pressed after the step cannot overtake it, and its run waits for `noteChanges`, the note saves
  * queued before it. Every queued note change is a request that never waits for the timeline
  * queue, or a source edit that joined it first, so the wait cannot deadlock.

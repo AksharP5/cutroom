@@ -1153,7 +1153,11 @@ export function EditPage({
         >
           <UnsavedTake session={voiceover} />
           <InspectorToggle />
-          <ExportControl projectId={projectId} projectName={projectName} />
+          <ExportControl
+            projectId={projectId}
+            projectName={projectName}
+            savingScript={scriptRevision === "saving"}
+          />
         </div>
       </header>
       <CodePanel projectId={projectId} projectPath={projectPath} />

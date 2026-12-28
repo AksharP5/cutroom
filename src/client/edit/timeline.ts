@@ -99,6 +99,7 @@ import {
   hasQueuedNoteChange,
   queueHistoryStep,
   queueNoteChange,
+  savingScript,
   unobservedNoteHistory,
 } from "./noteStore";
 import { sameHeldKey } from "../keymap";
@@ -1063,7 +1064,7 @@ export async function afterEditBurst(projectId: string, composition: string) {
   }
 }
 
-/** Runs a source operation or export after the timeline edits already on screen have landed. */
+/** Runs a source operation after the timeline edits already on screen have landed. */
 export function afterTimelineEdits<T>(
   projectId: string,
   start: () => Promise<T>,
@@ -1082,6 +1083,41 @@ export function afterTimelineEdits<T>(
   return Promise.all(edits.map((edit) => edit.saved)).then(() =>
     serialize(run),
   );
+}
+
+/** Reserve the export's place in both queues before later edits can join either one. */
+export function afterExportEdits<T>(
+  projectId: string,
+  start: (view: TimelineView) => Promise<T>,
+) {
+  const script = savingScript.get(projectId);
+  const { composition } = useTimeline.getState();
+  return queueHistoryStep(projectId, async (changes) => {
+    await clipboardTask;
+    return afterTimelineEdits(projectId, async () => {
+      await script;
+      // Share the Script refresh. Waiting for its queued turn here would hold
+      // that same queue, so take the read directly as Undo does.
+      if (script && editorSignal && isOpen(projectId, composition))
+        void refreshTimeline(projectId, editorSignal, composition, {
+          saveLanded: true,
+        });
+      await changes;
+      const refresh = takeDueRead();
+      await refresh;
+      if (
+        (script && !refresh) ||
+        unobservedTimelineHistory?.projectId === projectId
+      )
+        await read(projectId, undefined, false, composition);
+      const view = confirmed?.view;
+      if (view?.composition !== composition || !isOpen(projectId, composition))
+        throw new Error("The open composition changed. Export it again.");
+      const error = useWorkspace.getState().editorErrors.timeline;
+      if (error) throw new Error(error);
+      return start(view);
+    });
+  });
 }
 
 /**
@@ -1533,6 +1569,11 @@ export const readOutsideEdit = (projectId: string) =>
 const REFRESH_QUIET_MS = 100;
 /** A read of outside changes runs before the next queued Undo or Redo, so a burst cannot starve it. */
 let dueRead: (() => Promise<void>) | null = null;
+function takeDueRead() {
+  const read = dueRead;
+  dueRead = null;
+  return read?.();
+}
 
 let refresh: {
   signal: AbortSignal;
@@ -2373,9 +2414,7 @@ export function stepHistory(
     return clipboardTask.then(() =>
       enqueue(async () => {
         await noteChanges;
-        const read = dueRead;
-        dueRead = null;
-        await read?.();
+        await takeDueRead();
         dismissRipple();
         rippleRevision = null;
         // The edit this press took back was refused, so there is nothing left to undo.

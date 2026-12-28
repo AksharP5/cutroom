@@ -18,7 +18,7 @@ import type {
 } from "../../shared/export";
 import { useWorkspace } from "../workspace";
 import { trackRows } from "../timeline/math";
-import { ROOT_COMPOSITION, afterTimelineEdits, useTimeline } from "./timeline";
+import { ROOT_COMPOSITION, afterExportEdits, useTimeline } from "./timeline";
 import { subscribeProjectEvents } from "../api";
 import type { VariableValues } from "../../shared/variables";
 
@@ -296,9 +296,9 @@ export async function exportForResolve(
   },
 ) {
   // Later edits save in the same queue, so only the start of the export waits in it.
-  const composition = await afterTimelineEdits(
+  const composition = await afterExportEdits(
     projectId,
-    async () => useTimeline.getState().view?.composition,
+    async (view) => view.composition,
   );
   return renderApi(
     `/projects/${encodeURIComponent(projectId)}/export`,
@@ -385,10 +385,7 @@ export async function exportProject(
   });
   useWorkspace.setState({ exporting: true });
   try {
-    const jobId = await afterTimelineEdits(projectId, async () => {
-      const view = useTimeline.getState().view;
-      if (view?.composition !== composition)
-        throw new Error("The open composition changed. Export it again.");
+    const jobId = await afterExportEdits(projectId, async (view) => {
       const current = view.timeline;
       const range = exportRange(current, choice);
       const { rows } = trackRows(current.tracks, {

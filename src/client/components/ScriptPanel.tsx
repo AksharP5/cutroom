@@ -79,7 +79,7 @@ import type { ReadCache } from "../api";
 import { fetchMediaReady, mediaAssetUrl } from "../mediaAsset";
 import { sameValue } from "../edit/anchors";
 import { openComposition, readTimelineRevision } from "../edit/compositions";
-import { queueNoteChange, scriptEdits } from "../edit/noteStore";
+import { queueNoteChange, savingScript, scriptEdits } from "../edit/noteStore";
 import { previewCaption } from "../edit/preview";
 import {
   compositionName,
@@ -616,7 +616,6 @@ export const ScriptPanel = memo(function ScriptPanel({
     new Map<string, { last: Promise<void>; queued: Promise<void> | null }>(),
   );
   const lastScripts = useRef<ReadCache<TranscriptList>>({});
-  const savingWords = useRef<Promise<{ view: TranscriptView }> | null>(null);
   const refresh = useCallback(
     (afterSave?: Promise<unknown> | null) => {
       const read = <T,>(
@@ -704,7 +703,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   useEffect(() => {
     if (!visible) return;
     refreshRequest.current = new AbortController();
-    const changed = () => void refresh(savingWords.current);
+    const changed = () => void refresh(savingScript.get(projectId));
     // A recording can belong to a composition other than the one in the viewer.
     const stop = subscribeFileChanges(projectId, ({ path }) => {
       if (/\.html?$/i.test(path)) changed();
@@ -1758,7 +1757,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       | { action: "cut" | "restore" }
       | { action: "tighten"; leave: number; edges: TightenEdges },
     direct?: ScriptWord[],
-    previous = savingWords.current,
+    previous = savingScript.get(projectId),
   ) {
     const target = direct ?? selectedWords;
     const pause = input.action === "tighten" ? selectedPause : undefined;
@@ -1798,7 +1797,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       // the saved times when deciding which splice the playhead should follow.
       const prior = previous && (await previous).view;
       const word =
-        prior && first
+        prior?.id === active.id && first
           ? prior.words.find((item) => item.id === first.id)
           : first;
       const { source } = await readTimelineRevision(
@@ -1868,7 +1867,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           : input.action === "restore" || removed.length > 0;
       return { view, also, saved, notices };
     });
-    savingWords.current = edit;
+    savingScript.set(projectId, edit);
     try {
       const follow = () =>
         scriptEdits.setState({
@@ -1933,7 +1932,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         else setNotice(message);
       }
     } catch (error) {
-      if (savingWords.current !== edit) return;
+      if (savingScript.get(projectId) !== edit) return;
       if (drag.current?.followsSave) drag.current.stop();
       // A dropped reply can still mean the edit reached disk.
       void refresh();
@@ -1954,7 +1953,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           button.getBoundingClientRect().top < pane.top + pane.height / 2,
       });
     } finally {
-      if (savingWords.current === edit) savingWords.current = null;
+      if (savingScript.get(projectId) === edit) savingScript.delete(projectId);
       setSaves((current) => current.filter((item) => item !== change));
     }
   }
@@ -2549,7 +2548,8 @@ export const ScriptPanel = memo(function ScriptPanel({
               if (index === null || !(event.target instanceof HTMLElement))
                 return;
               event.preventDefault();
-              if (drag.current || (busy && !savingWords.current)) return;
+              if (drag.current || (busy && !savingScript.has(projectId)))
+                return;
               const word = words[index]!;
               event.target.focus({ preventScroll: true });
               const inSelection = selectedIds.has(word.id);
@@ -2598,7 +2598,7 @@ export const ScriptPanel = memo(function ScriptPanel({
               if (direct && !canEditWords) return;
               // A save can finish between press and release. Keep the word times
               // for the new splice relative to that edit even on a long press.
-              const previous = savingWords.current;
+              const previous = savingScript.get(projectId);
               const first = words[start]!;
               const from = { x: event.clientX, y: event.clientY };
               const restore = isCut(first);
