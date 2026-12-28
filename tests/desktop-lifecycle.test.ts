@@ -154,7 +154,7 @@ for (const quit of ["normal", "SIGKILL"] as const) {
           await application.evaluate(({ app }) => app.quit());
         else child.kill("SIGKILL");
         await closed;
-        await fixture.expectStopped();
+        await fixture.expectStopped(backend);
         expect(processExists(backend)).toBe(false);
       } finally {
         await application?.close().catch(() => {});
