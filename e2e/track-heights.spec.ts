@@ -230,6 +230,48 @@ for (const height of [28, 200]) {
   }
 }
 
+test("gain and fade lines stay where the resize preview put them", async ({
+  page,
+  request,
+}) => {
+  const project = await createHeightProject(
+    request,
+    '<audio id="voice" src="talk.wav" data-start="0" data-duration="9" data-track-index="1"></audio><audio id="fade" src="talk.wav" data-start="9" data-duration="9" data-track-index="1" data-volume="0.5" data-fade-in="1" data-fade-out="2"></audio>',
+    { density: "compact", heights: { "0": 50, "1": 28 } },
+  );
+  await page.goto(`/#project/${project.id}`);
+  const grip = page.getByRole("separator", { name: "Height A1" });
+  await expect(grip).toHaveAttribute("aria-valuenow", "28");
+  const lines = page.locator(".tl-mix .tl-gain");
+  await expect(lines).toHaveCount(2);
+  const tops = () =>
+    lines.evaluateAll((paths) =>
+      paths.map((path) => Math.round(path.getBoundingClientRect().top)),
+    );
+  const before = await tops();
+  const handle = (await grip.boundingBox())!;
+  await page.mouse.move(handle.x + 60, handle.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 60, handle.y + 174, { steps: 12 });
+  await expect(grip).toHaveAttribute("aria-valuenow", "200");
+  const preview = await tops();
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await request.get(
+              `/api/cutroom/projects/${project.id}/timeline-view`,
+            )
+          ).json()
+        ).heights["1"],
+    )
+    .toBe(200);
+  expect(preview).not.toEqual(before);
+  expect(await tops()).toEqual(preview);
+});
+
 test("track height and density survive reload, gain follows the pointer at each, and view changes leave undo to edits", async ({
   page,
   request,

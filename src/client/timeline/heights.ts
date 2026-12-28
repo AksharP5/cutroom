@@ -33,6 +33,7 @@ export function useTrackResize(options: {
   layout: RowLayout;
   tracks: readonly Track[];
   settings: TimelineViewSettings;
+  resizeMix(element: HTMLElement, height: number): void;
   draw(layout: RowLayout): void;
   save(settings: TimelineViewSettings): void;
 }) {
@@ -48,7 +49,12 @@ export function useTrackResize(options: {
         `[data-row="${row.track.index}"]`,
       )) {
         element.style.top = `${row.top}px`;
-        element.style.height = `${row.height + (element.classList.contains("tl-row") ? 0 : latest.current.sizes.seam)}px`;
+        const lane = element.classList.contains("tl-row");
+        const height = `${row.height + (lane ? 0 : latest.current.sizes.seam)}px`;
+        if (element.style.height !== height) {
+          element.style.height = height;
+          if (lane) latest.current.resizeMix(element, row.height);
+        }
         if (element.dataset.labels) {
           const labels = rowLabels(row);
           if (labels !== element.dataset.labels)
