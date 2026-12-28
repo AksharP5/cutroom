@@ -23,7 +23,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
-import { fileFingerprint } from "../shared/media";
+import { editorFile } from "./media/cacheKeys";
 import { version } from "../shared/version";
 import { HttpError } from "../shared/errors";
 import type { ActiveWork } from "../shared/activeWork";
@@ -346,7 +346,7 @@ export function createWorkspaceRoutes(options: {
                   const resolveFile = (relative: string) =>
                     projectPath(project, relative)
                       .then(async (absolute) => ({
-                        info: await stat(absolute),
+                        ...(await editorFile(relative, absolute)),
                         absolute,
                       }))
                       .catch((error: unknown) => {
@@ -376,9 +376,7 @@ export function createWorkspaceRoutes(options: {
                   await stream.writeSSE({
                     data: JSON.stringify({
                       changed: path,
-                      version: file?.info.isFile()
-                        ? fileFingerprint(path, file.info)
-                        : null,
+                      version: file?.info.isFile() ? file.version : null,
                       ...(write === "confirmed" && { timelineSaveEcho: true }),
                       ...(write === "unconfirmed" && {
                         timelineReplayWrite: true,

@@ -234,7 +234,7 @@ export const MediaImportSchema = z.object({
     ),
 });
 
-/** Stat identity shared by review marks, media caches, and browser URLs. No media bytes are read. */
+/** Stable format used by saved review marks and on-disk media caches. */
 export function fileFingerprint(
   path: string,
   info: { size: number; mtimeMs: number },

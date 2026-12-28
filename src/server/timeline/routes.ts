@@ -109,12 +109,12 @@ import { sceneElements, scenesWithFootage } from "../projects/sceneSources";
 import { isMissing, readSource } from "../projects/store";
 import {
   STILL_SECONDS,
-  fileFingerprint,
   isFreezeExport,
   stillMediaExtensions,
   localMediaPath,
   sourceUrl,
 } from "../../shared/media";
+import { pictureRevision } from "../media/cacheKeys";
 import {
   editLabel,
   joinEditLabels,
@@ -704,8 +704,10 @@ export function createTimelineRoutes(
         localMediaPath(composition, video.src);
       if (
         !path ||
-        fileFingerprint(path, await stat(await projectPath(project, path))) !==
-          format.matchSourceVersion
+        pictureRevision(
+          path,
+          await stat(await projectPath(project, path), { bigint: true }),
+        ) !== format.matchSourceVersion
       )
         throw new TimelineError(
           "not_found",

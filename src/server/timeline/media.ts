@@ -7,12 +7,12 @@ import type { FootageColour } from "../../shared/pipeline";
 import type { Project } from "../../shared/project";
 import {
   FOOTAGE_PIXEL_LIMIT,
-  fileFingerprint,
   isWebAddress,
   localMediaPath,
   makesProxy,
   mediaKind,
 } from "../../shared/media";
+import { pictureRevision } from "../media/cacheKeys";
 import type { MediaFileDetails } from "../../shared/media";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
@@ -177,13 +177,13 @@ async function probeFile(
 ) {
   const path = await projectPath(project, relative).catch(() => null);
   if (path === null) return null;
-  const info = await stat(path).catch(() => null);
+  const info = await stat(path, { bigint: true }).catch(() => null);
   if (!info?.isFile()) return null;
-  // Inode and change time catch a same-size replacement that kept the old modification time.
-  const version = `${fileFingerprint(path, info)}:${info.ino}:${info.ctimeMs}`;
+  const version = pictureRevision(path, info);
   let cached = probes.get(path);
   if (cached?.version !== version) {
-    if (!ffprobe) return { bytes: info.size, result: Promise.resolve(null) };
+    if (!ffprobe)
+      return { bytes: Number(info.size), result: Promise.resolve(null) };
     const entry = { version, result: probe(path) };
     entry.result.catch(() => {
       if (probes.get(path) === entry) probes.delete(path);
@@ -194,7 +194,7 @@ async function probeFile(
     if (probes.size > PROBE_CACHE_SIZE)
       probes.delete(probes.keys().next().value!);
   }
-  return { bytes: info.size, result: cached.result };
+  return { bytes: Number(info.size), result: cached.result };
 }
 
 /** Length, size, picture and sound of a project media file; null when it is missing. */

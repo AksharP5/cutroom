@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { fileFingerprint } from "../../shared/media.ts";
+import { fileFingerprint, mediaKind } from "../../shared/media.ts";
 import { proxySamplesFile } from "./pieces.ts";
 import type { MediaKind } from "./protocol.ts";
 
@@ -44,6 +44,16 @@ const recipe = {
   sound: "sound-v2",
   copy: "copy-v1",
 } satisfies Record<MediaKind, string>;
+
+/** Use the matte's exact take for media. Documents keep their saved editor versions. */
+export async function editorFile(path: string, absolute: string) {
+  if (mediaKind(path)) {
+    const info = await stat(absolute, { bigint: true });
+    return { info, version: pictureRevision(path, info) };
+  }
+  const info = await stat(absolute);
+  return { info, version: fileFingerprint(path, info) };
+}
 
 /** A file's media identity: its real path and every time it changed, so a rewrite misses. */
 export function mediaFingerprint(path: string, info: BigIntStats) {

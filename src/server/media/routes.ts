@@ -21,13 +21,8 @@ import { decodeSoundPart, soundPartRange } from "./soundPart";
 import { pictureSourceWire, sourcePictures } from "./pictureIndex";
 import type { SourcePictures } from "./pictureIndex";
 import { mediaFileDetails } from "../timeline/media";
-import {
-  fileFingerprint,
-  footageSourceType,
-  isMediaItem,
-  mediaKind,
-} from "../../shared/media";
-import { mediaCacheKey, mediaFingerprint } from "./cacheKeys";
+import { footageSourceType, isMediaItem, mediaKind } from "../../shared/media";
+import { mediaCacheKey, mediaFingerprint, pictureRevision } from "./cacheKeys";
 
 const PathSchema = z.string().min(1).max(4096);
 const KeySchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -245,15 +240,11 @@ export function createMediaRoutes(
       return c.json({ version: null, probeEtag: null });
     }
     try {
-      const [plainInfo, bigIntInfo] = await Promise.all([
-        stat(absolute),
-        stat(absolute, { bigint: true }),
-      ]);
-      if (!plainInfo.isFile())
-        return c.json({ version: null, probeEtag: null });
+      const info = await stat(absolute, { bigint: true });
+      if (!info.isFile()) return c.json({ version: null, probeEtag: null });
       return c.json({
-        version: fileFingerprint(path, plainInfo),
-        probeEtag: `"${mediaCacheKey("probe", mediaFingerprint(absolute, bigIntInfo))}"`,
+        version: pictureRevision(path, info),
+        probeEtag: `"${mediaCacheKey("probe", mediaFingerprint(absolute, info))}"`,
       });
     } catch {
       return c.json({ version: null, probeEtag: null });

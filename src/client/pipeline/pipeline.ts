@@ -474,19 +474,19 @@ export function attachPipeline(
     paths.set(src, path);
     return path;
   };
-  function openFootage() {
+  function openFootage(revision: string | null | undefined) {
     const controller = new AbortController();
     // A matte belongs to the footage revision that produced it. Each file gets one decoder.
     const mattes = sourceCache(async (url) =>
       (await openSource(url, controller.signal)).createDecoder(),
     );
-    return { controller, mattes };
+    return { controller, mattes, revision };
   }
   const lifetimes = new Map<string, ReturnType<typeof openFootage>>();
   const footage = (path: string) => {
     let lifetime = lifetimes.get(path);
     if (!lifetime) {
-      lifetime = openFootage();
+      lifetime = openFootage(useWorkspace.getState().fileChanges[path]);
       lifetimes.set(path, lifetime);
     }
     return lifetime;
@@ -957,7 +957,10 @@ export function attachPipeline(
   }
 
   let footageGeneration = 0;
-  const retireFootage = (src: string) => {
+  const retireFootage = (
+    src: string,
+    revision = lifetimes.get(src)?.revision,
+  ) => {
     footageGeneration++;
     if (
       audition?.clip.versions?.some(
@@ -968,7 +971,15 @@ export function attachPipeline(
       disposeAudition();
     }
     discardFootage(src);
-    lifetimes.set(src, openFootage());
+    lifetimes.set(src, openFootage(revision));
+  };
+  // The file watcher and the matte job can discover the same take in either order.
+  const replaceFootage = (src: string, revision: string | null) => {
+    const lifetime = lifetimes.get(src);
+    if (!lifetime || lifetime.revision === revision) return false;
+    retireFootage(src, revision);
+    sourceColours.delete(src);
+    return true;
   };
   const matteRevisions = new Map<string, string | null>();
   const refreshMatteFootage = (revisions: MatteStatus["revisions"]) => {
@@ -976,10 +987,7 @@ export function attachPipeline(
     for (const [src, revision] of Object.entries(revisions)) {
       if (matteRevisions.get(src) === revision) continue;
       matteRevisions.set(src, revision);
-      if (!lifetimes.has(src)) continue;
-      // Retire both reads as soon as status sees the replacement, even before its matte exists.
-      retireFootage(src);
-      changed = true;
+      if (replaceFootage(src, revision)) changed = true;
     }
     return changed;
   };
@@ -2048,15 +2056,15 @@ export function attachPipeline(
       if (state.projectId !== projectId) return;
       // The status is read again when the server comes back, so a cutout that failed is too.
       const retry = forgetMatteFailures();
-      const changed = refreshMatteFootage(state.status?.revisions ?? {});
+      if (refreshMatteFootage(state.status?.revisions ?? {}))
+        return void refresh();
       const before = previous.projectId === projectId ? previous.status : null;
       const readiness = (status: MatteStatus | null) =>
         JSON.stringify([
           status?.mattes,
           status?.jobs.map(({ id, status }) => [id, status]),
         ]);
-      if (changed || retry || readiness(state.status) !== readiness(before))
-        void draw();
+      if (retry || readiness(state.status) !== readiness(before)) void draw();
     }),
     useGradeBypass.subscribe(() => void draw()),
     useScopes.subscribe((state, previous) => {
@@ -2072,10 +2080,7 @@ export function attachPipeline(
           const firstListing =
             before === undefined &&
             state.mediaRevision === previous.mediaRevision;
-          if (firstListing) continue;
-          retireFootage(path);
-          sourceColours.delete(path);
-          replaced = true;
+          if (!firstListing && replaceFootage(path, version)) replaced = true;
         }
         if (replaced) return void refresh();
         // Drawn now, a look whose version just arrived or changed does not wait for the next edit.

@@ -6,7 +6,8 @@ import { stat, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { HttpError } from "../../shared/errors";
-import { fileFingerprint, freezeExportPath } from "../../shared/media";
+import { freezeExportPath } from "../../shared/media";
+import { pictureRevision } from "../media/cacheKeys";
 import { TimelineError } from "../../shared/timeline/errors";
 import { pictureAt } from "../../shared/timeline/piece";
 import type { ClipOrigin } from "../../shared/timeline/apply";
@@ -36,7 +37,7 @@ export async function prepareFrozenFrames(
           "This clip's local video source could not be read.",
         );
       const path = await projectPath(project, frame.media);
-      const version = fileFingerprint(path, await stat(path));
+      const version = pictureRevision(path, await stat(path, { bigint: true }));
       const metadata = await extractMediaMetadata(path);
       if (isHdrColorSpace(metadata.colorSpace))
         throw new TimelineError(
@@ -189,7 +190,7 @@ async function frozenPictures(input: FrozenFrame) {
   const pictures = [{ path: frame.path, png: await read(preview) }];
   if (exportPath)
     pictures.push({ path: exportPath, png: await read(exported) });
-  if (version !== fileFingerprint(path, await stat(path)))
+  if (version !== pictureRevision(path, await stat(path, { bigint: true })))
     throw new HttpError(
       409,
       "The video changed while freezing its frame. Try again.",

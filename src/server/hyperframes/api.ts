@@ -2,13 +2,13 @@ import { prepareMatteExport } from "../matte/export";
 import type { MatteService } from "../matte/service";
 import { clipBackground, cutoutWait } from "../../shared/matte";
 import {
-  fileFingerprint,
   inMediaTrash,
   isFreezeExport,
   isMediaItem,
   isMkvRecording,
   localMediaPath,
 } from "../../shared/media";
+import { editorFile } from "../media/cacheKeys";
 import { PROJECT_DOCUMENT_PATH } from "../../shared/project";
 import { AGENT_HEADER } from "../../shared/review";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -3623,13 +3623,13 @@ export function createHyperframesApi(
     const fileVersions = Object.fromEntries(
       await Promise.all(
         [...versioned].map(async (path) => {
-          const info = await projectPath(project, path)
-            .then((absolute) => stat(absolute))
+          const file = await projectPath(project, path)
+            .then((absolute) => editorFile(path, absolute))
             .catch((error: unknown) => {
               if (unavailableProjectFile(error)) return null;
               throw error;
             });
-          return [path, info?.isFile() ? fileFingerprint(path, info) : null];
+          return [path, file?.info.isFile() ? file.version : null];
         }),
       ),
     );
