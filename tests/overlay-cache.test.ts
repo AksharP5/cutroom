@@ -46,6 +46,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "@font-face{src:url(../font.woff2)}",
       );
       await writeFile(font, "font");
+      await utimes(font, 1000, 1000);
       await Bun.$`ffmpeg -v error -f lavfi -i color=size=64x64:rate=30 -frames:v 3 -c:v prores_ks -pix_fmt yuva444p10le ${output}`;
       await (await cache({ end: 40 })).save(output);
       expect(await readdir(dir)).toEqual([]);
@@ -71,6 +72,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         expect(
           await (await cache(change)).restore(join(projectDir, "wrong.mov")),
         ).toBe(false);
+      await writeFile(font, "bold");
       await utimes(font, 1000, 1000);
       expect(
         await (await cache()).restore(join(projectDir, "old-font.mov")),

@@ -36,8 +36,11 @@ import { localMediaInputOptions } from "./input.ts";
 
 type Packet = { pts: bigint; duration?: bigint; key: boolean };
 type PlayableEnd = { time: ExactTime; from: "stream" | "packet" | "estimate" };
-export type SourcePictures = {
+export type SourcePictures = PictureData & {
   path: string;
+  sourceKey: string;
+};
+type PictureData = {
   index: PictureIndex;
   packets: readonly Packet[];
   keys: readonly number[];
@@ -1122,7 +1125,7 @@ async function readPictures(
   signal: AbortSignal | undefined,
   probe: NonNullable<PictureOptions["probe"]>,
   moovPackets?: Extract<MoovResult, { kind: "packets" }>,
-): Promise<Omit<SourcePictures, "path"> | null> {
+): Promise<PictureData | null> {
   const streams = await probe(mediaStreamsArgs, signal);
   const { av, format, earliest, zero } = mediaClock(streams);
   const video = av.find((stream) => stream.codec_type === "video");
@@ -1709,7 +1712,6 @@ async function readCachedPictures(artifact: string) {
   }
 }
 
-type PictureData = Omit<SourcePictures, "path">;
 async function cachePictures(
   projectDir: string,
   directory: string,
@@ -1844,7 +1846,7 @@ export async function sourcePictures(
       if (isQuantizedStep(step) && (await hasEbmlHeader(original, signal)))
         index.mkvStep = step;
     }
-    return { ...data, path: original };
+    return { ...data, path: original, sourceKey: key };
   })();
   const shared = { pictures: pending, waiting: 0, stop };
   sources.set(memoKey, shared);

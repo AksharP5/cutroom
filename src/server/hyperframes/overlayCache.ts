@@ -15,6 +15,7 @@ import type { DefaultTreeAdapterTypes } from "parse5";
 import { MEDIA_TRASH } from "../../shared/media.ts";
 import { projectSourceTypes } from "../../shared/sourcePaths.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
+import { mediaFingerprint } from "../media/cacheKeys.ts";
 import { sourceReferences } from "../projects/edited.ts";
 import { projectPath, projectStatePath } from "../projects/path.ts";
 import { capturedFrames } from "./holdProRes.ts";
@@ -46,8 +47,7 @@ export type Overlay = {
 type TrackedFile = {
   path: string;
   absolute: string;
-  size: bigint;
-  mtimeNs: bigint;
+  version: string;
 };
 
 /** Shared per-export lookup context so static project assets are resolved and statted once. */
@@ -135,16 +135,9 @@ async function overlayKey(input: Overlay, batch?: OverlayCacheBatch) {
   const fingerprint = async (path: string, absolute: string) => {
     const info = await statAsset(absolute);
     if (!info.isFile()) return;
-    tracked.push({ path, absolute, size: info.size, mtimeNs: info.mtimeNs });
-    hash.update(
-      JSON.stringify([
-        path,
-        absolute,
-        String(info.size),
-        String(info.mtimeNs),
-        sources[absolute],
-      ]),
-    );
+    const version = mediaFingerprint(absolute, info);
+    tracked.push({ path, absolute, version });
+    hash.update(JSON.stringify([path, version, sources[absolute]]));
     return true;
   };
   const timing = previewTimingPolicy(projectDir);
@@ -540,11 +533,7 @@ export async function overlayCache(
       ).catch(() => null);
       if (resolved !== file.absolute) return false;
       const info = await stat(resolved, { bigint: true }).catch(() => null);
-      if (
-        !info?.isFile() ||
-        info.size !== file.size ||
-        info.mtimeNs !== file.mtimeNs
-      )
+      if (!info?.isFile() || mediaFingerprint(resolved, info) !== file.version)
         return false;
     }
     return true;
