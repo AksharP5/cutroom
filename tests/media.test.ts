@@ -1175,6 +1175,20 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
           [...picture, ...sound, "-c:v", "libvpx", "-c:a", "libopus"],
         ],
         [
+          "click.mkv",
+          [
+            ...picture,
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.8*eq(mod(n\\,12000)\\,4800):sample_rate=48000:d=7",
+            "-c:v",
+            "libvpx",
+            "-c:a",
+            "aac",
+          ],
+        ],
+        [
           "late.mkv",
           [
             ...picture,
@@ -1208,6 +1222,13 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         const path = join(project.path, name);
         await ffmpeg([...args, path]);
         const { bytes } = await pcmOf(media, project, name);
+        if (name === "click.mkv") {
+          // Two matching reads can both still include the AAC encoder's 1,024 samples.
+          expect(bytes.readInt16LE(4800 * 2)).toBeGreaterThan(10000);
+          const peaks = await audioArtifact(media, project, name, "peaks");
+          const levels = await readLevels(peaks.file);
+          expect(levels.peak(0.1, 0.102)).toBeGreaterThan(-12);
+        }
         for (const start of [0, 524288]) {
           const part = await decodeSoundPart(
             path,

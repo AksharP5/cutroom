@@ -5,6 +5,7 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
 import {
+  firstSoundFrames,
   PCM_CLOCK_FILTER,
   WAV_CODECS,
 } from "@hyperframes/parsers/media-streams";
@@ -34,7 +35,7 @@ import {
   readMp4Keyframes,
 } from "./filmstrip";
 import { chromeColourGuess } from "../hyperframes/videoColour";
-import { localMediaInputOptions } from "./input";
+import { isMkvRecording, localMediaInputOptions } from "./input";
 import { mediaArtifacts } from "./cacheKeys";
 import {
   firstSoundTime,
@@ -54,10 +55,17 @@ import {
 const task = MediaTaskSchema.parse(await Bun.stdin.json());
 // Match the zero-start PCM tracks prepared as WAV. Other formats can have irregular
 // packet times (DVD audio) or a separate lead that the scrub cache pads below.
-const alignPcm =
-  task.info?.soundCopy && task.info.soundCopy !== "m4a"
+function alignPcm(discardSamples: number) {
+  if (discardSamples) return ["-af", `atrim=start_sample=${discardSamples}`];
+  return task.info?.soundCopy && task.info.soundCopy !== "m4a"
     ? ["-af", PCM_CLOCK_FILTER]
     : [];
+}
+
+const probeSound = (args: string[]) =>
+  run([task.ffprobe, "-v", "error", ...args, task.source]).then((raw) =>
+    z.string().parse(raw),
+  );
 const abort = new AbortController();
 let cancelled = false;
 let child: ReturnType<typeof Bun.spawn> | undefined;
@@ -391,6 +399,14 @@ try {
   } else if (task.kind === "peaks") {
     const channels = task.info?.channels;
     if (!channels) throw new Error("The media has no audio stream.");
+    const discardSamples =
+      !task.info?.soundCopy && isMkvRecording(task.source)
+        ? (
+            await firstSoundFrames((args) =>
+              probeSound([...localMediaInputOptions, ...args]),
+            )
+          ).discardSamples
+        : 0;
     await run(
       [
         ...ffmpeg,
@@ -400,7 +416,7 @@ try {
         "-map",
         "0:a:0",
         "-vn",
-        ...alignPcm,
+        ...alignPcm(discardSamples),
         "-ar",
         String(peakSampleRate),
         "-c:a",
@@ -420,12 +436,9 @@ try {
     );
   } else if (task.kind === "pcm") {
     if (!task.info?.channels) throw new Error("The media has no audio stream.");
-    const probe = (args: string[]) =>
-      run([task.ffprobe, "-v", "error", ...args, task.source]).then((raw) =>
-        z.string().parse(raw),
-      );
     // Sample k is media time k / 48000, so the time before the first sound is silence.
-    const lead = sampleOf(await firstSoundTime(probe));
+    const { time, discardSamples } = await firstSoundTime(probeSound);
+    const lead = sampleOf(time);
     const file = Bun.file(join(task.directory, "audio.pcm")).writer();
     const silence = new Uint8Array(1 << 20);
     for (let bytes = lead > 0n ? Number(lead) * 2 : 0; bytes > 0;) {
@@ -443,7 +456,7 @@ try {
         "-map",
         "0:a:0",
         "-vn",
-        ...alignPcm,
+        ...alignPcm(discardSamples),
         "-ar",
         String(AUDIO_SAMPLE_RATE),
         "-ac",

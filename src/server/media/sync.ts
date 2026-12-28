@@ -56,7 +56,7 @@ async function envelope(media: MediaService, project: Project, path: string) {
   const start = await firstSoundTime((args) =>
     Bun.$`${ffprobe} -v error ${args} ${source}`.text(),
   );
-  return { levels, start: secondsOf(start) };
+  return { levels, start: secondsOf(start.time) };
 }
 
 /** In-place radix-2 FFT; `inverse` leaves the result unscaled. */

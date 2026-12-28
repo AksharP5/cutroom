@@ -48,7 +48,7 @@ import {
 } from "../../shared/timeline/loudness.ts";
 
 /** Changes whenever the way a mix is rendered or measured changes. */
-const VERSION = 4;
+const VERSION = 5;
 /** Rendered groups and prepared clips a project keeps, about eight 22-minute tracks. */
 const MAX_SOUND_BYTES = 4 * 1024 ** 3;
 /** Reports and stem levels; a scan writes up to four. */

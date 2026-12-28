@@ -12,28 +12,64 @@ export function audioClockFilter(codec: string | undefined) {
 // may be shorter because the decoder removes its priming.
 export const OPUS_FRAME_SAMPLES = 120;
 
-/** FFmpeg versions disagree on whether an Opus stream starts before or after its priming. */
+// Keep compact ffprobe fields as text up to conversion, including 64-bit timestamps.
+export function* probeRecords(
+  raw: string,
+  section: string,
+): Generator<Record<string, string | undefined>> {
+  for (const line of raw.split("\n")) {
+    const [type, ...fields] = line.trimEnd().split("|");
+    if (type === section) yield Object.fromEntries(fields.map((field) => field.split("=", 2)));
+  }
+}
+
+/** Read the start as this decoder sees it, including any priming it left in the samples. */
+export async function firstSoundFrames(probe: (args: string[]) => Promise<string>, track = 0) {
+  const raw = await probe([
+    "-select_streams",
+    `a:${track}`,
+    "-read_intervals",
+    "%+#8",
+    "-show_entries",
+    "stream=codec_name,time_base,initial_padding:packet=pts:frame=best_effort_timestamp,nb_samples:format=format_name",
+    "-of",
+    "compact",
+  ]);
+  const stream = probeRecords(raw, "stream").next().value;
+  const frames: { pts: bigint; samples: number }[] = [];
+  for (const frame of probeRecords(raw, "frame")) {
+    const pts = frame.best_effort_timestamp;
+    if (pts && /^-?\d+$/.test(pts))
+      frames.push({ pts: BigInt(pts), samples: Number(frame.nb_samples) });
+  }
+  // FFmpeg 7 emits the AAC priming packet. Newer decoders already skip it, even for
+  // a mic that starts late. A negative timestamp alone cannot tell these apart.
+  const first = frames[0];
+  const discardSamples =
+    stream?.codec_name === "aac" &&
+    first &&
+    frames.length > 1 &&
+    first.samples > 0 &&
+    first.samples === Number(stream.initial_padding) &&
+    String(first.pts) === probeRecords(raw, "packet").next().value?.pts &&
+    probeRecords(raw, "format").next().value?.format_name?.includes("matroska")
+      ? first.samples
+      : 0;
+  if (discardSamples) frames.shift();
+  return { codec: stream?.codec_name, timeBase: stream?.time_base, frames, discardSamples };
+}
+
+/** FFmpeg versions disagree on whether a stream starts before or after its priming. */
 export async function matroskaAudioStart(
   codec: string | undefined,
   track: number,
   start: number,
   probe: (args: string[]) => Promise<string>,
 ) {
-  if (codec !== "opus") return start;
-  const frames = await probe([
-    "-select_streams",
-    `a:${track}`,
-    "-read_intervals",
-    "%+#8",
-    "-show_entries",
-    "frame=best_effort_timestamp_time",
-    "-of",
-    "csv=p=0",
-  ]);
-  for (const line of frames.split("\n")) {
-    const time = Number.parseFloat(line);
-    if (Number.isFinite(time)) return time;
-  }
+  if (codec !== "opus" && codec !== "aac") return start;
+  const { frames, timeBase } = await firstSoundFrames(probe, track);
+  const [num, den] = timeBase?.split("/").map(Number) ?? [];
+  if (num && den && frames[0]) return (Number(frames[0].pts) * num) / den;
   return Math.max(0, start);
 }
 

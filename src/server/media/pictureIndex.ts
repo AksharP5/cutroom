@@ -11,7 +11,10 @@ import {
 import { extname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
-import { z } from "zod";
+import {
+  firstSoundFrames,
+  probeRecords,
+} from "@hyperframes/parsers/media-streams";
 import { isMissing, projectStatePath } from "../projects/path.ts";
 import {
   add,
@@ -102,18 +105,6 @@ function decimal(value: string | undefined) {
     : undefined;
 }
 
-// Compact ffprobe fields are text all the way to BigInt, including 64-bit PTS.
-function* records(
-  raw: string,
-  section: string,
-): Generator<Record<string, string | undefined>> {
-  for (const line of raw.split("\n")) {
-    const [type, ...fields] = line.trimEnd().split("|");
-    if (type === section)
-      yield Object.fromEntries(fields.map((field) => field.split("=", 2)));
-  }
-}
-
 function ticks(value: bigint, base: ExactTime) {
   return fraction(value * base.n, base.d);
 }
@@ -146,45 +137,13 @@ export const mediaStreamsArgs = [
  * one of them.
  */
 export function mediaClock(raw: string) {
-  const av = [...records(raw, "stream")].filter(
+  const av = [...probeRecords(raw, "stream")].filter(
     (stream) =>
       (stream.codec_type === "video" || stream.codec_type === "audio") &&
       stream["disposition:attached_pic"] !== "1",
   );
-  const format = records(raw, "format").next().value;
+  const format = probeRecords(raw, "format").next().value;
   return { av, format, ...mediaClockOrigin(av, format?.format_name) };
-}
-
-export async function firstSoundFrames(
-  probe: (args: string[]) => Promise<string>,
-) {
-  return z
-    .object({
-      streams: z.tuple([
-        z.object({ time_base: z.string(), codec_name: z.string().optional() }),
-      ]),
-      frames: z.array(
-        z.object({
-          best_effort_timestamp: z.coerce.bigint().optional(),
-          nb_samples: z.number().int().nonnegative().optional(),
-        }),
-      ),
-    })
-    .parse(
-      JSON.parse(
-        await probe([
-          ...localMediaInputOptions,
-          "-select_streams",
-          "a:0",
-          "-read_intervals",
-          "%+#8",
-          "-show_entries",
-          "stream=time_base,codec_name:frame=best_effort_timestamp,nb_samples",
-          "-of",
-          "json",
-        ]),
-      ),
-    );
 }
 
 /** Media time of a file's first decoded sound, after any priming the container trims. */
@@ -193,14 +152,17 @@ export async function firstSoundTime(
   streams?: string,
 ) {
   const { zero } = mediaClock(streams ?? (await probe(mediaStreamsArgs)));
-  const first = await firstSoundFrames(probe);
-  const [num, den] = first.streams[0].time_base.split("/").map(BigInt);
-  const pts = first.frames.find(
-    (frame) => frame.best_effort_timestamp !== undefined,
-  )?.best_effort_timestamp;
-  if (pts === undefined || !num || !den)
+  const {
+    frames,
+    timeBase: units,
+    discardSamples,
+  } = await firstSoundFrames((args) =>
+    probe([...localMediaInputOptions, ...args]),
+  );
+  const base = timeBase(units);
+  if (!frames[0] || !base)
     throw new Error("The audio stream has no timestamps.");
-  return subtract(fraction(pts * num, den), zero);
+  return { time: subtract(ticks(frames[0].pts, base), zero), discardSamples };
 }
 
 export function mediaClockOrigin(

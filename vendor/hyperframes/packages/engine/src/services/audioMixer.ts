@@ -773,6 +773,7 @@ export function exactAudioRead(
   const at = (file.startSeconds ?? 0) + from;
   const readEarlier = seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0);
   const origin = file.roundedAudioStartSeconds;
+  const trimStart = origin !== undefined && file.audioCodec === "aac" ? Math.max(at, origin) : at;
   // Let Opus decode a whole packet before trimming. An accurate input seek
   // discards the packet boundary we need to recover its unrounded timestamp.
   const opus = origin !== undefined && file.audioCodec === "opus";
@@ -786,7 +787,7 @@ export function exactAudioRead(
       ...(origin === undefined
         ? []
         : [opus ? alignSoundPackets(origin, OPUS_FRAME_SAMPLES) : packetGridFilter(origin)]),
-      `atrim=start=${time(at)}:end=${time(at + seconds)}`,
+      `atrim=start=${time(trimStart)}:end=${time(at + seconds)}`,
       `asetpts=PTS-${time(at)}/TB`,
       audioClockFilter(file.audioCodec),
     ].join(","),
