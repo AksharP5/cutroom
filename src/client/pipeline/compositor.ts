@@ -640,29 +640,35 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     preserveDrawingBuffer: true,
   });
   if (!gl) throw new Error("WebGL2 is unavailable.");
-  const named = gl.getExtension("WEBGL_debug_renderer_info");
-  const software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(
-    String(gl.getParameter(named?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)),
-  );
-  const compile = (type: number, source: string) => {
-    const shader = gl.createShader(type)!;
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
-      throw new Error(gl.getShaderInfoLog(shader) ?? "A shader failed.");
-    return shader;
-  };
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
   const link = (vertex: string, fragment: string) => {
     const program = gl.createProgram()!;
-    gl.attachShader(program, compile(gl.VERTEX_SHADER, vertex));
-    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment));
+    const attach = (type: number, source: string) => {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    };
+    attach(gl.VERTEX_SHADER, vertex);
+    attach(gl.FRAGMENT_SHADER, fragment);
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
-      throw new Error(gl.getProgramInfoLog(program) ?? "The program failed.");
     return program;
   };
-  const makePass = (features: string) => {
-    const program = link(VERTEX, fragment(features));
+  const check = (program: WebGLProgram) => {
+    if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
+    const errors = gl
+      .getAttachedShaders(program)
+      ?.map((shader) => gl.getShaderInfoLog(shader))
+      .filter(Boolean);
+    throw new Error(
+      errors?.join("\n") ||
+        gl.getProgramInfoLog(program) ||
+        "The program failed.",
+    );
+  };
+  const makePass = (program: WebGLProgram) => {
+    check(program);
     const uniform = (name: string) => gl.getUniformLocation(program, name);
     gl.useProgram(program);
     for (const [unit, name] of [
@@ -702,8 +708,19 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   };
   // Without a GPU a picture costs every line of its shader, used or not, so ordinary pictures
   // have a shader of their own.
-  const plain = makePass(NO_FEATURES);
-  const full = makePass(FEATURES);
+  const plainProgram = link(VERTEX, fragment(NO_FEATURES));
+  const fullProgram = link(VERTEX, fragment(FEATURES));
+  gl.flush();
+  // Status, uniforms and even the renderer name can block on the GPU's startup queue.
+  // Let it build both programs while the editor loads the first picture.
+  let plain: ReturnType<typeof makePass>;
+  let full: ReturnType<typeof makePass>;
+  let software: boolean | undefined;
+  const compiling = () =>
+    parallel &&
+    !full &&
+    (!gl.getProgramParameter(plainProgram, parallel.COMPLETION_STATUS_KHR) ||
+      !gl.getProgramParameter(fullProgram, parallel.COMPLETION_STATUS_KHR));
   const corners = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, corners);
   gl.enableVertexAttribArray(0);
@@ -804,7 +821,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
   let backdrop: ReturnType<typeof makeBackdrop> | undefined;
 
   const makeComposite = () => {
-    const stage = link(COMPOSITE_VERTEX, COMPOSITE_FRAGMENT);
+    const stage = check(link(COMPOSITE_VERTEX, COMPOSITE_FRAGMENT));
     const grid = gl.getUniformLocation(stage, "gradeGrid");
     const edge = gl.getUniformLocation(stage, "vignette");
     const page = gl.getUniformLocation(stage, "pageColour");
@@ -840,7 +857,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
 
   /** The matte's refine passes, made on first use: the mask, then two pictures it alternates. */
   const makeRefiner = () => {
-    const stage = link(REFINE_VERTEX, REFINE_FRAGMENT);
+    const stage = check(link(REFINE_VERTEX, REFINE_FRAGMENT));
     const at = (name: string) => gl.getUniformLocation(stage, name);
     const fromMask = at("fromMask");
     const erode = at("erode");
@@ -1304,6 +1321,16 @@ export function createCompositor(canvas: HTMLCanvasElement) {
         throw error;
       });
       if (!isAvailable()) return;
+      if (!full) {
+        // If a driver never reports completion, fall back to its normal link check.
+        const deadline = performance.now() + 5000;
+        while (compiling() && performance.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 8));
+          if (!isAvailable()) return;
+        }
+        plain = makePass(plainProgram);
+        full = makePass(fullProgram);
+      }
       // Sized after the copies, since resizing clears the picture still on screen.
       const [drawWidth, drawHeight] = backing();
       if (canvas.width !== drawWidth || canvas.height !== drawHeight)
@@ -1363,7 +1390,15 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     },
     isAvailable,
     /** Whether this machine draws without a GPU, where one picture can take several frames. */
-    software,
+    get software() {
+      if (software !== undefined) return software;
+      if (compiling()) return false;
+      const named = gl.getExtension("WEBGL_debug_renderer_info");
+      software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(
+        String(gl.getParameter(named?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)),
+      );
+      return software;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -1376,8 +1411,8 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       backdrop?.dispose();
       refiner?.dispose();
       gl.deleteBuffer(corners);
-      gl.deleteProgram(plain.program);
-      gl.deleteProgram(full.program);
+      gl.deleteProgram(plainProgram);
+      gl.deleteProgram(fullProgram);
       buffers.length = 0;
       pixels = undefined;
     },

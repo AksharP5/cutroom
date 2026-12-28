@@ -735,6 +735,59 @@ test("playback switches between plain and dimmed shots and shows the dimmed fram
   await expect(direct).toBeHidden();
 });
 
+test("the first GPU picture follows a seek made while shaders are linking", async ({
+  page,
+  request,
+}) => {
+  const created = await cutsProject(request, { num: 30, den: 1 });
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    // Hold the driver boundary even on software WebGL without this extension.
+    const gl = WebGL2RenderingContext.prototype;
+    const { getExtension, getProgramParameter } = gl;
+    const completion = 0x91b1;
+    Object.defineProperty(gl, "getExtension", {
+      value(this: WebGL2RenderingContext, name: string) {
+        if (name === "KHR_parallel_shader_compile")
+          return { COMPLETION_STATUS_KHR: completion };
+        return Reflect.apply(getExtension, this, [name]);
+      },
+    });
+    gl.getProgramParameter = function (program, name) {
+      if (name !== completion)
+        return getProgramParameter.call(this, program, name);
+      const canvas = this.canvas;
+      if (
+        !(canvas instanceof HTMLCanvasElement) ||
+        !canvas.matches(".edit-pipeline")
+      )
+        return true;
+      canvas.dataset.linking = "";
+      return canvas.hasAttribute("data-release");
+    };
+  });
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  const canvas = page.locator(".edit-pipeline");
+  await expect(canvas).toHaveAttribute("data-linking");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await typeFrame(page, 31, 30);
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  await canvas.evaluate((element) => {
+    const watch = new MutationObserver(() => {
+      element.setAttribute("data-first", element.getAttribute("data-frame")!);
+      watch.disconnect();
+    });
+    watch.observe(element, {
+      attributes: true,
+      attributeFilter: ["data-frame"],
+    });
+    element.setAttribute("data-release", "");
+  });
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(canvas).toHaveAttribute("data-first", "31");
+});
+
 test("a stalled GPU upload hands playback and paused seeks back to the preview", async ({
   page,
   request,
