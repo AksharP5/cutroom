@@ -7,7 +7,7 @@ import {
 } from "@hyperframes/parsers/media-streams";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
 import { isMkvRecording } from "../../shared/media";
-import { localMediaInputOptions } from "./input";
+import { isMatroska, localMediaInputOptions, trimPriming } from "./input";
 
 const LONGEST_PART_BYTES = 1 << 20;
 
@@ -87,11 +87,14 @@ export async function decodeSoundPart(
   wav: boolean,
   job?: object,
 ) {
-  // Start a whole second early so the decoder and resampler have their history.
-  // Even seeking to zero can skip a packet used to prime the first frame.
-  const seek = Math.max(0, Math.floor(start / 2 / AUDIO_SAMPLE_RATE) - 1);
+  const matroska = isMatroska(path);
+  // For nearby reads keep the first packet and any gaps before the cut. Limit
+  // that extra work to one part. Distant seeks need a second of decoder history.
+  const seek =
+    matroska && start <= LONGEST_PART_BYTES
+      ? 0
+      : Math.max(0, Math.floor(start / 2 / AUDIO_SAMPLE_RATE) - 1);
   const skip = start / 2 - seek * AUDIO_SAMPLE_RATE;
-  const matroska = /\.(webm|mkv)$/i.test(path);
   // These containers keep their lead before the first stream, as in mediaClockOrigin.
   const fromZero = matroska || /\.(mp4|m4a|m4v|mov)$/i.test(path);
   const clock =
@@ -101,11 +104,11 @@ export async function decodeSoundPart(
   const filters: string[] = [];
   if (clock && seek) {
     filters.push(alignSoundPackets(clock.start, clock.samples, seek));
+    // A seek before a late mic can expose an AAC priming packet even on
+    // decoders that would skip it when reading from the start.
+    if (clock.start > seek) filters.push(`atrim=start=${clock.start - seek}`);
   } else if (clock?.discardSamples) {
-    filters.push(
-      `atrim=start_sample=${clock.discardSamples}`,
-      `asetpts=PTS-STARTPTS+round(SR*${Math.max(0, clock.start)})`,
-    );
+    filters.push(trimPriming(clock.discardSamples, clock.start));
   } else if (seek && fromZero) {
     // FFmpeg's accurate seek would trim on the first stream's clock, even with -seek_timestamp.
     filters.push(`asetpts=PTS-SR*${seek}`, "atrim=start=0");
@@ -113,7 +116,7 @@ export async function decodeSoundPart(
     // At the start we can read the lead directly. Priming before zero adds no silence.
     filters.push("asetpts=PTS-min(0\\,STARTPTS)");
   }
-  const recording = wav || isMkvRecording(path);
+  const recording = wav || matroska;
   filters.push(
     recording
       ? PCM_CLOCK_FILTER

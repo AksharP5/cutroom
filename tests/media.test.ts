@@ -1161,15 +1161,27 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "-f",
         "lavfi",
         "-i",
-        "color=size=32x18:rate=10:duration=7",
+        "color=size=32x18:rate=10:duration=16",
       ];
       const sound = [
         "-f",
         "lavfi",
         "-i",
-        "anoisesrc=color=pink:amplitude=0.4:duration=7:sample_rate=48000:seed=42",
+        "anoisesrc=color=pink:amplitude=0.4:duration=16:sample_rate=48000:seed=42",
       ];
       const shifted = ["-itsoffset", "4.25"];
+      const clicks = [
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.8*eq(mod(n\\,12000)\\,4800):sample_rate=48000:d=16",
+        "-c:v",
+        "libvpx",
+        "-g",
+        "10",
+        "-c:a",
+        "aac",
+      ];
       const mic = join(project.path, "mic.wav");
       await ffmpeg([
         ...sound,
@@ -1177,39 +1189,36 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "asetnsamples=480,volume='pow(random(1),3)':eval=frame",
         mic,
       ]);
+      const lateMic = (offset: string) => [
+        ...picture,
+        "-itsoffset",
+        offset,
+        "-i",
+        mic,
+        "-c:v",
+        "libvpx",
+        "-c:a",
+        "aac",
+      ];
       for (const [name, args] of [
         [
           "speech.webm",
           [...picture, ...sound, "-c:v", "libvpx", "-c:a", "libopus"],
         ],
+        ["click.mkv", [...picture, ...clicks]],
         [
-          "click.mkv",
-          [
-            ...picture,
-            "-f",
-            "lavfi",
-            "-i",
-            "aevalsrc=0.8*eq(mod(n\\,12000)\\,4800):sample_rate=48000:d=7",
-            "-c:v",
-            "libvpx",
-            "-c:a",
-            "aac",
-          ],
-        ],
-        [
-          "late.mkv",
+          "dropout.mkv",
           [
             ...picture,
             "-itsoffset",
             "0.253",
-            "-i",
-            mic,
-            "-c:v",
-            "libvpx",
-            "-c:a",
-            "aac",
+            ...clicks,
+            "-af",
+            "asetnsamples=480,aselect='not(between(n,50,51)+between(n,150,199))'",
           ],
         ],
+        ["late-start.mkv", lateMic("12.253")],
+        ["late.mkv", lateMic("0.253")],
         [
           "shifted.mov",
           [
@@ -1247,15 +1256,31 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
           const match = await soundOffset(media, project, name, "mic.wav");
           expect(match.offset).toBe(0.253);
         }
-        for (const start of [0, 524288]) {
+        const distant = 12 * 48000 * 2;
+        for (const start of [0, 524288, distant]) {
           const part = await decodeSoundPart(
             path,
             { start, length: 48000 },
             new AbortController().signal,
             false,
           );
+          const reference = bytes.subarray(start, start + 48000);
+          if (name === "dropout.mkv" && start === distant) {
+            // After a dropout, a seek has only millisecond packet times.
+            // Snapping to the original AAC cadence moved the click almost 8 ms.
+            const click = (audio: Uint8Array) =>
+              new Int16Array(
+                audio.buffer,
+                audio.byteOffset,
+                audio.length / 2,
+              ).findIndex((v) => v > 10000);
+            const at = click(reference);
+            expect(at).toBeGreaterThan(48);
+            expect(Math.abs(click(part) - at)).toBeLessThanOrEqual(48);
+            continue;
+          }
           expect(
-            Buffer.from(part).equals(bytes.subarray(start, start + 48000)),
+            Buffer.from(part).equals(reference),
             name + " at " + start,
           ).toBe(true);
         }

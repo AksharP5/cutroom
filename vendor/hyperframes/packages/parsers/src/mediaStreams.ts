@@ -4,8 +4,10 @@ export const WAV_CODECS = ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"] a
 /** Ignore packet jitter of a few milliseconds, but preserve dropouts as short as one 10 ms packet. */
 export const PCM_CLOCK_FILTER = "aresample=async=1:first_pts=0:min_hard_comp=0.009";
 
-export function audioClockFilter(codec: string | undefined) {
-  return WAV_CODECS.some((name) => name === codec) ? PCM_CLOCK_FILTER : "aresample=async=1:first_pts=0";
+export function audioClockFilter(codec: string | undefined, matroska = false) {
+  return matroska || WAV_CODECS.some((name) => name === codec)
+    ? PCM_CLOCK_FILTER
+    : "aresample=async=1:first_pts=0";
 }
 
 // All Opus packets span multiples of 2.5 ms at 48 kHz. The first decoded packet
@@ -74,10 +76,14 @@ export async function matroskaAudioStart(
   return Math.max(0, start);
 }
 
-/** Undo millisecond rounding on the first packet after a seek, keeping later gaps intact. */
+/** Two times rounded to the millisecond can be this far from the distance between them. */
+export const ROUNDED_TIMES_SECONDS = 0.0011;
+
+/** Undo millisecond rounding after a seek. A larger offset is a real discontinuity. */
 export function alignSoundPackets(start: number, samples: number, seek = 0) {
-  const snapped = `round((STARTPTS-SR*(${start}))/${samples})*${samples}`;
-  return `asetpts=PTS-STARTPTS+${snapped}-SR*(${seek - Math.max(0, start)})`;
+  const relative = `(STARTPTS-round(SR*(${start})))`;
+  const correction = `round(${relative}/${samples})*${samples}-${relative}`;
+  return `asetpts='st(0,${correction});PTS+if(lt(abs(ld(0)),${ROUNDED_TIMES_SECONDS}*SR),ld(0),0)-SR*(${seek + Math.min(0, start)})'`;
 }
 
 export interface FfprobeStreamCodec {

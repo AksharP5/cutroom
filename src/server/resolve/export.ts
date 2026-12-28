@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
+import { runFfprobe } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { audioClockFilter } from "@hyperframes/parsers/media-streams";
 import { HttpError } from "../../shared/errors";
@@ -23,6 +24,7 @@ import type { Project } from "../../shared/project";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, Timeline } from "../../shared/timeline/schema";
 import { clipPlacement, elementBounds } from "../../shared/timeline/clipTiming";
+import { secondsOf } from "../../shared/timeline/piece";
 import { documentRampRuns, runId } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import { speedPoints, withRateLane } from "../../shared/timeline/speed";
@@ -30,7 +32,12 @@ import { formatTimecode } from "../../shared/timeline/timecode";
 import { readProjectLut } from "../grade/luts";
 import { sliceRun } from "../hyperframes/rampAudio";
 import { prepareLocalRun } from "../hyperframes/rampSource";
-import { localMediaInputOptions } from "../media/input";
+import {
+  isMatroska,
+  localMediaInputOptions,
+  recordingFilter,
+} from "../media/input";
+import { firstSoundTime } from "../media/pictureIndex";
 import {
   projectPath,
   projectStatePath,
@@ -252,13 +259,23 @@ async function prepareSound(
     // Resolve swaps a WAV named like its video (a.wav, a.mp4) back to the video's silent sound.
     const stem = `${safeName(basename(path, extname(path)), "Media")} sound`;
     const target = join(folder, freeName(taken, stem, ".wav"));
+    const mic = isMatroska(path)
+      ? await firstSoundTime((args) => runFfprobe(path, args))
+      : null;
+    const filters = [
+      mic
+        ? recordingFilter(mic.discardSamples, secondsOf(mic.time), "media")
+        : audioClockFilter(audio.codec),
+    ];
     // Cutroom's MP4 plays mono at full level on both sides. Resolve's mono pan reduces each side by 3 dB.
-    const filters: string[] = [audioClockFilter(audio.codec)];
     if (audio.channels === 1) filters.push("pan=stereo|FL=c0|FR=c0");
     const child = Bun.spawn(
       tied([
         ffmpeg,
-        ...["-nostdin", "-v", "error", ...localMediaInputOptions, "-i", path],
+        ...["-nostdin", "-v", "error", ...localMediaInputOptions],
+        ...(mic ? ["-copyts"] : []),
+        "-i",
+        path,
         ...["-map", "0:a:0", "-af", filters.join(",")],
         ...["-c:a", "pcm_s24le", "-ar", String(audio.sampleRate)],
         ...["-f", "wav", "-n", target],

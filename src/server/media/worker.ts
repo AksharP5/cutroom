@@ -25,12 +25,7 @@ import {
   proxySamplesFile,
   streamBoxes,
 } from "./pieces";
-import {
-  MediaInfoSchema,
-  isMkvRecording,
-  makesProxy,
-  mediaSettings,
-} from "../../shared/media";
+import { MediaInfoSchema, makesProxy, mediaSettings } from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
@@ -39,7 +34,12 @@ import {
   readMp4Keyframes,
 } from "./filmstrip";
 import { chromeColourGuess } from "../hyperframes/videoColour";
-import { localMediaInputOptions, needsSoundTime } from "./input";
+import {
+  isMatroska,
+  localMediaInputOptions,
+  needsSoundTime,
+  recordingFilter,
+} from "./input";
 import { mediaArtifacts } from "./cacheKeys";
 import {
   firstSoundTime,
@@ -160,16 +160,6 @@ const rational = (value: string | undefined, separator: string) => {
 async function probeFile(args: string[]) {
   const raw = await run([task.ffprobe, "-v", "error", ...args, task.source]);
   return z.string().parse(raw);
-}
-
-// Chromium plays packets continuously even across a mic dropout. Put the
-// silence in the samples. Peaks and scrub audio add the lead separately.
-function recordingFilter(discardSamples: number, lead = 0) {
-  return [
-    ...(discardSamples ? [`atrim=start_sample=${discardSamples}`] : []),
-    `asetpts=PTS-STARTPTS+round(SR*${lead})`,
-    PCM_CLOCK_FILTER,
-  ].join(",");
 }
 
 /**
@@ -401,7 +391,11 @@ try {
             "-map",
             "0:a:0",
             "-af",
-            recordingFilter(sound.discardSamples, secondsOf(sound.time)),
+            recordingFilter(
+              sound.discardSamples,
+              secondsOf(sound.time),
+              "media",
+            ),
             "-c:a",
             pcm ?? "flac",
             ...(pcm ? [] : ["-compression_level", "1", "-sample_fmt", "s32"]),
@@ -425,15 +419,18 @@ try {
       ? await firstSoundTime(probeFile)
       : undefined;
     const copyPcm = task.info?.soundCopy && task.info.soundCopy !== "m4a";
+    const recording =
+      sound && (isMatroska(task.source) || sound.discardSamples);
     const filter = copyPcm
       ? PCM_CLOCK_FILTER
-      : sound && (isMkvRecording(task.source) || sound.discardSamples)
-        ? recordingFilter(sound.discardSamples)
+      : recording
+        ? recordingFilter(sound.discardSamples, secondsOf(sound.time), "mic")
         : undefined;
     await run(
       [
         ...ffmpeg,
         ...localMediaInputOptions,
+        ...(recording ? ["-copyts"] : []),
         "-i",
         task.source,
         "-map",

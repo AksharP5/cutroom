@@ -553,9 +553,11 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
   60_000,
 );
 
-test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
-  "a short gap in an MKV recording leaves the speech after it in sync",
-  async () => {
+test
+  .skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))
+  .each(["pcm_s24le", "flac"])(
+  "a short gap in an MKV recording with %s leaves the speech after it in sync",
+  async (codec) => {
     const dir = await mkdtemp(join(tmpdir(), "gap-mix-"));
     try {
       await writeFile(join(dir, "scene.html"), "");
@@ -572,7 +574,8 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
         "-ac",
         "2",
         "-c:a",
-        "pcm_s24le",
+        codec,
+        ...(codec === "flac" ? ["-frame_size", "480"] : []),
         join(dir, "gap.mkv"),
       ]);
       const pcm = await mixed(

@@ -47,9 +47,9 @@ const clip = (path: string, colour: string) =>
     ...["-c:a", "aac", "-shortest", path],
   ]);
 
-test.skipIf(!Bun.which("ffmpeg"))(
-  "Resolve gets full-level stereo from a mono microphone and keeps native stereo media",
-  async () => {
+test.skipIf(!Bun.which("ffmpeg")).each(["pcm_s24le", "flac"])(
+  "Resolve gets full-level stereo from a mono %s microphone and keeps native stereo media",
+  async (codec) => {
     const f = await projectFixture();
     f.app.route("/api", createHyperframesApi(f.store, f.review));
     try {
@@ -67,7 +67,10 @@ test.skipIf(!Bun.which("ffmpeg"))(
           ...["-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=1:r=48000"],
           "-af",
           "asetnsamples=n=480,aselect='not(between(n,50,51))'",
-          ...["-c:a", "pcm_s24le", mono],
+          "-c:a",
+          codec,
+          ...(codec === "flac" ? ["-frame_size", "480"] : []),
+          mono,
         ]),
         run([
           "ffmpeg",
