@@ -24,6 +24,7 @@ import { canonicalText } from "../../shared/timeline/schema";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type {
+  EarlyPause,
   ExpectedLine,
   ExpectedSound,
   PreviewSound,
@@ -2317,7 +2318,8 @@ function installPreviewBridge(
   let retired = false;
   let pictureVersion = 0;
   let seeks = 0;
-  let plays = 0;
+  let lastPlay: string | null = null;
+  let earlyPause: string | null = null;
   const frameStatus = (error: string | null) =>
     parent.postMessage(
       { source: "cutroom-preview", type: "frame-status", error },
@@ -5859,6 +5861,13 @@ function installPreviewBridge(
     control("set-playback-rate", { playbackRate: 1 });
   };
   const captionDraft = new CSSStyleSheet();
+  const pausePlayback = () => {
+    scheduledStart?.abort();
+    endNudge();
+    playRequested = false;
+    win.__player?.pause();
+    syncAudioResidency();
+  };
   const receive = (event: MessageEvent<unknown>) => {
     if (
       retired ||
@@ -5893,8 +5902,20 @@ function installPreviewBridge(
     if (data.action === "line") {
       const [line] = event.ports;
       if (line)
-        line.onmessage = ({ data }: MessageEvent<ExpectedLine | undefined>) => {
-          if (!retired) expectSounds(data);
+        line.onmessage = ({
+          data,
+        }: MessageEvent<ExpectedLine | EarlyPause | undefined>) => {
+          if (retired) return;
+          if (data && "pause" in data) {
+            // The port can overtake Play or arrive after a newer one. The ordered
+            // Pause still owns the picture and reply in either case.
+            if (playRequested && data.play === lastPlay) {
+              pausePlayback();
+              earlyPause = data.pause;
+            }
+            return;
+          }
+          expectSounds(data);
         };
       return;
     }
@@ -6818,7 +6839,7 @@ function installPreviewBridge(
             )
               throw new Error("The playing preview cannot take this edit.");
           }
-          const playsBefore = plays;
+          const playBefore = lastPlay;
           // A seek still settling belongs to its record, including its late writes.
           if (recording && !playing) {
             await win.__hfWaitForSeekCompletion?.().catch(() => {});
@@ -7863,7 +7884,7 @@ function installPreviewBridge(
             if (
               retired ||
               // Playback draws its own picture of an edit the page already has.
-              (plays === playsBefore && win.__player.isPlaying())
+              (lastPlay === playBefore && win.__player.isPlaying())
             )
               throw new Error("The preview timing update was superseded.");
             clearEditPicture();
@@ -8007,7 +8028,7 @@ function installPreviewBridge(
               : null;
           clearEditPicture();
           pictureVersion += 1;
-          plays += 1;
+          lastPlay = id;
           for (const video of holds.keys()) releasePlaying(video);
           // Playback changes which clips show, as seeks do.
           recordRuntime();
@@ -8017,10 +8038,14 @@ function installPreviewBridge(
             expectSounds(data.expected as ExpectedLine | undefined);
           const waiting = waitForSplice();
           if (waiting) {
-            const turn = plays;
             const before = seeks;
             await waiting;
-            if (retired || !playRequested || turn !== plays || before !== seeks)
+            if (
+              retired ||
+              !playRequested ||
+              lastPlay !== id ||
+              before !== seeks
+            )
               break;
           }
           win.__player?.play();
@@ -8040,11 +8065,8 @@ function installPreviewBridge(
           break;
         }
         case "pause":
-          scheduledStart?.abort();
-          endNudge();
-          playRequested = false;
-          win.__player?.pause();
-          syncAudioResidency();
+          if (earlyPause !== id) pausePlayback();
+          earlyPause = null;
           cancelAnimationFrame(animation);
           animation = 0;
           if (metering) levels();

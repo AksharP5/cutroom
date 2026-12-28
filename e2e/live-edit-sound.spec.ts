@@ -740,6 +740,59 @@ test("a cut during Play is heard at once, however long the save takes", async ({
   ).toBeGreaterThan(5);
 });
 
+test("clearing the timeline stops the sound even while the editor is busy drawing", async ({
+  page,
+  request,
+}) => {
+  const { select, seek, playPast } = await open(page, request, {
+    isolated: "clip b",
+  });
+  const hold = Promise.withResolvers<void>();
+  await page.route("**/commands", async (route) => {
+    await hold.promise;
+    await route.continue();
+  });
+  await select("b");
+  await page.keyboard.press("Control+a");
+  await seek("00000815");
+  await page.keyboard.press("Space");
+  await playPast(8.8);
+
+  const saved = page.waitForResponse("**/commands");
+  const sound = page.frameLocator("iframe[data-live]").locator("#b-sound");
+  const read = () =>
+    sound.evaluate(() => {
+      const { cutChannel } = window as unknown as { cutChannel: AnalyserNode };
+      const samples = new Float32Array(cutChannel.fftSize);
+      cutChannel.getFloatTimeDomainData(samples);
+      return {
+        audible: samples.some((sample) => Math.abs(sample) > 1e-6),
+        windowMs: (1000 * samples.length) / cutChannel.context.sampleRate,
+      };
+    });
+  try {
+    const before = await read();
+    expect(before.audible).toBe(true);
+    await page.evaluate((ms) => {
+      // Hold the editor past the analyser's whole window after Delete takes effect.
+      window.addEventListener(
+        "keydown",
+        () => {
+          const until = performance.now() + ms;
+          while (performance.now() < until);
+        },
+        { once: true },
+      );
+    }, before.windowMs + 250);
+    await page.keyboard.press("Delete");
+    expect((await read()).audible).toBe(false);
+  } finally {
+    hold.resolve();
+  }
+  expect((await saved).ok()).toBe(true);
+  await expect(page.locator(".tl-lanes [data-clip]")).toHaveCount(0);
+});
+
 test("Mute and Unmute are heard during Play without a new preview", async ({
   page,
   request,

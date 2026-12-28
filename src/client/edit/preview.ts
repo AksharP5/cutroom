@@ -44,6 +44,7 @@ import type {
   PlaybackClock,
   ScenePlace,
   ShownClip,
+  EarlyPause,
   ExpectedLine,
   PreviewSounds,
   PreviewState,
@@ -734,6 +735,7 @@ export function connectPreview(
    * the preview stop deleted audio while the editor is still drawing.
    */
   let line: MessagePort | null = null;
+  let lastPlay: string | null = null;
   // Refresh before the playhead can outrun a slow save. A matching mix needs no more updates.
   let renewSoundsAt = Infinity;
   const expectedSounds = (starting: boolean) => {
@@ -942,11 +944,16 @@ export function connectPreview(
     const id = crypto.randomUUID();
     // A WindowProxy survives navigation. A retired connection must never command
     // the new document through that same window.
-    if (!closing.signal.aborted)
-      frame.contentWindow?.postMessage(
-        { source: "cutroom-viewer", id, action, ...payload },
-        "*",
-      );
+    if (closing.signal.aborted) return id;
+    if (action === "play") lastPlay = id;
+    if (action === "pause" && lastPlay) {
+      line?.postMessage({ pause: id, play: lastPlay } satisfies EarlyPause);
+      lastPlay = null;
+    }
+    frame.contentWindow?.postMessage(
+      { source: "cutroom-viewer", id, action, ...payload },
+      "*",
+    );
     return id;
   };
   const request = (
