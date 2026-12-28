@@ -2,6 +2,7 @@ import { historyCache } from "../history/historyCache";
 import { followFolder, movedFrom } from "../history/historyId";
 import { guardedPublication, pinProjectFolder } from "../history/projectFolder";
 import {
+  HistoryClosedError,
   openProjectHistory,
   readProjectHistory,
   type HistoryWrite,
@@ -322,16 +323,20 @@ export async function createProjectStore(options: {
     if (!project) throw new HttpError(404, "Project not found.");
     return project;
   };
-  const get = async (id: string) => {
-    const project = find(id);
-    await stat(project.path).catch((error: unknown) => {
-      if (unavailableProjectFile(error))
-        throw new HttpError(404, "The project folder was not found.");
+  const requireFolder = async (path: string) => {
+    const folder = await stat(path).catch((error: unknown) => {
+      if (unavailableProjectFile(error)) return null;
       throw new HttpError(
         500,
         `The project folder could not be opened. ${error instanceof Error ? error.message : String(error)}`,
       );
     });
+    if (!folder?.isDirectory())
+      throw new HttpError(404, "The project folder was not found.");
+  };
+  const get = async (id: string) => {
+    const project = find(id);
+    await requireFolder(project.path);
     return project;
   };
   /** An existing folder that can be a project, by its real path. */
@@ -350,7 +355,7 @@ export async function createProjectStore(options: {
     return path;
   };
   const folderGone = (path: string) =>
-    stat(path).then(() => false, unavailableProjectFile);
+    requireFolder(path).then(() => false, unavailableProjectFile);
   /** Points a project whose folder is gone at the folder's new place, keeping its id and so its chats. */
   const relocate = async (project: Project, path: string) => {
     const from = project.path;
@@ -369,7 +374,10 @@ export async function createProjectStore(options: {
     return moved;
   };
   const historyForDir = (dir: string) =>
-    histories.get(dir).catch((error: unknown) => {
+    histories.get(dir).catch(async (error: unknown) => {
+      // A folder can move between project lookup and opening its history.
+      if (error instanceof HistoryClosedError || unavailableProjectFile(error))
+        await requireFolder(dir);
       if (!(error instanceof HistoryLogReadError)) throw error;
       console.warn("Cutroom history:", error.message);
       return null;

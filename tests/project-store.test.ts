@@ -37,7 +37,7 @@ test("a save that fails leaves the old file and nothing beside it", async () => 
   }
 });
 
-test("a removed project folder refuses paths that allow missing files", async () => {
+test("a folder removed after lookup refuses new files and history writes", async () => {
   const fixture = await projectFixture();
   try {
     const project = await fixture.store.create({ name: "Removed folder" });
@@ -45,6 +45,13 @@ test("a removed project folder refuses paths that allow missing files", async ()
     await expect(
       projectPath(project, "scenes/new.html", true),
     ).rejects.toMatchObject({ status: 404 });
+    await expect(fixture.store.history(project)).rejects.toMatchObject({
+      status: 404,
+      message: "The project folder was not found.",
+    });
+    await expect(readdir(project.path)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await fixture.close();
   }
