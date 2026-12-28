@@ -78,6 +78,14 @@ export async function projectPath(
   return fileAddress(project.path, resolved);
 }
 
+/** A leading slash in a media URL refers to the project root. Decode the filename once. */
+export async function projectSourcePath(projectDir: string, src: string) {
+  return projectPath(
+    { path: projectDir },
+    decodeURIComponent(src.replace(/^\//, "")),
+  );
+}
+
 /** Find a local asset's owned path without changing the authored URL that references it. */
 export async function canonicalAssetPath(project: Project, path: string) {
   try {

@@ -83,12 +83,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       );
 
       // Full frame: drawn from the file at its own size.
-      expect(await placeStills(plan("wide.png"), root)).toMatchObject({
-        segments: [
-          { kind: "source" },
-          { kind: "source", still: { width: 640, height: 360 } },
-        ],
-      });
+      for (const src of ["wide.png", "/wide.png"])
+        expect(await placeStills(plan(src), root)).toMatchObject({
+          segments: [
+            { kind: "source" },
+            { kind: "source", still: { width: 640, height: 360 } },
+          ],
+        });
       // A 4:3 photo is letterboxed, so it needs a known colour beneath it.
       expect(await placeStills(plan("photo.jpg"), root)).toMatchObject({
         segments: [{ kind: "source" }, { kind: "capture", start: 10 }],
@@ -130,7 +131,12 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           segments: [{ kind: "source" }, { kind: "capture", start: 10 }],
         });
       // A file outside the project, or a name no address decodes to, is refused like any other.
-      for (const src of ["../outside.png", "100%.png"])
+      for (const src of [
+        "../outside.png",
+        "100%.png",
+        "//wide.png",
+        "%2Fwide.png",
+      ])
         expect(await placeStills(plan(src), root)).toMatchObject({
           segments: [{ kind: "source" }, { kind: "capture" }],
         });
