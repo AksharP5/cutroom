@@ -8,6 +8,7 @@ import {
   ProjectSchema,
   SourceSchema,
 } from "../src/shared/project";
+import { posterUrl } from "../src/client/home";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 
 const create = async (request: APIRequestContext, data: object) =>
@@ -180,6 +181,59 @@ test("a poster is a placeholder until its frame has rendered", async ({
   ]);
   expect(frame!.height).toBeCloseTo(well!.height, 0);
   expect(frame!.width / frame!.height).toBeCloseTo(9 / 16, 2);
+});
+
+test("a slow poster leaves room for another window and saved pictures", async ({
+  context,
+  page,
+  request,
+}) => {
+  const saved = await create(request, { name: "Saved take", duration: 3 });
+  const picture = await request.get(posterUrl(saved, { duration: 3 }));
+  expect(picture.ok()).toBe(true);
+  const projects = await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      create(request, { name: `New take ${i}`, width: 320, height: 240 }),
+    ),
+  );
+
+  await context.route("**/api/cutroom/projects", (route) =>
+    route.fulfill({ json: { projects: [...projects, saved] } }),
+  );
+  const release = Promise.withResolvers<void>();
+  let rendering = 0;
+  await context.route("**/thumbnail/index.html?**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("cached") || url.pathname.includes(saved.id)) {
+      await route.continue();
+      return;
+    }
+    rendering++;
+    await release.promise;
+    await route.fulfill({ response: picture });
+  });
+  const second = await context.newPage();
+  try {
+    await Promise.all([page.goto("/"), second.goto("/")]);
+    for (const home of [page, second]) {
+      await expect(tile(home, saved.name)).toHaveAttribute(
+        "data-poster",
+        "ready",
+      );
+    }
+    // The renderer can only draw one new picture. Queuing the rest over HTTP
+    // would occupy every connection the editor could use to stop an export.
+    await expect.poll(() => rendering).toBe(1);
+    release.resolve();
+    for (const home of [page, second]) {
+      await expect(
+        home.locator(`.home-project[data-project="${projects[0]!.id}"]`),
+      ).toHaveAttribute("data-poster", "ready");
+    }
+  } finally {
+    release.resolve();
+    await second.close();
+  }
 });
 
 test("home dates direct composition and document edits", async ({
