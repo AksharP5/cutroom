@@ -3529,7 +3529,7 @@ export function createHyperframesApi(
         : {
             ok: false,
             title: "Cutroom needs FFmpeg 5.1 or newer to export",
-            hint: "Install or update it with your package manager.",
+            hint: "Install or update FFmpeg and ffprobe with your package manager.",
           },
     ),
   );
