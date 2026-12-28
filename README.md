@@ -45,6 +45,8 @@ Right-click a file in Media and choose **Place on top** to add B-roll without cu
 
 Home updates when another window adds, renames or removes a project. Projects your agents create appear there too. If an agent renames the project you're editing, its name changes in the editor.
 
+When projects share a name, Home, the editor and the window title show the part of the folder path that tells them apart. For a folder Cutroom created, this can be the eight characters at the end of its name. Hover over the project on Home or its name in the editor to see the full path.
+
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 
 If you move or rename a project's folder, Cutroom asks where it went, at once if the project is open and otherwise when you click it on Home. Choose the new place. It keeps its chats and undo history. **Open folder** also recognizes a folder moved on the same disk.

@@ -524,6 +524,23 @@ option {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.project-switcher:has(.project-folder) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 16px 15px;
+  row-gap: 0;
+  height: 36px;
+  text-align: left;
+}
+.project-folder {
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-regular);
+}
+.project-switcher:has(.project-folder) svg {
+  grid-column: 2;
+  grid-row: 1 / -1;
+}
 .project-switcher svg {
   flex: none;
   color: var(--text-tertiary);

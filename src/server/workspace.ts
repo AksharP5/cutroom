@@ -268,11 +268,15 @@ export function createWorkspaceRoutes(options: {
       let watcherFailed = false;
       const watchProject = options.watch ?? watch;
       let current = project;
+      let folderHint = options.projects.folderHint(project.id);
+      const details = () => JSON.stringify({ ...current, folderHint });
       const stopRegistry = options.projects.subscribeRegistry((changed) => {
-        if (changed?.id !== project.id) return;
-        current = changed;
+        const hint = options.projects.folderHint(project.id);
+        if (changed?.id === project.id) current = changed;
+        else if (folderHint === hint) return;
+        folderHint = hint;
         void stream
-          .writeSSE({ event: "project", data: JSON.stringify(changed) })
+          .writeSSE({ event: "project", data: details() })
           .catch(() => {});
       });
       try {
@@ -414,7 +418,7 @@ export function createWorkspaceRoutes(options: {
         if (watcherFailed) return;
         await stream.writeSSE({
           event: "ready",
-          data: JSON.stringify(current),
+          data: details(),
         });
         if (!stream.aborted && !watcherFailed) {
           stream.onAbort(() => closed.resolve());
