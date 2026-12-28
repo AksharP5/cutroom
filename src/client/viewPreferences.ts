@@ -27,10 +27,27 @@ export function createViewPreferences<T extends object>(
   const queues = new Map<string, SaveQueue<T>>();
   let open: Open<T> | null = null;
 
+  const write = (path: string, settings: T) =>
+    api(path, schema, {
+      method: "PUT",
+      body: JSON.stringify(settings),
+      keepalive: true,
+    });
+
+  // A reload can take the page away before the first reply drains a newer choice.
+  function leave() {
+    for (const [path, queue] of queues)
+      if (queue.pending)
+        void write(path, queue.pending).catch((error: unknown) =>
+          reportEditorError("preferences", error),
+        );
+  }
+
   function release(path: string, queue: SaveQueue<T>) {
     if (queue.running || queue.pending !== null || open?.queue === queue)
       return;
     if (queues.get(path) === queue) queues.delete(path);
+    if (!queues.size) window.removeEventListener("pagehide", leave);
     queue.stopReady?.();
     queue.stopReady = null;
   }
@@ -64,10 +81,7 @@ export function createViewPreferences<T extends object>(
       const settings = queue.pending;
       queue.pending = null;
       try {
-        await api(path, schema, {
-          method: "PUT",
-          body: JSON.stringify(settings),
-        });
+        await write(path, settings);
       } catch (error) {
         const retries =
           error instanceof TypeError ||
@@ -112,6 +126,7 @@ export function createViewPreferences<T extends object>(
       };
       queue = created;
       queues.set(path, queue);
+      if (queues.size === 1) window.addEventListener("pagehide", leave);
     }
     const target: Open<T> = {
       path,
