@@ -224,9 +224,19 @@ test("another window can add and rename projects without taking focus from Home"
   const stamp = Date.now();
   const project = await create(request, { name: `Interview ${stamp}` });
   const editor = await context.newPage();
+  let libraryReads = 0;
+  editor.on("request", (request) => {
+    if (
+      new URL(request.url()).pathname === "/api/cutroom/projects" &&
+      request.method() === "GET"
+    )
+      libraryReads++;
+  });
   try {
     await editor.goto(`/#project/${project.id}`);
     await expect(editor.locator(".project-switcher")).toHaveText(project.name);
+    // A direct link must not open every other project's files to sort Home.
+    expect(libraryReads).toBe(0);
     await page.goto("/");
     await expect(tile(page, project.name)).toBeFocused();
     await page.keyboard.press("F2");
