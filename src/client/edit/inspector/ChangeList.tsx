@@ -169,6 +169,7 @@ export function ChangeRow({
   onClear,
   onUndo,
   onReveal,
+  firstStop,
 }: {
   projectId: string;
   edit: InspectorChange;
@@ -188,6 +189,7 @@ export function ChangeRow({
   onUndo?(): void;
   /** Shows the change on the timeline; without it the row is text. */
   onReveal?(): void;
+  firstStop?: { timecode: string; reveal(): void };
 }) {
   // A settled row keeps the height it had with its actions, so the rows below stay put.
   const item = useRef<HTMLLIElement>(null);
@@ -293,6 +295,17 @@ export function ChangeRow({
         <span className="inspector-change" title={title}>
           {text}
         </span>
+      )}
+      {firstStop && (
+        <button
+          type="button"
+          className="text-button review-start"
+          title="Go to the first change"
+          aria-label={`Go to first change at ${firstStop.timecode}`}
+          onClick={firstStop.reveal}
+        >
+          <TimecodeText timecode={firstStop.timecode} />
+        </button>
       )}
       {settled === undefined && edit.by === "agent" && edit.historyId && (
         <button

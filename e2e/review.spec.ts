@@ -554,10 +554,29 @@ test("applied agent edits need no review and the badge counts only notes", async
   await expect(
     chat.getByRole("button", { name: /changes? to review/ }),
   ).toHaveCount(0);
+  // If the edit list is unavailable the panel must not claim there's nothing to review.
+  let unavailable = true;
+  await page.route(`**${base}/timeline/changes**`, async (route) => {
+    if (unavailable && route.request().postDataJSON().view === "review") {
+      await route.fulfill({
+        status: 503,
+        json: { error: "Project drive unavailable." },
+      });
+      return;
+    }
+    await route.continue();
+  });
   await page.getByRole("button", { name: "Review", exact: true }).click();
-  await expect(page.getByText("Nothing to review")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText(
+    "Project drive unavailable.",
+  );
+  await expect(page.getByText("Nothing to review")).toHaveCount(0);
+  unavailable = false;
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
   const edits = page.getByRole("button", { name: "Agent edits", exact: true });
   await expect(edits).toHaveAttribute("aria-expanded", "false");
+  await expect(edits).toHaveAccessibleDescription("1 marked edit");
+  await expect(page.getByText("Nothing to review")).toHaveCount(0);
   await expect(marks).toHaveCount(0);
   await expect(count).toHaveCount(0);
   const panel = page.getByRole("region", { name: "Review notes", exact: true });

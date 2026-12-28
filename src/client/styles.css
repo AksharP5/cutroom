@@ -201,6 +201,10 @@ kbd {
   .project-lint-errors,
   .note-seek,
   .note-thumb,
+  .agent-edits-toggle,
+  :where(.review-changes) button.inspector-change,
+  :where(.review-changes) .inspector-undo,
+  :where(.review-changes) .inspector-clear,
   .chat-tool summary,
   button.chat-steps,
   .chat-stop,
@@ -248,6 +252,9 @@ kbd {
   .text-button,
   .primary-button,
   .secondary-button,
+  .agent-edits-toggle,
+  :where(.review-changes) .inspector-undo,
+  :where(.review-changes) .inspector-clear,
   .send-button,
   .chat-stop,
   .logo-button,
@@ -2523,43 +2530,97 @@ button.chat-steps[data-finished]:hover {
   font-size: var(--type-xs);
   line-height: var(--leading-body);
 }
+.review-read-error {
+  overflow-wrap: anywhere;
+  gap: var(--space-2);
+}
 .review-panel > .inline-error {
   margin: var(--space-2) var(--panel-edge);
 }
 .agent-edits-toggle {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  font-weight: var(--weight-medium);
-  color: var(--text-secondary);
+  margin-right: auto;
+  height: var(--space-8);
+  border-radius: var(--radius-control);
+  gap: 6px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+/* Keep the space a second click on "Show new" lands on free of other actions. */
+.agent-edits-toggle[aria-expanded="false"] {
+  flex: 1;
 }
 .agent-edits-toggle[aria-expanded="true"] svg {
   transform: rotate(90deg);
 }
+@container left (width < 380px) {
+  .review-edit-head:has(.review-arrivals) {
+    gap: var(--space-1);
+  }
+  .review-edit-head:has(.review-arrivals) .mono,
+  .review-arrivals span {
+    display: none;
+  }
+}
 .review-changes {
   margin: 0 var(--panel-edge) var(--space-2);
 }
-.review-changes li {
-  gap: var(--space-1);
-  padding-right: 0;
+.review-panel .review-changes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: var(--space-1);
+  padding-block: var(--space-1);
+}
+.review-panel .review-changes li[data-pending] {
+  background-size: var(--stroke-rail) calc(100% - var(--space-4));
+  background-position: left var(--space-2);
 }
 .review-changes li + li,
 .review-row + .review-row {
   border-top: var(--stroke-hair) solid var(--line-subtle);
 }
 .review-panel .review-changes .inspector-change {
+  grid-column: 1/-1;
   row-gap: 2px;
-  padding: 10px var(--space-2) 10px var(--space-3);
+  padding: 2px var(--space-1) 2px var(--space-3);
   line-height: var(--leading-body);
 }
-.review-changes :is(.inspector-undo, .inspector-clear) {
-  height: var(--size-field);
-  padding: 0 10px;
-  border-radius: var(--radius-control);
-}
-/* The panel is narrower than its words: a row wraps instead of cutting what it touched. */
 .review-changes :is(.inspector-change-text, .inspector-change-detail) {
   white-space: normal;
+  text-wrap: balance;
+}
+.review-changes .inspector-change-text {
+  color: var(--text-primary);
+}
+.review-panel
+  .review-changes
+  :is(.review-start, .inspector-undo, .inspector-clear, small) {
+  grid-row: 2;
+  height: var(--size-field);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: var(--type-xs);
+  line-height: var(--size-field);
+}
+.review-changes .review-start {
+  grid-column: 1;
+  justify-self: start;
+  margin-left: var(--space-1);
+  font-family: var(--font-num);
+  font-weight: var(--weight-regular);
+}
+.review-changes .inspector-undo {
+  grid-column: 2;
+}
+.review-changes .inspector-clear {
+  grid-column: 3;
+}
+.review-changes small {
+  grid-column: 2/-1;
+  justify-self: end;
 }
 .review-group-head {
   display: flex;
@@ -2573,7 +2634,7 @@ button.chat-steps[data-finished]:hover {
   padding: 0 calc(var(--panel-edge) - 10px) 0 var(--panel-edge);
   background: var(--surface-panel);
 }
-.review-group-head h3 > .mono {
+.review-group-head :is(h3, .agent-edits-toggle) > .mono {
   color: var(--text-tertiary);
   font-size: var(--type-xs);
   font-weight: var(--weight-regular);

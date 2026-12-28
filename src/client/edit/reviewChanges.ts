@@ -44,8 +44,13 @@ function useDetails<T>(
 ) {
   const composition = useTimeline((state) => state.composition);
   const owner = useTimeline((state) => state.projectId);
-  const [answer, setAnswer] = useState<{ key: string; value: T }>();
-  const key = JSON.stringify([projectId, composition, input]);
+  const [answer, setAnswer] = useState<
+    { key: string } & (
+      { value: T; error?: never } | { error: string; value?: never }
+    )
+  >();
+  const [attempt, setAttempt] = useState(0);
+  const key = JSON.stringify([projectId, composition, input, attempt]);
   const receive = useEffectEvent((requestKey: string, value: T | undefined) => {
     if (value !== undefined) {
       if (
@@ -80,8 +85,12 @@ function useDetails<T>(
         .then((value) => {
           if (!next.signal.aborted) receive(key, value);
         })
-        .catch(() => {
-          if (!next.signal.aborted) receive(key, undefined);
+        .catch((error: unknown) => {
+          if (!next.signal.aborted)
+            setAnswer({
+              key,
+              error: error instanceof Error ? error.message : String(error),
+            });
         });
     };
     fetchDetails();
@@ -100,7 +109,12 @@ function useDetails<T>(
     };
   }, [projectId, owner, visible, input, composition, schema, key]);
 
-  return visible && answer?.key === key ? answer.value : undefined;
+  const current = visible && answer?.key === key ? answer : undefined;
+  return {
+    value: current?.value,
+    error: current?.error,
+    retry: () => setAttempt((n) => n + 1),
+  };
 }
 
 export function useInspectorChanges(
@@ -116,7 +130,7 @@ export function useInspectorChanges(
       clipIds ? { view: "inspector", clipIds } : { view: "overview" },
     ),
     InspectorChangesSchema,
-  );
+  ).value;
 }
 
 /** Marked edits in the open timeline. */

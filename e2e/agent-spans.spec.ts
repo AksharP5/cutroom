@@ -154,6 +154,18 @@ test("agent work shows as one ruler span per run of changed clips, and Show reve
   await expect(page.locator("[data-agent-span]")).toHaveCount(2);
   await expect(page.locator('[data-agent-span="d e"]')).toBeVisible();
   await expect(page.locator('[data-agent-span~="c"]')).toHaveCount(0);
+
+  // Clicking the pass cycles, but its time always takes you back to the first card.
+  const passes = page.getByRole("list", { name: "Agent changes" });
+  const start = passes.getByRole("button", {
+    name: "Go to first change at 00:00:10:00",
+  });
+  await start.click();
+  await expect(time).toHaveText("00:00:10:00");
+  await passes.getByRole("button", { name: /^Retitle the cards/ }).click();
+  await expect(time).toHaveText("00:00:30:00");
+  await start.click();
+  await expect(time).toHaveText("00:00:10:00");
 });
 
 test("a narrow span shows as a dot, and a drag from it scrubs without opening it", async ({

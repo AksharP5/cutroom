@@ -20,6 +20,7 @@ import { unfinishedStatuses } from "../../shared/review";
 import { FpsSchema } from "../../shared/timeline/schema";
 import type { Timeline } from "../../shared/timeline/schema";
 import { clipName } from "../../shared/timeline/labels";
+import { formatTimecode } from "../../shared/timeline/timecode";
 import { api, frameTimecode, subscribeProjectEvents } from "../api";
 import {
   noteNumbers,
@@ -313,19 +314,21 @@ function noteTimecode(item: ReviewItem, rate: number | Error | undefined) {
   return typeof rate === "number" ? frameTimecode(item.time, rate) : "";
 }
 
+// A cut at the very end marks the frame after the last one.
+const reviewFrame = (frame: number, duration: number) =>
+  Math.min(frame, Math.max(0, duration - 1));
+
 /** Moves to the pass's next place after the playhead, and from its last back to its first. */
 function showNextStop(timeline: Timeline, stops: ReturnType<typeof passStops>) {
   const { frame: playhead, duration } = transport.use.getState();
-  // A cut at the very end marks the frame after the last one, so the playhead stops on the last.
-  const places = stops.map((stop) => ({
-    ...stop,
-    frame: Math.min(stop.frame, Math.max(0, duration - 1)),
-  }));
-  const next = places.find(({ frame }) => frame > playhead) ?? places[0]!;
-  if (next.clipId) return revealClip(timeline, next.clipId, next.frame);
+  const next =
+    stops.find(({ frame }) => reviewFrame(frame, duration) > playhead) ??
+    stops[0]!;
+  const frame = reviewFrame(next.frame, duration);
+  if (next.clipId) return revealClip(timeline, next.clipId, frame);
   showSource(false);
-  transport.seek(next.frame);
-  useTimeline.setState({ reveal: { from: next.frame, to: next.frame } });
+  transport.seek(frame);
+  useTimeline.setState({ reveal: { from: frame, to: frame } });
 }
 
 export function ReviewPanel({
@@ -352,7 +355,11 @@ export function ReviewPanel({
   onSend: () => void;
 }) {
   const view = useTimeline((state) => state.view);
-  const reviewChanges = useProjectReviewChanges(projectId, visible);
+  const {
+    value: reviewChanges,
+    error: editsError,
+    retry,
+  } = useProjectReviewChanges(projectId, visible);
   const changes = reviewChanges?.changes ?? [];
   const expanded = useWorkspace((state) => state.agentEditsExpanded);
   const [clearing, setClearing] = useState(false);
@@ -431,6 +438,7 @@ export function ReviewPanel({
     expanded ? changes.map((change) => [change.groupId, change]) : [],
   );
   const shown = held ?? changes;
+  const hasEdits = changes.length > 0 || shown.length > 0;
   const arrived = held
     ? changes.filter(
         ({ groupId }) => !held.some((row) => row.groupId === groupId),
@@ -729,11 +737,14 @@ export function ReviewPanel({
           {error || reviewError}
         </p>
       )}
-      {items.length === accepted.length && !reviewError && (
-        <div className="small-empty">
-          <p>Nothing to review</p>
-        </div>
-      )}
+      {items.length === accepted.length &&
+        reviewChanges &&
+        !hasEdits &&
+        !reviewError && (
+          <div className="small-empty">
+            <p>Nothing to review</p>
+          </div>
+        )}
       {groups.map(([title, statuses]) => {
         const members = items.filter((item) =>
           statuses.some((status) => status === item.review.status),
@@ -763,23 +774,43 @@ export function ReviewPanel({
           </section>
         );
       })}
-      {(changes.length > 0 || shown.length > 0) && (
+      {editsError && !reviewError && (
+        <div className="small-empty review-read-error">
+          <p role="alert">Couldn't load agent edits. {editsError}</p>
+          <button className="secondary-button" onClick={retry}>
+            Try again
+          </button>
+        </div>
+      )}
+      {reviewChanges && hasEdits && (
         <section>
-          <header className="review-group-head" onClick={blurPointerButton}>
+          <header
+            className="review-group-head review-edit-head"
+            onClick={blurPointerButton}
+          >
             <button
               className="agent-edits-toggle"
               ref={toggle}
               aria-expanded={expanded}
+              aria-description={
+                changes.length === 1
+                  ? "1 marked edit"
+                  : `${changes.length} marked edits`
+              }
               onClick={() =>
                 useWorkspace.setState({ agentEditsExpanded: !expanded })
               }
             >
               <CaretRight size={11} aria-hidden />
               Agent edits
+              <span aria-hidden="true" className="mono">
+                {changes.length}
+              </span>
             </button>
             {waitingNew && (
               <button
-                className="text-button"
+                className="text-button review-arrivals"
+                aria-label={`Show ${arrived.length} new`}
                 onClick={(event) => {
                   const keyboard = !event.detail;
                   setHeld(changes);
@@ -793,7 +824,7 @@ export function ReviewPanel({
                     );
                 }}
               >
-                Show {arrived.length} new
+                <span>Show</span> {arrived.length} new
               </button>
             )}
             {expanded && changes.length > 0 && (
@@ -834,11 +865,23 @@ export function ReviewPanel({
                   view?.composition === edit.composition
                     ? passStops(edit, view.timeline.clips)
                     : [];
+                const first = stops.at(0);
                 return (
                   <ChangeRow
                     key={row.groupId}
                     projectId={projectId}
                     edit={edit}
+                    firstStop={
+                      view && first
+                        ? {
+                            timecode: formatTimecode(
+                              reviewFrame(first.frame, view.timeline.duration),
+                              view.timeline.fps,
+                            ),
+                            reveal: () => showNextStop(view.timeline, [first]),
+                          }
+                        : undefined
+                    }
                     onReveal={
                       view && stops.length
                         ? () => showNextStop(view.timeline, stops)
