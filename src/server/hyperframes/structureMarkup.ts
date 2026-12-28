@@ -111,6 +111,7 @@ export function structureMarkup(
     if (name === "video") {
       attributes.delete("data-cutroom-held");
       attributes.delete("data-cutroom-flow");
+      attributes.delete("data-cutroom-sd");
     }
     if (name === "video" || name === "audio") attributes.set("preload", "none");
     // Gain checks and timing updates both set these faders in place.

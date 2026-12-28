@@ -397,7 +397,9 @@ function installPreviewBridge(
           (name === "data-hf-preview-seek-hold" ||
             name === "data-cutroom-media-corrections")) ||
         (element.tagName === "VIDEO" &&
-          (name === "data-cutroom-held" || name === "data-cutroom-flow")) ||
+          (name === "data-cutroom-held" ||
+            name === "data-cutroom-flow" ||
+            name === "data-cutroom-sd")) ||
         name === "data-cutroom-offline" ||
         name === "data-hf-upcoming" ||
         (element instanceof HTMLMediaElement && name === "preload") ||
@@ -4127,6 +4129,9 @@ function installPreviewBridge(
       const fixed: Record<string, string> = {
         "pointer-events": "none",
         ...(positioned ? { right: "auto", bottom: "auto" } : {}),
+        // The hold converts its decoded frame before it is scaled. Copying
+        // the live video's fallback filter would convert it again after scaling.
+        ...(style.filter === canvasColourFilter ? { filter: "none" } : {}),
       };
       // Writing only what changed keeps a scrub's redraws free of style invalidation.
       for (const name of style) {
@@ -4192,10 +4197,8 @@ function installPreviewBridge(
         throw new Error("The preview could not hold the video frame.");
       if (!drawn) {
         if (!proxy) context.clearRect(0, 0, canvas.width, canvas.height);
-        // The canvas inherits the native layer's CSS, including its software colour conversion.
         context.filter =
-          frame.colorSpace.primaries === "smpte170m" &&
-          canvas.style.filter !== canvasColourFilter
+          frame.colorSpace.primaries === "smpte170m"
             ? canvasColourFilter
             : "none";
         context.drawImage(frame, 0, 0, canvas.width, canvas.height);
