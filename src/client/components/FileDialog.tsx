@@ -22,6 +22,7 @@ type FolderResult = { request: FolderRequest } & (
   | { status: "failed"; message: string }
 );
 
+const rowsPerPage = 64;
 const titles = {
   file: "Attach a file",
   directory: "Open a project folder",
@@ -59,6 +60,11 @@ export function FileDialog({
   const input = draft ?? path;
   const editing = input !== path;
   const entries = editing ? undefined : directory?.entries;
+  const pages = [];
+  if (entries) {
+    for (let i = 0; i < entries.length; i += rowsPerPage)
+      pages.push(entries.slice(i, i + rowsPerPage));
+  }
   const choice =
     directory && !editing
       ? kind === "directory"
@@ -144,26 +150,36 @@ export function FileDialog({
             {kind === "directory" ? "No subfolders." : "This folder is empty."}
           </p>
         ) : null}
-        {entries?.map((entry) => (
-          <button
-            key={entry.path}
-            aria-pressed={entry.directory ? undefined : selected === entry.path}
-            className={`file-row ${selected === entry.path ? "selected" : ""}`}
-            onClick={() =>
-              entry.directory ? browse(entry.path) : setSelected(entry.path)
-            }
-            onDoubleClick={() => !entry.directory && onSelect(entry.path)}
+        {pages.map((rows) => (
+          <div
+            key={rows[0].path}
+            className="file-page"
+            style={{ "--rows": rows.length }}
           >
-            {entry.directory ? <Folder size={18} /> : <File size={18} />}
-            <span>{entry.name}</span>
-            {!entry.directory && (
-              <small>
-                {entry.size < 1_000_000
-                  ? `${Math.round(entry.size / 1000)} KB`
-                  : `${(entry.size / 1_000_000).toFixed(1)} MB`}
-              </small>
-            )}
-          </button>
+            {rows.map((entry) => (
+              <button
+                key={entry.path}
+                aria-pressed={
+                  entry.directory ? undefined : selected === entry.path
+                }
+                className={`file-row ${selected === entry.path ? "selected" : ""}`}
+                onClick={() =>
+                  entry.directory ? browse(entry.path) : setSelected(entry.path)
+                }
+                onDoubleClick={() => !entry.directory && onSelect(entry.path)}
+              >
+                {entry.directory ? <Folder size={18} /> : <File size={18} />}
+                <span>{entry.name}</span>
+                {!entry.directory && (
+                  <small>
+                    {entry.size < 1_000_000
+                      ? `${Math.round(entry.size / 1000)} KB`
+                      : `${(entry.size / 1_000_000).toFixed(1)} MB`}
+                  </small>
+                )}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
       <footer className="modal-actions">
