@@ -55,6 +55,7 @@ import {
 } from "./pieces";
 import { ownerMark } from "../unfinished";
 import { startMediaWorker } from "./process";
+import { writeMediaProbe } from "./probe";
 import { probeNvenc } from "../hyperframes/nvenc";
 import type { z } from "zod";
 
@@ -961,6 +962,12 @@ export function createMediaService(
               (kind === "probe" &&
                 (await footageHeader(source).catch(() => null))) ||
               undefined;
+            if (machine.state.status !== "running") return tiles;
+            // ffprobe already finished. Packaging its small header needs no new process.
+            if (header && !options.workerUrl) {
+              await writeMediaProbe(made, header);
+              return tiles;
+            }
             const worker = startMediaWorker(
               {
                 kind,
