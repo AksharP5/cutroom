@@ -417,6 +417,27 @@ test("frozen edit anchors include linked partners and ripple followers but ignor
   ).toBe(true);
 });
 
+test("a paste can retry over an agent's one-frame shot in the gap but never over either edge", () => {
+  const before = sequence();
+  const commands = [
+    CommandSchema.parse({ type: "paste", clipboardId: "copy", at: 600 }),
+  ];
+  const copied = [clip("one", 0, 0, 30), clip("two", 0, 60, 30)];
+  const pasted = applyAll(before, commands, {
+    clipboards: new Map([["copy", copied]]),
+  });
+  const anchors = editAnchors(before, pasted, commands);
+  const occupied = (at: number) =>
+    anchorsChanged(anchors, {
+      ...before,
+      clips: [...before.clips, clip("agent", 0, at, 1)],
+    });
+  expect(occupied(629)).toBe(true);
+  expect(occupied(630)).toBe(false);
+  expect(occupied(659)).toBe(false);
+  expect(occupied(660)).toBe(true);
+});
+
 test("an Undo past another editor's change shows at once only when that change left the edit alone", () => {
   const before = sequence();
   const ripple = applyAll(before, [

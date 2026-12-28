@@ -1,5 +1,12 @@
-import { applyAll, clipEnd, TimelineError } from "../../shared/timeline/apply";
+import {
+  applyAll,
+  clipEnd,
+  firstRangeEndingAfter,
+  mergeRanges,
+  TimelineError,
+} from "../../shared/timeline/apply";
 import { CommandSchema } from "../../shared/timeline/schema";
+import { groupClips } from "../../shared/timeline/tailShift";
 import type {
   Clip,
   CommandInput,
@@ -68,13 +75,14 @@ function sameClip(seen: Clip, clip: Clip | undefined) {
   );
 }
 
-function occupants(timeline: Timeline, range: Clip) {
-  return timeline.clips.filter(
-    (clip) =>
-      clip.track === range.track &&
-      clip.start < clipEnd(range) &&
-      clipEnd(clip) > range.start,
-  );
+type Destination = { track: number; ranges: [number, number][] };
+
+function occupants(timeline: Timeline, { track, ranges }: Destination) {
+  return timeline.clips.filter((clip) => {
+    if (clip.track !== track) return false;
+    const next = ranges[firstRangeEndingAfter(ranges, clip.start)];
+    return next && clipEnd(clip) > next[0];
+  });
 }
 
 function changedClips(
@@ -93,7 +101,7 @@ export function editAnchors(
   after: Timeline,
   commands: readonly CommandInput[],
 ) {
-  const destinations: { range: Clip; clips: Clip[] }[] = [];
+  const destinations: (Destination & { clips: Clip[] })[] = [];
   if (
     !commands.some(
       ({ type }) =>
@@ -124,6 +132,7 @@ export function editAnchors(
   )
     return { clips: [], destinations };
   const clips = new Map(after.clips.map((clip) => [clip.id, clip]));
+  const placed: Clip[] = [];
   if (
     commands.some(
       (command) =>
@@ -133,8 +142,7 @@ export function editAnchors(
   ) {
     const previous = new Set(before.clips.map((clip) => clip.id));
     for (const clip of after.clips)
-      if (!previous.has(clip.id))
-        destinations.push({ range: clip, clips: occupants(before, clip) });
+      if (!previous.has(clip.id)) placed.push(clip);
   }
   for (const command of commands) {
     if (command.type !== "move" || command.mode === "place") continue;
@@ -151,8 +159,20 @@ export function editAnchors(
       const moved = clips.get(old.id);
       if (!moved || (moved.start === old.start && moved.track === old.track))
         continue;
-      destinations.push({ range: moved, clips: occupants(before, moved) });
+      placed.push(moved);
     }
+  }
+  // sameClip checks position, so one check per occupant covers every interval
+  // it crosses. Leave the gaps between clips open for other edits.
+  for (const [track, group] of groupClips(placed, (clip) => clip.track)) {
+    const destination = {
+      track,
+      ranges: mergeRanges(group.map((clip) => [clip.start, clipEnd(clip)])),
+    };
+    destinations.push({
+      ...destination,
+      clips: occupants(before, destination),
+    });
   }
   const targets = new Set(
     commands.flatMap((command) => {
@@ -201,9 +221,9 @@ export function anchorsChanged(
     return true;
   if (
     anchors.destinations.some(
-      ({ range, clips: seen }) =>
-        occupants(timeline, range).length !== seen.length ||
-        seen.some((clip) => !sameClip(clip, clips.get(clip.id))),
+      (destination) =>
+        occupants(timeline, destination).length !== destination.clips.length ||
+        destination.clips.some((clip) => !sameClip(clip, clips.get(clip.id))),
     )
   )
     return true;
