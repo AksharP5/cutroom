@@ -64,7 +64,10 @@ let server: LocalServer | undefined;
 let updater: ReturnType<typeof createDesktopUpdater> | undefined;
 let quitting = false;
 let windowShown = false;
-let restartForUpdate = false;
+// Only an explicit update restart carries the current project to the next window.
+const updateHash = process.env.CUTROOM_UPDATE_HASH ?? "";
+delete process.env.CUTROOM_UPDATE_HASH;
+let restart: { hash: string } | undefined;
 let waiting: AbortController | undefined;
 const lifetime = new AbortController();
 let startup: Promise<void> | undefined;
@@ -136,6 +139,7 @@ function relaunchExecutable(executablePath: string) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.CUTROOM_MANAGED_LAUNCHER;
+  if (restart) env.CUTROOM_UPDATE_HASH = restart.hash;
   const passthroughArgs = app.isPackaged ? process.argv.slice(1) : [];
   app.releaseSingleInstanceLock();
   const child = spawn(executablePath, passthroughArgs, {
@@ -350,9 +354,10 @@ async function start() {
         throw new Error("Only Cutroom can restart to apply an update.");
       if (!updater?.hasPendingUpdate())
         return { ok: false, reason: "No update is ready to install." };
+      const { hash } = new URL(event.sender.getURL());
       const reason = await checkServerBusy(baseUrl);
       if (reason) return { ok: false, reason, waiting: true };
-      restartForUpdate = true;
+      restart = { hash };
       window?.close();
       return { ok: true };
     },
@@ -400,7 +405,7 @@ async function start() {
     updater?.startSchedule();
   });
   window.webContents.on("will-prevent-unload", () => {
-    restartForUpdate = false;
+    restart = undefined;
   });
   window.on("closed", () => {
     window = undefined;
@@ -410,7 +415,10 @@ async function start() {
   window.once("close", () => {
     closing = true;
   });
-  await window.loadURL(baseUrl).catch((error: unknown) => {
+  const startUrl = /^#project\/[\w-]+$/.test(updateHash)
+    ? `${baseUrl}/${updateHash}`
+    : baseUrl;
+  await window.loadURL(startUrl).catch((error: unknown) => {
     if (!closing) throw error;
   });
   if (process.env.CUTROOM_DESKTOP_DEBUG === "1")
@@ -436,6 +444,7 @@ else {
     void (async () => {
       await startup;
       let relaunchPath: string | undefined;
+      const restartForUpdate = restart !== undefined;
       const shouldActivate =
         updater?.hasPendingUpdate() &&
         (restartForUpdate || updater.isEnabled());

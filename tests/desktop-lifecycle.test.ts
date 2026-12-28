@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { connectLocalServer } from "../src/local/server";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { createProjectViewStore } from "../src/server/projects/view";
 import { captureFixture } from "./capture-fixture";
+import { projectFixture } from "./project-fixture";
 import { reservePort } from "./reserve-port";
 import { version } from "../src/shared/version";
 
@@ -92,6 +94,45 @@ test("cancelling desktop startup stops its owned backend before returning", asyn
     await rm(fixture.root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
+  "an update restart reopens the project at the saved playhead",
+  async () => {
+    const fixture = await projectFixture();
+    let application: ElectronApplication | undefined;
+    try {
+      const project = await fixture.store.create({
+        name: "Interview",
+        duration: 10,
+      });
+      await createProjectViewStore().savePlace(project, "index.html", {
+        frame: 132,
+        ppf: 1,
+        scroll: 0,
+        fitted: true,
+      });
+      application = await launchDesktop({
+        ...process.env,
+        CUTROOM_ROOT: join(import.meta.dir, ".."),
+        CUTROOM_BUN_PATH: process.execPath,
+        CUTROOM_PORT: String(await reservePort()),
+        CUTROOM_DATA_DIR: join(fixture.directory, "data"),
+        CUTROOM_PROJECTS_DIR: join(fixture.directory, "projects"),
+        CUTROOM_UPDATE_HASH: `#project/${project.id}`,
+      });
+      const page = await application.firstWindow();
+      await page
+        .getByRole("button", { name: /^Current time/ })
+        .filter({ hasText: "00:00:04:12" })
+        .waitFor({ timeout: 10_000 });
+      expect(new URL(page.url()).hash).toBe(`#project/${project.id}`);
+    } finally {
+      await application?.close();
+      await fixture.close();
+    }
+  },
+  30_000,
+);
 
 test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
   "quitting the native app during startup leaves no backend process",
