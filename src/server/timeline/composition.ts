@@ -662,7 +662,10 @@ export function scriptWritesText(
   );
 }
 
-const sourceOf = (element: SourceElement, stripAssetRevision = false) => {
+export const sourceOf = (
+  element: SourceElement,
+  stripAssetRevision = false,
+) => {
   const src =
     element.attrs.src ??
     element.children.find((child) => child.tag === "source")?.attrs.src ??

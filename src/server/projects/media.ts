@@ -1,11 +1,15 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { collectSubCompositionSrcs } from "@hyperframes/parsers/asset-resolution";
-import { parseSourceDocument } from "@hyperframes/studio-server";
 import { inMediaTrash, localMediaPath } from "../../shared/media";
 import type { MediaClip, Project } from "../../shared/project";
 import type { ElementStyleEdit } from "../../shared/timeline/elementStyle";
 import { TimelineError } from "../../shared/timeline/errors";
+import {
+  compositionMarkup,
+  compositionScope,
+  sourceOf,
+} from "../timeline/composition";
 import { projectPath, readSource } from "./store";
 import {
   canonicalAssetPath,
@@ -108,21 +112,23 @@ export async function* compositionSources(
 }
 
 /** The files each composition's clips play, once per file per composition. */
-export async function listMedia(project: Project): Promise<MediaClip[]> {
+export async function listMedia(
+  project: Project,
+  composition?: string,
+): Promise<MediaClip[]> {
   const sources = await compositionFiles(project);
   const media: MediaClip[] = [];
   for (const sourceFile of sources) {
-    const source = await readSource(project, sourceFile);
-    const { document } = parseSourceDocument(source.content);
+    if (composition !== undefined && sourceFile !== composition) continue;
+    const { content } = await readSource(project, sourceFile);
+    const { all } = compositionMarkup(content, compositionScope(sourceFile));
     const files = new Map<string, MediaClip>();
-    for (const element of document.querySelectorAll("video, audio")) {
-      const src =
-        element.getAttribute("src") ??
-        element.querySelector("source")?.getAttribute("src");
+    for (const element of all) {
+      const kind = element.tag;
+      if (kind !== "video" && kind !== "audio") continue;
+      const src = sourceOf(element);
       const mediaPath = src && localMediaPath(sourceFile, src);
       if (!mediaPath) continue;
-      const kind =
-        element.tagName.toUpperCase() === "VIDEO" ? "video" : "audio";
       const file = files.get(mediaPath);
       if (file) {
         file.uses++;
