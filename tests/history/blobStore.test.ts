@@ -33,6 +33,30 @@ describe("a restore of a file the preview is serving", () => {
   });
 });
 
+it("concurrent recording reads keep their own contents and report a missing take", async () => {
+  const root = mkdtempSync(join(tmpdir(), "cutroom-recordings-"));
+  try {
+    const store = await openBlobStore(join(root, "blobs"));
+    const camera = join(root, "camera.mp4");
+    const screen = join(root, "screen.mp4");
+    writeFileSync(camera, "camera");
+    writeFileSync(screen, "screen");
+    const [a, b, missing] = await Promise.allSettled([
+      store.reference(camera, true),
+      store.reference(screen, true),
+      store.reference(join(root, "gone.mp4"), true),
+    ]);
+    expect(a).toEqual({ status: "fulfilled", value: await store.put(camera) });
+    expect(b).toEqual({ status: "fulfilled", value: await store.put(screen) });
+    expect(missing).toMatchObject({
+      status: "rejected",
+      reason: { code: "ENOENT" },
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("the history store's count of what it holds", () => {
   it("counts a file once when two copies of it are filed together", async () => {
     const root = mkdtempSync(join(tmpdir(), "hf-blob-count-"));

@@ -1097,12 +1097,16 @@ class Engine {
     try {
       const abs = join(this.root, path);
       const { size } = await stat(abs);
-      return await (isUncopied(path, size)
-        ? this.blobs.reference(abs)
-        : this.blobs.put(abs, () => {
-            if (this.whereFolder() !== "here") throw this.replaced();
-            onCapture?.();
-          }));
+      if (isUncopied(path, size)) {
+        // Opening a project already reads its original media in the background.
+        // Reserve workers for large recordings that hold up an edit in progress.
+        const parallel = size >= 32 * 1024 ** 2 && !this.adopting.has(path);
+        return await this.blobs.reference(abs, parallel);
+      }
+      return await this.blobs.put(abs, () => {
+        if (this.whereFolder() !== "here") throw this.replaced();
+        onCapture?.();
+      });
     } catch (error) {
       if (error instanceof HistoryClosedError || isUnreadable(error))
         return null;
