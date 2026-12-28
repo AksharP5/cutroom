@@ -40,9 +40,27 @@ export function followHomeExports(home: EventStream) {
   return clear;
 }
 
-/** A capture still rendering must not hold a connection the editor needs once its tile is gone. */
-const cancelWhenRemoved = (image: HTMLImageElement) => () =>
-  image.removeAttribute("src");
+// All windows share six HTTP connections. Three reads and the server's one
+// render leave room for editor actions, even on a slow disk.
+let nextRead = 0;
+async function loadPoster(url: string, signal: AbortSignal) {
+  const read = async (path: string) => {
+    const response = await fetch(path, { signal, priority: "low" });
+    if (!response.ok) throw new Error(response.statusText);
+    return response.status === 204 ? null : response.blob();
+  };
+  const saved = await navigator.locks.request(
+    `cutroom:poster-read:${nextRead++ % 3}`,
+    { signal },
+    () => read(`${url}&cached=1`),
+  );
+  return (
+    saved ??
+    navigator.locks.request("cutroom:poster-render", { signal }, () =>
+      read(url),
+    )
+  );
+}
 
 /** The name being typed over a tile's name. Enter or leaving the field saves it; Esc keeps the old one. */
 function RenameField({
@@ -223,37 +241,40 @@ function ProjectTile({
     refocus.current = false;
     tile.current?.focus();
   }, [renaming]);
-  // Compositions are read and frames rendered only for tiles that have been on screen.
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    const element = tile.current;
-    if (!element || seen) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) setSeen(true);
-      },
-      { rootMargin: "200px" },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [seen]);
-
-  const [summary, setSummary] = useState<ProjectSummary | null>(null);
+  const [summary, setSummary] = useState<
+    (ProjectSummary & { url: string; updatedAt: string }) | null
+  >(null);
   const [unreadable, setUnreadable] = useState("");
   const [posterState, setPoster] = useState<"pending" | "ready" | "missing">(
     "pending",
   );
-  const summarized = useRef("");
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = tile.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setNear(!!entry?.isIntersecting),
+      { rootMargin: "200px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [renaming]);
+
   useEffect(() => {
     // Each refresh of the list asks again until the summary of the latest edit is read.
-    if (!seen || summarized.current === project.updatedAt) return;
+    if (!near || summary?.updatedAt === project.updatedAt) return;
     const closing = new AbortController();
     void api(`/projects/${project.id}/summary`, ProjectSummarySchema, {
       signal: closing.signal,
     })
       .then((value) => {
-        summarized.current = project.updatedAt;
-        setSummary(value);
+        if (closing.signal.aborted) return;
+        setSummary({
+          ...value,
+          updatedAt: project.updatedAt,
+          url: posterUrl(project, value),
+        });
+        setPoster("pending");
         setUnreadable("");
       })
       .catch((error: unknown) => {
@@ -262,15 +283,39 @@ function ProjectTile({
         setUnreadable(error instanceof Error ? error.message : String(error));
       });
     return () => closing.abort();
-  }, [seen, project]);
+  }, [near, project, summary?.updatedAt]);
 
   const empty = summary?.duration === 0;
+  const url = summary?.duration ? summary.url : null;
+  const loadImage = useCallback(
+    (image: HTMLImageElement) => {
+      if (!url) return;
+      const closing = new AbortController();
+      let src: string | undefined;
+      void loadPoster(url, closing.signal)
+        .then((blob) => {
+          if (closing.signal.aborted) return;
+          if (!blob) return setPoster("missing");
+          src = URL.createObjectURL(blob);
+          image.src = src;
+        })
+        .catch(() => {
+          if (!closing.signal.aborted) setPoster("missing");
+        });
+      return () => {
+        closing.abort();
+        if (src) URL.revokeObjectURL(src);
+      };
+    },
+    [url],
+  );
   const open = unreadable ? onReopen : onOpen;
+  const showPoster = near || posterState === "ready";
   const poster = unreadable
     ? "missing"
     : empty
       ? "empty"
-      : seen
+      : showPoster
         ? posterState
         : undefined;
   const contents = (
@@ -288,10 +333,9 @@ function ProjectTile({
               : undefined
           }
         >
-          {summary && !empty && (
+          {url && showPoster && (
             <img
-              ref={cancelWhenRemoved}
-              src={posterUrl(project, summary)}
+              ref={loadImage}
               alt=""
               draggable={false}
               onLoad={() => setPoster("ready")}
