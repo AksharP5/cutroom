@@ -1,14 +1,12 @@
 import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import puppeteer from "puppeteer-core";
 import type { Browser } from "puppeteer-core";
 import { z } from "zod";
 import {
   chromiumSocketPathFits,
   createOwnedDirectory,
 } from "./ownedDirectories";
-import { browserExecutable } from "./render";
 import { MISSING_BROWSER } from "./renderFailure";
 import { captureBrowserArgs } from "./captureBrowserArgs";
 
@@ -50,12 +48,19 @@ for (const event of [
 
 let browser: Browser | undefined;
 let profile: string | undefined;
-try {
+async function capture() {
+  const temporaryRoot = resolve(tmpdir());
+  profile = await createOwnedDirectory(temporaryRoot, "cutroom-capture");
+  if (!process.connected) return;
+
+  const [{ default: puppeteer }, { browserExecutable }] = await Promise.all([
+    import("puppeteer-core"),
+    import("./render"),
+  ]);
+  if (!process.connected) return;
   const executablePath = browserExecutable();
   if (!executablePath) throw new Error(MISSING_BROWSER);
   const browserPath = resolve(executablePath);
-  const temporaryRoot = resolve(tmpdir());
-  profile = await createOwnedDirectory(temporaryRoot, "cutroom-capture");
   // Chromium inherits this dedicated worker's cwd, giving its Linux socket a short path.
   const shortTempPath = !chromiumSocketPathFits(temporaryRoot);
   if (shortTempPath) process.chdir(temporaryRoot);
@@ -87,9 +92,15 @@ try {
     ]),
   });
   browser.once("disconnected", () => stopped.resolve());
-  if (process.connected) process.send?.(await webSocketEndpoint(profile));
-  else stopped.resolve();
+  if (!process.connected) return;
+  const endpoint = await webSocketEndpoint(profile);
+  if (!process.connected) return;
+  process.send?.(endpoint);
   await stopped.promise;
+}
+
+try {
+  await capture();
 } catch (error) {
   console.error("The capture browser failed:", error);
   if (process.connected)

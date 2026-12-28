@@ -2,7 +2,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 /** IPC ties the owner to this server; its DevTools pipe ties Chromium to the owner. */
-export async function launchCaptureBrowser() {
+export async function launchCaptureBrowser(signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const ready = Promise.withResolvers<string>();
   const worker = Bun.spawn(
     [process.execPath, join(import.meta.dir, "captureBrowserWorker.ts")],
@@ -30,9 +31,11 @@ export async function launchCaptureBrowser() {
   });
   // Startup can fail before anyone awaits close().
   void closed.catch(() => {});
+  signal?.addEventListener("abort", stop, { once: true });
   try {
     const endpoint = await ready.promise;
     const { default: puppeteer } = await import("puppeteer-core");
+    signal?.throwIfAborted();
     const browser = await puppeteer.connect({ browserWSEndpoint: endpoint });
     return {
       browser,
@@ -50,5 +53,7 @@ export async function launchCaptureBrowser() {
     stop();
     await closed.catch(() => {});
     throw error;
+  } finally {
+    signal?.removeEventListener("abort", stop);
   }
 }
