@@ -16,7 +16,7 @@ import { soundSrc } from "./soundPreview";
 
 type Node = DefaultTreeAdapterTypes.Element;
 type Sound = { id: string; shape: string; node: Node };
-export type SoundRead = { rest: string; page: string; sounds: Sound[] };
+type SoundRead = { rest: string; page: string; sounds: Sound[] };
 
 const ROOT = "index.html";
 /** What names a clip or groups it with others, which nothing plays differently for. */
@@ -99,6 +99,7 @@ export function readSounds(
   const rate = parseFpsWithDefault(attribute(root, "data-fps"));
   if (!rate.ok) return null;
   const sounds: Sound[] = [];
+  const ids = new Set<string>();
   const kept: DefaultTreeAdapterTypes.ChildNode[] = [];
   for (const node of root.childNodes) {
     if (!("tagName" in node)) {
@@ -110,11 +111,12 @@ export function readSounds(
       if (
         !id ||
         children(node).length ||
-        sounds.some((sound) => sound.id === id) ||
+        ids.has(id) ||
         node.attrs.some(({ name }) => name.startsWith("data-var-")) ||
         !compiledWindow(node, rate.value)
       )
         return null;
+      ids.add(id);
       sounds.push({ id, shape: shapeOf(node), node });
       continue;
     }
@@ -201,10 +203,8 @@ export async function onlyCaptionsChanged(
 }
 
 /** The served markup of a sound without its values, from what it or its twin was served with. */
-function servedPiece(html: string, sound: Sound) {
-  const [node, ...rest] = parseFragment(html).childNodes;
-  if (!node || !("tagName" in node) || rest.length) return null;
-  node.attrs = [
+function servedPiece(node: Node, sound: Sound) {
+  const attrs = [
     ...node.attrs.flatMap(({ name, value }) =>
       isSoundAttribute(name) ||
       ["data-link", "data-sync-origin", "data-hf-id"].includes(name)
@@ -215,23 +215,23 @@ function servedPiece(html: string, sound: Sound) {
       ({ name }) => name === "data-link" || name === "data-sync-origin",
     ),
   ];
-  return serializeOuter(node);
+  return serializeOuter({ ...node, attrs });
 }
 
 /** A clip's served markup where its page plays it now: an update in place moves only its values. */
-function timedMarkup(
+function timedSound(
   html: string,
   values: PreviewTiming["clips"][number]["values"],
 ) {
-  const [node] = parseFragment(html).childNodes;
-  if (!node || !("tagName" in node)) return html;
+  const [node, ...rest] = parseFragment(html).childNodes;
+  if (!node || !("tagName" in node) || rest.length) return null;
   node.attrs = [
     ...node.attrs.filter(({ name }) => !(name in values)),
     ...Object.entries(values).flatMap(([name, value]) =>
       value === null || value === undefined ? [] : [{ name, value }],
     ),
   ];
-  return serializeOuter(node);
+  return node;
 }
 
 /** Whether a sound changes speed along the way, which the page plays from prepared sound. */
@@ -266,33 +266,26 @@ export const sameSounds = (before: SoundRead, after: SoundRead) =>
     );
   });
 
-/**
- * The saved timeline's sounds for a page that loaded `before`, or null when anything heard changed
- * other than where its sounds start and end, their levels, automation and fades. `compiled` is the page's
- * own timing: a quick read that disagrees with its compile about any sound is not trusted.
- */
-export function savedSounds(
+/** Check the page's original sounds against its compiled elements once, before live edits. */
+export function preparePageSounds(
   before: SoundRead,
-  after: SoundRead,
   compiled: PreviewTiming["clips"],
-): PreviewSound[] | null {
-  if (before.rest !== after.rest) return null;
-  const served = new Map(
-    compiled.flatMap((clip) =>
-      clip.html?.startsWith("<audio")
-        ? [[clip.id, timedMarkup(clip.html, clip.values)] as const]
-        : [],
-    ),
-  );
+) {
+  const served = new Map<string, Node>();
+  for (const clip of compiled) {
+    if (!clip.html?.startsWith("<audio")) continue;
+    const node = timedSound(clip.html, clip.values);
+    if (!node || served.has(clip.id)) return null;
+    served.set(clip.id, node);
+  }
   if (served.size !== before.sounds.length) return null;
   const known = new Map(before.sounds.map((sound) => [sound.id, sound]));
   /** The page's own elements of sounds it plays prepared, which may only move. */
   const prepared = new Map<string, Node>();
-  const twins = new Map<string, string>();
+  const twins = new Map<string, Node>();
   for (const sound of before.sounds) {
-    const html = served.get(sound.id);
-    const [node] = html ? parseFragment(html).childNodes : [];
-    if (!html || !node || !("tagName" in node)) return null;
+    const node = served.get(sound.id);
+    if (!node) return null;
     const ramped =
       rampedSound(sound.node) && isRampSlice(attribute(node, "src"));
     const heard = (name: string) => {
@@ -314,8 +307,20 @@ export function savedSounds(
     )
       return null;
     if (ramped) prepared.set(sound.id, node);
-    else if (!twins.has(sound.shape)) twins.set(sound.shape, html);
+    else if (!twins.has(sound.shape)) twins.set(sound.shape, node);
   }
+  return { ...before, served, twins, prepared, known };
+}
+
+export type PageSounds = NonNullable<ReturnType<typeof preparePageSounds>>;
+
+/** Saved sounds for this page, or null if the edit needs a fresh compile. */
+export function savedSounds(
+  before: PageSounds,
+  after: SoundRead,
+): PreviewSound[] | null {
+  if (before.rest !== after.rest) return null;
+  const { served, twins, prepared, known } = before;
   const sounds: PreviewSound[] = [];
   for (const sound of after.sounds) {
     const old = known.get(sound.id);
