@@ -472,7 +472,7 @@ for (const holdMask of [false, true]) {
       const releaseSync = Promise.withResolvers<void>();
       const syncPath = endpoint + "/sync";
       let aborted = false;
-      let holding = false;
+      let originalRequests = 0;
       if (holdMask) {
         await page.route(
           (url) => url.pathname === syncPath,
@@ -499,8 +499,8 @@ for (const holdMask of [false, true]) {
             aborted ||= request.failure()?.errorText === "net::ERR_ABORTED";
         });
         await page.route(originalMask, async (route) => {
+          originalRequests++;
           const response = await route.fetch();
-          holding = true;
           held.resolve();
           try {
             await release.promise;
@@ -531,6 +531,8 @@ for (const holdMask of [false, true]) {
         await writeFile(source, await readFile(join(project.path, "next.mp4")));
         await pad();
         expect(await stat(source)).toMatchObject({ size, mtimeMs });
+        // Let the file watcher see the replacement before the next matte job starts.
+        if (holdMask) await expect.poll(() => aborted).toBe(true);
         await queue();
 
         if (!holdMask) {
@@ -580,8 +582,7 @@ for (const holdMask of [false, true]) {
           holdMask ? "replacement-while-held" : "replacement-ready",
         );
         if (holdMask) {
-          expect(holding).toBe(true);
-          expect(aborted).toBe(true);
+          expect(originalRequests).toBe(1);
           console.log("Replacement rendered with mask response still held", {
             frame: await canvas.getAttribute("data-frame"),
             pixels: await viewerPixels(page),

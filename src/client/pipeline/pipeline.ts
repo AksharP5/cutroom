@@ -714,10 +714,13 @@ export function attachPipeline(
     // A frame no matte covers, such as one past the clip's handles, shows the original picture;
     // a frame the model found empty shows nothing of the clip.
     if (!entry) return null;
+    // The watcher can load a new take before the matte service has seen it.
+    // Don't reopen the old mask in the replacement's decoder.
+    const { controller, mattes, revision } = footage(entry.src);
+    if (revision !== undefined && entry.revision !== revision) return null;
     if (!entry.subject) return Promise.resolve(null);
     const index = matteFrameAt(entry, layer.time) - entry.first;
     const url = mediaAssetUrl(projectId, "source", entry.file, entry.revision);
-    const { controller, mattes } = footage(entry.src);
     return mattes.get(url).then((decoder) => {
       controller.signal.throwIfAborted();
       const at = decoder.indexAt(
