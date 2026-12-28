@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, rename, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { projectFixture } from "./project-fixture";
 
@@ -103,7 +103,9 @@ test("Home dates follow a link added to a file that was already read", async () 
     const project = await f.store.create({ name: "New link" });
     const old = new Date("2020-01-01");
     const index = join(project.path, "index.html");
-    await writeFile(index, "<main></main>");
+    const link = (name: string) =>
+      `<main><div data-composition-src="${name}.html"></div></main>`;
+    await writeFile(index, link("past"));
     for (const path of ["index.html", "cutroom.json"])
       await utimes(join(project.path, path), old, old);
     expect((await f.store.list())[0]?.updatedAt).toBe(old.toISOString());
@@ -111,12 +113,11 @@ test("Home dates follow a link added to a file that was already read", async () 
     const late = new Date("2025-01-01");
     await writeFile(join(project.path, "late.html"), "<div></div>");
     await utimes(join(project.path, "late.html"), late, late);
-    // Same timestamp, new content: the link must still be found.
-    await writeFile(
-      index,
-      '<main><div data-composition-src="late.html"></div></main>',
-    );
-    await utimes(index, old, old);
+    // A sync tool can replace a file while preserving both its size and timestamp.
+    const replacement = join(project.path, "replacement");
+    await writeFile(replacement, link("late"));
+    await utimes(replacement, old, old);
+    await rename(replacement, index);
     expect((await f.store.list())[0]?.updatedAt).toBe(late.toISOString());
   } finally {
     await f.close();
