@@ -25,6 +25,7 @@ import {
   requestMediaImport,
 } from "../src/local/mediaImport";
 import { createApp } from "../src/server/app";
+import { previewDependencies } from "../src/server/hyperframes/previewTiming";
 import { importMedia, onCopyQueue } from "../src/server/projects/mediaImport";
 import { createReviewService } from "../src/server/projects/review";
 import type { Project } from "../src/shared/project";
@@ -130,6 +131,51 @@ test("same-device imports keep their inode, use free names, and stay outside Und
     "new recording",
   );
   expect(await readFile(assets("track.png"), "utf8")).toBe("new track");
+});
+
+test("another project can reuse a take without invalidating a queued export or its previews", async () => {
+  const source = join(root, "take.png");
+  await writeFile(source, "original");
+  await send([source]);
+  const first = assets("take.png");
+  const standalone = assets("still.png");
+  await writeFile(standalone, "standalone");
+  const before = await previewDependencies(project.path, "index.html");
+  expect(before).toBeTruthy();
+  const other = await runtime.projects.create({ name: "Alternate cut" });
+
+  const result = await requestMediaImport(
+    socket,
+    other.id,
+    [source, standalone],
+    {},
+  );
+  expect(result?.files).toEqual(["assets/take.png", "assets/still.png"]);
+  expect(await previewDependencies(project.path, "index.html")).toBe(before);
+  const reused = join(other.path, "assets", "take.png");
+  expect(await readFile(reused, "utf8")).toBe("original");
+  await writeFile(reused, "new take");
+  expect(await readFile(first, "utf8")).toBe("original");
+  expect(await readFile(join(other.path, "assets", "still.png"), "utf8")).toBe(
+    "standalone",
+  );
+});
+
+test("simultaneous imports of one take give each project an independent file", async () => {
+  const source = join(root, "take.png");
+  await writeFile(source, "first take");
+  const cuts = [project];
+  for (const name of ["Trailer", "Short", "Teaser"])
+    cuts.push(await runtime.projects.create({ name }));
+
+  await Promise.all(
+    cuts.map((cut) => requestMediaImport(socket, cut.id, [source], {})),
+  );
+  const files = cuts.map((cut) => join(cut.path, "assets", "take.png"));
+  await Promise.all(files.map((file, i) => writeFile(file, cuts[i]!.name)));
+  expect(
+    await Promise.all(files.map((file) => readFile(file, "utf8"))),
+  ).toEqual(cuts.map(({ name }) => name));
 });
 
 test("broken recordings stay out of the project and say why, and the rest of the batch still lands", async () => {
