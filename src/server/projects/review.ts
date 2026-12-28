@@ -843,19 +843,27 @@ export function createReviewService(store: ProjectStore) {
       ),
     );
 
+  type ChangeScope = "summary" | "all" | "human";
   const clipChanges = async (
     project: Project,
     composition: string,
-    detail: boolean,
+    scope: ChangeScope,
     keys?: ReadonlySet<string>,
     includeShifts = false,
   ) => {
+    const detail = scope !== "summary";
     try {
       const {
         state: { ledger },
       } = await reconcileState(project);
       const path = posix.normalize(composition.replaceAll("\\", "/"));
-      const { entries, movements } = await readLedger(project, ledger);
+      const { entries: active, movements } = await readLedger(project, ledger);
+      // The unselected Inspector shows only "Yours". Skip resolving agent
+      // changes against the source and expanding all the clips they touched.
+      const entries =
+        scope === "human"
+          ? active.filter((entry) => entry.by === "human")
+          : active;
       const paths = new Set<string>();
       // The timeline only needs source signatures from its own composition.
       for (const entry of entries) {
@@ -868,7 +876,8 @@ export function createReviewService(store: ProjectStore) {
       const agentMarks: AgentMark[] = [];
       const steps =
         movements?.filter((step) => step.composition === path) ?? [];
-      const projected = keys ? undefined : projectedMarks(entries, steps);
+      const projected =
+        keys || scope === "human" ? undefined : projectedMarks(entries, steps);
       const split = new Map<string, number>();
       for (let i = steps.length - 1; i >= 0; i--) {
         const step = steps[i]!;
@@ -1255,7 +1264,7 @@ export function createReviewService(store: ProjectStore) {
         const { clipEdits = [], agentChanges } = await clipChanges(
           project,
           composition,
-          true,
+          "all",
         );
         return { clipEdits, agentChanges };
       }),
@@ -1263,7 +1272,7 @@ export function createReviewService(store: ProjectStore) {
       serialize(
         project,
         async () =>
-          (await clipChanges(project, composition, true)).clipEdits ?? [],
+          (await clipChanges(project, composition, "all")).clipEdits ?? [],
       ),
     entryChanges: (
       project: Project,
@@ -1275,24 +1284,24 @@ export function createReviewService(store: ProjectStore) {
         const { clipEdits = [], humanShifts } = await clipChanges(
           project,
           composition,
-          true,
+          "all",
           entries,
           includeShifts,
         );
         return { clipEdits, humanShifts };
       }),
     changeSummary: (project: Project, composition: string) =>
-      serialize(project, () => clipChanges(project, composition, false)),
+      serialize(project, () => clipChanges(project, composition, "summary")),
     /** The projection and its attribution must describe the same admitted source edits. */
     readComposition: <T extends object>(
       project: Project,
       composition: string,
       read: () => Promise<T>,
-      detail = true,
+      scope: ChangeScope = "all",
     ) =>
       serialize(project, async () => ({
         ...(await read()),
-        ...(await clipChanges(project, composition, detail)),
+        ...(await clipChanges(project, composition, scope)),
       })),
     acceptChanges: (
       project: Project,
@@ -1306,7 +1315,7 @@ export function createReviewService(store: ProjectStore) {
           const { clipEdits = [] } = await clipChanges(
             project,
             row.composition,
-            true,
+            "all",
           );
           const selected =
             row.clipIds === undefined ? undefined : new Set(row.clipIds);

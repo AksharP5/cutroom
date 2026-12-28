@@ -1751,7 +1751,7 @@ export function createTimelineRoutes(
           };
         }
       },
-      details,
+      details ? "all" : "summary",
     );
   api.get("/projects/:id/timeline", async (c) => {
     const project = await store.get(c.req.param("id"));
@@ -1862,11 +1862,15 @@ export function createTimelineRoutes(
           return { error };
         }
       },
+      input.view === "overview" ? "human" : "all",
     );
     if (snapshot.error) return refused(c, snapshot.error);
     const { clipEdits = [], timeline } = snapshot;
+    if (!clipEdits.length) return c.json({ rows: [] });
     const selected =
-      input.clipIds === undefined ? undefined : new Set(input.clipIds);
+      input.view === "inspector" && input.clipIds
+        ? new Set(input.clipIds)
+        : undefined;
     const order = new Map(
       timeline.clips
         .toSorted((a, b) => a.start - b.start)

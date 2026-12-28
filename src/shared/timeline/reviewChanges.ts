@@ -122,6 +122,7 @@ export const ChangeDetailsInputSchema = z.discriminatedUnion("view", [
     view: z.literal("inspector"),
     clipIds: z.array(z.string()).optional(),
   }),
+  z.object({ view: z.literal("overview") }),
   z.object({ view: z.literal("review") }),
 ]);
 export const AcceptRowSchema = z.object({
