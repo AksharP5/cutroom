@@ -23,6 +23,7 @@ import type { MediaDrag } from "../timeline/mediaDrag";
 import { durationLabel } from "../home";
 import { reachedByKeyboard } from "../keymap";
 import { showToast } from "../workspace";
+import { CompositionPoster } from "./CompositionPoster";
 import { openContextMenu } from "./ContextMenu";
 import { RenameField } from "./RenameField";
 
@@ -103,6 +104,7 @@ function useLengths(
   paths: readonly string[],
   list: RefObject<HTMLUListElement | null>,
 ) {
+  const [near, setNear] = useState<ReadonlySet<string>>(new Set());
   const [read, setRead] = useState<
     ReadonlyMap<string, { seconds: number | null; at: number }>
   >(new Map());
@@ -170,6 +172,7 @@ function useLengths(
             if (pending.has(path)) invalidate(path);
           }
         }
+        setNear(new Set(visible));
       },
       { root: list.current, rootMargin: "80px 0px" },
     );
@@ -203,6 +206,7 @@ function useLengths(
     return {
       seconds: openPath === path ? openSeconds : (known?.seconds ?? null),
       at: known?.at ?? 0,
+      near: near.has(path),
     };
   };
 }
@@ -281,7 +285,7 @@ export function CompositionList({
       }}
     >
       {paths.map((path) => {
-        const { seconds, at } = length(path);
+        const { seconds, at, near } = length(path);
         const findings =
           lint?.findings.filter(
             (finding) => finding.file === path && finding.severity !== "info",
@@ -366,11 +370,9 @@ export function CompositionList({
             }
           >
             <span className="media-thumb" aria-hidden="true">
-              {seconds !== null && (
-                <img
-                  src={`/api/projects/${encodeURIComponent(projectId)}/thumbnail/${encodeURIComponent(path)}?${new URLSearchParams({ t: (seconds / 3).toFixed(3), edited: String(at) })}`}
-                  alt=""
-                  loading="lazy"
+              {near && seconds !== null && (
+                <CompositionPoster
+                  url={`/api/projects/${encodeURIComponent(projectId)}/thumbnail/${encodeURIComponent(path)}?${new URLSearchParams({ t: (seconds / 3).toFixed(3), edited: String(at) })}`}
                 />
               )}
             </span>

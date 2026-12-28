@@ -633,6 +633,47 @@ test("a slow scene leaves its neighbours usable and scrolling loads later length
   await expect(row("intro")).toHaveAttribute("draggable", "true");
 });
 
+test("leaving Compositions cancels its unfinished picture and reopening shows it", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  await page.goto(`/#project/${project.id}`);
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const open = media.getByRole("button", { name: /^Compositions/ });
+  const picture = (url: URL) =>
+    url.pathname.endsWith("/thumbnail/index.html") &&
+    !url.searchParams.has("cached");
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    picture,
+    async (route) => {
+      started.resolve();
+      await release.promise;
+      await route.fulfill({ status: 503 });
+    },
+    { times: 1 },
+  );
+  const cancelled = page.waitForEvent("requestfailed", {
+    predicate: (req) => picture(new URL(req.url())),
+  });
+  try {
+    await open.click();
+    await started.promise;
+    await media.getByRole("button", { name: "Media", exact: true }).click();
+  } finally {
+    release.resolve();
+  }
+  expect((await cancelled).failure()?.errorText).toContain("ERR_ABORTED");
+
+  await open.click();
+  const image = media.locator('[data-path="index.html"] .media-thumb img');
+  await expect
+    .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+});
+
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({
   page,
   request,
