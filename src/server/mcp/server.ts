@@ -38,7 +38,6 @@ import {
   RenameTimelineSchema,
   SourceWriteSchema,
   TranscribeInputSchema,
-  TranscriptEditSchema,
   TranscriptListSchema,
 } from "../../shared/project";
 import {
@@ -77,7 +76,7 @@ import { registerGradeTools } from "./gradeTools";
 import { registerMatteTools } from "./matteTools";
 import {
   TranscriptReadSchema,
-  transcriptChange,
+  transcriptEdited,
   transcriptImported,
   transcriptsReply,
 } from "./transcriptReply";
@@ -829,9 +828,14 @@ export function createMcpServer(options: McpOptions = {}) {
       annotations: edit,
     },
     ({ projectId, ...input }) =>
-      request(`/projects/${id(projectId)}/transcripts/import`, "POST", input, {
-        reply: transcriptImported,
-      }),
+      request(
+        `/projects/${id(projectId)}/transcripts/import?detail=summary`,
+        "POST",
+        input,
+        {
+          reply: transcriptImported,
+        },
+      ),
   );
   registry.registerTool(
     "transcript_edit",
@@ -843,36 +847,12 @@ export function createMcpServer(options: McpOptions = {}) {
     },
     ({ projectId, transcriptId, ...input }) =>
       request(
-        `/projects/${id(projectId)}/transcripts/${id(transcriptId)}/cuts`,
+        `/projects/${id(projectId)}/transcripts/${id(transcriptId)}/cuts?detail=summary`,
         "POST",
         input,
         {
           summary: true,
-          reply: (result) => {
-            const change = transcriptChange(result);
-            const { removed, revision, notices, left } =
-              TranscriptEditSchema.parse(result);
-            const edit =
-              input.action === "tighten"
-                ? {
-                    tightened: removed.length,
-                    left,
-                    removedSeconds:
-                      Math.round(
-                        removed.reduce(
-                          (total, { start, end }) => total + end - start,
-                          0,
-                        ) * 1000,
-                      ) / 1000,
-                  }
-                : { removed };
-            return {
-              ...change,
-              ...edit,
-              ...(notices && { notices }),
-              revision,
-            };
-          },
+          reply: (result) => transcriptEdited(result, input.action),
         },
       ),
   );

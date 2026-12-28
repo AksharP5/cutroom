@@ -46,8 +46,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     fetch: createMcpHttpHandler({
       fetch: async (url, init) => {
         const response = await fixture.app.request(url, init);
-        if (init?.method === "GET")
-          localBytes += (await response.clone().arrayBuffer()).byteLength;
+        localBytes += (await response.clone().arrayBuffer()).byteLength;
         return response;
       },
     }),
@@ -61,6 +60,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     );
     /** The tool's result and the size of the text an agent reads. */
     const call = async (name: string, args: Record<string, unknown>) => {
+      localBytes = 0;
       const answer = await client.callTool({
         name,
         arguments: { projectId: project.id, ...args },
@@ -96,6 +96,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     });
     expect(transcript).toMatchObject({ wordCount: 2400, cutCount: 0 });
     expect(imported.bytes).toBeLessThan(1024);
+    expect(localBytes).toBeLessThan(1024);
 
     const Lines = z.object({
       detail: z.literal("lines"),
@@ -119,7 +120,6 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     expect(whole.bytes).toBeLessThan(64 * 1024);
 
     // Reading two cues should not send a whole interview to the local agent bridge.
-    localBytes = 0;
     const stretch = await call("transcripts_list", {
       transcriptId: transcript.id,
       from: 10,
@@ -174,6 +174,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     expect(after.removed[0]!.start).toBeGreaterThan(10);
     expect(after.duration).toBeLessThan(600);
     expect(cut.bytes).toBeLessThan(1024);
+    expect(localBytes).toBeLessThan(1024);
     const { revision } = z
       .object({ revision: z.string() })
       .parse((await call("timeline_read", {})).result);

@@ -344,7 +344,13 @@ export function createTranscriptService(
     transcriptId: string,
     input: CutWords,
     who?: HistoryWho,
-    captionTimes?: readonly number[],
+    {
+      captionTimes,
+      summaryOnly,
+    }: {
+      captionTimes?: readonly number[];
+      summaryOnly?: boolean;
+    } = {},
   ) => {
     // What review marks: the pieces the cut changed and where footage left, not every piece it moved.
     let review: {
@@ -498,12 +504,13 @@ export function createTranscriptService(
             ...view,
             // With one script the edit already carries the whole list. The next
             // read still verifies it in case an Undo or a waveform changed it.
-            ...(document.transcripts.length === 1 && {
-              transcriptsTag: taggedJson({
-                transcripts: [view],
-                unreadable: [],
-              } satisfies TranscriptList).etag,
-            }),
+            ...(!summaryOnly &&
+              document.transcripts.length === 1 && {
+                transcriptsTag: taggedJson({
+                  transcripts: [view],
+                  unreadable: [],
+                } satisfies TranscriptList).etag,
+              }),
             removed: removed.map(({ from, to, also }) => ({
               start: toSeconds(from, timeline.fps),
               end: toSeconds(to, timeline.fps),

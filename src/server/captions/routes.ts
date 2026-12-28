@@ -31,6 +31,7 @@ import type { ReviewService } from "../projects/review";
 import { historyWho, parseInput } from "../projects/routes";
 import { isMissing, readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
+import { importSummary } from "../mcp/transcriptReply";
 import { transcriptView } from "../transcript/cuts";
 import { playedTranscript } from "../transcript/played";
 import { compositionFonts, readTimeline } from "../timeline/read";
@@ -683,12 +684,13 @@ export function createCaptionRoutes(
       await c.req.json(),
     );
     const words = cueWords(parseSubtitles(text, format));
+    const imported = await transcripts.importTranscript(
+      project,
+      parseInput(TranscriptImportSchema, { ...clip, words }),
+      { who: historyWho(reviews, c, project) },
+    );
     return c.json(
-      await transcripts.importTranscript(
-        project,
-        parseInput(TranscriptImportSchema, { ...clip, words }),
-        { who: historyWho(reviews, c, project) },
-      ),
+      c.req.query("detail") === "summary" ? importSummary(imported) : imported,
       201,
     );
   });
