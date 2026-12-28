@@ -239,16 +239,11 @@ function JobProgress({
       )}
       {!queued && (
         <div className="export-clock mono">
-          <span>
-            {job.status === "complete"
-              ? `Took ${humanDuration(elapsed)}`
-              : `${humanDuration(elapsed)} so far`}
-          </span>
-          {remaining && (
-            <span>
-              {`about ${humanDuration(remaining.milliseconds)} left in this step`}
-            </span>
-          )}
+          {job.status === "complete"
+            ? `Took ${humanDuration(elapsed)}`
+            : `${humanDuration(elapsed)} so far`}
+          {remaining &&
+            `,\u00a0about ${humanDuration(remaining.milliseconds)} left in this step`}
         </div>
       )}
     </div>

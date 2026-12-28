@@ -389,12 +389,8 @@
   font-size: var(--type-xs);
 }
 .export-clock {
-  display: flex;
   color: var(--text-tertiary);
   font-size: var(--type-2xs);
-}
-.export-clock span + span::before {
-  content: ",\00a0";
 }
 .export-bar {
   height: 3px;
