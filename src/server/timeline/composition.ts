@@ -3456,18 +3456,9 @@ export function applyTrackMix(
       attrs["data-audio-group"] !== memberships.get(clip.track)
     );
   });
-  const identities = new Map(
-    joining
-      ? scopeElements(
-          parseElements(ensureHfIds(html)).roots,
-          parsed.scope,
-        ).flatMap(({ attrs }) =>
-          attrs.id && attrs["data-hf-id"]
-            ? [[attrs.id, attrs["data-hf-id"]] as const]
-            : [],
-        )
-      : [],
-  );
+  const identities = joining
+    ? (mintJoiningHfIds(parsed) ?? readHfIds(html, parsed.scope))
+    : undefined;
   for (const clip of timeline.clips) {
     const element = parsed.elements.get(clip.id)!;
     const changes = clipChanges(clip, clip, element, timeline.fps, false, mix);
@@ -3482,7 +3473,7 @@ export function applyTrackMix(
       changes.push(...transitionAttributes(edge, null, false, timeline.fps));
     if ((clip.hasAudio || clip.versionSilent) && !clip.authoredAudioGroupId) {
       changes.push(["data-audio-group", memberships.get(clip.track)!]);
-      if (!element.attrs["data-hf-id"] && identities.has(clip.id))
+      if (!element.attrs["data-hf-id"] && identities?.has(clip.id))
         changes.push(["data-hf-id", identities.get(clip.id)!]);
       // Anonymous media needs a stable id for HyperFrames' render group discovery.
       if (parsed.anonymous.has(clip.id)) changes.push(["id", clip.id]);
@@ -4952,18 +4943,28 @@ function applyAttributeChangesToRecord(
   return next;
 }
 
-/**
- * Computes the exact `id -> data-hf-id` map `ensureHfIds(pass1Output)` would assign, directly
- * from the already-parsed tree plus Pass-1 changes, avoiding a linkedom + parse5 re-parse.
- * Returns null if the document shape requires the exact fallback.
- */
+function readHfIds(html: string, scope: CompositionScope) {
+  return new Map(
+    scopeElements(parseElements(ensureHfIds(html)).roots, scope).flatMap(
+      ({ attrs }) =>
+        attrs.id && attrs["data-hf-id"]
+          ? [[attrs.id, attrs["data-hf-id"]] as const]
+          : [],
+    ),
+  );
+}
+
+/** Compute the IDs before a clip joins its audio group. Fall back to readHfIds for unsupported markup. */
 function mintJoiningHfIds(
   parsed: ParsedComposition,
-  editedAttrs: ReadonlyMap<SourceElement, Record<string, string>>,
-  removedElements: ReadonlySet<SourceElement>,
-  insertedAtRootStart: readonly SourceElement[],
-  insertedAfter: ReadonlyMap<SourceElement, readonly SourceElement[]>,
-  editedTextCount: number,
+  editedAttrs: ReadonlyMap<SourceElement, Record<string, string>> = new Map(),
+  removedElements: ReadonlySet<SourceElement> = new Set(),
+  insertedAtRootStart: readonly SourceElement[] = [],
+  insertedAfter: ReadonlyMap<
+    SourceElement,
+    readonly SourceElement[]
+  > = new Map(),
+  editedTextCount = 0,
 ): Map<string, string> | null {
   if (
     parsed.scope !== "document" ||
@@ -6131,16 +6132,7 @@ export function patchComposition(
           pass1Edits.push({ start: at, end: at, text: texts.join("") });
         pass1Edits.push(...addedGroupEdits);
         const pass1Output = applyEdits(html, pass1Edits);
-        identities = new Map(
-          scopeElements(
-            parseElements(ensureHfIds(pass1Output)).roots,
-            parsed.scope,
-          ).flatMap(({ attrs }) =>
-            attrs.id && attrs["data-hf-id"]
-              ? [[attrs.id, attrs["data-hf-id"]] as const]
-              : [],
-          ),
-        );
+        identities = readHfIds(pass1Output, parsed.scope);
       }
     }
 
