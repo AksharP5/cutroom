@@ -251,8 +251,8 @@ const decodeKey = (el: HTMLMediaElement): string | null => {
 };
 
 const DIP_SECONDS = 0.015;
-/** Time constant of a silenced sound's fall, short enough to be gone at once and long enough not to click. */
-const SILENCE_SECONDS = 0.003;
+/** Only an already audible sound needs a short release to avoid a click. */
+const EDIT_RELEASE_SECONDS = 0.001;
 const MAX_HOLD_BACK_SECONDS = 1;
 const GATE_RAMP_SECONDS = 0.003;
 const RENDER_QUANTUM_FRAMES = 128;
@@ -1628,11 +1628,25 @@ export class WebAudioTransport {
   silenceElements(els: ReadonlySet<HTMLMediaElement>): void {
     const before = this._silenced;
     this._silenced = els;
-    if (!this._ctx) return;
-    // Those left out get their level back on the next tick.
-    for (const { el, gainNode } of this._activeSources)
-      if (els.has(el) && !before.has(el))
-        gainNode.gain.setTargetAtTime(0, this._ctx.currentTime, SILENCE_SECONDS);
+    if (!this._ctx || !els.size) return;
+    const now = this._ctx.currentTime;
+    for (const { el, gainNode, gate, sourceKind, scheduledAt } of this._activeSources) {
+      if (!els.has(el) || before.has(el)) continue;
+      const { gain } = gainNode;
+      const level = gain.value;
+      // Cancel any queued fade-in. A future clip must never open on an obsolete edit.
+      gain.cancelScheduledValues(0);
+      if (
+        scheduledAt > now ||
+        (gate?.opensAt ?? 0) > now ||
+        (sourceKind === "media-element" && el.paused)
+      ) {
+        gain.setValueAtTime(0, now);
+        continue;
+      }
+      gain.setValueAtTime(level, now);
+      gain.linearRampToValueAtTime(0, now + EDIT_RELEASE_SECONDS);
+    }
   }
 
   /** Cutroom: a sound that starts anywhere in its file clicks unless it rises to its level. */
