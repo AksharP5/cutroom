@@ -21,7 +21,7 @@ Download the [Linux release](https://github.com/AksharP5/cutroom/releases), extr
 
 ### From source
 
-Requires Bun 1.4.4 or newer, Node.js 22.19 or newer, Git, FFmpeg 5.1 or newer, and Google Chrome or Chromium. The first install builds the bundled HyperFrames packages.
+Requires Bun 1.4.4 or newer, Node.js 22.19 or newer, Git, FFmpeg 5.1 or newer with ffprobe, and Google Chrome or Chromium. The first install builds the bundled HyperFrames packages.
 
 ```sh
 bun install --frozen-lockfile
