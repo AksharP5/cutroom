@@ -3208,6 +3208,8 @@ function installPreviewBridge(
       audio.load();
     }
   };
+  const soundReady = (audio: HTMLAudioElement) =>
+    !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
   /**
    * Loads the new sounds playback is about to reach, away from the page: the runtime stops its
    * clock at a sound that is not loaded. Null when playback gets there first or a newer request
@@ -3233,8 +3235,7 @@ function installPreviewBridge(
       first = Math.min(first, start);
     }
     const ready = (audio: HTMLAudioElement) =>
-      audio.error !== null ||
-      (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !audio.seeking);
+      audio.error !== null || soundReady(audio);
     while (playRequested && ![...loaded.values()].every(ready)) {
       if (
         retired ||
@@ -3318,6 +3319,11 @@ function installPreviewBridge(
       audio.preload = "auto";
       restBeneath(audio, sound, at);
       loaded.set(sound.id, audio);
+      // A cut can be closer than the next timer tick when the first seek finishes.
+      if (expected) {
+        if (soundReady(audio)) silenceGone();
+        else audio.addEventListener("canplay", silenceGone, { once: true });
+      }
       return audio;
     };
     const placed = new Set<HTMLAudioElement>();
@@ -3327,11 +3333,10 @@ function installPreviewBridge(
         return true;
       const audio =
         loaded.get(sound.id) ??
-        load(sound, start > now ? start : now + ROLL_LEAD);
+        load(sound, start > now ? start : now + IN_STEP);
       if (!audio) return false;
       if (audio.error) return true;
-      if (audio.seeking || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
-        return false;
+      if (!soundReady(audio)) return false;
       // Keep the sound booked against the joined file's own clock through
       // the splice, even if the save comes back just before it.
       if (start > now) return !expected || !followsRun(audio, start);
@@ -3353,7 +3358,10 @@ function installPreviewBridge(
         return false;
       }
       if (audio.paused) {
-        if (late >= 0) void audio.play().catch(() => {});
+        if (late >= 0) {
+          void audio.play().catch(() => {});
+          if (expected) silenceGone();
+        }
         return false;
       }
       // The media clock moves in blocks. Chasing its jitter can interrupt the first word.
@@ -3482,7 +3490,7 @@ function installPreviewBridge(
       const cue =
         time < sound.start &&
         sound.start - time <= CUE_LEAD &&
-        element.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+        soundReady(element);
       const at = cue ? sound.start : time;
       const heard =
         !!win.__player?.isPlaying() &&
@@ -3671,12 +3679,7 @@ function installPreviewBridge(
     const next = [...earlySounds.values()].find((el) =>
       followsRun(el, Number(el.dataset.start)),
     );
-    if (
-      !next ||
-      next.error ||
-      (!next.seeking && next.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA)
-    )
-      return;
+    if (!next || next.error || soundReady(next)) return;
     const signal = AbortSignal.timeout(ROLL_LEAD * 1000);
     return new Promise<void>((resolve) => {
       const done = () => resolve();
