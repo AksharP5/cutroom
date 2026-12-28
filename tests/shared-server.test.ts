@@ -400,11 +400,16 @@ if (process.argv[2] === "auth") setTimeout(() => {}, 1_000);`,
 
 test("chats run in the window's environment, whether it or an agent started the server", async () => {
   const chats = await chatEnvironment("agent");
-  expect(chats.chat).toMatchObject({
-    CLAUDE_CONFIG_DIR: "/home/owner-claude",
-    OPENAI_BASE_URL: "http://owner.test",
-  });
-  expect(JSON.stringify(chats)).not.toContain("agent-");
+  for (const env of Object.values(chats)) {
+    expect(env).toMatchObject({
+      CLAUDE_CONFIG_DIR: "/home/owner-claude",
+      OPENAI_BASE_URL: "http://owner.test",
+    });
+    expect(env).not.toHaveProperty("CLAUDECODE");
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(env).not.toHaveProperty("CODEX_SANDBOX");
+    expect(env).not.toHaveProperty("HTTPS_PROXY");
+  }
   expect(chats).toEqual(await chatEnvironment("window"));
 }, 30_000);
 
