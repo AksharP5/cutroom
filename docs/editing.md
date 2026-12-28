@@ -588,7 +588,7 @@ Once sent, a note's text and position no longer change; withdraw it and add a ne
 
 The Review badge counts notes at Done or Needs your answer. When neither is waiting, the tab shows the number of New notes without a badge. Agent edits are already applied. They never add to either count.
 
-Expand **Agent edits** below the notes to find or undo a change. Click a row to visit the next affected clip or the place where a cut closed. Repeated clicks cycle through those positions. Edits that only removed clips or changed track settings may have no position to visit.
+Expand **Agent edits** below the notes to find or undo a change. The number beside it counts marked edits. Click the timecode to jump to the first place the edit affected. Click the description to visit the next affected clip or the place where a cut closed. Repeated clicks cycle through those positions. Edits that only removed clips or changed track settings may have no position to visit.
 
 **Clear mark** removes a highlight. **Clear all marks** clears them across every timeline in the project. Both keep the edits, Undo history and note statuses.
 
