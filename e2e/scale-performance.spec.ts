@@ -82,14 +82,17 @@ function readStripes(
             char.charCodeAt(0),
           );
           const bitmap = await createImageBitmap(new Blob([bytes]));
-          // A clipped screenshot taken during a recording arrives as a frame of its own.
-          if (bitmap.width < at.x + width || bitmap.height <= at.y) {
+          // The stripe screenshot can be the recording's only paint of the new frame.
+          // Chromium can also send a tiny placeholder, so match both dimensions.
+          const { x, y } =
+            bitmap.width === width && bitmap.height === 1 ? { x: 0, y: 0 } : at;
+          if (bitmap.width < x + width || bitmap.height <= y) {
             bitmap.close();
             return null;
           }
           const canvas = new OffscreenCanvas(width, 1);
           const ctx = canvas.getContext("2d")!;
-          ctx.drawImage(bitmap, at.x, at.y, width, 1, 0, 0, width, 1);
+          ctx.drawImage(bitmap, x, y, width, 1, 0, 0, width, 1);
           bitmap.close();
           const stripe = ctx.getImageData(0, 0, width, 1).data;
           let number = 0;
