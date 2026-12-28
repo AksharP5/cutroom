@@ -39,7 +39,7 @@ const recipe = {
   scrub: "media-v7",
   proxy: "media-v8",
   pieces: "media-v12",
-  ramp: "ramp-run-v4",
+  ramp: "ramp-run-v5",
   pcm: "pcm-v3",
   sound: "sound-v2",
   copy: "copy-v1",

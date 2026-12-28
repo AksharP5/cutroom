@@ -1022,9 +1022,9 @@ test.skipIf(!Bun.which("ffmpeg"))(
             weighted / energy / 48 - (click - start) * 1000;
         }
       }
-      // How many milliseconds each click plays off its place. Opus decodes 1 ms off however it is read.
+      // Matroska stores packet times in milliseconds. Allow at most half a tick.
       expect(
-        Object.entries(off).filter(([, ms]) => Math.abs(ms) > 1.5),
+        Object.entries(off).filter(([, ms]) => Math.abs(ms) > 0.5),
       ).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });

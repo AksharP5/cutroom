@@ -8,6 +8,41 @@ export function audioClockFilter(codec: string | undefined) {
   return WAV_CODECS.some((name) => name === codec) ? PCM_CLOCK_FILTER : "aresample=async=1:first_pts=0";
 }
 
+// All Opus packets span multiples of 2.5 ms at 48 kHz. The first decoded packet
+// may be shorter because the decoder removes its priming.
+export const OPUS_FRAME_SAMPLES = 120;
+
+/** FFmpeg versions disagree on whether an Opus stream starts before or after its priming. */
+export async function matroskaAudioStart(
+  codec: string | undefined,
+  track: number,
+  start: number,
+  probe: (args: string[]) => Promise<string>,
+) {
+  if (codec !== "opus") return start;
+  const frames = await probe([
+    "-select_streams",
+    `a:${track}`,
+    "-read_intervals",
+    "%+#8",
+    "-show_entries",
+    "frame=best_effort_timestamp_time",
+    "-of",
+    "csv=p=0",
+  ]);
+  for (const line of frames.split("\n")) {
+    const time = Number.parseFloat(line);
+    if (Number.isFinite(time)) return time;
+  }
+  return Math.max(0, start);
+}
+
+/** Undo millisecond rounding on the first packet after a seek, keeping later gaps intact. */
+export function alignSoundPackets(start: number, samples: number, seek = 0) {
+  const snapped = `round((STARTPTS-SR*(${start}))/${samples})*${samples}`;
+  return `asetpts=PTS-STARTPTS+${snapped}-SR*(${seek - Math.max(0, start)})`;
+}
+
 export interface FfprobeStreamCodec {
   codec_type?: string;
   codec_name?: string;
