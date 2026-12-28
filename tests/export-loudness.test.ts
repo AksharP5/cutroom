@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
@@ -261,8 +261,12 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     const root = await mkdtemp(join(tmpdir(), "cutroom-kept-"));
     const fresh = `${root}-fresh`;
     try {
-      const record = (hz: number) =>
-        Bun.$`ffmpeg -v error -y -f lavfi -i ${`aevalsrc=0.3*sin(2*PI*(${hz}+90*t)*t)|0.2*sin(2*PI*311*t):s=44100:d=6`} -c:a pcm_s24le ${join(root, "take.wav")}`;
+      const record = async (hz: number) => {
+        const take = join(root, "take.wav");
+        await Bun.$`ffmpeg -v error -y -f lavfi -i ${`aevalsrc=0.3*sin(2*PI*(${hz}+90*t)*t)|0.2*sin(2*PI*311*t):s=44100:d=6`} -c:a pcm_s24le ${take}`;
+        // A replacement of the same length can keep the original recording date.
+        await utimes(take, 1000, 1000);
+      };
       const page = (levels: { voice: number; points: number; warm: number }) =>
         writeFile(
           join(root, "index.html"),

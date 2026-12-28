@@ -142,9 +142,13 @@ export async function capturePictures(
     ordinals,
     samples,
     lookup: { first, fps, slots },
+    // A local retake can have the same size, date and frame numbers. Downloads are keyed by content.
     cacheKey:
       "ordinals-v1-" +
-      createHash("sha256").update(ordinals.join(",")).digest("hex"),
+      createHash("sha256")
+        .update(reusable ? source.sourceKey : "")
+        .update(ordinals.join(","))
+        .digest("hex"),
   };
 }
 

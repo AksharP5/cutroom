@@ -9,6 +9,7 @@ import {
   stat,
   symlink,
   truncate,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -634,7 +635,7 @@ test.each(["trash", ".cutroom/cache"])(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "a repeated marked export reuses frames and finishes within the cache budget",
+  "a marked export reuses frames within budget until the recording is replaced",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-frames-"));
     const project = join(root, "project");
@@ -645,21 +646,27 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     });
     try {
       await mkdir(project);
-      await command([
-        "ffmpeg",
-        "-v",
-        "error",
-        "-nostdin",
-        "-f",
-        "lavfi",
-        "-i",
-        "testsrc2=size=160x120:rate=30:duration=2",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        join(project, "source.mp4"),
-      ]);
+      const source = join(project, "source.mp4");
+      const record = (input: string) =>
+        command([
+          "ffmpeg",
+          "-y",
+          "-v",
+          "error",
+          "-nostdin",
+          "-f",
+          "lavfi",
+          "-i",
+          input,
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          source,
+        ]);
+      await record("testsrc2=size=160x120:rate=30:duration=2");
+      await utimes(source, 1000, 1000);
+      const size = (await stat(source)).size;
       await writeFile(
         join(project, "index.html"),
         `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}video{position:absolute;inset:0;width:160px;height:120px}</style></head><body><main data-composition-id="main" data-width="160" data-height="120" data-fps="30" data-duration="2" style="position:relative;width:160px;height:120px"><video id="picture" class="clip" src="source.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0"></video></main></body></html>`,
@@ -676,7 +683,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         (await readdir(cache)).filter((name) => name.startsWith("hfcache-"));
       const kept: string[][] = [];
       const firstFrameTimes: number[] = [];
-      for (const name of ["first", "second"]) {
+      for (const name of ["first", "second", "retake"]) {
+        if (name === "retake") {
+          await record("color=c=blue:s=160x120:r=30:d=2");
+          // Pad the much smaller solid clip to the original size, keeping its date too.
+          await truncate(source, size);
+          await utimes(source, 1000, 1000);
+        }
         const state = workers.start(
           {
             project: { id: "frames", dir: project },
@@ -697,6 +710,27 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           await Bun.sleep(20);
         expect(state.error).toBeUndefined();
         expect(state.status).toBe("complete");
+        if (name === "retake") {
+          const [red, green, blue] = await command([
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            join(root, "retake.mp4"),
+            "-vf",
+            "scale=1:1",
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+          ]);
+          expect(blue).toBeGreaterThan(220);
+          expect(Math.max(red!, green!)).toBeLessThan(60);
+          continue;
+        }
         const cached = await entries();
         kept.push(cached);
         const retained = cached.find(

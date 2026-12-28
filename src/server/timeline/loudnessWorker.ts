@@ -30,6 +30,7 @@ import {
 } from "../hyperframes/ownedDirectories.ts";
 import { registerRenderIsolation } from "../hyperframes/renderIsolation.ts";
 import { workerAbort } from "../workerAbort.ts";
+import { mediaFingerprint } from "../media/cacheKeys.ts";
 import {
   AUDIO_SAMPLE_RATE,
   audioFrameSample,
@@ -223,8 +224,10 @@ async function scan() {
           readFile(downloaded).then((bytes) =>
             createHash("sha256").update(bytes).digest("hex"),
           )
-        : stat(resolveProjectRelativeSrc(src, input.projectDir)).then(
-            ({ size, mtimeMs }) => [size, mtimeMs],
+        : stat(resolveProjectRelativeSrc(src, input.projectDir), {
+            bigint: true,
+          }).then(
+            (info) => mediaFingerprint(src, info),
             () => null,
           ));
     files.set(src, stamp);

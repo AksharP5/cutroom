@@ -15,6 +15,7 @@ import {
 } from "../../shared/timeline/loudness";
 import type { Timeline } from "../../shared/timeline/schema";
 import { browserExecutable } from "../hyperframes/render";
+import { mediaFingerprint } from "../media/cacheKeys";
 
 /** A request waits this long for a scan, then answers that it is still measuring. */
 const ANSWER_WITHIN_MS = 25_000;
@@ -70,7 +71,7 @@ const scans = new Map<string, Scan>();
 
 async function fileStamp(path: string) {
   return stat(path, { bigint: true }).then(
-    ({ size, mtimeNs }) => `${size}:${mtimeNs}`,
+    (info) => mediaFingerprint(path, info),
     () => null,
   );
 }
