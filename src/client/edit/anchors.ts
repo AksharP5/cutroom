@@ -118,6 +118,7 @@ export function editAnchors(
         type === "pasteGrade" ||
         type === "setScene" ||
         type === "setClipsEnabled" ||
+        type === "setClips" ||
         type === "setClip",
     )
   )
@@ -167,7 +168,11 @@ export function editAnchors(
       // when the command was built. A retry must still check the intended clip.
       if (command.type === "setClip" && command.grade !== undefined)
         return [command.clipId];
-      if (command.type === "pasteGrade") return command.clipIds;
+      if (
+        command.type === "pasteGrade" ||
+        (command.type === "setClips" && command.grade !== undefined)
+      )
+        return command.clipIds;
       if (command.type === "setTransitions")
         return command.cuts.flatMap(({ from, to }) => [from, to]);
       return [];

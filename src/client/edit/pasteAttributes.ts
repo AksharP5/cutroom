@@ -11,7 +11,7 @@ import { takesSpeed } from "../../shared/timeline/speed";
 import { TimelineError } from "../../shared/timeline/errors";
 
 const same = (a: unknown, b: unknown) =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** The values that differ from the clip's own, so the edit is named by what it changes. */
 const changed = <T extends Partial<Clip>>(clip: Clip, values: T) => {
@@ -20,6 +20,23 @@ const changed = <T extends Partial<Clip>>(clip: Clip, values: T) => {
     if (same(changes[field], clip[field as keyof Clip])) delete changes[field];
   return changes;
 };
+
+type Attributes = Omit<
+  Extract<CommandInput, { type: "setClips" }>,
+  "type" | "clipIds"
+>;
+type Group = { attributes: Attributes; clipIds: string[] };
+
+function collect(
+  groups: Map<string, Group>,
+  id: string,
+  attributes: Attributes,
+) {
+  const key = JSON.stringify(attributes);
+  const group = groups.get(key);
+  if (group) group.clipIds.push(id);
+  else groups.set(key, { attributes, clipIds: [id] });
+}
 
 /** A clipboard snapshot supplies the main clip plus any linked picture and sound. */
 export function pasteAttributes(
@@ -57,6 +74,16 @@ export function pasteAttributes(
   const timing = new Set<string>();
   const retimed = new Set<string>();
   const commands: CommandInput[] = [];
+  const resets = new Map<string, Group>();
+  const updates = new Map<string, Group>();
+  const links = new Map<string, Clip[]>();
+  for (const clip of timeline.clips) {
+    if (!clip.link) continue;
+    const linked = links.get(clip.link);
+    if (linked) linked.push(clip);
+    else links.set(clip.link, [clip]);
+  }
+  const ramp = group.some(({ automation }) => parseRateLane(automation));
   let skippedSpeed = 0;
   let compatible = false;
   for (const clip of timeline.clips) {
@@ -87,14 +114,9 @@ export function pasteAttributes(
       !timing.has(key)
     ) {
       timing.add(key);
-      const linked = clip.link
-        ? timeline.clips.filter((item) => item.link === clip.link)
-        : [clip];
+      const linked = clip.link ? links.get(clip.link)! : [clip];
       const speed = speedSource.playbackRate;
-      if (
-        group.some(({ automation }) => parseRateLane(automation)) ||
-        linked.some(({ automation }) => parseRateLane(automation))
-      )
+      if (ramp || linked.some(({ automation }) => parseRateLane(automation)))
         skippedSpeed++;
       else if (linked.some(({ playbackRate }) => playbackRate !== speed)) {
         // A composition linked to the clip would take the speed too, and refuses it.
@@ -109,9 +131,7 @@ export function pasteAttributes(
     const newEffects = effects && !same(audio.fx, clip.fx);
     // setClip merges grade and existing effect parameters, so clear the parts copied in full.
     if ((newGrade && clip.grade) || (newEffects && clip.fx.length))
-      commands.push({
-        type: "setClip",
-        clipId,
+      collect(resets, clipId, {
         ...(newGrade && clip.grade && { grade: null }),
         ...(newEffects && clip.fx.length && { fx: [] }),
       });
@@ -157,9 +177,16 @@ export function pasteAttributes(
           })),
         }),
     };
-    if (Object.keys(changes).length)
-      commands.push({ type: "setClip", clipId, ...changes });
+    if (Object.keys(changes).length) collect(updates, clipId, changes);
   }
+  // A speed change retimes keyframes. Reset old effects and grades before applying their replacements.
+  for (const groups of [resets, updates])
+    for (const { attributes, clipIds } of groups.values())
+      commands.push(
+        clipIds.length === 1
+          ? { type: "setClip", clipId: clipIds[0]!, ...attributes }
+          : { type: "setClips", clipIds, ...attributes },
+      );
   if (!commands.length && !skippedSpeed && !compatible)
     throw new TimelineError(
       "unsupported",

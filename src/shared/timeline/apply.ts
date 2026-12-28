@@ -43,6 +43,7 @@ import { firstTextLine, isAudioKind, MAX_VERSIONS } from "./schema";
 import { clipName } from "./labels";
 import type {
   Clip,
+  ClipChanges,
   Command,
   Fps,
   InsertClip,
@@ -592,6 +593,7 @@ const usedNames = (timeline: Timeline, retired: ReadonlySet<string>) =>
 const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
   "setClip",
   "setClipsEnabled",
+  "setClips",
   "setTrack",
   "removeTrack",
   "setMarker",
@@ -1029,6 +1031,254 @@ function rampedOnSource(clip: Clip, ramped: Clip, fps: Fps): Clip {
     },
     fps,
   );
+}
+
+function editClip(clip: Clip, command: ClipChanges, fps: Fps): Clip {
+  const transform = hasTransformEdit(command);
+  const animatedTransform =
+    command.keyframes &&
+    (command.keyframes.position ||
+      command.keyframes.scale ||
+      command.keyframes.rotation ||
+      command.keyframes.crop);
+  if (
+    isAudioKind(clip.kind) &&
+    (command.x !== undefined ||
+      command.y !== undefined ||
+      transform ||
+      command.keyframes)
+  )
+    throw new TimelineError(
+      "unsupported",
+      `Audio clips have no ${transform ? "transform" : "position"}.`,
+    );
+  if (
+    command.x !== undefined ||
+    command.y !== undefined ||
+    command.enabled !== undefined ||
+    command.scale !== undefined ||
+    command.scaleX !== undefined ||
+    command.scaleY !== undefined ||
+    command.crop !== undefined ||
+    command.keyframes?.position ||
+    command.keyframes?.scale ||
+    command.keyframes?.rotation ||
+    command.keyframes?.crop ||
+    command.style?.width !== undefined ||
+    command.style?.height !== undefined ||
+    command.style?.objectFit !== undefined
+  )
+    assertManualPlacement(clip);
+  if ((transform || animatedTransform) && clip.sourceRestrictions?.transform)
+    throw new TimelineError("unsupported", clip.sourceRestrictions.transform);
+  const tracks = tracksOf(clip);
+  // Scale and rotation keyframes keep the position in keyframes too (see `settle`).
+  const keyed = (
+    [
+      ["position", command.x !== undefined || command.y !== undefined],
+      [
+        "scale",
+        command.scale !== undefined ||
+          command.scaleX !== undefined ||
+          command.scaleY !== undefined,
+      ],
+      ["rotation", command.rotation !== undefined],
+      ["crop", command.crop !== undefined],
+      ["opacity", command.opacity !== undefined],
+    ] as const
+  ).find(
+    ([property, edited]) =>
+      edited &&
+      (tracks[property] ||
+        (property === "position" && (tracks.scale || tracks.rotation))),
+  );
+  if (keyed && command.keyframes === undefined)
+    throw new TimelineError(
+      "unsupported",
+      `${clipName(clip)} animates its ${keyed[0]} with keyframes. Change it with setKeyframe, or remove its keyframes first.`,
+    );
+  if (command.text !== undefined) {
+    if (clip.text === null)
+      throw new TimelineError(
+        "unsupported",
+        `${clipName(clip)} has no text to edit.`,
+      );
+    if (clip.sourceRestrictions?.text)
+      throw new TimelineError("unsupported", clip.sourceRestrictions.text);
+  }
+  if (command.title !== undefined && clip.title === null)
+    throw new TimelineError(
+      "unsupported",
+      clip.sourceRestrictions?.title ??
+        `${clipName(clip)} is not a Cutroom title.`,
+    );
+  if (command.style !== undefined) {
+    const refused = Object.keys(command.style).find(
+      (field) => !takesStyleField(clip.kind, field),
+    );
+    const refusal = isAudioKind(clip.kind)
+      ? "Audio clips have no style."
+      : isTitle(clip) &&
+          Object.keys(command.style).some((field) => field !== "blend")
+        ? `${clipName(clip)} is a Cutroom title. Change its look with setClip.title.`
+        : refused === "objectFit"
+          ? `${clipName(clip)} is not a video or image, so it has no fit.`
+          : refused
+            ? `${clipName(clip)} has no words to style; text style needs a text element.`
+            : null;
+    if (refusal) throw new TimelineError("unsupported", refusal);
+  }
+  if (clip.adjustment) {
+    const refused = (
+      [
+        ["position", command.x !== undefined || command.y !== undefined],
+        ["transform", transform || command.keyframes],
+        ["opacity", command.opacity !== undefined],
+        ["style", command.style !== undefined],
+      ] as const
+    ).find(([, edited]) => edited);
+    if (refused)
+      throw new TimelineError(
+        "unsupported",
+        `${clipName(clip)} is an adjustment layer, which has no ${refused[0]}. Change its effect with setClip.region.`,
+      );
+  }
+  const region =
+    command.region === undefined
+      ? clip.region
+      : regionFor(clip, command.region, fps);
+  if (command.grade !== undefined) {
+    if (!canHaveGrade(clip.kind, clip.adjustment))
+      throw new TimelineError(
+        "unsupported",
+        `${clipName(clip)} has no colour grade.`,
+      );
+    if (clip.sourceRestrictions?.grade)
+      throw new TimelineError("unsupported", clip.sourceRestrictions.grade);
+    if (clip.gradeExtras === "lut" && command.grade?.lut !== undefined)
+      throw new TimelineError("unsupported", "Edit this LUT in the source.");
+  }
+  const graded = command.grade && editGrade(clip.grade, command.grade);
+  if (graded && "refusal" in graded)
+    throw new TimelineError("unsupported", graded.refusal);
+  if (command.background !== undefined) {
+    if (!canRemoveBackground(clip))
+      throw new TimelineError(
+        "unsupported",
+        `${clipName(clip)} has no background to remove. Only video clips do.`,
+      );
+    if (editBackground(clip.background, command.background) && hasRamp(clip))
+      throw new TimelineError(
+        "unsupported",
+        `Clip ${clip.id} has a speed ramp. Set a constant speed before removing its background.`,
+      );
+    if (command.background && !command.background.mode && !clip.background)
+      throw new TimelineError(
+        "unsupported",
+        `${clipName(clip)} keeps its background. Set background.mode to "remove" first.`,
+      );
+  }
+  const processes = command.fx !== undefined || command.carve !== undefined;
+  if (processes && !clip.hasAudio)
+    throw new TimelineError(
+      "unsupported",
+      `${clipName(clip)} has no sound to process.`,
+    );
+  if (processes && clip.sourceRestrictions?.fx)
+    throw new TimelineError("unsupported", clip.sourceRestrictions.fx);
+  if (command.automation?.volume.length && !clip.hasAudio)
+    throw new TimelineError(
+      "unsupported",
+      `${clipName(clip)} has no sound to automate.`,
+    );
+  if (
+    command.audioMuted !== undefined &&
+    (clip.kind !== "video" || !clip.hasAudio)
+  )
+    throw new TimelineError(
+      "unsupported",
+      clip.kind === "video"
+        ? `${clipName(clip)} has no sound to mute.`
+        : "Mute clip audio applies to a video's own sound. Mute an audio clip's track or set its gain instead.",
+    );
+  for (const [fade, transition] of [
+    [command.fadeIn, clip.transitionIn],
+    [command.fadeOut, clip.transitionOut],
+  ] as const)
+    if (fade && transition)
+      throw new TimelineError(
+        "unsupported",
+        `${clipName(clip)} has a transition on that edge, which sets its fade. Change the transition instead.`,
+      );
+  const fadeIn = command.fadeIn ?? clip.fadeIn;
+  const fadeOut = command.fadeOut ?? clip.fadeOut;
+  const fx = command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx;
+  const replaced = clip.fx.filter(
+    (node) =>
+      (command.carve && node.carve) ||
+      !fx.some(({ id, type }) => id === node.id && type === node.type),
+  );
+  const edited = {
+    ...clip,
+    fadeIn,
+    fadeOut,
+    ...(command.label !== undefined && { label: command.label }),
+    ...(command.volume !== undefined && { volume: command.volume }),
+    fx: command.carve ? carveChain(fx, command.carve.bands) : fx,
+    ...(command.carve && {
+      carve: {
+        sources: command.carve.sources,
+        strength: command.carve.strength,
+        enabled: true,
+      },
+    }),
+    // A replaced effect's lanes go, so a new one minted with its id starts static.
+    automation: withoutFxLanes(
+      command.automation === undefined
+        ? clip.automation
+        : command.automation
+          ? withVolumePoints(clip.automation, command.automation.volume, fps)
+          : clearAudioAutomation(clip.automation),
+      new Set(replaced.map(({ id }) => id)),
+    ),
+    ...(command.x !== undefined && { x: command.x }),
+    ...(command.y !== undefined && { y: command.y }),
+    ...(transform && editTransform(clip, command)),
+    ...(command.text !== undefined && {
+      text: command.text,
+      textPreview: firstTextLine(command.text),
+    }),
+    ...(command.opacity !== undefined && {
+      opacity: command.opacity,
+    }),
+    ...(command.title !== undefined &&
+      clip.title && {
+        title: editTitle(clip.title, command.title),
+      }),
+    ...(command.style !== undefined && {
+      style: editStyle(clip.style, command.style),
+    }),
+    ...(command.grade !== undefined && {
+      grade: graded
+        ? graded.grade
+        : clip.gradeExtras && clip.grade?.lut
+          ? { lut: clip.grade.lut }
+          : null,
+      gradeFrom: undefined,
+    }),
+    ...(command.background !== undefined && {
+      background: editBackground(clip.background, command.background),
+    }),
+    ...(command.enabled !== undefined && {
+      enabled: command.enabled,
+    }),
+    region,
+  };
+  if (command.audioMuted) edited.audioMuted = true;
+  if (command.audioMuted === false) delete edited.audioMuted;
+  return command.keyframes === undefined
+    ? edited
+    : replaceKeyframes(edited, command.keyframes);
 }
 
 function run(
@@ -2815,282 +3065,20 @@ function run(
     }
     case "setClip": {
       const target = find(command.clipId);
-      const transform = hasTransformEdit(command);
-      const animatedTransform =
-        command.keyframes &&
-        (command.keyframes.position ||
-          command.keyframes.scale ||
-          command.keyframes.rotation ||
-          command.keyframes.crop);
-      if (
-        isAudioKind(target.kind) &&
-        (command.x !== undefined ||
-          command.y !== undefined ||
-          transform ||
-          command.keyframes)
-      )
-        throw new TimelineError(
-          "unsupported",
-          `Audio clips have no ${transform ? "transform" : "position"}.`,
-        );
-      if (
-        command.x !== undefined ||
-        command.y !== undefined ||
-        command.enabled !== undefined ||
-        command.scale !== undefined ||
-        command.scaleX !== undefined ||
-        command.scaleY !== undefined ||
-        command.crop !== undefined ||
-        command.keyframes?.position ||
-        command.keyframes?.scale ||
-        command.keyframes?.rotation ||
-        command.keyframes?.crop ||
-        command.style?.width !== undefined ||
-        command.style?.height !== undefined ||
-        command.style?.objectFit !== undefined
-      )
-        assertManualPlacement(target);
-      if (
-        (transform || animatedTransform) &&
-        target.sourceRestrictions?.transform
-      )
-        throw new TimelineError(
-          "unsupported",
-          target.sourceRestrictions.transform,
-        );
-      const tracks = tracksOf(target);
-      // Scale and rotation keyframes keep the position in keyframes too (see `settle`).
-      const keyed = (
-        [
-          ["position", command.x !== undefined || command.y !== undefined],
-          [
-            "scale",
-            command.scale !== undefined ||
-              command.scaleX !== undefined ||
-              command.scaleY !== undefined,
-          ],
-          ["rotation", command.rotation !== undefined],
-          ["crop", command.crop !== undefined],
-          ["opacity", command.opacity !== undefined],
-        ] as const
-      ).find(
-        ([property, edited]) =>
-          edited &&
-          (tracks[property] ||
-            (property === "position" && (tracks.scale || tracks.rotation))),
-      );
-      if (keyed && command.keyframes === undefined)
-        throw new TimelineError(
-          "unsupported",
-          `${clipName(target)} animates its ${keyed[0]} with keyframes. Change it with setKeyframe, or remove its keyframes first.`,
-        );
-      if (command.text !== undefined) {
-        if (target.text === null)
-          throw new TimelineError(
-            "unsupported",
-            `${clipName(target)} has no text to edit.`,
-          );
-        if (target.sourceRestrictions?.text)
-          throw new TimelineError(
-            "unsupported",
-            target.sourceRestrictions.text,
-          );
-      }
-      if (command.title !== undefined && target.title === null)
-        throw new TimelineError(
-          "unsupported",
-          target.sourceRestrictions?.title ??
-            `${clipName(target)} is not a Cutroom title.`,
-        );
-      if (command.style !== undefined) {
-        const refused = Object.keys(command.style).find(
-          (field) => !takesStyleField(target.kind, field),
-        );
-        const refusal = isAudioKind(target.kind)
-          ? "Audio clips have no style."
-          : isTitle(target) &&
-              Object.keys(command.style).some((field) => field !== "blend")
-            ? `${clipName(target)} is a Cutroom title. Change its look with setClip.title.`
-            : refused === "objectFit"
-              ? `${clipName(target)} is not a video or image, so it has no fit.`
-              : refused
-                ? `${clipName(target)} has no words to style; text style needs a text element.`
-                : null;
-        if (refusal) throw new TimelineError("unsupported", refusal);
-      }
-      if (target.adjustment) {
-        const refused = (
-          [
-            ["position", command.x !== undefined || command.y !== undefined],
-            ["transform", transform || command.keyframes],
-            ["opacity", command.opacity !== undefined],
-            ["style", command.style !== undefined],
-          ] as const
-        ).find(([, edited]) => edited);
-        if (refused)
-          throw new TimelineError(
-            "unsupported",
-            `${clipName(target)} is an adjustment layer, which has no ${refused[0]}. Change its effect with setClip.region.`,
-          );
-      }
-      const region =
-        command.region === undefined
-          ? target.region
-          : regionFor(target, command.region, fps);
-      if (command.grade !== undefined) {
-        if (!canHaveGrade(target.kind, target.adjustment))
-          throw new TimelineError(
-            "unsupported",
-            `${clipName(target)} has no colour grade.`,
-          );
-        if (target.sourceRestrictions?.grade)
-          throw new TimelineError(
-            "unsupported",
-            target.sourceRestrictions.grade,
-          );
-        if (target.gradeExtras === "lut" && command.grade?.lut !== undefined)
-          throw new TimelineError(
-            "unsupported",
-            "Edit this LUT in the source.",
-          );
-      }
-      const graded = command.grade && editGrade(target.grade, command.grade);
-      if (graded && "refusal" in graded)
-        throw new TimelineError("unsupported", graded.refusal);
-      if (command.background !== undefined) {
-        if (!canRemoveBackground(target))
-          throw new TimelineError(
-            "unsupported",
-            `${clipName(target)} has no background to remove. Only video clips do.`,
-          );
-        if (
-          editBackground(target.background, command.background) &&
-          hasRamp(target)
-        )
-          throw new TimelineError(
-            "unsupported",
-            `Clip ${target.id} has a speed ramp. Set a constant speed before removing its background.`,
-          );
-        if (
-          command.background &&
-          !command.background.mode &&
-          !target.background
-        )
-          throw new TimelineError(
-            "unsupported",
-            `${clipName(target)} keeps its background. Set background.mode to "remove" first.`,
-          );
-      }
-      const processes = command.fx !== undefined || command.carve !== undefined;
-      if (processes && !target.hasAudio)
-        throw new TimelineError(
-          "unsupported",
-          `${clipName(target)} has no sound to process.`,
-        );
-      if (processes && target.sourceRestrictions?.fx)
-        throw new TimelineError("unsupported", target.sourceRestrictions.fx);
-      if (command.automation?.volume.length && !target.hasAudio)
-        throw new TimelineError(
-          "unsupported",
-          `${clipName(target)} has no sound to automate.`,
-        );
-      if (
-        command.audioMuted !== undefined &&
-        (target.kind !== "video" || !target.hasAudio)
-      )
-        throw new TimelineError(
-          "unsupported",
-          target.kind === "video"
-            ? `${clipName(target)} has no sound to mute.`
-            : "Mute clip audio applies to a video's own sound. Mute an audio clip's track or set its gain instead.",
-        );
-      for (const [fade, transition] of [
-        [command.fadeIn, target.transitionIn],
-        [command.fadeOut, target.transitionOut],
-      ] as const)
-        if (fade && transition)
-          throw new TimelineError(
-            "unsupported",
-            `${clipName(target)} has a transition on that edge, which sets its fade. Change the transition instead.`,
-          );
-      const fadeIn = command.fadeIn ?? target.fadeIn;
-      const fadeOut = command.fadeOut ?? target.fadeOut;
       return {
         ...timeline,
-        clips: clips.map((clip) => {
-          if (clip !== target) return clip;
-          const fx = command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx;
-          const replaced = clip.fx.filter(
-            (node) =>
-              (command.carve && node.carve) ||
-              !fx.some(({ id, type }) => id === node.id && type === node.type),
-          );
-          const edited = {
-            ...clip,
-            fadeIn,
-            fadeOut,
-            ...(command.label !== undefined && { label: command.label }),
-            ...(command.volume !== undefined && { volume: command.volume }),
-            fx: command.carve ? carveChain(fx, command.carve.bands) : fx,
-            ...(command.carve && {
-              carve: {
-                sources: command.carve.sources,
-                strength: command.carve.strength,
-                enabled: true,
-              },
-            }),
-            // A replaced effect's lanes go, so a new one minted with its id starts static.
-            automation: withoutFxLanes(
-              command.automation === undefined
-                ? clip.automation
-                : command.automation
-                  ? withVolumePoints(
-                      clip.automation,
-                      command.automation.volume,
-                      timeline.fps,
-                    )
-                  : clearAudioAutomation(clip.automation),
-              new Set(replaced.map(({ id }) => id)),
-            ),
-            ...(command.x !== undefined && { x: command.x }),
-            ...(command.y !== undefined && { y: command.y }),
-            ...(transform && editTransform(clip, command)),
-            ...(command.text !== undefined && {
-              text: command.text,
-              textPreview: firstTextLine(command.text),
-            }),
-            ...(command.opacity !== undefined && {
-              opacity: command.opacity,
-            }),
-            ...(command.title !== undefined &&
-              clip.title && {
-                title: editTitle(clip.title, command.title),
-              }),
-            ...(command.style !== undefined && {
-              style: editStyle(clip.style, command.style),
-            }),
-            ...(command.grade !== undefined && {
-              grade: graded
-                ? graded.grade
-                : target.gradeExtras && target.grade?.lut
-                  ? { lut: target.grade.lut }
-                  : null,
-              gradeFrom: undefined,
-            }),
-            ...(command.background !== undefined && {
-              background: editBackground(clip.background, command.background),
-            }),
-            ...(command.enabled !== undefined && {
-              enabled: command.enabled,
-            }),
-            region,
-          };
-          if (command.audioMuted) edited.audioMuted = true;
-          if (command.audioMuted === false) delete edited.audioMuted;
-          return command.keyframes === undefined
-            ? edited
-            : replaceKeyframes(edited, command.keyframes);
-        }),
+        clips: clips.map((clip) =>
+          clip === target ? editClip(clip, command, fps) : clip,
+        ),
+      };
+    }
+    case "setClips": {
+      const targets = new Set(command.clipIds.map(find));
+      return {
+        ...timeline,
+        clips: clips.map((clip) =>
+          targets.has(clip) ? editClip(clip, command, fps) : clip,
+        ),
       };
     }
     case "setKeyframe":
