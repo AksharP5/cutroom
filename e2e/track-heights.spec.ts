@@ -272,6 +272,46 @@ test("gain and fade lines stay where the resize preview put them", async ({
   expect(await tops()).toEqual(preview);
 });
 
+test("a reload keeps the final track height while the previous save is awaiting a reply", async ({
+  page,
+  request,
+}) => {
+  const project = await createHeightProject(
+    request,
+    '<div id="title" class="clip" data-start="0" data-duration="10" data-track-index="0">Title</div>',
+    { density: "compact" },
+  );
+  await page.goto(`/#project/${project.id}`);
+  const height = page.getByRole("separator", { name: "Height V1" });
+  await expect(height).toHaveAttribute("aria-valuenow", "32");
+
+  // The first height has reached disk, but its answer is still on the way.
+  const first = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/timeline-view?**", async (route) => {
+    const request = route.request();
+    if (
+      request.method() !== "PUT" ||
+      request.postDataJSON().heights["0"] !== 36
+    )
+      return route.continue();
+    const response = await route.fetch();
+    first.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await height.press("ArrowDown");
+    await first.promise;
+    await height.press("End");
+    await expect(height).toHaveAttribute("aria-valuenow", "200");
+    await page.reload();
+    await expect(height).toHaveAttribute("aria-valuenow", "200");
+  } finally {
+    release.resolve();
+  }
+});
+
 test("track height and density survive reload, gain follows the pointer at each, and view changes leave undo to edits", async ({
   page,
   request,
@@ -414,6 +454,12 @@ test("track height and density survive reload, gain follows the pointer at each,
     await expect.poll(clip).toEqual(before);
   }
   await chooseDensity("Compact");
+  const heightSaved = page.waitForResponse(
+    (response) =>
+      response.url().includes("/timeline-view?") &&
+      response.request().method() === "PUT" &&
+      response.request().postDataJSON().heights["2"] === 200,
+  );
   await page.getByRole("separator", { name: "Height V2" }).focus();
   await page.keyboard.press("End");
   await expect(
@@ -438,6 +484,8 @@ test("track height and density survive reload, gain follows the pointer at each,
     .toBe(2);
   await page.keyboard.press("Control+z");
   await expect.poll(clip).toEqual(before);
+  // The settings file must be idle before simulating corruption.
+  expect((await heightSaved).ok()).toBe(true);
   await writeFile(join(project.path, ".cutroom/view.json"), "{broken");
   await page.reload();
   await shownDensity("Normal");
