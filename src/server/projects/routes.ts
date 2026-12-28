@@ -327,10 +327,10 @@ export function createProjectRoutes(
         uses: number;
       }
     >();
-    for (const { mediaPath, kind, sourceFile, uses } of await listMedia(
+    for (const { mediaPath, kind, uses } of await listMedia(
       project,
+      composition,
     )) {
-      if (composition !== undefined && sourceFile !== composition) continue;
       const source = sources.get(mediaPath);
       if (source) {
         source.uses += uses;

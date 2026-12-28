@@ -24,11 +24,11 @@ test("Footage lists each file once per timeline, however many clips cut it", asy
     ).join("");
     await writeFile(
       join(project.path, "index.html"),
-      `<html><body><main data-composition-id="main">${pieces}<video id="alt" src="alt/talk.mp4" data-start="0" data-duration="1"></video><audio id="music" src="music.wav" data-start="0" data-duration="1"></audio></main></body></html>`,
+      `<html><body><main data-composition-id="main">${pieces}<template><audio src="music.wav"></audio></template><video id="alt" src="alt/talk.mp4" data-start="0" data-duration="1"></video><audio id="music" src="music.wav" data-start="0" data-duration="1"></audio></main></body></html>`,
     );
     await writeFile(
       join(project.path, "compositions/intro.html"),
-      '<html><body><main data-composition-id="intro"><video id="i0" src="../talk.mp4" data-start="0" data-duration="1"></video><video id="i1" src="../talk.mp4" data-start="1" data-duration="1"></video></main></body></html>',
+      '<html><body><template><main data-composition-id="intro"><video id="i0" data-start="0" data-duration="1"><source src="../talk.mp4"></video><video id="i1" src="../talk.mp4" data-start="1" data-duration="1"></video></main></template><audio src="../music.wav"></audio></body></html>',
     );
     const media = await listMedia(project);
     expect(
