@@ -18,6 +18,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { Worker } from "node:worker_threads";
 import { atomicTempPath } from "@hyperframes/core/atomic-file";
 import {
   isWindowsHold,
@@ -30,7 +31,7 @@ import { stopServingAndClose } from "@hyperframes/studio-server/history-host";
 export interface BlobStore {
   /** Copies the file in (a clone where the file system can, for all but small files) and returns the copy's hash. */
   put(absPath: string, beforeStore?: () => void): Promise<string>;
-  reference(absPath: string): Promise<string>;
+  reference(absPath: string, parallel?: boolean): Promise<string>;
   has(hash: string): boolean;
   read(hash: string): Promise<Buffer>;
   /** Writes by clone-or-copy and rename. `afterReplace` runs only after the atomic replacement. */
@@ -64,6 +65,39 @@ export async function hashFile(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest("hex");
+}
+
+let activeReads = 0;
+let activeWorkers = 0;
+
+/** A single recording is faster without starting a worker. Overlapping large reads
+ * across projects can occupy the editor's event loop for seconds. */
+async function reference(path: string, parallel = false) {
+  if (!parallel) return hashFile(path);
+  if (!activeReads || activeWorkers >= 3) {
+    activeReads++;
+    try {
+      return await hashFile(path);
+    } finally {
+      activeReads--;
+    }
+  }
+  const worker = new Worker(new URL("./hashWorker.ts", import.meta.url), {
+    workerData: path,
+  });
+  activeWorkers++;
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      worker.once("message", resolve);
+      worker.once("error", reject);
+      worker.once("exit", () =>
+        reject(new Error("Reading the recording stopped unexpectedly.")),
+      );
+    });
+  } finally {
+    activeWorkers--;
+    await worker.terminate();
+  }
 }
 
 async function readIfSmall(
@@ -275,7 +309,7 @@ export async function openBlobStore(dir: string): Promise<BlobStore> {
       file(hash, size);
       return hash;
     },
-    reference: (absPath) => hashFile(absPath),
+    reference,
     has: (hash) => sizes.has(hash) || asideSizes.has(hash),
     read: (hash) => readFile(pathOf(hash)),
     writeTo: async (hash, absPath, beforeReplace, afterReplace) =>
