@@ -11,6 +11,7 @@
     display: block;
     width: 100%;
     height: auto;
+    padding-block: var(--space-1);
     background: var(--surface-ground);
     border-radius: var(--radius-control);
   }

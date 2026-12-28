@@ -1147,6 +1147,45 @@ test("the open LUT picker follows the project's cube files", async ({
   await expect(page.getByRole("option", { name: "None" })).toBeVisible();
 });
 
+test("the RGB parade shows black and white on the grid lines", async ({
+  page,
+  request,
+}) => {
+  const { project } = await gradeProject(
+    request,
+    [
+      "drawbox=w=iw/2:color=black:t=fill",
+      "drawbox=x=iw/2:w=iw/2:color=white:t=fill",
+    ],
+    true,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await page.keyboard.press("g");
+  const parade = page.getByRole("img", { name: "RGB parade" });
+  await expect
+    .poll(() =>
+      parade.evaluate((canvas: HTMLCanvasElement) => {
+        const ctx = canvas.getContext("2d")!;
+        const width = canvas.width / 3;
+        return [0, 1, 2].map((channel) => {
+          const visible = (x: number, y: number) => {
+            const pixel = ctx.getImageData(x, y, 1, 1).data;
+            return (
+              pixel[channel]! > pixel[(channel + 1) % 3]! &&
+              pixel[channel]! > pixel[(channel + 2) % 3]!
+            );
+          };
+          return {
+            black: visible((channel + 0.25) * width, canvas.height - 1),
+            white: visible((channel + 0.75) * width, 0),
+          };
+        });
+      }),
+    )
+    .toEqual(Array(3).fill({ black: true, white: true }));
+});
+
 test("Match grades every piece from a still and keeps earlier looks through undo and redo", async ({
   page,
   request,
