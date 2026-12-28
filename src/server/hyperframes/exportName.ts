@@ -33,12 +33,12 @@ export async function exportFolder(directory: string) {
   return folder;
 }
 
-/** Suggest only. Publishing still refuses a name taken after this directory read. */
-export async function nextExportName(
+/** A listing can race a job finishing. Keep its names across the directory read and check again at admission. */
+export async function exportNames(
   directory: string,
-  filename: string,
-  options: Sidecars = {},
+  reserved?: (directory: string) => string[],
 ) {
+  const pending = reserved?.(directory) ?? [];
   const entries = await readdir(directory).catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT")
       return [];
@@ -46,23 +46,35 @@ export async function nextExportName(
   });
   // macOS and Windows treat names that differ only in case or accent form as one file.
   const same = (name: string) => name.normalize("NFC").toLowerCase();
-  const names = new Set(entries.map(same));
-  const taken = (name: string) => names.has(same(name));
-  const available = (name: string) => {
-    const { chapters, captions, stems } = sidecarNames(name, options);
-    return (
-      !taken(name) &&
-      !(chapters && taken(chapters)) &&
-      !(captions && taken(captions)) &&
-      !stems.some(({ filename }) => taken(filename))
-    );
+  const names = new Set([...entries, ...pending].map(same));
+  return (filename: string, options: Sidecars = {}) => {
+    for (const name of reserved?.(directory) ?? []) names.add(same(name));
+    const taken = (name: string) => names.has(same(name));
+    const take = (name: string) => {
+      const { chapters, captions, stems } = sidecarNames(name, options);
+      const files = [name, ...stems.map((stem) => stem.filename)];
+      if (chapters) files.push(chapters);
+      if (captions) files.push(captions);
+      if (files.some(taken)) return false;
+      for (const file of files) names.add(same(file));
+      return true;
+    };
+    if (take(filename)) return filename;
+    const extension = extname(filename);
+    const stem = filename.slice(0, -extension.length);
+    for (let number = 2; ; number++) {
+      const suffix = ` ${number}${extension}`;
+      const candidate = `${stem.slice(0, 200 - suffix.length)}${suffix}`;
+      if (take(candidate)) return candidate;
+    }
   };
-  if (available(filename)) return filename;
-  const extension = extname(filename);
-  const stem = filename.slice(0, -extension.length);
-  for (let number = 2; ; number++) {
-    const suffix = ` ${number}${extension}`;
-    const candidate = `${stem.slice(0, 200 - suffix.length)}${suffix}`;
-    if (available(candidate)) return candidate;
-  }
+}
+
+export async function nextExportName(
+  directory: string,
+  filename: string,
+  options: Sidecars = {},
+  reserved?: (directory: string) => string[],
+) {
+  return (await exportNames(directory, reserved))(filename, options);
 }

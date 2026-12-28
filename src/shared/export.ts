@@ -93,6 +93,8 @@ const sidecars = {
 
 /** Extra intent on the existing Studio render request. Omit it for Studio's usual defaults. */
 export const ExportOptionsSchema = z.object({
+  /** The suggested name can still change if another export gets there first. */
+  automaticName: z.boolean().optional(),
   ...sidecars,
   angles,
   scene: ExportSceneSchema.optional(),

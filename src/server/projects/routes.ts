@@ -150,6 +150,7 @@ export function createProjectRoutes(
     project: Project,
     path: string,
   ) => Promise<Readonly<JobState> | null> = async () => null,
+  reservedNames?: (directory: string) => string[],
 ) {
   const api = new Hono();
   const agentWho = (c: Context, project: Project) =>
@@ -211,7 +212,12 @@ export function createProjectRoutes(
     c.header("Cache-Control", "no-store");
     return c.json({
       directory,
-      filename: await nextExportName(directory, query.filename, query),
+      filename: await nextExportName(
+        directory,
+        query.filename,
+        query,
+        reservedNames,
+      ),
       loudness: await projectViews.readExportLoudness(project),
     });
   });

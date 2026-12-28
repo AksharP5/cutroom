@@ -291,6 +291,7 @@ export async function createApp(
       (project) => busy(project, "remove the project"),
       (project) => editor.runningExport(project.id)?.composition,
       media.media.filmstripState,
+      editor.reservedNames,
     ),
   );
   app.get("/api/cutroom/projects/:id/running", async (c) => {

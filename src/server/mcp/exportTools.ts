@@ -1,15 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { join } from "node:path";
 import {
   ExportStartSchema,
   StillFrameRequestSchema,
 } from "../../shared/export";
-
-const DefaultsSchema = z.object({
-  result: z.object({ directory: z.string(), filename: z.string() }),
-});
 
 export function registerExportTools(
   server: Pick<McpServer, "registerTool">,
@@ -37,37 +32,6 @@ export function registerExportTools(
     },
     async ({ projectId, ...input }) => {
       const project = encodeURIComponent(projectId);
-      if (
-        input.filename &&
-        !input.angles &&
-        input.format !== "resolve" &&
-        input.format !== "wav" &&
-        !input.chapters &&
-        !input.captions
-      ) {
-        // A taken name otherwise starts a job that only fails when it publishes.
-        const query = new URLSearchParams({
-          filename: input.filename,
-          ...(input.directory && { directory: input.directory }),
-        });
-        const checked = await request(
-          `/cutroom/projects/${project}/export-defaults?${query}`,
-        );
-        if (checked.isError) return checked;
-        const { directory, filename } = DefaultsSchema.parse(
-          checked.structuredContent,
-        ).result;
-        if (filename !== input.filename)
-          return {
-            content: [
-              {
-                type: "text",
-                text: `${join(directory, input.filename)} already exists. Exports never overwrite a file; choose another filename, such as "${filename}".`,
-              },
-            ],
-            isError: true,
-          };
-      }
       const path = `/projects/${project}/export`;
       return request(
         input.format === "resolve" ? `${path}?background=1` : path,

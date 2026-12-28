@@ -132,7 +132,12 @@ import { captureStill } from "./captureStill";
 import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
 import { probeNvenc } from "./nvenc";
-import { exportFolder, nextExportName, sidecarNames } from "./exportName";
+import {
+  exportFolder,
+  exportNames,
+  nextExportName,
+  sidecarNames,
+} from "./exportName";
 import { chaptersText } from "../timeline/chapters";
 import { lintCaptions } from "../captions/lint";
 import { createPreviewCompiler } from "./previewCompiler";
@@ -876,7 +881,7 @@ export function createHyperframesApi(
         `Export "${job.name}" is ${job.stage === "Queued" ? "queued" : "running"}. Wait for it or cancel it with export_cancel using jobId "${job.jobId}".`,
       );
   };
-  const exportRequest = new AsyncLocalStorage<ExportRequest>();
+  const exportRequest = new AsyncLocalStorage<() => ExportRequest>();
   /** The project being linted, and the timeline the editor shows; unset lints every one in full. */
   const lintScope = new AsyncLocalStorage<{
     projectId: string;
@@ -1211,11 +1216,7 @@ export function createHyperframesApi(
       format,
       input.scene,
     );
-    const filename =
-      input.filename ??
-      (input.angles
-        ? suggestion
-        : await nextExportName(directory, suggestion, input));
+    const filename = input.filename ?? suggestion;
     // Enter the dialog's route with the caller's identity. It owns destination validation and registration.
     return api.request(
       new URL(`/projects/${encodeURIComponent(project.id)}/render`, c.req.url),
@@ -1235,6 +1236,7 @@ export function createHyperframesApi(
           cutroom: {
             directory,
             filename,
+            automaticName: input.filename === undefined,
             range: choice === "timeline" ? null : frames,
             gpu: input.gpu,
             loudness: input.loudness,
@@ -1485,21 +1487,24 @@ export function createHyperframesApi(
       await mkdirWithinProjectAsync(project.path, defaultDirectory);
     const directory = await exportFolder(cutroom.directory);
     const frames = cutroom.range ?? { start: 0, end: timeline.duration };
-    const names = sidecarNames(cutroom.filename, cutroom);
-    const sidecars = [];
+    const sidecars: {
+      kind: "chapters" | "captions";
+      text: string;
+      notes?: string[];
+    }[] = [];
     const sourceSnapshot: Record<string, string> = frozen?.sources ?? {};
-    if (!frozen && (scene || names.captions))
+    if (!frozen && (scene || cutroom.captions))
       sourceSnapshot[resolve(project.path, source)] =
         scene?.html ?? parsed.html;
-    if (names.chapters) {
+    if (cutroom.chapters) {
       const notes: string[] = [];
       sidecars.push({
-        filename: names.chapters,
+        kind: "chapters",
         text: chaptersText(timeline, frames, notes),
         notes,
       });
     }
-    if (names.captions) {
+    if (cutroom.captions) {
       const placed =
         frozen?.captions ||
         (await placedCaptions(project, source, parsed, true));
@@ -1523,18 +1528,32 @@ export function createHyperframesApi(
         .sort((a, b) => a.start - b.start);
       if (!cues.length) throw new HttpError(400, "No captions in this range.");
       sidecars.push({
-        filename: names.captions,
+        kind: "captions",
         text: formatSubtitles(cues, "srt"),
       });
     }
-    if (!frozen && (sidecars.length || format === "wav")) {
-      const free = await nextExportName(directory, cutroom.filename, cutroom);
-      if (free !== cutroom.filename)
+    // Choose names immediately before registering the job. No await may separate the two.
+    const choose = await exportNames(directory, renders.reservedNames);
+    const selectName = (requested: string) => {
+      const filename = choose(requested, cutroom);
+      if (filename !== requested && !angles && !cutroom.automaticName)
         throw new HttpError(
           409,
-          `An export file already exists. Choose another name, such as "${free}".`,
+          `${join(directory, requested)} already exists or is reserved by another export. Choose another filename, such as "${filename}".`,
         );
-    }
+      return filename;
+    };
+    const destination = (requested: string) => {
+      const filename = selectName(requested);
+      const companion = sidecarNames(filename, cutroom);
+      return {
+        filename,
+        sidecars: sidecars.map(({ kind, ...file }) => ({
+          ...file,
+          filename: companion[kind]!,
+        })),
+      };
+    };
     if (format === "wav") {
       const clips = clipStems(timeline);
       const problem = cutroom.stems && stemProblem(timeline, clips);
@@ -1545,12 +1564,13 @@ export function createHyperframesApi(
         true,
       );
       checkResolveJob(project.id);
+      const filename = selectName(cutroom.filename);
       const job = renders.start(
         {
           project: { id: project.id, dir: project.path, title: project.name },
           jobId: crypto.randomUUID(),
           composition: source,
-          outputPath: join(directory, cutroom.filename),
+          outputPath: join(directory, filename),
           format,
           fps,
           quality: "standard",
@@ -1559,6 +1579,7 @@ export function createHyperframesApi(
         {
           ...cutroom,
           directory,
+          filename,
           range,
           sourceSnapshot: { [resolve(project.path, source)]: parsed.html },
           wav: {
@@ -1567,7 +1588,7 @@ export function createHyperframesApi(
               durationFrames: timeline.duration,
               clips,
             },
-            stems: names.stems,
+            stems: sidecarNames(filename, cutroom).stems,
           },
         },
       );
@@ -1587,18 +1608,14 @@ export function createHyperframesApi(
     const passes: ExportRequest["passes"] = frozen ? [] : undefined;
     if (frozen && passes && angles) {
       for (const angle of angles) {
-        const filename = await nextExportName(
-          directory,
+        const filename =
           angle === "cut"
             ? cutroom.filename
             : exportFilename(
                 cutroom.filename.slice(0, -extname(cutroom.filename).length),
                 format,
                 angle,
-              ),
-          cutroom,
-        );
-        const companion = sidecarNames(filename, cutroom);
+              );
         let html = frozen.sources[entry]!;
         let clips = timeline.clips;
         let error: string | undefined;
@@ -1633,22 +1650,21 @@ export function createHyperframesApi(
           html,
           heldLayouts: layouts(clips),
           error,
-          sidecars: sidecars.map((file) => ({
-            text: file.text,
-            filename:
-              file.filename === names.chapters
-                ? companion.chapters!
-                : companion.captions!,
-          })),
         });
       }
     }
     await exportRequest.run(
-      {
+      () => ({
         ...cutroom,
-        sidecars,
+        ...(passes
+          ? {
+              passes: passes.map((pass) => ({
+                ...pass,
+                ...destination(pass.filename),
+              })),
+            }
+          : destination(cutroom.filename)),
         sourceSnapshot,
-        passes,
         frozen: frozen && {
           durationFrames: timeline.duration,
           fps: timeline.fps,
@@ -1669,7 +1685,7 @@ export function createHyperframesApi(
         size: { width: size.width, height: size.height },
         closableWindow: openWindows > 0 && !!c.req.header(AGENT_HEADER),
         retimed: fps.num * timeline.fps.den !== timeline.fps.num * fps.den,
-      },
+      }),
       next,
     );
     if (c.res.ok) {
@@ -2170,7 +2186,7 @@ export function createHyperframesApi(
       checkResolveJob(options.project.id);
       return renders.start(
         options,
-        exportRequest.getStore(),
+        exportRequest.getStore()?.(),
         layerSources.getStore() !== undefined,
       );
     },
@@ -3920,6 +3936,7 @@ export function createHyperframesApi(
     checkPlacement: ((target, page, ...args) =>
       timingDocuments.get(page)?.placement?.check(target, page, ...args) ??
       Promise.resolve(undefined)) satisfies PlacementCheck,
+    reservedNames: renders.reservedNames,
     /** A queued export also keeps its project and server alive. */
     runningExport(projectId?: string) {
       return resolveJobs.active(projectId) ?? renders.active(projectId);
