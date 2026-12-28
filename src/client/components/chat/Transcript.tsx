@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactNode, RefObject } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import Markdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -281,8 +280,6 @@ const Message = memo(function Message({
   );
 });
 
-const noMessages: readonly AgentMessage[] = [];
-
 const Turn = memo(
   function Turn({
     messages,
@@ -373,24 +370,14 @@ const Turn = memo(
 
 export const Transcript = memo(function Transcript({
   project,
-  messages = noMessages,
+  messages,
   provider,
   busy,
-  problem,
-  importedCount,
-  messagesRef,
-  followRef,
-  children,
 }: {
   project: Pick<Project, "id" | "path">;
-  messages?: readonly AgentMessage[];
+  messages: readonly AgentMessage[];
   provider: AgentProvider;
   busy: boolean;
-  problem?: ReactNode;
-  importedCount?: number;
-  messagesRef: RefObject<HTMLDivElement | null>;
-  followRef: RefObject<boolean>;
-  children?: ReactNode;
 }) {
   const turns = [];
   let start = 0;
@@ -409,26 +396,5 @@ export const Transcript = memo(function Transcript({
     );
     start = end;
   }
-  return (
-    <div
-      className="chat-messages"
-      ref={messagesRef}
-      onScroll={() => {
-        const element = messagesRef.current;
-        if (element)
-          followRef.current =
-            element.scrollHeight - element.scrollTop - element.clientHeight <
-            72;
-      }}
-    >
-      {!messages.length && problem && <p className="chat-empty">{problem}</p>}
-      {importedCount !== undefined && (
-        <p className="chat-import-count">
-          Showing the latest {importedCount} messages
-        </p>
-      )}
-      {turns}
-      {children}
-    </div>
-  );
+  return turns;
 });

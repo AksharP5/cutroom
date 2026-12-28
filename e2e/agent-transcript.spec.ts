@@ -21,6 +21,40 @@ const rows = (page: Page) => page.locator(".chat-step");
 const line = (page: Page, index: number) =>
   rows(page).nth(index).locator("summary");
 
+test("returning from Script follows new replies unless I scrolled up to read", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Follow chat");
+  const turn = agentTurn(project.id);
+  const messages = Array.from({ length: 16 }, (_, index) => [
+    { ...turn.ask, id: `ask${index}`, text: `Check scene ${index + 1}.` },
+    { ...turn.reply, id: `reply${index}` },
+  ]).flat();
+  const stream = await playSession(page, [
+    turn.session(messages.slice(0, 16), "idle"),
+    turn.session(messages, "idle"),
+    turn.session([...messages, turn.ask, turn.reply], "idle"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  const chat = page.locator(".chat-messages");
+  const first = chat.getByText("Check scene 1.", { exact: true });
+  await expect(chat.getByText("Check scene 8.")).toBeInViewport();
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(chat).toBeHidden();
+  await stream.advance();
+  const latest = chat.getByText("Check scene 16.");
+  await expect(latest).toBeAttached();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(latest).toBeInViewport();
+
+  await first.scrollIntoViewIfNeeded();
+  await expect(first).toBeInViewport();
+  await stream.advance();
+  await expect(chat.getByText(turn.ask.text)).toBeAttached();
+  await expect(first).toBeInViewport();
+});
+
 test("Enter and Space toggle a tool reached by Tab without playing the timeline", async ({
   page,
   request,
