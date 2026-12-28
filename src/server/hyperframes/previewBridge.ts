@@ -3423,7 +3423,10 @@ function installPreviewBridge(
   const SAME_PLACE = 0.01;
   /** What the shown timeline plays near the playhead, from before its save until the page has it. */
   let expected: {
-    sounds: (ExpectedSound & { src: string | null | undefined })[];
+    sounds: (ExpectedSound & {
+      src: string | null | undefined;
+      track: string | undefined;
+    })[];
     from: number;
     until: number;
     audio: HTMLAudioElement[];
@@ -3446,7 +3449,8 @@ function installPreviewBridge(
     const from = start - Number(element.dataset.mediaStart ?? 0) / rate;
     return (
       (sound.src
-        ? sound.src === srcOf(element)
+        ? sound.src === srcOf(element) &&
+          sound.track === element.dataset.trackIndex
         : sound.id === clipId(element)) &&
       sound.rate === rate &&
       sound.start <= at + SAME_PLACE &&
@@ -3589,10 +3593,15 @@ function installPreviewBridge(
     );
     const from = time - STEADY_SECONDS;
     expected = {
-      sounds: sounds.map((sound) => ({
-        ...sound,
-        src: srcOf(page.get(sound.id) ?? page.get(sound.like ?? "")),
-      })),
+      sounds: sounds.map((sound) => {
+        // Synced copies of a take can have different gain or be disabled separately.
+        const source = page.get(sound.id) ?? page.get(sound.like ?? "");
+        return {
+          ...sound,
+          src: srcOf(source),
+          track: source?.dataset.trackIndex,
+        };
+      }),
       from,
       until,
       audio: placedSounds(from, until),
