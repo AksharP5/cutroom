@@ -205,19 +205,27 @@ async function refreshDesktopDatabase(applicationsDir: string) {
   }
 }
 
-export async function stageInstallVersion(options: {
-  source: string;
-  installRoot: string;
-}) {
+export async function stageInstallVersion(
+  options: { installRoot: string } & (
+    { source: string } | { unpackedUpdate: string; expectedVersion: string }
+  ),
+) {
   if (process.platform !== "linux")
     throw new Error("Desktop launcher installation currently supports Linux.");
-  const source = resolve(options.source);
+  const update = "unpackedUpdate" in options;
+  const source = resolve(update ? options.unpackedUpdate : options.source);
+  if (update && !(await lstat(source)).isDirectory())
+    throw new Error("The update needs a package directory.");
   const installRoot = resolve(options.installRoot);
   const manifest = appSchema.parse(
     JSON.parse(
       await readFile(join(source, "resources/app/package.json"), "utf8"),
     ),
   );
+  if (update && manifest.version !== options.expectedVersion)
+    throw new Error(
+      `Package manifest version ${manifest.version} did not match release ${options.expectedVersion}.`,
+    );
   const executable = join(source, "cutroom");
   if (!(await lstat(executable)).isFile())
     throw new Error("The package needs a cutroom executable.");
@@ -235,13 +243,18 @@ export async function stageInstallVersion(options: {
       throw new Error(`Installed version does not match ${manifest.version}.`);
     return { version: manifest.version, installed: destination };
   }
-  const stage = await mkdtemp(join(installRoot, ".install-"));
+  // The updater already unpacked into a private directory on the install drive.
+  // A manual install must leave the user's portable copy in place.
+  const stage = update ? source : await mkdtemp(join(installRoot, ".install-"));
   try {
-    await cp(source, stage, { recursive: true, verbatimSymlinks: true });
-    await writeFile(join(stage, INSTALL_MARKER), JSON.stringify(manifest));
+    if (update) await chmod(stage, 0o700);
+    else await cp(source, stage, { recursive: true, verbatimSymlinks: true });
+    await writeFile(join(stage, INSTALL_MARKER), JSON.stringify(manifest), {
+      flag: update ? "wx" : "w",
+    });
     await rename(stage, destination);
   } catch (error) {
-    await rm(stage, { recursive: true, force: true });
+    if (!update) await rm(stage, { recursive: true, force: true });
     throw error;
   }
   return { version: manifest.version, installed: destination };
