@@ -113,7 +113,7 @@ const silent = (script = "") =>
   `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="10"><h1 id="title" class="clip" data-start="0" data-duration="10" data-track-index="0">Title</h1></main>${script}</body></html>`;
 
 for (const [reading, url] of [
-  ["the project list is", "**/api/cutroom/projects"],
+  ["the project is", "**/api/cutroom/projects/*"],
   ["the timeline is", "**/timeline-open"],
 ] as const)
   test(`Space while ${reading} still being read plays the project once it opens`, async ({

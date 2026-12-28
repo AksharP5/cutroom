@@ -200,9 +200,12 @@ function measureProjectCell(cell: HTMLElement) {
   return () => resized.disconnect();
 }
 
+const readProject = (projectId: string) =>
+  api(`/projects/${encodeURIComponent(projectId)}`, ListedProjectSchema);
+
 /** Whether the server lists a project it can no longer find on disk. */
 const folderGone = (projectId: string) =>
-  api(`/projects/${encodeURIComponent(projectId)}`, ProjectSchema).then(
+  readProject(projectId).then(
     () => false,
     (error: unknown) => error instanceof ApiError && error.status === 404,
   );
@@ -491,11 +494,20 @@ export function App() {
     document.title = title;
   }, [title]);
 
-  const loadProjects = useCallback(async () => {
+  const loadProjects = useCallback(async (openId?: string | null) => {
     const request = ++projectListRequest.current;
-    const result = await api("/projects", projectsSchema);
-    if (request === projectListRequest.current) setProjects(result.projects);
-    return result.projects;
+    // Sorting Home reads each project's authoring files. A direct link only needs its own folder.
+    const opened = openId
+      ? await readProject(openId).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) return null;
+          throw error;
+        })
+      : null;
+    const list = opened
+      ? [opened]
+      : (await api("/projects", projectsSchema)).projects;
+    if (request === projectListRequest.current) setProjects(list);
+    return list;
   }, []);
   const refreshDocument = useCallback(async () => {
     if (!projectId || activeProjectId.current !== projectId) return;
@@ -531,7 +543,7 @@ export function App() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
       clearTimeout(timer);
-      void loadProjects()
+      void loadProjects(projectId)
         .catch((error: unknown) => {
           setProjects((current) => current ?? []);
           showToast(error instanceof Error ? error.message : String(error));
