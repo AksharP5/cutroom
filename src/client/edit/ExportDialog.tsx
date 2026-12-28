@@ -22,6 +22,7 @@ import {
   ExportMaxBitrateSchema,
   exportRange,
   exportFilename,
+  exportNameTooLong,
   noCaptions,
 } from "../../shared/export";
 import type { CaptionsView } from "../../shared/captions";
@@ -931,7 +932,14 @@ function ExportDialog({
       setError(error instanceof Error ? error.message : String(error)),
     );
   };
+  const submittedStem = filename?.raw
+    ? stripExportExtOnce(filename.value)
+    : (filename?.value ?? "");
+  const candidateFilename =
+    filename === null ? baseFilename : withFormatExt(submittedStem, format);
+  const tooLong = !forResolve && exportNameTooLong(candidateFilename);
   const cannotExport =
+    tooLong ||
     (angles !== undefined && angles.length < 2) ||
     loading ||
     !!destinationError ||
@@ -976,17 +984,9 @@ function ExportDialog({
       );
       return;
     }
-    const submittedStem =
-      filename !== null
-        ? filename.raw
-          ? stripExportExtOnce(filename.value)
-          : filename.value
-        : displayedFilename;
-    if (filename !== null && (filename.raw || submittedStem !== filename.value))
-      setFilename({ value: submittedStem, raw: false });
-    const candidateFilename = withFormatExt(submittedStem, format);
+    if (filename?.raw) setFilename({ value: submittedStem, raw: false });
     const parsed = ExportOptionsSchema.safeParse({
-      filename: filename === null ? baseFilename : candidateFilename,
+      filename: candidateFilename,
       automaticName: filename === null,
       directory: directory ?? destination?.directory,
       range: null,
@@ -1482,6 +1482,10 @@ function ExportDialog({
                           id="export-filename"
                           ref={filenameInput}
                           value={displayedFilename}
+                          aria-invalid={tooLong || undefined}
+                          aria-description={
+                            tooLong ? "This file name is too long." : undefined
+                          }
                           onChange={(event) =>
                             setFilename({
                               value: event.target.value,
@@ -1521,6 +1525,22 @@ function ExportDialog({
                         >
                           .{format}
                         </span>
+                        {tooLong && (
+                          <button
+                            type="button"
+                            className="text-button export-field-action"
+                            data-tip="This name is too long. Shorten it to fit."
+                            onClick={() => {
+                              const value = stripExportExtOnce(
+                                exportFilename(submittedStem, format),
+                              );
+                              setFilename({ value, raw: false });
+                              filenameInput.current?.focus();
+                            }}
+                          >
+                            Shorten name
+                          </button>
+                        )}
                       </span>
                     </div>
                   )}
@@ -1561,7 +1581,7 @@ function ExportDialog({
                       </div>
                       <button
                         type="button"
-                        className="text-button export-folder-change"
+                        className="text-button export-field-action"
                         disabled={!destination}
                         onClick={() => setPickingFolder(true)}
                       >

@@ -2095,6 +2095,16 @@ test("Export submits the exact normalized basename and format suffix shown in th
     "none",
   );
 
+  await filename.fill("音".repeat(84) + ".mov");
+  const start = dialog.getByRole("button", { name: "Export MP4", exact: true });
+  await expect(start).toBeDisabled();
+  await filename.press("Enter");
+  await expect(filename).toHaveAttribute("aria-invalid", "true");
+  await dialog.getByRole("button", { name: "Shorten name" }).click();
+  await expect(filename).toBeFocused();
+  await expect(filename).toHaveValue("音".repeat(65));
+  await expect(start).toBeEnabled();
+
   // Typing a basename with an embedded container extension keeps every character.
   await filename.fill("");
   await filename.pressSequentially("cut.mov.v2");
