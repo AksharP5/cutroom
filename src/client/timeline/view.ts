@@ -70,6 +70,7 @@ export function createViewport(
   /** The next change of width keeps the zoom: the mixer opening or closing beside the lanes. */
   let holding = false;
   let gesturing = false;
+  let seenFootage = false;
   let extent: Extent = {
     frames: 0,
     fps: { num: 30, den: 1 },
@@ -414,14 +415,14 @@ export function createViewport(
 
   /**
    * Takes the timeline's length and the room it has. The first measure fits the whole timeline,
-   * and a fitted view stays fitted when only its width changes. The first footage on an empty
-   * timeline zooms out to show all of it. No other change of length rescales: an edit, undo or
-   * agent change leaves the ruler where the user put it, and Fit is theirs to ask for.
+   * and a fitted view stays fitted when only its width changes. Zoom out for the first footage
+   * on this timeline. Deleting the last clip and undoing it keeps the user's zoom.
    */
   function measure(next: Extent, resized = false) {
     const opened = ppf === 0;
     const sameLength = next.frames === extent.frames;
-    const first = !opened && next.footage && !extent.footage;
+    const first = !opened && next.footage && !seenFootage;
+    seenFootage ||= next.footage;
     extent = next;
     // At the origin, a changed length cannot clamp the scroll. The size observer
     // supplies the viewport geometry without laying out every clip during an edit.
@@ -503,6 +504,7 @@ export function createViewport(
      * project opening does. The new timeline must be measured first.
      */
     place(placement: TimelinePlace | null, playhead: number) {
+      seenFootage = extent.footage;
       release();
       owed = null;
       due = null;
