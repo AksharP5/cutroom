@@ -649,6 +649,56 @@ test("managed launcher rolls back only on non-zero exit, leaving trial intact on
   updater.dispose();
 });
 
+test("Check now works immediately after switching off an automatic check", async () => {
+  const root = await makeTempDir("cutroom-updater-cancel-");
+  const dataHome = join(root, "share");
+  const binHome = join(root, "bin");
+  await installDesktop({
+    source: await createFakePackage(root, "0.1.2", "#!/bin/sh\nexit 0\n"),
+    dataHome,
+    binHome,
+  });
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let checks = 0;
+  const feed = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      if (++checks === 1) {
+        started.resolve();
+        await finish.promise;
+      }
+      return Response.json({ tag_name: "v0.1.2", assets: [] });
+    },
+  });
+  servers.push(feed);
+  const updater = createDesktopUpdater({
+    currentVersion: "0.1.2",
+    userDataDir: join(root, "desktop"),
+    dataHome,
+    binHome,
+    feedUrl: feed.url.href,
+    isPackaged: true,
+  });
+  await updater.init();
+  const automatic = updater.checkNow();
+  try {
+    await started.promise;
+    await updater.setEnabled(false);
+    expect(await updater.checkNow({ manual: true })).toMatchObject({
+      status: "idle",
+      checked: true,
+      enabled: false,
+    });
+    expect(checks).toBe(2);
+  } finally {
+    finish.resolve();
+    await automatic;
+    await updater.dispose();
+  }
+});
+
 test("Check now offers a version that failed to open, while background checks skip it", async () => {
   const root = await makeTempDir("cutroom-updater-retry-");
   const dataHome = join(root, "share");
