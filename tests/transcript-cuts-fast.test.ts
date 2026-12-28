@@ -179,6 +179,52 @@ test("omitted words seek to clip edges even when the edit skips minutes of sourc
   ]);
 });
 
+test("a caption ends at the first audible reply even when the speaker's lines were reordered", () => {
+  const mic = {
+    kind: "audio",
+    track: 0,
+    src: "mic.wav",
+    duration: 30,
+    sourceDuration: 3,
+  } as const;
+  const reply = {
+    ...mic,
+    track: 1,
+    src: "guest.wav",
+    mediaStart: 0,
+    duration: 6,
+  };
+  const timeline = makeTimeline(150, [
+    makeClip({ ...mic, id: "second", start: 60, mediaStart: 0 }),
+    makeClip({ ...mic, id: "third", start: 120, mediaStart: 1 }),
+    makeClip({ ...mic, id: "first", start: 0, mediaStart: 2 }),
+    makeClip({ ...reply, id: "disabled", start: 30, enabled: false }),
+    makeClip({ ...reply, id: "later", start: 48 }),
+    makeClip({ ...reply, id: "reply", start: 36 }),
+  ]);
+  const view = transcriptView(
+    {
+      id: "voice",
+      mediaPath: mic.src,
+      sourceFile: "index.html",
+      files: new Map(),
+      language: "en",
+      createdAt: "",
+      words: [
+        { id: "a", text: "We're", start: 0, end: 0.9 },
+        { id: "b", text: "back.", start: 1, end: 1.9 },
+        { id: "c", text: "Ready?", start: 2, end: 2.9 },
+      ],
+    },
+    timeline,
+  );
+  expect(view.words.map((word) => word.cutAwayAt)).toEqual([
+    undefined,
+    undefined,
+    1.2,
+  ]);
+});
+
 test("Script follows sound cuts, places a split word once and times every replay", () => {
   const take = {
     src: "take.mp4",
