@@ -1,6 +1,10 @@
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  PREVIEW_NONCE_HEADER,
+  previewProof,
+} from "@hyperframes/core/preview-proof";
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { z } from "zod";
@@ -349,6 +353,17 @@ export async function createApp(
   );
   const mcp = createMcpHttpHandler({ baseUrl });
   app.all("/mcp", (c) => mcp(c.req.raw));
+  // The HyperFrames CLI verifies the local server before it reads a project's selection.
+  // Only attest to Cutroom's listener, regardless of the request's Host header.
+  app.get("/__hyperframes_config", (c) => {
+    const nonce = c.req.header(PREVIEW_NONCE_HEADER);
+    if (!nonce) return c.notFound();
+    const config = { app: "cutroom", version };
+    const proof = previewProof(nonce, { address: "127.0.0.1", port }, config);
+    if (!proof) return c.notFound();
+    c.header("cache-control", "no-store");
+    return c.json({ ...config, proof });
+  });
   app.get("/health", (c) => c.json({ ok: true, app: "cutroom", version }));
   app.all("/api/*", (c) =>
     c.json({ error: "This API route does not exist." }, 404),

@@ -72,6 +72,7 @@ test("cross-site reads can reach only isolated previews, while trusted parent lo
     "/api/cutroom/projects",
     "/api/runtime.js",
     "/health",
+    "/__hyperframes_config",
     "/",
     "/mcp",
   ]) {

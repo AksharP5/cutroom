@@ -29,7 +29,7 @@ Use the paperclip to attach a file. Select an image thumbnail to inspect it befo
 
 Each message carries a context block after your words: the project name and path, the playhead, the open composition, the selected clips (id, name, kind, start and end in seconds), the In and Out marks as `range` when either is set, and a digest of review notes. Attached file paths follow, and frames captured for new review notes go as images. Files you attach from outside the project are copied into `.cutroom/attachments/` first.
 
-Agents can also read the first selected clip mid-turn with `hyperframes preview --context --json --context-fields selection --port <Cutroom's port>`.
+To read the first selected clip mid-turn, run `hyperframes preview --context --json --context-fields selection --port 4317` from the project folder. The folder tells Cutroom which video you’re editing, even when project names match. Replace `4317` if you changed Cutroom’s port.
 
 For titles that stay editable on the timeline, see [Animated titles](mcp.md#animated-titles). Ask for [versions](mcp.md#versions) to compare alternatives on one clip.
 
