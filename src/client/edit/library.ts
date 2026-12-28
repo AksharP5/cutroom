@@ -17,9 +17,10 @@ import { ApiError, api, json } from "../api";
 import type { MediaDrag } from "../timeline/mediaDrag";
 import { useViewSettings } from "../timeline/viewSettings";
 import { showToast, useWorkspace } from "../workspace";
+import { playheadPlacementFrame } from "./placeMedia";
 import { useTextEdit } from "./preview";
 import { editCompositionSource, useTimeline } from "./timeline";
-import { transport, useTransport } from "./transport";
+import { transport } from "./transport";
 
 /**
  * The HyperFrames library as the panel shows it. The list is read the first time the tab opens
@@ -204,7 +205,7 @@ export async function addFromLibrary(
  */
 export async function placeLibraryAtPlayhead(
   item: LibraryItem,
-  mode: LibraryPlacement,
+  mode: LibraryPlacement | "first",
   /** Frames to place, for a part marked in the source viewer; the item's own length otherwise. */
   frames = libraryFrames(item),
   /** Frames into the item where that part begins, at its In mark. */
@@ -223,17 +224,16 @@ export async function placeLibraryAtPlayhead(
     });
     return;
   }
-  const { frame, duration } = useTransport.getState();
-  // The playhead stops on the last frame, so from there the clip goes after it, at the end.
-  const at = duration > 0 && frame === duration - 1 ? duration : frame;
+  const at = mode === "first" ? 0 : playheadPlacementFrame();
   const placed = await addFromLibrary(item, {
     track: video.index,
     at,
-    mode,
+    mode: mode === "first" ? "insert" : mode,
     ...(frames !== libraryFrames(item) && { duration: frames }),
     ...(start > 0 && { start }),
   });
-  if (placed === "selected" && mode !== "top") transport.follow(at + frames)();
+  if (placed === "selected" && mode !== "top" && mode !== "first")
+    transport.follow(at + frames)();
   return placed;
 }
 
