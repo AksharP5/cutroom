@@ -551,15 +551,11 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         { signal: controller.signal },
       );
 
-      const extractedPackage = join(extractDir, expectedRoot);
       const staged = await stageInstallVersion({
-        source: extractedPackage,
+        unpackedUpdate: join(extractDir, expectedRoot),
+        expectedVersion: nextVersion,
         installRoot,
       });
-      if (staged.version !== nextVersion)
-        throw new Error(
-          `Package manifest version ${staged.version} did not match release ${nextVersion}.`,
-        );
 
       if (controller.signal.aborted || (!manual && !persisted.autoUpdate)) {
         status = persisted.pending ? "ready" : "idle";

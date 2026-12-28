@@ -373,7 +373,12 @@ test("updater downloads, verifies SHA-256, stages without switching yet, activat
       "0.1.3",
       "#!/bin/sh\necho 0.1.3\n",
     );
-    const packed = await packTarball(pkg013Parent, basename(pkg013));
+    const valid = await packTarball(pkg013Parent, basename(pkg013));
+    await writeFile(
+      join(pkg013, "resources/app/package.json"),
+      JSON.stringify({ name: "cutroom", version: "0.1.4" }),
+    );
+    let packed = await packTarball(pkg013Parent, basename(pkg013));
 
     let corruptArchive = true;
     const feedServer = Bun.serve({
@@ -432,6 +437,13 @@ test("updater downloads, verifies SHA-256, stages without switching yet, activat
     );
 
     corruptArchive = false;
+    const mismatch = await updater.checkNow();
+    expect(mismatch.error).toContain("did not match release 0.1.3");
+    await expect(lstat(join(installRoot, "0.1.4"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    packed = valid;
     const readyState = await updater.checkNow();
     expect(readyState.status).toBe("ready");
     expect(readyState.checked).toBe(true);
