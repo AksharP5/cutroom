@@ -156,57 +156,126 @@ export const TranscriptEditSchema = TranscriptViewSchema.extend({
 const EditedPositionSchema = z.union([
   z.tuple([z.number(), z.number()]),
   WordPositionSchema,
+  z.object({ count: z.int().positive(), offset: z.number() }),
 ]);
 
-/** A spoken word usually needs just its two times. Keep all flags for other placements. */
-export function editedPosition(
-  word: TranscriptView["words"][number],
-): z.input<typeof EditedPositionSchema> {
-  const {
+export const roundTranscriptTime = (seconds: number) =>
+  Math.round(seconds * 1_000_000) / 1_000_000;
+
+/** A ripple normally moves a whole stretch by the same amount. Only share an offset
+ * if it recreates both edges exactly, including at sub-frame cuts and speed changes. */
+export function transcriptChanges(
+  { words, clips }: Pick<TranscriptView, "words" | "clips">,
+  compact: boolean,
+) {
+  const positions: z.input<typeof EditedPositionSchema>[] = [];
+  for (const {
     id: _id,
     text: _text,
-    start: _start,
-    end: _end,
+    start,
+    end,
     cut,
     timelineStart,
     timelineEnd,
     ...flags
-  } = word;
-  if (
-    !cut &&
-    timelineStart !== null &&
-    timelineEnd !== null &&
-    !Object.keys(flags).length
-  )
-    return [timelineStart, timelineEnd];
-  return { cut, timelineStart, timelineEnd, ...flags };
+  } of words) {
+    if (
+      cut ||
+      timelineStart === null ||
+      timelineEnd === null ||
+      Object.keys(flags).length
+    ) {
+      positions.push({ cut, timelineStart, timelineEnd, ...flags });
+      continue;
+    }
+    const offset = roundTranscriptTime(timelineStart - start);
+    if (
+      !compact ||
+      roundTranscriptTime(start + offset) !== timelineStart ||
+      roundTranscriptTime(end + offset) !== timelineEnd
+    ) {
+      positions.push([timelineStart, timelineEnd]);
+      continue;
+    }
+    const previous = positions.at(-1);
+    if (previous && "offset" in previous && previous.offset === offset)
+      previous.count++;
+    else positions.push({ count: 1, offset });
+  }
+  if (!compact) return { positions, clips };
+  return {
+    positions,
+    clips: clips.map((clip) => {
+      const first = clip.words[0];
+      return typeof first === "number" &&
+        clip.words.every((word, i) => word === first + i)
+        ? { ...clip, words: { first, count: clip.words.length } }
+        : clip;
+    }),
+  };
 }
 
 /** The editor already has the original words. Only their positions change after a cut. */
 export function transcriptChangesSchema(script: TranscriptView) {
+  const clip = TranscriptViewSchema.shape.clips.element;
+  const range = z
+    .object({ first: z.int().nonnegative(), count: z.int().positive() })
+    .refine(({ first, count }) => first + count <= script.words.length)
+    .transform(({ first, count }) =>
+      Array.from({ length: count }, (_, i) => first + i),
+    );
   return TranscriptEditSchema.omit({ words: true })
     .extend({
       id: z.literal(script.id),
       wordsVersion: z.literal(script.wordsVersion),
-      positions: z.array(EditedPositionSchema).length(script.words.length),
+      clips: z.array(
+        clip.extend({ words: z.union([clip.shape.words, range]) }),
+      ),
+      positions: z
+        .array(EditedPositionSchema)
+        .refine(
+          (positions) =>
+            positions.reduce(
+              (sum, part) => sum + ("count" in part ? part.count : 1),
+              0,
+            ) === script.words.length,
+        ),
     })
-    .transform(({ positions, ...edit }) => ({
-      ...edit,
-      words: positions.map((position, index) => {
-        const { id, text, start, end } = script.words[index]!;
-        return Array.isArray(position)
-          ? {
+    .transform(({ positions, ...edit }) => {
+      const words: TranscriptView["words"] = [];
+      for (const part of positions) {
+        if ("offset" in part) {
+          for (let i = 0; i < part.count; i++) {
+            const { id, text, start, end } = script.words[words.length]!;
+            words.push({
               id,
               text,
               start,
               end,
               cut: false,
-              timelineStart: position[0],
-              timelineEnd: position[1],
-            }
-          : { id, text, start, end, ...position };
-      }),
-    }));
+              timelineStart: roundTranscriptTime(start + part.offset),
+              timelineEnd: roundTranscriptTime(end + part.offset),
+            });
+          }
+          continue;
+        }
+        const { id, text, start, end } = script.words[words.length]!;
+        words.push(
+          Array.isArray(part)
+            ? {
+                id,
+                text,
+                start,
+                end,
+                cut: false,
+                timelineStart: part[0],
+                timelineEnd: part[1],
+              }
+            : { id, text, start, end, ...part },
+        );
+      }
+      return { ...edit, words };
+    });
 }
 /** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
 export const TranscriptListSchema = z.object({

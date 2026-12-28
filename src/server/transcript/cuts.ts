@@ -1,5 +1,6 @@
 import { fileContentVersion } from "@hyperframes/studio-server";
 import {
+  roundTranscriptTime,
   TIGHTEN_LEAVE,
   tightenFrames,
   type TightenEdges,
@@ -51,8 +52,6 @@ import type { Levels, Sound } from "../media/levels";
 import { CUT_FROM_ATTRIBUTE } from "../timeline/composition";
 import type { ParsedComposition } from "../timeline/composition";
 import type { CutEdge, CutNote, CutTake } from "./cutNotes";
-
-const round = (number: number) => Math.round(number * 1_000_000) / 1_000_000;
 
 /** The frame nearest where a source time plays on a clip's line, whether or not the clip reaches it. */
 const frameOn = (clip: Clip, source: number, fps: Fps) =>
@@ -411,7 +410,7 @@ function wordPlaces(
       playing = playsOnFrom.get(playing)!;
     while (source > playing.to && playsOnInto.has(playing))
       playing = playsOnInto.get(playing)!;
-    return round(
+    return roundTranscriptTime(
       Math.min(
         playing.end,
         Math.max(playing.start, secondsAtSource(playing.line, source)),
@@ -745,7 +744,7 @@ export function transcriptView(
       ? { checkingPauses: true }
       : {}),
     words,
-    duration: round(duration),
+    duration: roundTranscriptTime(duration),
   };
 }
 

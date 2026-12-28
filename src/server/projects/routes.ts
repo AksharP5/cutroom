@@ -27,7 +27,6 @@ import {
   CreateProjectSchema,
   CutWordsSchema,
   DuplicateTimelineSchema,
-  editedPosition,
   HistoryPageSchema,
   ImportProjectSchema,
   MediaSourcesPageSchema,
@@ -37,6 +36,7 @@ import {
   RenameTimelineSchema,
   SourceWriteSchema,
   TranscribeInputSchema,
+  transcriptChanges,
   PROJECT_DOCUMENT_PATH,
 } from "../../shared/project";
 import {
@@ -862,7 +862,7 @@ export function createProjectRoutes(
     const { captionTimes, positionsOnly } = parseInput(
       z.object({
         captionTimes: CaptionTimesSchema,
-        positionsOnly: z.boolean().optional(),
+        positionsOnly: z.union([z.boolean(), z.literal("runs")]).optional(),
       }),
       body,
     );
@@ -900,9 +900,11 @@ export function createProjectRoutes(
     if (label) c.header(EDIT_SUMMARY_HEADER, encodeURIComponent(label));
     if (summaryOnly) return c.json(editSummary(view, input.action));
     if (positionsOnly && input.expectedWordsVersion === view.wordsVersion) {
-      const { words, ...edit } = view;
-      const positions = words.map(editedPosition);
-      return c.json({ ...edit, positions });
+      const { words, clips, ...edit } = view;
+      return c.json({
+        ...edit,
+        ...transcriptChanges({ words, clips }, positionsOnly === "runs"),
+      });
     }
     return c.json(view);
   });

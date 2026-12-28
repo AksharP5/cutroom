@@ -1822,7 +1822,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           ...(wordIds.length && { wordIds }),
           expectedVersion: source,
           expectedWordsVersion: active.wordsVersion,
-          positionsOnly: true,
+          positionsOnly: "runs",
           captionTimes: [
             frameTime(frame, fps),
             word?.timelineStart ?? [],
