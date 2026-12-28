@@ -35,6 +35,7 @@ import type { Project } from "../../shared/project";
 import type { ReviewItem } from "../../shared/review";
 import { ApiError, api, json } from "../api";
 import { EventStream } from "../eventStream";
+import { sameValue } from "../edit/anchors";
 import { useWorkspace } from "../workspace";
 import { EditorToolsContext } from "../edit/editorTools";
 import { keymap, runAction } from "../keymap";
@@ -151,20 +152,25 @@ function applyChatEvents(
     if (event.type === "snapshot") {
       if (event.session.id !== id) continue;
       const next = event.session;
-      // Settings updates also send full snapshots. Keep unchanged transcript inputs stable.
+      if (!session) {
+        session = next;
+        continue;
+      }
+      // A reconnect can bring one new reply alongside hundreds of already formatted messages.
+      const previous = session.messages;
+      let changed = previous.length !== next.messages.length;
+      const messages = next.messages.map((message, index) => {
+        const shown = previous[index];
+        if (shown && sameValue(shown, message)) return shown;
+        changed = true;
+        return message;
+      });
       session = {
         ...next,
-        messages:
-          session &&
-          JSON.stringify(session.messages) === JSON.stringify(next.messages)
-            ? session.messages
-            : next.messages,
-        pendingRequest:
-          session &&
-          JSON.stringify(session.pendingRequest) ===
-            JSON.stringify(next.pendingRequest)
-            ? session.pendingRequest
-            : next.pendingRequest,
+        messages: changed ? messages : previous,
+        pendingRequest: sameValue(session.pendingRequest, next.pendingRequest)
+          ? session.pendingRequest
+          : next.pendingRequest,
       };
       continue;
     }

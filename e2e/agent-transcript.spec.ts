@@ -31,10 +31,17 @@ test("returning from Script follows new replies unless I scrolled up to read", a
     { ...turn.ask, id: `ask${index}`, text: `Check scene ${index + 1}.` },
     { ...turn.reply, id: `reply${index}` },
   ]).flat();
+  const correction = {
+    ...messages[1]!,
+    text: "Scene 1 now holds for six seconds.",
+  };
   const stream = await playSession(page, [
     turn.session(messages.slice(0, 16), "idle"),
     turn.session(messages, "idle"),
-    turn.session([...messages, turn.ask, turn.reply], "idle"),
+    turn.session(
+      [...messages.with(1, correction), turn.ask, turn.reply],
+      "idle",
+    ),
   ]);
   await page.goto(`/#project/${project.id}`);
   const chat = page.locator(".chat-messages");
@@ -52,6 +59,7 @@ test("returning from Script follows new replies unless I scrolled up to read", a
   await expect(first).toBeInViewport();
   await stream.advance();
   await expect(chat.getByText(turn.ask.text)).toBeAttached();
+  await expect(chat.getByText(correction.text)).toBeInViewport();
   await expect(first).toBeInViewport();
 });
 
