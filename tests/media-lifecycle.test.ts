@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { createMediaRoutes } from "../src/server/media/routes";
 import { createMediaService } from "../src/server/media/service";
+import * as projectFiles from "../src/server/projects/path";
 import { projectFixture } from "./project-fixture";
 
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
@@ -125,6 +126,48 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect((await read("bytes=4-9")).status).toBe(202);
       expect((await routes.request(url)).status).toBe(202);
     } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a late cache miss cannot start a second filmstrip after the first finishes",
+  async () => {
+    const f = await controlledFixture();
+    const file = "short-take.mp4";
+    const strip = () => f.media.request(f.project, file, "filmstrip");
+    const resolve = projectFiles.projectPath;
+    const lookup = spyOn(projectFiles, "projectPath");
+    try {
+      await writeFile(join(f.project.path, file), "source");
+      await until(
+        () => f.media.request(f.project, file, "probe"),
+        (result) => !!result.artifact,
+      );
+      const first = await strip();
+      const finish = async () => {
+        await writeFile(`${f.release}-${file}`, "");
+        await until(
+          async () => first.job!.machine.state.status,
+          (status) => status === "done",
+        );
+      };
+      lookup.mockImplementation(async (...args) =>
+        resolve(...args).catch(async (error: unknown) => {
+          // Deliver the failed read only once the worker has published its result.
+          if (args[1].endsWith("/filmstrip.json")) await finish();
+          throw error;
+        }),
+      );
+      await strip();
+      await finish();
+      await until(strip, (result) => !!result.artifact);
+      expect((await readFile(f.log, "utf8")).trim().split("\n")).toHaveLength(
+        1,
+      );
+    } finally {
+      lookup.mockRestore();
       await f.close();
     }
   },
