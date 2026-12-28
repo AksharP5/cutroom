@@ -1802,6 +1802,7 @@ export function Timeline({
     layout,
     settings: viewSettings,
     save: onViewSettings,
+    resizeMix: (element, height) => gestures.resizeMix(element, height),
     draw: (next) => {
       const view = viewport.current?.state();
       if (view) bodies.current?.view(view);

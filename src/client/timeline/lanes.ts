@@ -4,7 +4,7 @@ import {
   envelopeAt,
   volumeLane,
   envelopeHeight,
-  fadePath,
+  drawClipMix,
   gainFromDrag,
   mixBody,
   nameStrip,
@@ -968,43 +968,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         .get(clip.id)
         ?.find((element) => element.dataset.clipMix !== undefined);
       if (!mix) continue;
-      const body = mixBody(shownRowOf(clip.track)?.height ?? 0);
-      const path = fadePath(clip, shown.fps, body);
-      for (const curve of mix.querySelectorAll("path"))
-        curve.setAttribute("d", path);
-      const points = mix.querySelectorAll<HTMLElement>("[data-point]");
-      drawnPoints(clip, shown.fps, body).forEach(
-        ({ at, level, hidden }, index) => {
-          const point = points[index];
-          if (!point) return;
-          point.style.setProperty("--at", `${at}%`);
-          point.style.setProperty("--level", String(level));
-          point.hidden = hidden;
-        },
-      );
-      const fades = clipFades(clip);
-      for (const edge of ["fadeIn", "fadeOut"] as const) {
-        const handle = mix.querySelector<HTMLElement>(`[data-mix="${edge}"]`);
-        if (handle) {
-          handle.style.setProperty(
-            "--fade",
-            `${(fades[edge] / clip.duration) * 100}%`,
-          );
-          handle.style.setProperty(
-            "--level",
-            String(
-              envelopeHeight(
-                clip,
-                shown.fps,
-                edge === "fadeIn"
-                  ? fades.fadeIn
-                  : clip.duration - fades.fadeOut,
-                body,
-              ),
-            ),
-          );
-        }
-      }
+      drawClipMix(mix, clip, shown.fps, shownRowOf(clip.track)?.height ?? 0);
     }
     placed.current = next;
     remixed.current = remixing;
@@ -3143,6 +3107,15 @@ export function useLaneGestures(options: LaneGestureOptions) {
     hitAt,
     menuHitAt,
     gapAtPointer,
+    resizeMix(row: HTMLElement, height: number) {
+      const { clips, fps } = latest.current.timeline;
+      for (const mix of row.querySelectorAll<HTMLElement>(
+        "[data-clip-mix][data-envelope]",
+      )) {
+        const clip = clipsById(clips).get(mix.dataset.clipMix!);
+        if (clip) drawClipMix(mix, clip, fps, height);
+      }
+    },
     /** The view scrolled or zoomed: a drag or resting hover is updated from where the pointer is. */
     refresh() {
       if (gesture.current.phase === "idle") {

@@ -1421,6 +1421,14 @@ input.tl-track-gain {
   pointer-events: none;
   transform-origin: 0 0;
 }
+.tl-grid[data-resizing] .tl-mix:not([data-envelope]) .tl-fade-curve {
+  translate: 0 calc((100% - var(--gain-body)) * var(--gain-shift));
+}
+.tl-grid[data-resizing] .tl-mix:not([data-envelope]) .tl-fade-handle {
+  --resize-offset: calc(
+    (100% - var(--size-clip-name) - 3px - var(--gain-body)) * var(--gain-shift)
+  );
+}
 .tl-mix.locked {
   opacity: var(--track-locked-opacity);
 }
@@ -1470,7 +1478,7 @@ input.tl-track-gain {
     var(--size-clip-name),
     calc(
       var(--size-clip-name) + (100% - var(--size-clip-name) - 3px) *
-        var(--level) / 100 - 4px
+        var(--level) / 100 - 4px + var(--resize-offset, 0px)
     ),
     calc(100% - 9px)
   );

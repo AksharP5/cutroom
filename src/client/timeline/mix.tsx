@@ -306,6 +306,48 @@ export function fadePath(clip: Clip, fps: Fps, body: number) {
     .join(" ");
 }
 
+/** Redraw the envelope during a live drag, before the timeline settings commit. */
+export function drawClipMix(
+  mix: HTMLElement,
+  clip: Clip,
+  fps: Fps,
+  height: number,
+) {
+  const body = mixBody(height);
+  const path = fadePath(clip, fps, body);
+  for (const curve of mix.querySelectorAll("path"))
+    curve.setAttribute("d", path);
+  const points = mix.querySelectorAll<HTMLElement>("[data-point]");
+  drawnPoints(clip, fps, body).forEach(({ at, level, hidden }, index) => {
+    const point = points[index];
+    if (!point) return;
+    point.style.setProperty("--at", `${at}%`);
+    point.style.setProperty("--level", String(level));
+    point.hidden = hidden;
+  });
+  const fades = clipFades(clip);
+  for (const edge of ["fadeIn", "fadeOut"] as const) {
+    const handle = mix.querySelector<HTMLElement>(`[data-mix="${edge}"]`);
+    if (handle) {
+      handle.style.setProperty(
+        "--fade",
+        `${(fades[edge] / clip.duration) * 100}%`,
+      );
+      handle.style.setProperty(
+        "--level",
+        String(
+          envelopeHeight(
+            clip,
+            fps,
+            edge === "fadeIn" ? fades.fadeIn : clip.duration - fades.fadeOut,
+            body,
+          ),
+        ),
+      );
+    }
+  }
+}
+
 export const ClipMix = memo(function ClipMix({
   clip,
   row,
@@ -323,12 +365,26 @@ export const ClipMix = memo(function ClipMix({
   const body = mixBody(row.height);
   const path = fadePath(clip, fps, body);
   const fades = clipFades(clip);
+  const envelope = !!(fades.fadeIn || fades.fadeOut || volumeLane(clip));
+  // The dB scale is proportional except for the fixed pixel clearance at the centre.
+  // A straight line needs just the difference per added pixel as its SVG stretches.
+  const shift = envelope
+    ? undefined
+    : (gainLevel(clip.volume, Infinity) - gainLevel(clip.volume, body)) / 100;
   return (
     <div
       className={`tl-mix on-${row.track.kind}${row.track.locked ? " locked" : ""}${selected ? " selected" : ""}`}
       data-clip-mix={clip.id}
       data-handles={handles || undefined}
-      style={{ ...spanBox(clip.start, clip.duration, CLIP_GAP), top: 0 }}
+      data-envelope={envelope || undefined}
+      style={{
+        ...spanBox(clip.start, clip.duration, CLIP_GAP),
+        top: 0,
+        ...(shift !== undefined && {
+          "--gain-shift": shift,
+          "--gain-body": `${body}px`,
+        }),
+      }}
     >
       <svg
         className="tl-fade-curve"
