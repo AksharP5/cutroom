@@ -8,6 +8,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { SourceSchema } from "../src/shared/project";
+import { emptyTimelineSettings } from "../src/shared/timeline/schema";
+import { parseComposition } from "../src/server/timeline/composition";
 import {
   compositionVersions,
   sourceClipVersions,
@@ -385,6 +387,29 @@ test("source review caches identical HTML separately by its composition scope", 
   expect([
     ...sourceClipVersions(html, "compositions/scene.html", key).keys(),
   ]).toEqual(["scene-clip", null]);
+});
+
+test("opening a different scene or measuring an off-screen video doesn't move source review marks", () => {
+  const html = `<main data-composition-id="entry" data-duration="5">
+    ${clip("intro")}
+    <video id="late" src="late.mp4" data-start="6"></video>
+  </main>
+  <aside data-composition-id="scene">${clip("other")}</aside>`;
+  const settings = emptyTimelineSettings();
+  const measured = parseComposition(html, settings, {
+    mediaLengths: new Map([["late.mp4", 4]]),
+  });
+  expect(measured.elements.has("late")).toBe(true);
+  expect([
+    ...sourceClipVersions(html, "index.html", "measured").keys(),
+  ]).toEqual(["intro", null]);
+
+  const scene = parseComposition(html, settings, { rootId: "scene" });
+  expect(scene.elements.has("other")).toBe(true);
+  expect([...sourceClipVersions(html, "index.html", "scene").keys()]).toEqual([
+    "intro",
+    null,
+  ]);
 });
 
 test("every source byte is covered, including anonymous clips, invalid timelines and DOM order", () => {

@@ -953,6 +953,7 @@ function resolveElementTimings(
     return src ? (mediaLengths.get(src) ?? null) : null;
   };
 
+  let measured = false;
   const windows = localWindows({
     fps,
     elements: all
@@ -969,14 +970,20 @@ function resolveElementTimings(
               }
             : { us: attrMicros(expression?.value ?? 0) };
         const kind = clipKind(element);
+        const sourceDurationSeconds =
+          read.duration === null || read.duration < 0
+            ? lengthOf(element)
+            : null;
+        measured ||= sourceDurationSeconds !== null;
         const naturalSeconds =
           kind === "image"
             ? DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS
-            : kind === "video" || isAudioKind(kind)
+            : sourceDurationSeconds !== null &&
+                (kind === "video" || isAudioKind(kind))
               ? (resolveMediaDuration({
                   tag: isAudioKind(kind) ? "audio" : "video",
                   authoredDurationSeconds: null,
-                  sourceDurationSeconds: lengthOf(element),
+                  sourceDurationSeconds,
                   mediaStartSeconds: readMediaOffsetSeconds(attribute),
                   playbackRate: readPlaybackRate(attribute),
                 }).seconds ?? undefined)
@@ -1001,7 +1008,7 @@ function resolveElementTimings(
       { ...el.read, begin: start, finish: end },
     ]),
   );
-  return { byId, lengthOf, timings };
+  return { byId, lengthOf, timings, measured };
 }
 
 /** The windows known from the page and any measured media lengths, keyed by opening tag offset. */
@@ -1069,7 +1076,7 @@ function projectComposition(
 ) {
   const root = compositionRoot(all, scope, rootId);
   const fps = compositionFps(root.attrs["data-fps"]);
-  const { byId, lengthOf, timings } = resolveElementTimings(
+  const { byId, lengthOf, timings, measured } = resolveElementTimings(
     all,
     fps,
     mediaLengths,
@@ -1162,6 +1169,7 @@ function projectComposition(
     clipIds,
     timing,
     lengthOf,
+    ownersMatchSource: rootId === undefined && !measured,
   };
 }
 
@@ -1212,13 +1220,26 @@ function withDuration<
   return { ...row, end };
 }
 
+function sourceOwners(markup: CompositionMarkup) {
+  // Review reads the default root without measured lengths. Either can change which clips exist.
+  const saved = projections.get(markup);
+  if (saved?.ownersMatchSource) return saved.parsed;
+
+  const { rows, anonymous } = projectComposition(markup);
+  const elements = new Map<string, SourceElement>();
+  for (const row of rows) {
+    const { id, element } = withDuration(row);
+    elements.set(id, element);
+  }
+  return { elements, anonymous };
+}
+
 /** Only authored clip owners and their byte ranges are needed to attribute source changes. */
 export function compositionSourceOwners(html: string, scope: CompositionScope) {
   const markup = compositionMarkup(html, scope);
-  const { rows, anonymous } = projectComposition(markup);
+  const { elements, anonymous } = sourceOwners(markup);
   const clips = [];
-  for (const row of rows) {
-    const { id, element } = withDuration(row);
+  for (const [id, element] of elements) {
     if (!anonymous.has(id))
       clips.push({
         id,
@@ -1601,7 +1622,7 @@ export function parseComposition(
 
 const projections = new WeakMap<
   CompositionMarkup,
-  { inputs: string; parsed: ParsedComposition }
+  { inputs: string; parsed: ParsedComposition; ownersMatchSource: boolean }
 >();
 
 /**
@@ -1635,9 +1656,9 @@ export function projectTimeline(
   ]);
   const kept = projections.get(markup);
   if (kept?.inputs === inputs) return kept.parsed;
-  const parsed = projectMarkup(markup, settings, options);
-  projections.set(markup, { inputs, parsed });
-  return parsed;
+  const projection = projectMarkup(markup, settings, options);
+  projections.set(markup, { inputs, ...projection });
+  return projection.parsed;
 }
 
 function projectMarkup(
@@ -1653,8 +1674,8 @@ function projectMarkup(
     footageScenes,
     linked,
     stripAssetRevision = false,
-  }: ProjectionOptions = {},
-): ParsedComposition {
+  }: ProjectionOptions,
+) {
   const lengths = new Map(mediaLengths);
   const { html, scope, roots, nodes, owned, all } = markup;
   const {
@@ -1667,6 +1688,7 @@ function projectMarkup(
     clipIds,
     timing,
     lengthOf,
+    ownersMatchSource,
   } = projectComposition(markup, {
     mediaLengths: lengths,
     rootId,
@@ -2247,7 +2269,7 @@ function projectMarkup(
         : clip;
     }),
   });
-  return parsed;
+  return { parsed, ownersMatchSource };
 }
 
 export function authoredAudioGroupContent({
