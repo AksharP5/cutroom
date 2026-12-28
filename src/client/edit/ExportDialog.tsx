@@ -1945,6 +1945,8 @@ function ExportDialog({
       {pickingFolder && (
         <FileDialog
           kind="directory"
+          title="Choose export folder"
+          action="Use this folder"
           initialPath={outputFolder || "/home"}
           onClose={() => setPickingFolder(false)}
           onSelect={(path) => {
