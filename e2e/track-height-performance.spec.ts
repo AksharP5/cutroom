@@ -21,7 +21,9 @@ test(
     const y = box.y + box.height / 2;
     await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.evaluate(() => {
+    await handle.evaluate((grip) => {
+      const initial = Number(grip.getAttribute("aria-valuenow"));
+      let travel = 0;
       const frames: number[] = [];
       const longTasks: number[] = [];
       let clipWrites = 0;
@@ -31,6 +33,10 @@ test(
       let running = true;
       const sample = () => {
         const now = performance.now();
+        travel = Math.max(
+          travel,
+          Number(grip.getAttribute("aria-valuenow")) - initial,
+        );
         frames.push(now - previous);
         previous = now;
         if (running) requestAnimationFrame(sample);
@@ -63,6 +69,7 @@ test(
           tasks.disconnect();
           const sorted = frames.slice(1).sort((a, b) => a - b);
           return {
+            travel,
             frames: sorted.length,
             p50: sorted[Math.floor(sorted.length * 0.5)],
             p95: sorted[Math.floor(sorted.length * 0.95)],
@@ -83,13 +90,21 @@ test(
     });
     const start = performance.now();
     for (let step = 1; step <= 180; step++) {
-      await page.mouse.move(x, y + (step <= 90 ? step : 180 - step));
+      // Let Chromium dispatch the drag without Playwright snapshotting the entire DOM per move.
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x,
+        y: y + (step <= 90 ? step : 180 - step),
+        buttons: 1,
+        button: "left",
+      });
       const wait = start + step * (1000 / 60) - performance.now();
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     }
     const result = await page.evaluate(() => {
       const state = window as unknown as {
         heightDragResult(): {
+          travel: number;
           frames: number;
           p50: number;
           p95: number;
@@ -146,6 +161,8 @@ test(
     );
     console.log(JSON.stringify({ heightDrag: measurements }));
     await page.mouse.up();
+    // Allow a few coalesced moves as the pointer changes direction.
+    expect(result.travel).toBeGreaterThanOrEqual(85);
     expect(result.clipWrites).toBe(0);
     expect(result.canvasResizes).toBe(0);
     expect(result.frames).toBeGreaterThan(90);
