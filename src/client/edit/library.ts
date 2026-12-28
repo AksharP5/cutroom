@@ -50,12 +50,14 @@ export function loadLibrary(retry = false) {
   );
 }
 
-export function loadUsedLibrary(projectId: string) {
+export function loadUsedLibrary(projectId: string, signal: AbortSignal) {
   void api(
     `/projects/${encodeURIComponent(projectId)}/library/used`,
     z.object({ names: z.array(z.string()) }),
+    { signal },
   ).then(
     ({ names }) => {
+      if (signal.aborted) return;
       const { used } = useLibrary.getState();
       const next = new Set(names);
       if (
@@ -66,7 +68,9 @@ export function loadUsedLibrary(projectId: string) {
         return;
       useLibrary.setState({ used: { projectId, names: next } });
     },
-    (error: unknown) => console.warn("Library", error),
+    (error: unknown) => {
+      if (!signal.aborted) console.warn("Library", error);
+    },
   );
 }
 

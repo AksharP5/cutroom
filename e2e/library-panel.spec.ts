@@ -272,6 +272,43 @@ const landed = (page: Page) =>
     libraryRows(page).filter({ hasText: "Lower Third, Fixture" }),
   ).toHaveAttribute("data-used", "true");
 
+test("In this project keeps a clip added while the Library was opening", async ({
+  page,
+  request,
+}) => {
+  const { project } = await openProject(page, request, "Library while editing");
+  const initial = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const delivered = Promise.withResolvers<void>();
+  await page.route(
+    "**/projects/*/library/used",
+    async (route) => {
+      const response = await route.fetch();
+      initial.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+      delivered.resolve();
+    },
+    { times: 1 },
+  );
+  await page.keyboard.press("Control+6");
+  await initial.promise;
+  try {
+    const response = await request.post(
+      `/api/cutroom/projects/${project.id}/library`,
+      { data: { name: "lt-fixture", at: 0, track: 0 } },
+    );
+    expect(response.ok()).toBe(true);
+    await landed(page);
+  } finally {
+    release.resolve();
+  }
+  await delivered.promise;
+  await page.getByRole("combobox", { name: "Category" }).click();
+  await page.getByRole("option", { name: "In this project" }).click();
+  await expect(libraryRows(page)).toHaveAttribute("data-name", "lt-fixture");
+});
+
 test("an Undo pressed before a library add answers takes back that add, and an add placed after the Undo stays", async ({
   page,
   request,

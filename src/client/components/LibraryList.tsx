@@ -267,20 +267,27 @@ export function LibraryList({
   useEffect(() => {
     if (hidden) return;
     loadLibrary();
-    loadUsedLibrary(projectId);
+    let reading: AbortController | undefined;
+    const refreshUsed = () => {
+      reading?.abort();
+      reading = new AbortController();
+      loadUsedLibrary(projectId, reading.signal);
+    };
+    refreshUsed();
     // Undo, redo and agents change which items the project has; cutroom.json records them.
     const stop = subscribeProjectEvents(projectId, "message", (event) => {
       const changed = z
         .object({ changed: z.string() })
         .safeParse(JSON.parse(event.data)).data?.changed;
-      if (changed === "cutroom.json") loadUsedLibrary(projectId);
+      if (changed === "cutroom.json") refreshUsed();
     });
     const stopReconnected = subscribeProjectEvents(
       projectId,
       "reconnected",
-      () => loadUsedLibrary(projectId),
+      refreshUsed,
     );
     return () => {
+      reading?.abort();
       stop();
       stopReconnected();
     };
