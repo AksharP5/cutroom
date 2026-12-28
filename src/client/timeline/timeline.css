@@ -812,10 +812,12 @@ input.tl-track-gain {
 }
 .tl-label.run {
   --clip-label-inset: 0px;
+}
+.tl-label.run:not(.selected) {
   --clip-head-text: var(--text-primary);
   --clip-head-meta: var(--text-secondary);
 }
-.tl-label.run.offline {
+.tl-label.run.offline:not(.selected) {
   --clip-head-text: var(--danger);
 }
 /* A name sits on its family's dark tone over the picture or the wave. */
@@ -1022,8 +1024,18 @@ input.tl-track-gain {
     inset 0 0 0 3px var(--scrim);
   pointer-events: none;
 }
+/* At Fit, side borders can cover the entire picture or waveform. */
+.tl-selected[data-compact] {
+  border-radius: 0;
+  background: color-mix(in srgb, var(--selection) 12%, transparent);
+  box-shadow:
+    inset 0 2px var(--selection),
+    inset 0 -2px var(--selection),
+    inset 0 3px var(--scrim),
+    inset 0 -3px var(--scrim);
+}
 /* A shadow draws over a background, so round the strip the dark line is a background too. */
-.tl-row[data-labels="strip"] > .tl-selected[data-media] {
+.tl-row[data-labels="strip"] > .tl-selected[data-media]:not([data-compact]) {
   --strip: calc(var(--stroke-rail) + var(--size-clip-name));
   box-shadow: inset 0 0 0 2px var(--selection);
   background:
