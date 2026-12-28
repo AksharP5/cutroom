@@ -89,9 +89,9 @@ export function useTrackResize(options: {
     const drag = active.current;
     if (!drag) return;
     cancelAnimationFrame(queued.current);
+    if (!commit) show(latest.current.layout);
+    else if (queued.current) preview();
     queued.current = 0;
-    if (commit) preview();
-    else show(latest.current.layout);
     active.current = null;
     delete latest.current.root.current?.dataset.resizing;
     if (commit && drag.height !== drag.row.height)
@@ -133,13 +133,15 @@ export function useTrackResize(options: {
     move(event: PointerEvent<HTMLElement>) {
       const drag = active.current;
       if (!drag) return;
-      drag.height = Math.max(
+      const height = Math.max(
         MIN_TRACK_HEIGHT,
         Math.min(
           MAX_TRACK_HEIGHT,
           Math.round(drag.row.height + event.clientY - drag.y),
         ),
       );
+      if (height === drag.height) return;
+      drag.height = height;
       queued.current ||= requestAnimationFrame(preview);
     },
     finish,

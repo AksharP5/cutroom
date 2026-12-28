@@ -80,7 +80,7 @@ function canvasClipBox(
   };
 }
 const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
-  a.size === b.size && [...a].every((id) => b.has(id));
+  a === b || (a.size === b.size && [...a].every((id) => b.has(id)));
 
 /**
  * The frames to redraw when only clips changed between two scenes, or null when more did.
@@ -1283,9 +1283,12 @@ export function createBodies(
     scene(next: BodyScene) {
       const previous = scene;
       scene = next;
-      const sound = pictureSound(
-        [...next.tracks.values()].flatMap(({ clips }) => clips),
-      );
+      const sound =
+        previous?.tracks === next.tracks
+          ? pictured
+          : pictureSound(
+              [...next.tracks.values()].flatMap(({ clips }) => clips),
+            );
       // A drag redraws only the clips it changes; the rest of the canvas already shows them.
       const only =
         previous && view && sameIds(sound, pictured)
