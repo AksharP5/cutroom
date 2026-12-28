@@ -458,7 +458,7 @@ function wordPlaces(
  * Whether another clip plays between two pieces, where the take itself doesn't: a title, or the
  * other side of an interview. The words either side of it have no pause between them.
  */
-function insertsBetween(timeline: Timeline, pieces: readonly Placed[]) {
+function takeBreaks(timeline: Timeline, pieces: readonly Placed[]) {
   const mix = trackMix(timeline);
   const take = mergeRanges(
     pieces.map(({ clip }) => [clip.start, clipEnd(clip)] as const),
@@ -471,7 +471,7 @@ function insertsBetween(timeline: Timeline, pieces: readonly Placed[]) {
         !hasOverlap(take, clip.start, clipEnd(clip)),
     )
     .sort((a, b) => a.start - b.start);
-  return (from: number, to: number) => {
+  const holdsInsert = (from: number, to: number) => {
     let low = 0;
     let high = inserts.length;
     while (low < high) {
@@ -483,6 +483,7 @@ function insertsBetween(timeline: Timeline, pieces: readonly Placed[]) {
       if (clipEnd(inserts[low]!) <= to) return true;
     return false;
   };
+  return { take, mix, holdsInsert };
 }
 
 const WORDS_LIMIT = 60;
@@ -617,7 +618,7 @@ export function transcriptView(
     transcript,
     timeline,
   );
-  const holdsInsert = insertsBetween(timeline, pieces);
+  const { take, mix, holdsInsert } = takeBreaks(timeline, pieces);
   const ordered = pieces.toSorted((a, b) => a.start - b.start);
   const clips = ordered.map<TranscriptView["clips"][number]>((piece) => ({
     id: piece.clip.id,
@@ -696,22 +697,19 @@ export function transcriptView(
     reached = Math.max(reached, piece.end);
   }
   // The last word before each break in the file's play, and the first clip heard there.
-  const take = mergeRanges(
-    pieces.map(({ clip }) => [clip.start, clipEnd(clip)] as const),
-  );
   if (take.length > 1) {
-    const mix = trackMix(timeline);
     const heard = timeline.clips
       .filter(
         (clip) => clip.enabled && clip.hasAudio && !mixSilences(mix, clip),
       )
-      .map(({ start }) => start);
-    const stretches = new Map(
-      pieces.map((piece) => [
-        piece,
-        take.findLastIndex(([from]) => from <= piece.clip.start),
-      ]),
-    );
+      .map(({ start }) => start)
+      .sort((a, b) => a - b);
+    const stretches = new Map<Placed, number>();
+    let stretch = 0;
+    for (const piece of ordered) {
+      while (take[stretch]!.to <= piece.clip.start) stretch++;
+      stretches.set(piece, stretch);
+    }
     const last: (typeof words)[number][] = [];
     for (const [index, word] of words.entries()) {
       const piece = shown[index];
@@ -720,13 +718,15 @@ export function transcriptView(
       if (!last[at] || word.timelineEnd! > last[at].timelineEnd!)
         last[at] = word;
     }
+    let soundIndex = 0;
     for (const [at, word] of last.entries()) {
-      const back = take[at + 1]?.[0];
+      const back = take[at + 1]?.from;
       if (!word || back === undefined) continue;
-      const next = Math.min(
-        ...heard.filter((start) => start >= take[at]![1] && start < back),
-      );
-      if (Number.isFinite(next)) word.cutAwayAt = toSeconds(next, timeline.fps);
+      while (soundIndex < heard.length && heard[soundIndex]! < take[at]!.to)
+        soundIndex++;
+      const next = heard[soundIndex];
+      if (next !== undefined && next < back)
+        word.cutAwayAt = toSeconds(next, timeline.fps);
     }
   }
   const { files: _files, ...stored } = transcript;
@@ -1455,7 +1455,7 @@ export function tightenCommands(
     audible,
   } = wordPlaces(transcript, timeline);
   const hasSound = audible && levels ? pauseSound(pieces, levels) : undefined;
-  const holdsInsert = insertsBetween(timeline, pieces);
+  const { holdsInsert } = takeBreaks(timeline, pieces);
   const placed = transcript.words.flatMap((word, index) => {
     const piece = shown[index];
     return piece
