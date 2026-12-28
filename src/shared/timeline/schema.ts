@@ -1612,6 +1612,15 @@ export const CommandSchema = z.discriminatedUnion("type", [
       "Set transitions on several explicit cuts, and fades on several clip edges, in one pass. Each cut must be on one track, and each transition must fit exactly. To choose default transitions between selected clips and skip cuts without handles, use timeline_add_transitions.",
     ),
   z
+    .strictObject({
+      type: z.literal("setPlaybackRate"),
+      clipIds,
+      playbackRate,
+    })
+    .describe(
+      "Set a constant speed on several shots. Each linked group follows its first named clip once, in the order given. The ripple and overlay rules are the same as setTiming. Pass clip IDs in timeline order for a continuous sequence.",
+    ),
+  z
     .object({
       type: z.literal("setTiming"),
       clipId,

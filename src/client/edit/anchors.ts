@@ -110,6 +110,7 @@ export function editAnchors(
         type === "swap" ||
         type === "join" ||
         type === "setTiming" ||
+        type === "setPlaybackRate" ||
         type === "setSpeed" ||
         type === "insert" ||
         type === "split" ||

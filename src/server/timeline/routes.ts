@@ -891,7 +891,10 @@ export function createTimelineRoutes(
     const observeRipples =
       agent ||
       batch.commands.some(
-        ({ type }) => type === "setTiming" || type === "setSpeed",
+        ({ type }) =>
+          type === "setTiming" ||
+          type === "setSpeed" ||
+          type === "setPlaybackRate",
       );
     const timelineBefore = {
       ...current.parsed.timeline,
