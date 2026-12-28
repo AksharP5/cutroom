@@ -252,6 +252,11 @@ export const ProjectSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
 });
+/** Only while another project has the same name. Never written to the registry. */
+export const ListedProjectSchema = ProjectSchema.extend({
+  folderHint: z.string().optional(),
+});
+export type ListedProject = z.infer<typeof ListedProjectSchema>;
 /** Active exports by project. A running export reports its whole percent. */
 export const HomeExportsSchema = z.record(
   z.string(),

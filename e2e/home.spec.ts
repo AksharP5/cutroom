@@ -366,12 +366,11 @@ test("matching project names show their folders and keep keyboard focus visible"
     has: page.locator(".home-name").getByText(project.name, { exact: true }),
   });
   await expect(sameName).toHaveCount(2);
-  await expect(
-    page.locator(`.home-project[data-project="${project.id}"] .home-path`),
-  ).toHaveText(project.path.replace(/^\/home\/[^/]+/, "~"));
-  await expect(
-    page.locator(`.home-project[data-project="${duplicate.id}"] .home-path`),
-  ).toHaveText(duplicate.path.replace(/^\/home\/[^/]+/, "~"));
+  for (const item of [project, duplicate]) {
+    const entry = page.locator(`.home-project[data-project="${item.id}"]`);
+    await expect(entry.locator(".home-path")).toHaveText(item.id.slice(0, 8));
+    await expect(entry).toHaveAttribute("title", item.path);
+  }
   const targetRow = page.locator(`.home-project[data-project="${project.id}"]`);
   // Keyboard Tab onto the active project row shows the shared 2px paper focus-visible ring.
   await page.getByRole("button", { name: "New project", exact: true }).focus();
@@ -386,6 +385,55 @@ test("matching project names show their folders and keep keyboard focus visible"
     .locator(".home-well")
     .evaluate((el) => getComputedStyle(el, "::after").boxShadow);
   expect(ringShadow).toContain("inset");
+});
+
+test("a second cut with the same name distinguishes both open editors until a rename", async ({
+  page,
+  request,
+}) => {
+  const root = await create(request, { name: "Regional cuts" });
+  const name = `Cut ${Date.now()}`;
+  const open = async (city: string) => {
+    const path = join(root.path, "Local interviews", city, name);
+    await mkdir(path, { recursive: true });
+    await writeFile(
+      join(path, "index.html"),
+      '<main data-composition-id="main" data-duration="3"></main>',
+    );
+    const result = await request.post("/api/cutroom/projects/import", {
+      data: { path },
+    });
+    return ProjectSchema.parse(await result.json());
+  };
+  const first = await open("Berlin");
+  await page.goto(`/#project/${first.id}`);
+  await expect(page).toHaveTitle(`${name} · Cutroom`);
+  const second = await open("Manchester");
+  const editor = await page.context().newPage();
+  try {
+    await editor.setViewportSize({ width: 820, height: 660 });
+    await editor.goto(`/#project/${second.id}`);
+    await expect(page).toHaveTitle(`${name} · Berlin · Cutroom`);
+    await expect(editor).toHaveTitle(`${name} · Manchester · Cutroom`);
+    const folder = editor.locator(".project-folder");
+    await expect(folder).toHaveText("Manchester");
+    await expect(editor.locator(".project-switcher")).toHaveAttribute(
+      "title",
+      second.path,
+    );
+    expect(await folder.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+      0,
+    );
+    const renamed = await request.patch(`/api/cutroom/projects/${second.id}`, {
+      data: { name: `${name} trailer` },
+    });
+    expect(renamed.ok()).toBe(true);
+    await expect(page).toHaveTitle(`${name} · Cutroom`);
+    await expect(editor).toHaveTitle(`${name} trailer · Cutroom`);
+    await expect(folder).toHaveCount(0);
+  } finally {
+    await editor.close();
+  }
 });
 
 test("a project whose folder could not be read recovers when Home is looked at again", async ({
