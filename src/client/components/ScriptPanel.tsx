@@ -404,6 +404,7 @@ function TightenPauses({
   if (!gaps.length && !offered.length) return null;
   // With words selected, the bar holds only what acts on them, unless the length is being set.
   if (selectedIds && !count && draft === null && !focused) return null;
+  const pauseCount = (n: number) => `${n} ${n === 1 ? "pause" : "pauses"}`;
   return (
     <>
       {offered.length > 0 && (
@@ -451,12 +452,17 @@ function TightenPauses({
               useWorkspace.setState({ tightenLeave: round(value) });
           }}
         />
-        {count > 0 ? (
+        {count > 0 || selectedIds ? (
           <button
             className="text-button"
-            disabled={busy}
+            disabled={busy || !count}
+            data-longest={
+              selectedIds ? `Tighten ${pauseCount(gaps.length)}` : undefined
+            }
             {...((selectedIds || selectedPause) && {
-              "data-tip": "Shorten the selected pauses",
+              "data-tip": count
+                ? `Tighten ${pauseCount(count)}`
+                : "No pauses to tighten",
               ...scriptKeys("tighten"),
             })}
             onClick={() => {
@@ -464,7 +470,12 @@ function TightenPauses({
               setIncluded({ opening: false, ending: false });
             }}
           >
-            Tighten {count} {count === 1 ? "pause" : "pauses"}
+            <span>
+              Tighten
+              {count > 0 && (
+                <span className="script-pause-count">{` ${pauseCount(count)}`}</span>
+              )}
+            </span>
           </button>
         ) : (
           <span>No pauses to tighten</span>
@@ -1035,6 +1046,9 @@ export const ScriptPanel = memo(function ScriptPanel({
   const cutsInView = hasSelection ? 0 : words.length - playing;
   const timed = kept ? selectedPassages(actionWords) : passages;
   const length = timed.reduce((sum, { start, end }) => sum + (end - start), 0);
+  const selectionTime = selected.length
+    ? `${length.toFixed(1)} s${kept > 0 && removed > 0 ? " kept" : ""}`
+    : undefined;
   const onTimeClick = useCallback(
     (line: ScriptLine) => {
       if (!active || !line.clip) return;
@@ -2705,12 +2719,11 @@ export const ScriptPanel = memo(function ScriptPanel({
                 data-tip={
                   cutsInView > 0 && hidden.ids.size
                     ? `${cutsInView} cut ${cutsInView === 1 ? "word" : "words"} shown · ${hidden.ids.size} hidden`
-                    : undefined
+                    : selectionTime
                 }
               >
                 {count} {count === 1 ? "word" : "words"}
-                {selected.length > 0 && `, ${length.toFixed(1)} s`}
-                {kept > 0 && removed > 0 && " kept"}
+                {selectionTime && <span>, {selectionTime}</span>}
                 {cutsInView > 0 && <span>, {cutsInView} cut</span>}
               </span>
             )}

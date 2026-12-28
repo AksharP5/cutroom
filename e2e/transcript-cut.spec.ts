@@ -662,6 +662,39 @@ async function openPauses(page: Page, request: APIRequestContext) {
   return { panel, url };
 }
 
+test("mixing cut words and pauses keeps the Script bar in place", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem("cutroom.leftWidth", "300");
+  });
+  const { panel } = await openPauses(page, request);
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  const bar = panel.locator(".script-selection-bar");
+  await button("So").click({ modifiers: ["Shift"] });
+  await expect(button("So")).toHaveClass(/word-cut/);
+  await expect(button("Tighten 1 pause")).toBeVisible();
+  const before = await bar.boundingBox();
+  await button("So").click();
+  await button("go").click({ modifiers: ["ControlOrMeta"] });
+  await expect(button("Restore 1")).toBeVisible();
+  await expect(button("Tighten 1 pause")).toBeVisible();
+  expect(await bar.boundingBox()).toEqual(before);
+  expect(await bar.evaluate((el) => el.scrollWidth)).toBe(before!.width);
+  const length = panel.getByRole("textbox", { name: "Pause length" });
+  await length.fill("0.9");
+  await length.press("Enter");
+  await length.press("Shift+ArrowUp");
+  await expect(button("Tighten")).toBeDisabled();
+  expect(await bar.boundingBox()).toEqual(before);
+  await length.press("Shift+ArrowDown");
+  await button("Tighten 1 pause").click();
+  await expect(button("Pause 1 s")).toHaveCount(0);
+  await expect(button("So")).toHaveClass(/word-cut/);
+});
+
 test("showing a cut from the bar leaves the pause controls in place", async ({
   page,
   request,
@@ -874,12 +907,15 @@ test("Tighten pauses counts the pauses in scope, remembers its length, and tight
     .getByRole("button", { name: "go", exact: true })
     .click({ modifiers: ["ControlOrMeta"] });
   await expect(tighten(1)).toBeEnabled();
-  // Stepping the length past the selection's one pause keeps the field, to step back down.
+  // Stepping past the last pause keeps the field in place to step back down.
+  const left = () => length.evaluate((el) => el.getBoundingClientRect().left);
+  const start = await left();
   await length.fill("0.9");
   await length.press("Enter");
   await length.press("Shift+ArrowUp");
   await expect(length).toBeFocused();
   await expect(length).toHaveValue("1 s");
+  expect(await left()).toBeCloseTo(start, 1);
   await expect(tighten(0)).toHaveCount(0);
   await length.press("Shift+ArrowDown");
   await expect(tighten(1)).toBeEnabled();
