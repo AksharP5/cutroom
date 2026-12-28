@@ -106,10 +106,14 @@ async function stepMcp(
 test("a project summary reports the picture size and length the editor would show", async () => {
   const fixture = await timelineFixture();
   try {
-    const summary = async (id: string) =>
-      ProjectSummarySchema.parse(
-        await (await fixture.request(`/projects/${id}/summary`)).json(),
+    const summary = async (id: string, composition?: string) => {
+      const query = composition
+        ? `?composition=${encodeURIComponent(composition)}`
+        : "";
+      return ProjectSummarySchema.parse(
+        await (await fixture.request(`/projects/${id}/summary${query}`)).json(),
       );
+    };
     const portrait = await fixture.store.create({
       name: "Portrait",
       width: 1080,
@@ -122,6 +126,17 @@ test("a project summary reports the picture size and length the editor would sho
       height: 1920,
       duration: 20,
       clips: 3,
+    });
+    await mkdir(join(portrait.path, "compositions"));
+    await writeFile(
+      join(portrait.path, "compositions", "Title card.html"),
+      `<template><div data-composition-id="title" data-width="1280" data-height="720" data-duration="4"><div id="credit" class="clip" data-start="0" data-duration="3" data-track-index="0">Credits</div></div></template>`,
+    );
+    expect(await summary(portrait.id, "compositions/Title card.html")).toEqual({
+      width: 1280,
+      height: 720,
+      duration: 4,
+      clips: 1,
     });
     // No authored size or length: the size the preview renders at, and the end of the last clip.
     await writeFile(

@@ -332,7 +332,7 @@ export const HomeExportsSchema = z.record(
   z.union([z.literal("queued"), z.number().int().min(0).max(100)]),
 );
 export type HomeExports = z.infer<typeof HomeExportsSchema>;
-/** What home shows beside the registry entry, read from the project's root composition. */
+/** What Home and the Compositions list show without loading an editable timeline. */
 export const ProjectSummarySchema = z.object({
   width: z.number().positive(),
   height: z.number().positive(),
