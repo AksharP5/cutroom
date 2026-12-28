@@ -4,7 +4,7 @@ import { takesSpeed } from "../../shared/timeline/speed";
 import { watchMattes } from "./mattes";
 import { WebMediaBar, watchWebMedia } from "./WebMedia";
 import { watchPreparation } from "./preparation";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CaretDown,
@@ -492,7 +492,12 @@ export function EditPage({
     };
   }, []);
   useEffect(() => publishSelection(projectId), [projectId]);
-  useEffect(() => startScrubAudio(), []);
+  const canScrubTimeline = useEffectEvent(
+    () =>
+      scriptRevision !== "saving" &&
+      !useWorkspace.getState().editorErrors.timeline,
+  );
+  useEffect(() => startScrubAudio(canScrubTimeline), []);
 
   useEffect(() => {
     const change = () => {

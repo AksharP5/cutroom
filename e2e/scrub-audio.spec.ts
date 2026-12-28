@@ -66,6 +66,7 @@ async function openTone(
   await expect(page.locator(".edit-stage")).toHaveAttribute(
     "data-preview-ready",
   );
+  return project;
 }
 
 const context = (page: Page) =>
@@ -95,6 +96,58 @@ test("frame steps hear the same source frame on every loop", async ({
     expect(result?.peak).toBeGreaterThan(0.05);
     expect([result?.low, result?.high]).toEqual([12_800, 14_399]);
   }
+});
+
+test("frame steps and fast forward never sound a Script cut waiting to save", async ({
+  page,
+  request,
+}) => {
+  const project = await openTone(page, request, "Shuttle across an edit");
+  const url = `/api/cutroom/projects/${project.id}/transcripts`;
+  const imported = await request.post(`${url}/import`, {
+    data: {
+      mediaPath: "tone.wav",
+      words: [
+        { id: "one", text: "Remove", start: 0, end: 5 },
+        { id: "two", text: "Keep", start: 5, end: 20 },
+      ],
+    },
+  });
+  expect(imported.ok()).toBe(true);
+  await page.getByRole("button", { name: "Script", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Script editor" });
+  const viewer = page.getByRole("region", { name: "Viewer" });
+  await viewer.click();
+  await page.keyboard.press("Shift+L");
+  await expect.poll(() => peakOver(page, 100)).toBeGreaterThan(0.05);
+  await page.keyboard.press("k");
+  await seekFrame(page, 0);
+  await expect.poll(() => peakOver(page, 100)).toBe(0);
+
+  const save = Promise.withResolvers<void>();
+  const cuts = `**${url}/*/cuts`;
+  await page.route(cuts, async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  try {
+    const saving = page.waitForRequest(cuts);
+    await panel
+      .getByRole("button", { name: "Remove", exact: true })
+      .click({ modifiers: ["Shift"] });
+    await saving;
+    await viewer.click();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("l");
+    await page.keyboard.press("l");
+    await page.waitForTimeout(200);
+    expect((await probe(page))!.peak).toBe(0);
+  } finally {
+    save.resolve();
+  }
+  await expect(page.getByLabel("Playback speed")).toHaveText("2×");
+  await expect.poll(() => peakOver(page, 100)).toBeGreaterThan(0.05);
+  expect((await probe(page))!.source).toBeGreaterThanOrEqual(5 * 48_000);
 });
 
 test("J and L shuttle sounds through the audio worklet, backwards in reverse and silent when muted", async ({
