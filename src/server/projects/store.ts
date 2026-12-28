@@ -306,11 +306,15 @@ export async function createProjectStore(options: {
     );
     projects = next;
   };
+  const registryListeners = new Set<(project: Project | null) => void>();
   const saveProject = async (project: Project) => {
     const index = projects.findIndex((item) => item.id === project.id);
+    const previous = projects[index];
     await saveRegistry(
       index < 0 ? [...projects, project] : projects.with(index, project),
     );
+    if (previous?.name !== project.name || previous.path !== project.path)
+      for (const listener of registryListeners) listener(project);
     return project;
   };
   const find = (id: string) => {
@@ -765,6 +769,11 @@ export async function createProjectStore(options: {
     projectsDir,
     /** Registry snapshot without reading project files for Home's edit dates. */
     registered: () => projects.map((project) => ({ ...project })),
+    /** A project joined or changed on Home, or one left the list. */
+    subscribeRegistry(listener: (project: Project | null) => void) {
+      registryListeners.add(listener);
+      return () => registryListeners.delete(listener);
+    },
     list: async () => {
       const current = await Promise.all(
         projects.map(async (project) => ({
@@ -923,6 +932,7 @@ export async function createProjectStore(options: {
             const reason = busy(current);
             if (reason) throw new HttpError(409, reason);
             await saveRegistry(projects.filter((item) => item.id !== id));
+            for (const listener of registryListeners) listener(null);
             const opened = histories.peek(current.path);
             histories.forget(current.path);
             documents.delete(current.path);

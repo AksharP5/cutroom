@@ -216,6 +216,45 @@ async function touch(request: APIRequestContext, id: string) {
   expect(saved.ok(), await saved.text()).toBe(true);
 }
 
+test("another window can add and rename projects without taking focus from Home", async ({
+  page,
+  context,
+  request,
+}) => {
+  const stamp = Date.now();
+  const project = await create(request, { name: `Interview ${stamp}` });
+  const editor = await context.newPage();
+  try {
+    await editor.goto(`/#project/${project.id}`);
+    await expect(editor.locator(".project-switcher")).toHaveText(project.name);
+    await page.goto("/");
+    await expect(tile(page, project.name)).toBeFocused();
+    await page.keyboard.press("F2");
+    const field = page.getByRole("textbox", { name: "Project name" });
+    await expect(field).toBeFocused();
+    const added = await create(request, { name: `Trailer ${stamp}` });
+    const name = `Interview selects ${stamp}`;
+    const renamed = await request.patch(`/api/cutroom/projects/${project.id}`, {
+      data: { name },
+    });
+    expect(renamed.ok()).toBe(true);
+    await expect(tile(page, added.name)).toBeVisible();
+    await expect(field).toBeFocused();
+    await expect(editor.locator(".project-switcher")).toHaveText(name);
+    await expect(editor).toHaveTitle(`${name} · Cutroom`);
+    const removed = await request.delete(`/api/cutroom/projects/${added.id}`);
+    expect(removed.ok()).toBe(true);
+    await expect(tile(page, added.name)).toHaveCount(0);
+    // Leaving the original text untouched must not undo the other window's rename.
+    await field.press("Enter");
+    await expect(tile(page, name)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(project.id));
+  } finally {
+    await editor.close();
+  }
+});
+
 test("a click opens the project pressed, though coming back to the window sorts the list again", async ({
   page,
   request,

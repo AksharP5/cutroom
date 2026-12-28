@@ -43,6 +43,8 @@ You can play and seek through new footage while the timeline filmstrips are stil
 
 Right-click a file in Media and choose **Place on top** to add B-roll without cutting the shot underneath. If a song runs past the picture, **Trim to picture** ends it there without changing the source file.
 
+Home updates when another window adds, renames or removes a project. Projects your agents create appear there too. If an agent renames the project you're editing, its name changes in the editor.
+
 Right-click a project on Home to rename, duplicate, or remove it from the list. Duplicate copies the project into a sibling folder with a fresh undo history. **Remove from list** hides the project and leaves its files; open the folder again to bring it back.
 
 If you move or rename a project's folder, Cutroom asks where it went, at once if the project is open and otherwise when you click it on Home. Choose the new place. It keeps its chats and undo history. **Open folder** also recognizes a folder moved on the same disk.

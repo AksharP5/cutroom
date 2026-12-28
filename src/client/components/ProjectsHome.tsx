@@ -41,7 +41,8 @@ function RenameField({
   onDone: () => void;
 }) {
   const field = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState(project.name);
+  const [initialName] = useState(project.name);
+  const [value, setValue] = useState(initialName);
   const [saving, setSaving] = useState(false);
   const ended = useRef(false);
   useLayoutEffect(() => {
@@ -51,7 +52,7 @@ function RenameField({
   const finish = async (save: boolean) => {
     if (ended.current || saving) return;
     const name = value.trim();
-    if (!save || !name || name === project.name) {
+    if (!save || !name || name === initialName || name === project.name) {
       ended.current = true;
       onDone();
       return;

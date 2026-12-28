@@ -18,6 +18,7 @@ export function subscribeProjectEvents(
   projectId: string,
   type:
     | "message"
+    | "project"
     | "file-change"
     | "export"
     | "ready"

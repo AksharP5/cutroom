@@ -462,8 +462,7 @@ export function App() {
       );
   }, [projectId]);
 
-  // Agents create projects while the page is open, so the list reloads whenever the link
-  // names a project it lacks and each time Home opens.
+  // Refresh Home on registry changes. A burst of projects needs only one read.
   const known = project !== undefined;
   useEffect(() => {
     if (known) {
@@ -471,7 +470,9 @@ export function App() {
       return;
     }
     let showing = true;
-    const load = () =>
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      clearTimeout(timer);
       void loadProjects()
         .catch((error: unknown) => {
           setProjects((current) => current ?? []);
@@ -480,19 +481,52 @@ export function App() {
         .finally(() => {
           if (showing) setHomeListed(true);
         });
+    };
+    const home = projectId ? null : new EventStream("/api/cutroom/events");
+    home?.listen("projects", () => {
+      const request = projectListRequest.current;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        // A local operation may already have refreshed the list.
+        if (projectListRequest.current === request) load();
+      }, 100);
+    });
+    home?.listen("reconnected", load);
     load();
     // Home also catches up on outside work when the window is looked at again.
     window.addEventListener("focus", load);
     return () => {
       showing = false;
+      clearTimeout(timer);
+      home?.close();
       window.removeEventListener("focus", load);
     };
   }, [projectId, known, loadProjects]);
 
   useEffect(() => {
-    if (projectId) return;
-    const open = new EventStream("/api/cutroom/events");
-    return () => open.close();
+    if (!projectId) return;
+    const updateProject = (event: MessageEvent<string>) => {
+      const { data: changed } = ProjectSchema.safeParse(JSON.parse(event.data));
+      if (changed?.id !== projectId || activeProjectId.current !== projectId)
+        return;
+      // An earlier Home refresh can still be on its way when the editor opens.
+      projectListRequest.current++;
+      setProjects((current) => {
+        const list = current ?? [];
+        const index = list.findIndex((item) => item.id === projectId);
+        return index < 0 ? [changed, ...list] : list.with(index, changed);
+      });
+    };
+    const stopReady = subscribeProjectEvents(projectId, "ready", updateProject);
+    const stopProject = subscribeProjectEvents(
+      projectId,
+      "project",
+      updateProject,
+    );
+    return () => {
+      stopReady();
+      stopProject();
+    };
   }, [projectId]);
 
   useEffect(() => {

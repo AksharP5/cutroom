@@ -208,7 +208,7 @@ export function createWorkspaceRoutes(options: {
       },
     });
   });
-  /** Home has nothing to follow, but an open page keeps the server up. */
+  /** Home follows changes to the list, without watching each folder. */
   app.get("/events", (c) =>
     streamSSE(c, async (stream) => {
       const closed = Promise.withResolvers<void>();
@@ -216,9 +216,16 @@ export function createWorkspaceRoutes(options: {
       const heartbeat = setInterval(() => {
         void stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
       }, 20_000);
-      await stream.writeSSE({ event: "ready", data: "{}" });
-      await closed.promise;
-      clearInterval(heartbeat);
+      const stop = options.projects.subscribeRegistry(() => {
+        void stream.writeSSE({ event: "projects", data: "{}" }).catch(() => {});
+      });
+      try {
+        await stream.writeSSE({ event: "ready", data: "{}" });
+        await closed.promise;
+      } finally {
+        stop();
+        clearInterval(heartbeat);
+      }
     }),
   );
   app.get("/projects/:id/events", async (c) => {
@@ -250,6 +257,14 @@ export function createWorkspaceRoutes(options: {
         );
       let watcherFailed = false;
       const watchProject = options.watch ?? watch;
+      let current = project;
+      const stopRegistry = options.projects.subscribeRegistry((changed) => {
+        if (changed?.id !== project.id) return;
+        current = changed;
+        void stream
+          .writeSSE({ event: "project", data: JSON.stringify(changed) })
+          .catch(() => {});
+      });
       try {
         stopPreview = await options.subscribePreview?.(project.id, (change) => {
           void stream
@@ -389,12 +404,16 @@ export function createWorkspaceRoutes(options: {
           void sayIfGone().catch(() => {});
         }, 20_000);
         if (watcherFailed) return;
-        await stream.writeSSE({ event: "ready", data: "{}" });
+        await stream.writeSSE({
+          event: "ready",
+          data: JSON.stringify(current),
+        });
         if (!stream.aborted && !watcherFailed) {
           stream.onAbort(() => closed.resolve());
           await closed.promise;
         }
       } finally {
+        stopRegistry();
         stopPreview?.();
         stopExports?.();
         stopMattes?.();
