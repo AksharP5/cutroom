@@ -570,15 +570,13 @@ export function cutMarks(
 }
 
 /** Check only the audio still on the timeline. A gap can span several cuts or playback rates. */
-function pauseSound(pieces: readonly Placed[], levels: Levels, fps: Fps) {
+function pauseSound(pieces: readonly Placed[], levels: Levels) {
   const spans = createIntervalIndex(
     pieces
       .map((piece) => ({ from: piece.start, to: piece.end, piece }))
       .sort((a, b) => a.from - b.from),
   );
-  const rate = fps.num / fps.den;
   return (start: number, end: number) => {
-    if (tightenFrames(end - start, TIGHTEN_LEAVE.min, rate) <= 0) return false;
     // Allow the same word timing error that a cut can slide past. Always check the middle third.
     const margin = Math.min(QUIET_REACH, (end - start) / 3);
     const left = start + margin;
@@ -630,8 +628,10 @@ export function transcriptView(
   const byId = new Map(clips.map((clip) => [clip.id, clip]));
   const hasSound =
     audible && sound && "levels" in sound
-      ? pauseSound(pieces, sound.levels, timeline.fps)
+      ? pauseSound(pieces, sound.levels)
       : undefined;
+  const rate = timeline.fps.num / timeline.fps.den;
+  let hasGap = false;
   let previous: Placed | undefined;
   let previousEnd = Infinity;
   const placed = (piece: Placed, word: TranscriptWord) => {
@@ -660,8 +660,16 @@ export function transcriptView(
         previous !== piece &&
         holdsInsert(reach(previous).end, reach(piece).start);
       const position = placed(piece, word);
+      const gap =
+        !afterInsert &&
+        tightenFrames(
+          position.timelineStart - previousEnd,
+          TIGHTEN_LEAVE.min,
+          rate,
+        ) > 0;
+      hasGap ||= gap;
       const soundBefore =
-        !afterInsert && hasSound?.(previousEnd, position.timelineStart);
+        gap && hasSound?.(previousEnd, position.timelineStart);
       previousEnd = position.timelineEnd;
       previous = piece;
       for (const play of places[index]!) {
@@ -729,10 +737,13 @@ export function transcriptView(
     start: clips[0]?.start ?? null,
     end: ordered.length ? reached : null,
     audible,
-    ...(audible &&
-      sound &&
-      "missing" in sound &&
-      sound.missing === "peaks building" && { checkingPauses: true }),
+    ...(hasGap &&
+    audible &&
+    sound &&
+    "missing" in sound &&
+    sound.missing === "peaks building"
+      ? { checkingPauses: true }
+      : {}),
     words,
     duration: round(duration),
   };
@@ -1443,8 +1454,7 @@ export function tightenCommands(
     reach: playsThrough,
     audible,
   } = wordPlaces(transcript, timeline);
-  const hasSound =
-    audible && levels ? pauseSound(pieces, levels, fps) : undefined;
+  const hasSound = audible && levels ? pauseSound(pieces, levels) : undefined;
   const holdsInsert = insertsBetween(timeline, pieces);
   const placed = transcript.words.flatMap((word, index) => {
     const piece = shown[index];
