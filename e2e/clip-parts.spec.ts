@@ -281,7 +281,7 @@ test("an edit is refused when another element has taken the part's place, and a 
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   const picture = page.frameLocator("iframe[data-live]");
   const name = inspector.locator(".inspector-clip strong");
-  const notice = page.getByText("This part changed meanwhile.");
+  const notice = page.getByText("Not saved. This part changed.");
   const before = html(sizes.landscape);
   const added = before.replace(
     '<p class="label">',
@@ -310,9 +310,9 @@ test("an edit is refused when another element has taken the part's place, and a 
   saving = true;
   await size.fill("32");
   await size.press("Enter");
-  await expect(notice).toBeVisible();
   await expect(name).toHaveText("Price card");
   await expect(picture.locator(".label")).toHaveText(["New", "Monthly"]);
+  await expect(notice).toBeVisible();
   expect(await readFile(file, "utf8")).toBe(added);
   expect(await steps()).toEqual([]);
 
@@ -321,6 +321,12 @@ test("an edit is refused when another element has taken the part's place, and a 
   await writeFile(file, before);
   await expect(picture.locator(".label")).toHaveText(["Monthly"]);
   await expect(name).toHaveText("Price card");
+
+  await expect(
+    page.getByText("This part changed. Pick it again to edit it.", {
+      exact: true,
+    }),
+  ).toBeVisible();
 
   // New words in the same place are still the same part.
   await pick();

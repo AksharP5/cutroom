@@ -180,6 +180,7 @@ export function useClipParts({
       : undefined;
   const save = async (partId: string, change: PartChange) => {
     if (query === null) return false;
+    const picked = useTimeline.getState().selection.part;
     saving.current++;
     setLoaded(
       (current) =>
@@ -204,8 +205,18 @@ export function useClipParts({
             );
           // The file may have changed elsewhere while the words were typed.
           const fresh = await api(query, LayerTextSnapshotSchema);
-          if (!answered.current || !samePart(answered.current, fresh, partId))
-            throw new Error("Not saved. This part changed meanwhile.");
+          if (!answered.current || !samePart(answered.current, fresh, partId)) {
+            // Drop the stale selection before the reload can replace the save error.
+            if (
+              picked?.id === partId &&
+              picked.clip === clipId &&
+              useTimeline.getState().selection.part === picked
+            )
+              selectPart(picked.clip, null);
+            throw new Error(
+              "Not saved. This part changed. Pick it again to edit it.",
+            );
+          }
           return api(
             path,
             LayerTextSnapshotSchema,
