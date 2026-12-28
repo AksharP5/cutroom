@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { keymap } from "../src/client/keymap";
+import type { DesktopUpdateState } from "../src/desktop/updater";
 import { expect, test } from "./fixtures";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
@@ -222,7 +223,7 @@ test("Settings explains a failed download and lets you retry and restart in plac
   const error =
     "The download stopped before it finished. Check your connection, then choose Check now to try again.";
   await page.addInitScript((error) => {
-    const state = {
+    let state: DesktopUpdateState = {
       supported: true,
       enabled: false,
       currentVersion: "0.2.0",
@@ -234,17 +235,32 @@ test("Settings explains a failed download and lets you retry and restart in plac
       switchError: null,
     };
     let busy = true;
+    let notify: (state: DesktopUpdateState) => void;
     Object.assign(window, {
       cutroomDesktop: {
         updates: {
           getState: async () => state,
-          subscribe: () => () => {},
-          checkNow: async () => ({
-            ...state,
-            status: "ready",
-            checked: true,
-            error: null,
-          }),
+          subscribe: (listener: typeof notify) => {
+            notify = listener;
+            return () => {};
+          },
+          checkNow: async () => {
+            state = { ...state, status: "downloading", error: null };
+            notify(state);
+            state = {
+              ...state,
+              download: { received: 15_000_000, total: 60_000_000 },
+            };
+            await new Promise((done) =>
+              window.addEventListener("downloaded", done, { once: true }),
+            );
+            state = { ...state, status: "preparing", download: undefined };
+            notify(state);
+            await new Promise((done) =>
+              window.addEventListener("prepared", done, { once: true }),
+            );
+            return { ...state, status: "ready", checked: true };
+          },
           restartToUpdate: async () => {
             if (!busy) return { ok: true };
             busy = false;
@@ -263,8 +279,17 @@ test("Settings explains a failed download and lets you retry and restart in plac
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toContainText("Couldn't download 0.2.1");
   await expect(dialog).toContainText(error);
-  await dialog.getByRole("button", { name: "Check now" }).click();
+  const check = dialog.getByRole("button", { name: "Check now" });
+  await check.click();
   await expect(dialog).not.toContainText(error);
+  const progress = dialog.getByRole("progressbar", { name: "Update download" });
+  await expect(progress).toContainText("25%");
+  await expect(check).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event("downloaded")));
+  await expect(dialog).toContainText("Preparing 0.2.1");
+  await expect(progress).toHaveCount(0);
+  await expect(check).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event("prepared")));
   await expect(dialog).toContainText("0.2.1 ready");
   const restart = dialog.getByRole("button", { name: "Restart to update" });
   await expect(restart).toBeFocused();

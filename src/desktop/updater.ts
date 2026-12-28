@@ -40,11 +40,14 @@ const SHA256_LINE = /^([0-9a-fA-F]{64})\s+\*?([^\r\n]+)$/;
 export type RestartResult =
   { ok: true } | { ok: false; reason: string; waiting?: boolean };
 
+type Transfer = { received: number; total: number | null };
+
 export interface DesktopUpdateState {
   supported: boolean;
   enabled: boolean;
   currentVersion: string;
-  status: "idle" | "checking" | "downloading" | "ready" | "error";
+  status: "idle" | "checking" | "downloading" | "preparing" | "ready" | "error";
+  download?: Transfer;
   checked: boolean;
   /** With the status "error", the version whose download failed; null when the check itself did. */
   availableVersion: string | null;
@@ -71,6 +74,7 @@ type PersistedUpdater = z.infer<typeof PersistedUpdaterSchema>;
 const ReleaseAssetSchema = z.object({
   name: z.string(),
   browser_download_url: z.string(),
+  size: z.number().int().positive().nullable().catch(null),
 });
 
 const ReleaseResponseSchema = z.object({
@@ -242,6 +246,7 @@ export async function sweepStaleInstallTemps(
 
 async function downloadAndVerifyArchive(options: {
   archiveUrl: string;
+  progress: Transfer;
   expectedDigest: string;
   destination: string;
   allowLoopbackHttp: boolean;
@@ -257,6 +262,13 @@ async function downloadAndVerifyArchive(options: {
   if (!response.ok || !response.body)
     throw new Error(`Update download failed (${response.status}).`);
   assertAllowedDownloadUrl(response.url, options.allowLoopbackHttp);
+  const length = Number(response.headers.get("content-length"));
+  if (
+    Number.isSafeInteger(length) &&
+    length > 0 &&
+    !response.headers.has("content-encoding")
+  )
+    options.progress.total = length;
   const hash = createHash("sha256");
   await pipeline(
     response.body,
@@ -264,6 +276,7 @@ async function downloadAndVerifyArchive(options: {
       try {
         for await (const chunk of chunks) {
           hash.update(chunk);
+          options.progress.received += chunk.byteLength;
           yield chunk;
         }
       } catch (error) {
@@ -317,6 +330,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     switchError: null,
   };
   let status: DesktopUpdateState["status"] = "idle";
+  let download: Transfer = { received: 0, total: null };
   let checked = false;
   let availableVersion: string | null = null;
   let errorMessage: string | null = null;
@@ -332,6 +346,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     enabled: persisted.autoUpdate,
     currentVersion: options.currentVersion,
     status,
+    download: status === "downloading" ? { ...download } : undefined,
     checked,
     availableVersion,
     error: errorMessage,
@@ -500,6 +515,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         return snapshot();
       }
 
+      download = { received: 0, total: archiveAsset.size };
       status = "downloading";
       availableVersion = nextVersion;
       emit();
@@ -532,6 +548,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       const archivePath = join(stagingDir, archiveName);
       await downloadAndVerifyArchive({
         archiveUrl: archiveAsset.browser_download_url,
+        progress: download,
         expectedDigest,
         destination: archivePath,
         allowLoopbackHttp,
@@ -539,6 +556,9 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         signal: controller.signal,
       });
 
+      controller.signal.throwIfAborted();
+      status = "preparing";
+      emit();
       const expectedRoot = `cutroom-${nextVersion}-linux-${arch}`;
       const entries = await listTarEntries(archivePath);
       validateArchiveEntries(entries, expectedRoot);
@@ -628,7 +648,11 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     if (!enabled) {
       stopSchedule();
       activeRun?.abort();
-      if (status === "checking" || status === "downloading") {
+      if (
+        status === "checking" ||
+        status === "downloading" ||
+        status === "preparing"
+      ) {
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
       }
