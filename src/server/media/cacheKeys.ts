@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BigIntStats, Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { fileFingerprint } from "../../shared/media.ts";
+import { fileFingerprint, mediaKind } from "../../shared/media.ts";
 import { proxySamplesFile } from "./pieces.ts";
 import type { MediaKind } from "./protocol.ts";
 
@@ -47,7 +47,21 @@ const recipe = {
 
 /** An editor must notice a recording replaced in place, even if a sync kept its size and date. */
 export function mediaVersion(path: string, info: Stats) {
-  return `${fileFingerprint(path, info)}:${info.dev}:${info.ino}:${info.ctimeMs}`;
+  return JSON.stringify([
+    path,
+    info.size,
+    info.mtimeMs,
+    info.dev,
+    info.ino,
+    info.ctimeMs,
+  ]);
+}
+
+/** Project listings and watch events also carry the original three-field versions of documents. */
+export function editorFileVersion(path: string, info: Stats) {
+  return mediaKind(path)
+    ? mediaVersion(path, info)
+    : fileFingerprint(path, info);
 }
 
 /** A file's media identity: its real path and every time it changed, so a rewrite misses. */

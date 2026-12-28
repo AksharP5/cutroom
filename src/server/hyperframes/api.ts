@@ -8,7 +8,7 @@ import {
   isMkvRecording,
   localMediaPath,
 } from "../../shared/media";
-import { mediaVersion } from "../media/cacheKeys";
+import { editorFileVersion } from "../media/cacheKeys";
 import { PROJECT_DOCUMENT_PATH } from "../../shared/project";
 import { AGENT_HEADER } from "../../shared/review";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -3617,7 +3617,7 @@ export function createHyperframesApi(
               if (unavailableProjectFile(error)) return null;
               throw error;
             });
-          return [path, info?.isFile() ? mediaVersion(path, info) : null];
+          return [path, info?.isFile() ? editorFileVersion(path, info) : null];
         }),
       ),
     );

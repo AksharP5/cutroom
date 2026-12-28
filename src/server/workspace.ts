@@ -23,7 +23,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
-import { mediaVersion } from "./media/cacheKeys";
+import { editorFileVersion } from "./media/cacheKeys";
 import { version } from "../shared/version";
 import { HttpError } from "../shared/errors";
 import type { ActiveWork } from "../shared/activeWork";
@@ -377,7 +377,7 @@ export function createWorkspaceRoutes(options: {
                     data: JSON.stringify({
                       changed: path,
                       version: file?.info.isFile()
-                        ? mediaVersion(path, file.info)
+                        ? editorFileVersion(path, file.info)
                         : null,
                       ...(write === "confirmed" && { timelineSaveEcho: true }),
                       ...(write === "unconfirmed" && {
