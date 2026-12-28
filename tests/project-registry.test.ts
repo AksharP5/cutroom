@@ -27,6 +27,64 @@ const HistorySchema = z.object({
   entries: z.array(z.object({ id: z.string(), label: z.string() })),
 });
 
+test("a failed registration stays off Home and two agents can retry the same folder", async () => {
+  const fixture = await projectFixture();
+  try {
+    const { store, directory } = fixture;
+    const path = join(directory, "Footage");
+    await mkdir(path);
+    await Bun.write(join(path, "index.html"), "<main>Episode</main>");
+    const registry = join(store.dataDir, "projects.json");
+    await mkdir(registry);
+    const failures = await Promise.allSettled([
+      store.importProject({ path }),
+      store.importProject({ path }),
+      store.create({ name: "Unsaved" }),
+    ]);
+    expect(failures.map(({ status }) => status)).toEqual([
+      "rejected",
+      "rejected",
+      "rejected",
+    ]);
+    expect(await store.list()).toEqual([]);
+
+    await rm(registry, { recursive: true });
+    const [first, second] = await Promise.all([
+      store.importProject({ path }),
+      store.importProject({ path }),
+    ]);
+    expect(second.id).toBe(first.id);
+    await store.close();
+    const reopened = await createProjectStore({ dataDir: store.dataDir });
+    try {
+      expect(await reopened.list()).toMatchObject([{ id: first.id, path }]);
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a queued edit cannot write through a removed project", async () => {
+  const { store, close } = await projectFixture();
+  try {
+    const project = await store.create({ name: "Previous cut" });
+    const source = join(project.path, "index.html");
+    const original = await readFile(source, "utf8");
+    const removing = store.remove(project.id, () => undefined);
+    const late = store.mutate(project, "Late edit", () =>
+      Bun.write(source, "Another edit"),
+    );
+    await expect(late).rejects.toMatchObject({ status: 404 });
+    await removing;
+    expect(await readFile(source, "utf8")).toBe(original);
+    expect(await store.list()).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
 test("a renamed project keeps its new name after a restart, in the same folder", async () => {
   const fixture = await projectFixture();
   try {
