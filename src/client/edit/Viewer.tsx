@@ -1745,7 +1745,7 @@ export function Viewer({
   }, [needsPage]);
   useLayoutEffect(() => {
     const closing = new AbortController();
-    transport.waitToStart((quick) => {
+    transport.waitToStart((quick, next) => {
       if (needsScriptPreview()) {
         if (
           failedRevision.current === shownRevision.current &&
@@ -1770,6 +1770,8 @@ export function Viewer({
           ),
         };
       }
+      // Shuttling reads the timeline, independent of the preview's audio.
+      if (next.kind === "shuttle") return null;
       if (owner.current.needsPage) {
         const wait = (replacement.current ??= Promise.withResolvers<boolean>());
         loadRequiredPage();

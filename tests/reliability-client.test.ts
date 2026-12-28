@@ -163,7 +163,7 @@ test("scrub audio closes and resets state on addModule rejection so a later atte
     range: { in: null, out: null },
   });
   useWorkspace.setState({ audioScrubbing: true });
-  const stop = startScrubAudio();
+  const stop = startScrubAudio(() => true);
 
   try {
     transport.dispatch({ type: "shuttle", dir: "forward", fast: false });
@@ -253,7 +253,7 @@ test("scrub audio does not spin or leak unhandled rejections when AudioContext.r
     range: { in: null, out: null },
   });
   useWorkspace.setState({ audioScrubbing: true });
-  const stop = startScrubAudio();
+  const stop = startScrubAudio(() => true);
 
   try {
     // Enter 2x shuttle while suspended.

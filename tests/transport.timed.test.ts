@@ -725,9 +725,16 @@ test("Space while the picture is taking an edit plays once it has, Space again t
     // L starts at once, so holding it plays only while it is held.
     player.dispatch({ type: "shuttle", dir: "forward", fast: false });
     expect(player.use.getState().state.kind).toBe("playing");
-    player.dispatch({ type: "stop" });
+    player.dispatch(reverse);
+    expect(player.use.getState().state.kind).toBe("shuttle");
     const edit = Promise.withResolvers<boolean>();
     player.waitToStart(() => ({ required: edit.promise }));
+    player.waitForEdit();
+    expect(player.use.getState()).toMatchObject({
+      state: { kind: "stopped" },
+      starting: true,
+    });
+    player.dispatch({ type: "stop" });
     const jog = createJog(() => player);
     jog.keyDown("forward", 0);
     jog.press("forward");

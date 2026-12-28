@@ -27,6 +27,7 @@ const stopped: TransportState = { kind: "stopped" };
 const START_WAIT_MS = 1000;
 type StartWait = (
   quick: boolean,
+  next: TransportState,
 ) => Promise<void> | { required: Promise<boolean> } | null;
 type Pass = { first: number; end: number; back: number };
 type Hold = false | "saving" | "saved";
@@ -361,7 +362,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       }
       run(next);
     };
-    const wait = ready?.(quick);
+    const wait = ready?.(quick, next);
     if (!wait || (quick && !("required" in wait))) return play();
     if (pass && get().state.kind !== "stopped") park(get().frame);
     const pending = (waiting = { next, pass });
@@ -445,7 +446,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
           ? bounds()
           : undefined;
       around = null;
-      if (state.kind === "stopped" && next.kind === "playing")
+      if (!velocity(state) && velocity(next))
         return start(next, event.type !== "toggle");
       run(next, settlingMarkedLoop);
     },
@@ -458,7 +459,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       if (opening) return;
       if (waiting) return start(waiting.next, true, waiting.pass);
       const { state } = get();
-      if (state.kind !== "playing") return;
+      if (!velocity(state)) return;
       run(stopped);
       start(state, true);
     },
@@ -473,9 +474,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         if (opening !== id) return;
         opening = null;
         if (!waiting) return;
-        if (waiting.next.kind === "playing")
-          return start(waiting.next, false, waiting.pass);
-        run(waiting.next);
+        start(waiting.next, waiting.next.kind === "shuttle", waiting.pass);
       };
     },
     /** The project is closing: nothing pressed in it plays in the next one. */
@@ -498,8 +497,10 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     },
     /** Restores the speed from before a temporary shuttle, at the current playhead. */
     restoreSpeed(previous: TransportState) {
-      if (previous.kind !== "scrubbing") run(previous);
-      else transport.setMomentary(false);
+      if (previous.kind === "scrubbing") return transport.setMomentary(false);
+      if (!velocity(get().state) && velocity(previous))
+        return start(previous, true);
+      run(previous);
     },
     /**
      * Plays `first` to `end` and restores the playhead, or repeats while Loop is on.

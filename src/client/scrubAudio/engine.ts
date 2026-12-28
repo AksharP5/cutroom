@@ -49,7 +49,7 @@ declare global {
  * shows a file, whose sound plays straight from that file at unity gain, and otherwise the
  * timeline's.
  */
-export function startScrubAudio() {
+export function startScrubAudio(canScrubTimeline: () => boolean) {
   let audio: {
     context: AudioContext;
     node: AudioWorkletNode | null;
@@ -284,6 +284,11 @@ export function startScrubAudio() {
 
   function sync() {
     const { player: transport } = active();
+    // A drag or step still moves the picture. Never replay its sound later.
+    if (transport === timeline && !canScrubTimeline()) {
+      step = null;
+      return quiet();
+    }
     const { state, frame, fps, muted, volume } = transport.use.getState();
     if (audio?.gain) {
       const targetGain = muted ? 0 : Math.max(0, Math.min(1, volume));
