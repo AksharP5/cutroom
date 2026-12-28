@@ -54,6 +54,9 @@ export function createWorkspaceRoutes(options: {
   subscribeAnimationFeedback?: ReturnType<
     typeof createTimelineRoutes
   >["subscribeAnimationFeedback"];
+  subscribeHomeExports?: ReturnType<
+    typeof createHyperframesApi
+  >["subscribeHomeExports"];
   subscribeExports?: ReturnType<
     typeof createHyperframesApi
   >["subscribeExports"];
@@ -219,10 +222,17 @@ export function createWorkspaceRoutes(options: {
       const stop = options.projects.subscribeRegistry(() => {
         void stream.writeSSE({ event: "projects", data: "{}" }).catch(() => {});
       });
+      let stopExports: (() => void) | undefined;
       try {
         await stream.writeSSE({ event: "ready", data: "{}" });
+        stopExports = options.subscribeHomeExports?.((progress) => {
+          void stream
+            .writeSSE({ event: "exports", data: JSON.stringify(progress) })
+            .catch(() => {});
+        });
         await closed.promise;
       } finally {
+        stopExports?.();
         stop();
         clearInterval(heartbeat);
       }

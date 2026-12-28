@@ -45,7 +45,7 @@ import { FileDialog } from "./components/FileDialog";
 import { Logo } from "./components/Logo";
 import { MediaPanel } from "./components/MediaPanel";
 import { closeModal, Modal } from "./components/Modal";
-import { ProjectsHome } from "./components/ProjectsHome";
+import { followHomeExports, ProjectsHome } from "./components/ProjectsHome";
 import { homePath } from "./home";
 import { CopyButton } from "./components/CopyButton";
 import { ContextMenuHost, revealAction } from "./components/ContextMenu";
@@ -541,6 +541,7 @@ export function App() {
         if (projectListRequest.current === request) load();
       }, 100);
     });
+    const clearExports = home && followHomeExports(home);
     home?.listen("reconnected", load);
     load();
     // Home also catches up on outside work when the window is looked at again.
@@ -549,6 +550,7 @@ export function App() {
       showing = false;
       clearTimeout(timer);
       home?.close();
+      clearExports?.();
       window.removeEventListener("focus", load);
     };
   }, [projectId, known, loadProjects]);

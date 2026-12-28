@@ -20,6 +20,10 @@ type ResolveJobControl = {
 export function createResolveJobs(queue: ExportQueue) {
   const jobs = new Map<string, ResolveJob>();
   const running = new Map<string, ResolveJob>();
+  const listeners = new Set<() => void>();
+  const announce = () => {
+    for (const listener of listeners) listener();
+  };
   let closing = false;
   const prune = () => {
     for (const [id, { state }] of jobs) {
@@ -32,6 +36,11 @@ export function createResolveJobs(queue: ExportQueue) {
       projectId === undefined
         ? running.values().next().value
         : running.get(projectId),
+    running: () => [...running.values()].map(({ state }) => state),
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     get(jobId: string) {
       prune();
       return jobs.get(jobId);
@@ -103,6 +112,7 @@ export function createResolveJobs(queue: ExportQueue) {
           state.finishedAt = Date.now();
           running.delete(projectId);
           turn.release();
+          announce();
         }
       })();
       // MCP callers poll state. The dialog still awaits the same job's final package.
@@ -118,6 +128,7 @@ export function createResolveJobs(queue: ExportQueue) {
       };
       jobs.set(state.jobId, job);
       running.set(projectId, job);
+      announce();
       return job;
     },
     async close() {

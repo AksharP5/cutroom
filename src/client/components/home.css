@@ -156,6 +156,24 @@
   color: var(--text-tertiary);
   white-space: nowrap;
 }
+.home-export {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.home-export-active {
+  color: var(--text-primary);
+}
+.home-export-meter {
+  width: 12px;
+  height: 12px;
+  margin: 1px;
+  background-color: color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 50%;
+  mask-image: radial-gradient(circle closest-side, transparent 60%, black 70%);
+}
 .home-path,
 .home-unreadable {
   min-width: 0;
