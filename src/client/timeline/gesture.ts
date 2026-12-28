@@ -29,7 +29,7 @@ import {
   MIN_PLAYBACK_RATE,
 } from "@hyperframes/parsers/media-duration";
 import type { MediaDrag } from "./mediaDrag";
-import { CLIP_GAP, CLIP_GAP_MIN_WIDTH } from "./math";
+import { CLIP_EDGE_MIN_WIDTH, CLIP_GAP, CLIP_GAP_MIN_WIDTH } from "./math";
 import { sourceUrl } from "../../shared/media";
 import type {
   Clip,
@@ -268,7 +268,7 @@ export function intentAt(
     return { kind: "speed", clipId: clip.id, index: hit.speed.point };
   const reach = Math.min(EDGE_PX, width / 3);
   const edge = x < reach ? "start" : x >= width - reach ? "end" : null;
-  if (tool === "pointer" && edge)
+  if (tool === "pointer" && edge && width >= CLIP_EDGE_MIN_WIDTH)
     return {
       kind: "trim",
       clipId: clip.id,
@@ -282,14 +282,13 @@ export function intentAt(
     return hit.mix === "gain"
       ? { kind: "gain", clipId: clip.id, alone }
       : { kind: "fade", clipId: clip.id, edge: hit.mix };
+  if (tool === "pointer") return { kind: "move", clipId: clip.id, alone };
   if (!edge)
-    return tool === "pointer"
-      ? { kind: "move", clipId: clip.id, alone }
-      : hit.strip
-        ? { kind: "slide", clipId: clip.id }
-        : clip.mediaStart === null
-          ? null
-          : { kind: "slip", clipId: clip.id };
+    return hit.strip
+      ? { kind: "slide", clipId: clip.id }
+      : clip.mediaStart === null
+        ? null
+        : { kind: "slip", clipId: clip.id };
   const cut = edge === "start" ? clip.start : clipEnd(clip);
   const neighbour = timeline.clips.find(
     (other) =>

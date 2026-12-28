@@ -678,6 +678,13 @@ test("a press means move, resize, ripple, roll, slip, slide, or razor by tool an
   expect(
     intentAt("pointer", timeline, { clip: b, x: 6, width: 12 }),
   ).toMatchObject({ kind: "move" });
+  const tiny = { clip: b, x: 0, width: 2 };
+  expect(intentAt("pointer", timeline, tiny)).toMatchObject({ kind: "move" });
+  expect(intentAt("trim", timeline, tiny)).toEqual({
+    kind: "roll",
+    left: "a",
+    right: "b",
+  });
   // Clips on a locked track start nothing.
   expect(
     intentAt("pointer", sequence([{ index: 0, locked: true }]), hit(b, 100)),
