@@ -189,14 +189,12 @@ test("accepting a review note leaves another MCP session's edits pending", async
   const other = new Client({ name: "reply-test", version: "1" });
   try {
     await other.connect(new StreamableHTTPClientTransport(mcp.endpoint));
-    const { id: noteId } = z
-      .object({ id: z.string() })
-      .parse(
-        await mcp.result("review_add", {
-          body: "Rename the headline",
-          time: 0,
-        }),
-      );
+    const { id: noteId } = z.object({ id: z.string() }).parse(
+      await mcp.result("review_add", {
+        body: "Rename the headline",
+        time: 0,
+      }),
+    );
     await mcp.result("review_claim", { noteId });
     for (const [client, clipId] of [
       [mcp.client, "headline"],
