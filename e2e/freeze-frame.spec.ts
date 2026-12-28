@@ -161,9 +161,8 @@ test("freeze holds the selected source frame across linked picture and sound, an
     "assets/freeze/export",
     basename(asset),
   );
-  const exportPng = await readFile(exportAsset);
+  await expect(readFile(exportAsset)).rejects.toMatchObject({ code: "ENOENT" });
   expect(png.subarray(1, 4).toString()).toBe("PNG");
-  expect(exportPng.subarray(1, 4).toString()).toBe("PNG");
   // The stored in-point preserves the exact source line at the new edge.
   const tails = clips.filter((clip) => clip.start === 73);
   expect(tails).toHaveLength(2);
@@ -213,18 +212,9 @@ test("freeze holds the selected source frame across linked picture and sound, an
       ),
     )
     .toBe(false);
-  await expect
-    .poll(() =>
-      readFile(exportAsset).then(
-        () => true,
-        () => false,
-      ),
-    )
-    .toBe(false);
   await page.keyboard.press("Control+Shift+z");
   await expect.poll(async () => (await read()).clips).toEqual(clips);
   expect(await readFile(asset)).toEqual(png);
-  expect(await readFile(exportAsset)).toEqual(exportPng);
 });
 
 async function connectMcp(baseURL: string) {

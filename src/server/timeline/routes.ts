@@ -1118,17 +1118,7 @@ export function createTimelineRoutes(
       [...freezes.values()],
       lengths,
     );
-    const generated = new Map(
-      frozen.map(({ frame, exportPath }) => [frame.path, exportPath]),
-    );
     const freezeExports = new Map<string, string>();
-    for (const { frame, exportPath } of frozen) {
-      if (exportPath)
-        freezeExports.set(
-          sourceUrl(composition, frame.path),
-          sourceUrl(composition, exportPath),
-        );
-    }
     const imageSources = new Set(
       batch.commands.flatMap((command) =>
         command.type === "insert" && command.clip.kind === "image"
@@ -1138,20 +1128,15 @@ export function createTimelineRoutes(
     );
     for (const src of imageSources) {
       const local = localMediaPath(composition, src);
-      if (local === null) continue;
-      // Generated files are published by this batch. Existing aliases resolve to the same pair.
-      const path = generated.has(local)
-        ? local
-        : await canonicalAssetPath(project, local);
+      if (local === null || freezes.has(local)) continue;
+      const path = await canonicalAssetPath(project, local);
       if (isFreezeExport(local) || (path !== null && isFreezeExport(path)))
         throw new TimelineError(
           "unsupported",
           "Insert the freeze frame from Media to keep its preview and export together.",
         );
       if (path === null) continue;
-      const exported = generated.has(path)
-        ? generated.get(path)
-        : (await freezeCompanion(project, path))?.path;
+      const exported = (await freezeCompanion(project, path))?.path;
       if (exported) freezeExports.set(src, sourceUrl(composition, exported));
     }
     const readBack = {
