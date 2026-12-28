@@ -226,7 +226,7 @@
   background: var(--line);
 }
 /* Keep times in one column and give the rest of the row to the passage. */
-.context-menu[data-timed][data-search] {
+.context-menu[data-timed] {
   scrollbar-gutter: stable;
   width: 360px;
 }
@@ -238,6 +238,21 @@
   color: var(--text-secondary);
   font: var(--weight-regular) var(--type-xs) / 1 var(--font-num);
   font-variant-numeric: tabular-nums;
+}
+.context-menu-label:has(.context-menu-before, .context-menu-after) {
+  font-weight: var(--weight-semibold);
+}
+.context-menu-before,
+.context-menu-after {
+  color: var(--text-tertiary);
+  font-weight: var(--weight-regular);
+}
+.context-menu-before {
+  display: inline-block;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 .context-menu-label mark {
   color: var(--text-primary);

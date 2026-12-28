@@ -19,8 +19,8 @@ export type MenuCommand = (
   radio?: boolean;
   /** A small picture of what the row does, before its label. */
   glyph?: ReactNode;
-  /** A source time beside a passage. Both the time and the full text can be searched. */
-  timecode?: string;
+  /** The time and the hidden text are searchable. Adjacent words help identify the passage. */
+  passage?: { timecode: string; before?: string; after?: string };
   /** Keep bulk actions out of the results that Enter can run. */
   searchable?: boolean;
 };
