@@ -201,6 +201,7 @@
   position: absolute;
   container: edit-start / size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
   justify-items: center;
   gap: var(--space-2);
@@ -212,6 +213,16 @@
   border-radius: var(--radius-panel);
   outline: var(--stroke-hair) solid var(--selection);
   outline-offset: -1px;
+}
+.edit-start[data-dropping] .edit-start-frame {
+  pointer-events: none;
+  background: color-mix(in srgb, var(--selection) 6%, transparent);
+}
+.edit-start-name {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .edit-start-mark {
   width: 40px;
@@ -255,7 +266,7 @@
   }
 }
 @container edit-start (height < 150px) {
-  .edit-start h2 {
+  .edit-start:not([data-dropping]) h2 {
     display: none;
   }
   .edit-start-actions {

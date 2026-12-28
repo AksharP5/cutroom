@@ -55,6 +55,7 @@ import {
 } from "./pieces";
 import { ownerMark } from "../unfinished";
 import { startMediaWorker } from "./process";
+import { writeMediaProbe } from "./probe";
 import { probeNvenc } from "../hyperframes/nvenc";
 import type { z } from "zod";
 
@@ -456,8 +457,6 @@ export function createMediaService(
       running.set(job, task);
     }
   };
-  const workerUrl =
-    options.workerUrl ?? new URL("./worker.ts", import.meta.url);
   /** Lets the requests waiting for a piece, or for any piece, go on. */
   const settle = (work: ProxyWork, piece: number | "first", error?: Error) => {
     for (const waiter of work.waiters.get(piece) ?? [])
@@ -602,7 +601,7 @@ export function createMediaService(
           encoder: work.encoder,
           proxy,
         },
-        workerUrl,
+        options.workerUrl,
         options.stopTimeoutMs ?? 1000,
         (event) => {
           if (event.type !== "piece") return;
@@ -961,6 +960,12 @@ export function createMediaService(
               (kind === "probe" &&
                 (await footageHeader(source).catch(() => null))) ||
               undefined;
+            if (machine.state.status !== "running") return tiles;
+            // ffprobe already finished. Packaging its small header needs no new process.
+            if (header && !options.workerUrl) {
+              await writeMediaProbe(made, header);
+              return tiles;
+            }
             const worker = startMediaWorker(
               {
                 kind,
@@ -976,7 +981,7 @@ export function createMediaService(
                 ramp: ramp && { run: ramp.run, frames: ramp.frames },
                 sheet,
               },
-              workerUrl,
+              options.workerUrl,
               options.stopTimeoutMs ?? 1000,
               (event) => {
                 if (event.type === "tiles") tiles = event.count;
@@ -995,6 +1000,11 @@ export function createMediaService(
               if (kind === "filmstrip" || kind === "scrub")
                 await yieldToViewer(worker);
               else await worker.done;
+              if (
+                (kind === "frame" || kind === "thumbnail") &&
+                !(await Bun.file(join(made, mediaArtifacts[kind])).exists())
+              )
+                throw new Error("No video frame exists at that time.");
             } finally {
               cancels.delete(worker.cancel);
             }

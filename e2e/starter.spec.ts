@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { expect, test } from "./fixtures";
 import { createEmptyProject } from "./empty-project";
 import { startMediaDrag } from "./media-drag";
@@ -48,6 +50,75 @@ test("a new project opens on an empty V1 and A1, and its first clip sets the len
       await (await request.get(`${route}/timeline`)).json(),
     ).timeline.duration,
   ).toBe(60);
+});
+
+test("the empty viewer takes a first clip with its sound, and Escape leaves it empty", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const project = await createEmptyProject(page, baseURL, {
+    name: "Opening shot",
+  });
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=640x360:r=30:d=1",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=duration=1",
+    "-c:v",
+    "libvpx",
+    "-deadline",
+    "realtime",
+    "-c:a",
+    "libopus",
+    join(project.path, "Opening.webm"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  const viewer = page.getByRole("region", { name: "Start", exact: true });
+  const heading = viewer.getByRole("heading");
+  await expect(heading).toHaveText("Start your timeline");
+  await page.getByRole("button", { name: "Left panel", exact: true }).click();
+  await viewer.getByRole("button", { name: "Show media" }).click();
+  const row = page.locator(".media-row", { hasText: "Opening.webm" });
+  await expect(row).toBeFocused();
+  const drag = async () => {
+    await startMediaDrag(page, row);
+    const box = (await viewer.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, {
+      steps: 6,
+    });
+    await expect(heading).toHaveText("Add to timeline");
+  };
+  await drag();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(heading).toHaveText("Start your timeline");
+  await drag();
+  await page.mouse.up();
+  await expect(viewer).toHaveCount(0);
+  await expect(page.getByText(/Match video format/)).toBeVisible();
+  const clips = async () =>
+    TimelineViewSchema.parse(
+      await (
+        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+      ).json(),
+    ).timeline.clips;
+  const [picture, sound] = await clips();
+  expect(picture).toMatchObject({
+    kind: "video",
+    start: 0,
+    link: expect.any(String),
+  });
+  expect(sound).toMatchObject({ kind: "audio", start: 0, link: picture!.link });
+  await page.keyboard.press("Control+z");
+  await expect(heading).toHaveText("Start your timeline");
+  await expect.poll(clips).toEqual([]);
 });
 
 test("the first clip starts the video wherever it is dropped, unless snapping is off", async ({

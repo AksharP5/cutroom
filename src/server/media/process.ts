@@ -1,14 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { hasCode } from "../../local/mediaImport";
-import { tiedBun } from "../tied";
+import { tied, tiedBun } from "../tied";
+import { frameCommand } from "./thumbnail";
 import { MediaEventSchema } from "./protocol";
 import type { MediaTask, TranscribeTask } from "./protocol";
 import type { z } from "zod";
 
 export function startMediaWorker(
   task: MediaTask | TranscribeTask,
-  workerUrl: URL,
+  workerUrl: URL | undefined,
   stopTimeoutMs: number,
   /** Progress, each piece of an editing proxy as it is made, and a filmstrip sheet's tiles. */
   onEvent: (
@@ -18,9 +19,22 @@ export function startMediaWorker(
     >,
   ) => void = () => {},
 ) {
-  const child = Bun.spawn([...tiedBun, fileURLToPath(workerUrl)], {
+  // A single JPEG has no progress or intermediate tasks. Keep the same process
+  // group and parent-death handling, without loading the whole media worker.
+  const still =
+    !workerUrl &&
+    "kind" in task &&
+    (task.kind === "frame" || task.kind === "thumbnail");
+  const command = still
+    ? tied(frameCommand(task))
+    : [
+        ...tiedBun,
+        fileURLToPath(workerUrl ?? new URL("./worker.ts", import.meta.url)),
+      ];
+  const child = Bun.spawn(command, {
+    cwd: still ? task.directory : undefined,
     // Bun owns a Blob's write, so a worker stopped before it reads a long proxy plan cannot fail the server.
-    stdin: new Blob([JSON.stringify(task)]),
+    stdin: still ? "ignore" : new Blob([JSON.stringify(task)]),
     stdout: "pipe",
     stderr: "pipe",
     detached: process.platform !== "win32",
@@ -131,6 +145,7 @@ export function startMediaWorker(
               raw.trim() ||
               `Media worker exited with code ${code}.`,
           );
+        if (still) return;
         if (!outcome) throw new Error("The media worker reported no outcome.");
         if (outcome.type === "error") throw new Error(outcome.error);
       } finally {

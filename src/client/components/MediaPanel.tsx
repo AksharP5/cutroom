@@ -732,23 +732,23 @@ export function MediaPanel({
   const panel = useRef<HTMLElement>(null);
   // Its panel key lands on the list's current file, or on Import while there is none.
   // A hidden Media shows first, so its key always lands on a visible row.
-  const reveal = () =>
-    flushSync(() =>
+  const reveal = (tab: "media" | "library") =>
+    flushSync(() => {
       useWorkspace.setState((state) =>
         state.leftLayout === "focus"
           ? { left: true, leftPanel: "media" }
           : { left: true },
-      ),
-    );
+      );
+      if (tab === "library") openLibrary();
+      else setView("media");
+    });
   useKeymap({
     viewActiveWindowSelectionEffects: () => {
-      reveal();
-      openLibrary();
+      reveal("library");
       setLibraryFocus((count) => count + 1);
     },
     viewActiveWindowSelectionMediaPoolClips: () => {
-      reveal();
-      if (showing === "library") setView("media");
+      reveal("media");
       focusMediaRow(
         panel.current?.querySelector<HTMLElement>('.media-row[tabindex="0"]') ??
           search.current ??
@@ -1057,7 +1057,7 @@ export function MediaPanel({
   ) {
     const tell = (text: string) => {
       setMessage(text);
-      if (text && place) reveal();
+      if (text && place) reveal("media");
     };
     const files = [...(list ?? [])];
     const unsupported = files.filter((file) => !importable(file.name));
