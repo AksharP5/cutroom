@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { rename, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -72,6 +72,47 @@ async function openTone(
 const context = (page: Page) =>
   page.evaluate(() => window.cutroomScrubAudio!.context());
 
+async function step(page: Page, frame: number) {
+  await seekFrame(page, frame - 1);
+  await page.getByRole("region", { name: "Viewer" }).click();
+  await probe(page);
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(120);
+  return probe(page);
+}
+
+test("frame steps use a replacement recording with the same size and modification time", async ({
+  page,
+  request,
+}) => {
+  const project = await openTone(page, request, "Replacement", {
+    duration: 4,
+    more: async (directory) => {
+      const original = join(directory, "tone.wav");
+      const louder = join(directory, "louder.wav");
+      await promisify(execFile)("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        original,
+        "-af",
+        "volume=5",
+        louder,
+      ]);
+      const date = new Date("2026-01-01T00:00:00Z");
+      for (const file of [original, louder]) await utimes(file, date, date);
+      expect((await stat(louder)).size).toBe((await stat(original)).size);
+    },
+  });
+  const peak = async () => (await step(page, 9))?.peak ?? 0;
+  await expect.poll(peak).toBeCloseTo(0.125, 2);
+  await rename(
+    join(project.path, "louder.wav"),
+    join(project.path, "tone.wav"),
+  );
+  await expect.poll(peak).toBeCloseTo(0.625, 2);
+});
+
 test("frame steps hear the same source frame on every loop", async ({
   page,
   request,
@@ -80,19 +121,11 @@ test("frame steps hear the same source frame on every loop", async ({
     duration: 4,
     sourceDuration: 1,
   });
-  const step = async (frame: number) => {
-    await seekFrame(page, frame - 1);
-    await page.getByRole("region", { name: "Viewer" }).click();
-    await probe(page);
-    await page.keyboard.press("ArrowRight");
-    await page.waitForTimeout(120);
-    return probe(page);
-  };
   await expect
-    .poll(async () => (await step(8))?.peak ?? 0)
+    .poll(async () => (await step(page, 8))?.peak ?? 0)
     .toBeGreaterThan(0.05);
   for (const frame of [38, 68, 98]) {
-    const result = await step(frame);
+    const result = await step(page, frame);
     expect(result?.peak).toBeGreaterThan(0.05);
     expect([result?.low, result?.high]).toEqual([12_800, 14_399]);
   }

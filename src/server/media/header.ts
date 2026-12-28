@@ -2,7 +2,8 @@ import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
-import { fileFingerprint, isMkvRecording } from "../../shared/media";
+import { isMkvRecording } from "../../shared/media";
+import { mediaVersion } from "./cacheKeys";
 import { localMediaFormats } from "./input";
 
 /** ffprobe reads only headers; a file that takes longer is on a stalled disk or malformed. */
@@ -112,7 +113,7 @@ async function read(ffprobe: string, path: string): Promise<Header | null> {
  */
 async function readMediaHeader(path: string) {
   const info = await stat(path);
-  const version = `${fileFingerprint(path, info)}:${info.ino}:${info.ctimeMs}`;
+  const version = mediaVersion(path, info);
   const known = headers.get(path);
   if (known?.version === version) return known.read;
   const ffprobe = findFfBinary("ffprobe", { configuredMustExist: true });

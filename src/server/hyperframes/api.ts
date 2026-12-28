@@ -2,13 +2,13 @@ import { prepareMatteExport } from "../matte/export";
 import type { MatteService } from "../matte/service";
 import { clipBackground, cutoutWait } from "../../shared/matte";
 import {
-  fileFingerprint,
   inMediaTrash,
   isFreezeExport,
   isMediaItem,
   isMkvRecording,
   localMediaPath,
 } from "../../shared/media";
+import { mediaVersion } from "../media/cacheKeys";
 import { PROJECT_DOCUMENT_PATH } from "../../shared/project";
 import { AGENT_HEADER } from "../../shared/review";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -3617,7 +3617,7 @@ export function createHyperframesApi(
               if (unavailableProjectFile(error)) return null;
               throw error;
             });
-          return [path, info?.isFile() ? fileFingerprint(path, info) : null];
+          return [path, info?.isFile() ? mediaVersion(path, info) : null];
         }),
       ),
     );

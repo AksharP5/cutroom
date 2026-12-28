@@ -7,12 +7,12 @@ import type { FootageColour } from "../../shared/pipeline";
 import type { Project } from "../../shared/project";
 import {
   FOOTAGE_PIXEL_LIMIT,
-  fileFingerprint,
   isWebAddress,
   localMediaPath,
   makesProxy,
   mediaKind,
 } from "../../shared/media";
+import { mediaVersion } from "../media/cacheKeys";
 import type { MediaFileDetails } from "../../shared/media";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
@@ -179,8 +179,7 @@ async function probeFile(
   if (path === null) return null;
   const info = await stat(path).catch(() => null);
   if (!info?.isFile()) return null;
-  // Inode and change time catch a same-size replacement that kept the old modification time.
-  const version = `${fileFingerprint(path, info)}:${info.ino}:${info.ctimeMs}`;
+  const version = mediaVersion(path, info);
   let cached = probes.get(path);
   if (cached?.version !== version) {
     if (!ffprobe) return { bytes: info.size, result: Promise.resolve(null) };

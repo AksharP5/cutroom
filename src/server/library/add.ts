@@ -6,7 +6,8 @@ import { z } from "zod";
 import { HttpError } from "../../shared/errors";
 import { COMPONENT_SECONDS, libraryTitle } from "../../shared/library";
 import type { LibraryAdd, LibraryAdded } from "../../shared/library";
-import { fileFingerprint, sourceUrl } from "../../shared/media";
+import { sourceUrl } from "../../shared/media";
+import { mediaVersion } from "../media/cacheKeys";
 import type { Project } from "../../shared/project";
 import { applyAll, randomClipId, toFrames } from "../../shared/timeline/apply";
 import { TimelineError } from "../../shared/timeline/errors";
@@ -503,7 +504,7 @@ export async function addLibraryItem({
             await Promise.all(
               [...placedFiles].map(async (path) => [
                 path,
-                fileFingerprint(
+                mediaVersion(
                   path,
                   await stat(
                     await projectWritePath(project, path, {
