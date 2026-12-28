@@ -15,8 +15,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { ActiveWorkSchema, describeWork } from "../shared/activeWork";
-import type { ActiveWork } from "../shared/activeWork";
+import { WorkStatusSchema, updateWaitReason } from "../shared/activeWork";
 import { compareBaseVersion, parseBaseVersion } from "../shared/version";
 import {
   activateInstallVersion,
@@ -37,6 +36,9 @@ const DEFAULT_STALE_TEMP_MAX_AGE_MS = 10 * 60 * 1000;
 
 const STABLE_RELEASE_VERSION = /^v?(\d+\.\d+\.\d+)$/;
 const SHA256_LINE = /^([0-9a-fA-F]{64})\s+\*?([^\r\n]+)$/;
+
+export type RestartResult =
+  { ok: true } | { ok: false; reason: string; waiting?: boolean };
 
 export interface DesktopUpdateState {
   supported: boolean;
@@ -78,8 +80,6 @@ const ReleaseResponseSchema = z.object({
   assets: z.array(ReleaseAssetSchema),
 });
 
-const StatusSchema = z.object({ activeWork: ActiveWorkSchema });
-
 /**
  * Only stable X.Y.Z releases with a strictly higher base version than the current
  * build qualify as updates. A main build such as 0.1.2-main.dd619409 stays put
@@ -111,14 +111,6 @@ export function parseSha256Checksum(
   throw new Error(`Checksum file does not contain ${expectedFilename}.`);
 }
 
-/** Without an answer the server may be busy, so the update waits. */
-export const waitBeforeUpdating = (work?: ActiveWork) => {
-  const running = work && describeWork(work);
-  return running
-    ? `Wait for ${running} to finish before updating.`
-    : "Could not confirm Cutroom is idle. Wait a moment and try again.";
-};
-
 /** Why an update must wait, or null when the server is idle. */
 export async function checkServerBusy(
   baseUrl: string,
@@ -132,9 +124,7 @@ export async function checkServerBusy(
   )
     .then((response) => (response.ok ? response.json() : undefined))
     .catch(() => undefined);
-  const { data } = StatusSchema.safeParse(body);
-  if (data && !describeWork(data.activeWork)) return null;
-  return waitBeforeUpdating(data?.activeWork);
+  return updateWaitReason(WorkStatusSchema.safeParse(body).data?.activeWork);
 }
 
 function assertAllowedDownloadUrl(rawUrl: string, allowLoopbackHttp: boolean) {
