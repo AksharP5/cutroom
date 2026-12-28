@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { ArrowUp, File, Folder, FolderOpen } from "@phosphor-icons/react";
 import { z } from "zod";
 import { api } from "../api";
+import { listStep } from "../home";
+import { focusByKeyboard } from "../keymap";
 import { closeModal, Modal } from "./Modal";
 
 const directorySchema = z.object({
@@ -31,6 +34,45 @@ const actions = {
   file: "Attach file",
   directory: "Open this folder",
 } as const;
+
+function navigateFiles(event: KeyboardEvent<HTMLDivElement>) {
+  const row = event.target;
+  if (
+    !(row instanceof HTMLButtonElement) ||
+    event.key === "Tab" ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey
+  )
+    return;
+  const list = event.currentTarget;
+  if (event.key === "Enter" || event.key === " ") {
+    const box = row.getBoundingClientRect();
+    const view = list.getBoundingClientRect();
+    if (box.bottom <= view.top || box.top >= view.bottom) {
+      event.preventDefault();
+      row.scrollIntoView({ block: "nearest" });
+    }
+    return;
+  }
+  const rows = [...list.querySelectorAll("button")];
+  const index = rows.indexOf(row);
+  let next = listStep(event.key, index, rows.length);
+  if (event.key === "PageDown" || event.key === "PageUp") {
+    const step = Math.max(
+      1,
+      Math.floor(list.clientHeight / row.offsetHeight) - 1,
+    );
+    next =
+      event.key === "PageDown"
+        ? Math.min(index + step, rows.length - 1)
+        : Math.max(index - step, 0);
+  }
+  if (next === null) return;
+  event.preventDefault();
+  focusByKeyboard(rows[next]);
+  rows[next].scrollIntoView({ block: "nearest" });
+}
 
 export function FileDialog({
   initialPath,
@@ -134,8 +176,20 @@ export function FileDialog({
       </form>
       <div
         className="file-list"
+        role="group"
         aria-label="Files and folders"
         aria-busy={!current}
+        onFocus={(event) => {
+          const row = event.target;
+          if (!(row instanceof HTMLButtonElement) || row.tabIndex === 0) return;
+          // Move the list's only Tab stop without rendering thousands of files per key.
+          const previous = event.currentTarget.querySelector<HTMLButtonElement>(
+            'button[tabindex="0"]',
+          );
+          if (previous) previous.tabIndex = -1;
+          row.tabIndex = 0;
+        }}
+        onKeyDown={navigateFiles}
       >
         {editing ? (
           <p className="quiet-message">Press Enter to browse this folder.</p>
@@ -159,13 +213,16 @@ export function FileDialog({
             {rows.map((entry) => (
               <button
                 key={entry.path}
+                tabIndex={entry === entries?.[0] ? 0 : -1}
                 aria-pressed={
                   entry.directory ? undefined : selected === entry.path
                 }
                 className={`file-row ${selected === entry.path ? "selected" : ""}`}
-                onClick={() =>
-                  entry.directory ? browse(entry.path) : setSelected(entry.path)
-                }
+                onClick={(event) => {
+                  if (!entry.directory) return setSelected(entry.path);
+                  browse(entry.path);
+                  if (event.detail === 0) focusByKeyboard(pathField.current);
+                }}
                 onDoubleClick={() => !entry.directory && onSelect(entry.path)}
               >
                 {entry.directory ? <Folder size={18} /> : <File size={18} />}

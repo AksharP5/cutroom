@@ -276,6 +276,66 @@ test("folder navigation cannot attach a file from the previous listing", async (
   }
 });
 
+test("the file picker follows the keyboard and keeps one Tab stop in a long folder", async ({
+  page,
+  request,
+}) => {
+  await localAgent(page);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Shot list" },
+      })
+    ).json(),
+  );
+  const folder = join(project.path, "Notes");
+  await mkdir(folder);
+  await Promise.all(
+    Array.from({ length: 80 }, (_, i) =>
+      writeFile(join(folder, `Shot ${i + 1}.txt`), "Notes"),
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page
+    .getByRole("button", { name: "Attach a file", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const path = dialog.getByLabel("Folder path", { exact: true });
+  await path.fill(folder);
+  await path.press("Enter");
+  const first = dialog.getByRole("button", { name: /^Shot 1\.txt/ });
+  const last = dialog.getByRole("button", { name: /^Shot 80\.txt/ });
+  const attach = dialog.getByRole("button", {
+    name: "Attach file",
+    exact: true,
+  });
+  await expect(first).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+
+  // A wheel scroll can leave focus on a file the user can no longer see.
+  await first.hover();
+  await expect(last).not.toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(last).toBeInViewport();
+  await expect(attach).toBeDisabled();
+
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(attach).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Remove Shot 79.txt" }),
+  ).toBeVisible();
+});
+
 test("Footage keeps a file's script selected through a cut and restore", async ({
   page,
   request,
