@@ -1040,12 +1040,16 @@ export function createMcpHttpHandler(
           : undefined;
       const messages = [parsedBody].flat();
       const requested = messages.filter(isJSONRPCRequest);
-      // The library would answer only the newer of two calls that share an id.
-      if (requested.some(({ id }) => current.calls.has(id)))
-        return new Response("A call with this id is still running.", {
-          status: 400,
-        });
+      // Reserve each id before dispatch. A collision within the batch must
+      // reject every call before any of them can edit a project.
       for (const { id } of requested) {
+        if (current.calls.has(id))
+          return new Response(
+            "A call with this id is already running or in this batch.",
+            {
+              status: 400,
+            },
+          );
         ids.push(id);
         current.calls.set(id, {
           end: ended.resolve,

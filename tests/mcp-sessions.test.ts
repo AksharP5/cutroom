@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
+import { projectFixture } from "./project-fixture";
 
 const idle = 30 * 60 * 1000;
 function manualClock() {
@@ -268,6 +269,32 @@ test("a call that reuses a running call's id is refused, and cancelling ends the
   } finally {
     await client.close();
     await handler.dispose();
+  }
+});
+
+test("a duplicate id rejects the entire batch without writing or reserving the id", async () => {
+  const f = await projectFixture();
+  const handler = createMcpHttpHandler({
+    fetch: (url, init) => f.app.request(url, init),
+  });
+  const { client, id } = await connect(handler);
+  const create = (name: string) => ({
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: { name: "project_create", arguments: { name } },
+  });
+  const post = (body: object) =>
+    handler(new Request(request(id), { body: JSON.stringify(body) }));
+  try {
+    expect((await post([create("Alpha"), create("Beta")])).status).toBe(400);
+    expect(await f.store.list()).toHaveLength(0);
+    expect((await post(create("Gamma"))).status).toBe(200);
+    expect((await f.store.list()).map((p) => p.name)).toEqual(["Gamma"]);
+  } finally {
+    await client.close();
+    await handler.dispose();
+    await f.close();
   }
 });
 
