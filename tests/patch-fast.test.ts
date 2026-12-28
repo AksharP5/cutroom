@@ -466,23 +466,23 @@ test("selective undo (reverseComposition) reverses independent edits cleanly wit
   );
 });
 
-test("CRLF-authored media joining a managed audio group preserves exact ensureHfIds identity", () => {
-  const crlfHtml = [
-    "<!doctype html>",
-    "<html><head></head><body>",
-    '<main id="main" data-composition-id="main" data-width="1920" data-height="1080" data-duration="5" data-fps="30">',
-    '  <audio id="a1" src="voice.wav" style="opacity: 1;\r\n  display: block" data-start="0" data-duration="5" data-media-start="0" data-track-index="0"></audio>',
-    "</main></body></html>",
-    "",
-  ].join("\r\n");
-  const expectedId = parseComposition(
-    ensureHfIds(crlfHtml),
-    emptyTimelineSettings(),
-  ).elements.get("a1")!.attrs["data-hf-id"];
-  expect(expectedId).toBeTruthy();
+test.each(["LF", "CRLF"])(
+  "the mixer and saved edits preserve HyperFrames IDs on %s input",
+  (format) => {
+    const source = page(
+      '<audio id="a1" src="voice.wav" style="opacity: 1;\n  display: block" data-start="0" data-duration="5" data-media-start="0" data-track-index="0"></audio>',
+    ).replaceAll("\n", format === "CRLF" ? "\r\n" : "\n");
+    const settings = emptyTimelineSettings();
+    const id = (parsed: ParsedComposition) =>
+      parsed.elements.get("a1")!.attrs["data-hf-id"];
+    const expected = id(parseComposition(ensureHfIds(source), settings));
+    expect(expected).toBeTruthy();
+    const mixed = applyTrackMix(parseComposition(source, settings));
+    expect(id(parseComposition(mixed, settings))).toBe(expected);
 
-  const { readBack } = runEdit(crlfHtml, emptyTimelineSettings(), [
-    { type: "setTrack", index: 0, volume: 0.6 },
-  ]);
-  expect(readBack.elements.get("a1")!.attrs["data-hf-id"]).toBe(expectedId);
-});
+    const { readBack } = runEdit(source, settings, [
+      { type: "setTrack", index: 0, volume: 0.6 },
+    ]);
+    expect(id(readBack)).toBe(expected);
+  },
+);
