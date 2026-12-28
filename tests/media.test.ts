@@ -1673,6 +1673,41 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(levels.peak(1.5, 2)).toBeLessThan(-90);
       expect(levels.peak(2, 2.01)).toBeGreaterThan(-30);
 
+      // Start the same mic half a second after the camera. Copying packets
+      // alone plays straight through both dropouts in Chromium.
+      const delayed = "late-dropouts.mkv";
+      await ffmpeg([
+        ...picture,
+        ...["-itsoffset", "0.5", "-i", join(project.path, "dropouts.mkv")],
+        ...["-map", "0:v", "-map", "1:a", ...h264, "-c:a", "copy"],
+        join(project.path, delayed),
+      ]);
+      const movie = await media.playbackCopy(project, delayed);
+      expect(
+        (await samples(movie!)).equals(
+          Buffer.concat([Buffer.alloc(at(50)), expected]),
+        ),
+      ).toBe(true);
+      const lateScrub = await pcmOf(media, project, delayed);
+      expect(
+        lateScrub.bytes.equals(
+          Buffer.concat([Buffer.alloc(48000), scrub.bytes]),
+        ),
+      ).toBe(true);
+      const part = await decodeSoundPart(
+        join(project.path, delayed),
+        { start: 92_000, length: 12_000 },
+        new AbortController().signal,
+        false,
+      );
+      expect(lateScrub.bytes.subarray(92_000, 104_000).equals(part)).toBe(true);
+      const lateLevels = await readLevels(
+        (await audioArtifact(media, project, delayed, "peaks")).file,
+      );
+      expect(lateLevels.peak(1, 1.02)).toBeLessThan(-90);
+      expect(lateLevels.peak(2, 2.5)).toBeLessThan(-90);
+      expect(lateLevels.peak(2.5, 2.51)).toBeGreaterThan(-30);
+
       // Uneven packet times alone must not add silence or discard real samples.
       expect(
         (await samples(await copyOf("jitter.mkv"))).equals(recording),

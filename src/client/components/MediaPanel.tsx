@@ -14,6 +14,7 @@ import {
   MediaTrashSchema,
   isHeic,
   isMediaItem,
+  isMkvRecording,
   mediaKind,
   mediaKinds,
   mediaSearch,
@@ -589,7 +590,7 @@ function MediaRow({
     >
       <span className="media-thumb" aria-hidden="true">
         {video &&
-          (needsVideoProxy(video.codec) ? (
+          (needsVideoProxy(video.codec) || isMkvRecording(path) ? (
             <VideoFrameThumbnail key={thumbnail} url={thumbnail} />
           ) : (
             <video src={`${src}#t=0.1`} preload="metadata" muted playsInline />

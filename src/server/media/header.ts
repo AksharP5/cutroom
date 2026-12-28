@@ -1,7 +1,8 @@
 import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
-import { fileFingerprint } from "../../shared/media";
+import { fileFingerprint, isMkvRecording } from "../../shared/media";
 import { localMediaFormats } from "./input";
 
 /** ffprobe reads only headers; a file that takes longer is on a stalled disk or malformed. */
@@ -25,8 +26,49 @@ const FORMATS = [
 const FormatSchema = z.object({
   format: z.object({ format_name: z.string() }),
 });
+const RecordingSchema = FormatSchema.extend({
+  streams: z
+    .array(
+      z.object({
+        codec_type: z.string().optional(),
+        codec_name: z.string().optional(),
+        start_time: z.string().optional(),
+        color_transfer: z.string().optional(),
+        disposition: z
+          .object({ attached_pic: z.number().optional() })
+          .optional(),
+      }),
+    )
+    .optional(),
+});
+const copyableAudio = new Set<string>([
+  ...WAV_CODECS,
+  "aac",
+  "mp3",
+  "opus",
+  "flac",
+]);
+
+// Chromium clamps a Matroska seek to the first audio packet even when the
+// camera started earlier. The same packets in MP4 retain the opening pictures.
+function needsPlaybackCopy({
+  format,
+  streams = [],
+}: z.infer<typeof RecordingSchema>) {
+  if (!format.format_name.includes("matroska")) return false;
+  const video = streams.find((s) => s.codec_type === "video");
+  const audio = streams.filter((s) => s.codec_type === "audio");
+  return (
+    video?.codec_name === "h264" &&
+    !video.disposition?.attached_pic &&
+    !["smpte2084", "arib-std-b67"].includes(video.color_transfer ?? "") &&
+    audio.length === 1 &&
+    copyableAudio.has(audio[0]?.codec_name ?? "") &&
+    Number(audio[0]?.start_time) > Math.max(0, Number(video.start_time))
+  );
+}
 /** `still` is an image, which Cutroom does not take for footage; null is a file ffprobe cannot read. */
-type Header = { json: string; still: boolean };
+type Header = { json: string; still: boolean; playbackCopy: boolean };
 const headers = new Map<
   string,
   { version: string; read: Promise<Header | null> }
@@ -50,11 +92,18 @@ async function read(ffprobe: string, path: string): Promise<Header | null> {
       `ffprobe did not finish reading ${path} within ${TIMEOUT_MS / 1000} s.`,
     );
   if (code !== 0) return null;
-  const { format_name } = FormatSchema.parse(JSON.parse(json)).format;
-  const still = !format_name
+  const raw: unknown = JSON.parse(json);
+  const parsed: z.infer<typeof RecordingSchema> = isMkvRecording(path)
+    ? RecordingSchema.parse(raw)
+    : FormatSchema.parse(raw);
+  const still = !parsed.format.format_name
     .split(",")
     .some((name) => localMediaFormats.includes(name));
-  return { json, still };
+  return {
+    json,
+    still,
+    playbackCopy: needsPlaybackCopy(parsed),
+  };
 }
 
 /**
@@ -83,6 +132,12 @@ async function readMediaHeader(path: string) {
 export async function footageHeader(path: string) {
   const header = await readMediaHeader(path);
   return header && !header.still ? header.json : null;
+}
+
+export async function needsMkvCopy(path: string) {
+  return (
+    isMkvRecording(path) && (await readMediaHeader(path))?.playbackCopy === true
+  );
 }
 
 /** Any media file's header, for HyperFrames, which expects a file it cannot read to throw. */

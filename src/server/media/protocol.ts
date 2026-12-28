@@ -79,6 +79,7 @@ export const MediaTaskSchema = z.object({
   ffprobe: z.string(),
   /** The source's header as the server read it; a probe without one runs ffprobe itself. */
   header: z.string().optional(),
+  copyAudio: z.boolean().optional(),
   info: MediaInfoSchema.optional(),
   time: z.number().nonnegative().optional(),
   ramp: RampTaskSchema.optional(),

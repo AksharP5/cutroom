@@ -4,7 +4,8 @@ import {
   PCM_CLOCK_FILTER,
   WAV_CODECS,
 } from "@hyperframes/parsers/media-streams";
-import { isMkvRecording, localMediaInputOptions } from "../media/input";
+import { isMkvRecording } from "../../shared/media";
+import { localMediaInputOptions } from "../media/input";
 
 /** Whisper's own MKV extraction drops missing packets and shifts every later word earlier. */
 export async function speechInput(

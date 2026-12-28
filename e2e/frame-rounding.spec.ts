@@ -271,6 +271,53 @@ test("Save Frame writes each requested frame of a graded Matroska recording, sav
   expect(saved).toEqual([121, 122, 123, 141, 142]);
 });
 
+test("an MKV opens on the requested picture before the mic starts and plays its sound", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Late mic", width: WIDTH, height: HEIGHT },
+      })
+    ).json(),
+  );
+  await run("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i"],
+    `testsrc2=size=${WIDTH}x${HEIGHT}:rate=30:duration=4`,
+    ...[
+      "-itsoffset",
+      "0.5",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=sample_rate=48000:duration=3",
+    ],
+    "-vf",
+    `drawbox=x=0:y=0:w=${WIDTH}:h=36:color=black:t=fill,${BITS.join(",")}`,
+    ...["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s24le"],
+    join(project.path, "recording.mkv"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body style="margin:0"><main data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="3" data-fps="30" data-no-timeline>
+<video id="camera" src="recording.mkv" data-has-audio="true" data-start="0" data-media-start="0.1" data-duration="3" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>
+</main></body></html>`,
+  );
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  // Chromium used to clamp the seek to the first mic packet, frame 15.
+  expect(await shownFrame(page)).toBe(3);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(page.locator(".tl-meter-peak:visible").first()).toBeVisible();
+});
+
 /**
  * OBS records 60 fps on Matroska's millisecond clock, so frame k starts at round(k * 1000 / 60) ms:
  * frame 1 at 17 ms, a third of a millisecond after its slot. Export snaps frames back to their

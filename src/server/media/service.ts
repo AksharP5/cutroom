@@ -15,13 +15,14 @@ import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import {
   MediaInfoSchema,
   drawsFromProxy,
+  isMkvRecording,
   makesProxy,
 } from "../../shared/media";
 import { HttpError } from "../../shared/errors";
 import { createJobMachine } from "../../shared/jobs";
 import type { JobState } from "../../shared/jobs";
 import type { Project } from "../../shared/project";
-import { isMkvRecording, needsSoundTime } from "./input";
+import { needsSoundTime } from "./input";
 import { projectPath } from "../projects/store";
 import { projectStatePath } from "../projects/path";
 import {
@@ -30,7 +31,7 @@ import {
   mediaCacheKey,
   mediaFingerprint,
 } from "./cacheKeys";
-import { footageHeader } from "./header";
+import { footageHeader, needsMkvCopy } from "./header";
 import { FilmstripSchema, PiecesSchema, filmstripLayout } from "./protocol";
 import type {
   Filmstrip,
@@ -799,15 +800,21 @@ export function createMediaService(
     }
     // Editing proxies count from FFmpeg's start, never below zero. Those made before counted
     // from a start FFmpeg 7 put on Matroska's priming, before zero: only those are made again.
+    const copyAudio = kind === "copy" && (await needsMkvCopy(source));
     let variant: string | number = frame ?? "";
     if (ramp) variant = JSON.stringify(ramp.run);
+    else if (copyAudio) variant = "with-audio";
     else if (
       (kind === "proxy" || kind === "pieces") &&
       info?.video?.proxyOffset !== info?.video?.ffmpegOffset
     )
       variant = "clamped-start";
-    else if (kind === "pcm" && isMkvRecording(path) && !info?.soundCopy)
-      variant = "priming";
+    else if (
+      (kind === "pcm" || kind === "peaks") &&
+      isMkvRecording(path) &&
+      !info?.soundCopy
+    )
+      variant = "recording-clock";
     else if (kind === "peaks" && needsSoundTime(source, info))
       variant = "media-time";
     const key = mediaCacheKey(kind, identity, variant);
@@ -869,6 +876,15 @@ export function createMediaService(
       if (job.retryAt !== undefined && job.retryAt <= Date.now())
         jobs.delete(key);
     const spare = kind === "proxy" && !makesProxy(info!.video!);
+    if (
+      copyAudio &&
+      !jobs.has(directory) &&
+      (await freeBytes(cache)) < DISK_ROOM + (await stat(source)).size
+    )
+      throw new HttpError(
+        503,
+        "There is not enough free disk space for a playback copy.",
+      );
     if (spare && !jobs.has(directory)) {
       const { duration, fps } = info!.video!;
       // Its pieces and the file they are joined into exist side by side for a moment.
@@ -909,7 +925,7 @@ export function createMediaService(
       sequence: requestSequence,
       machine,
       ready:
-        ramp || kind === "sound" || kind === "probe"
+        ramp || copyAudio || kind === "sound" || kind === "probe"
           ? Promise.withResolvers<boolean>()
           : undefined,
       foreground: ramp?.foreground,
@@ -949,6 +965,7 @@ export function createMediaService(
                 ffmpeg,
                 ffprobe,
                 header,
+                ...(copyAudio && { copyAudio }),
                 info,
                 time,
                 ramp: ramp && { run: ramp.run, frames: ramp.frames },
@@ -1222,6 +1239,21 @@ export function createMediaService(
   };
   return {
     request,
+    /** Share the footage pipeline's MP4 when Chromium would skip the opening frames. */
+    async playbackCopy(project: Project, path: string) {
+      const source = await projectPath(project, path);
+      if (!(await needsMkvCopy(source))) return null;
+      // A cold request can first return the probe job, then the copy job.
+      let result = await request(project, path, "copy");
+      for (const kind of ["probe", "copy"]) {
+        if (result.job?.kind !== kind) continue;
+        if (!(await result.job.ready?.promise)) break;
+        result = await request(project, path, "copy");
+      }
+      if (!result.artifact)
+        throw new HttpError(503, "The playback copy could not be prepared.");
+      return result.artifact;
+    },
     async soundFormat(project: Project, path: string) {
       return probeFormat(await request(project, path, "probe"));
     },

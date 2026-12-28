@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { parseFragment } from "parse5";
 import type { PreviewTiming } from "../../shared/preview";
-import { localMediaPath } from "../../shared/media";
+import { isMkvRecording, localMediaPath } from "../../shared/media";
 import {
   AUDIO_SAMPLE_RATE,
   decimalFraction,
@@ -11,7 +11,6 @@ import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { fadeGain, readFadeSeconds } from "@hyperframes/core/audio-fade";
 import type { AudioFades } from "@hyperframes/core/audio-fade";
 import { mediaFingerprint } from "../media/cacheKeys";
-import { isMkvRecording } from "../media/input";
 import { fingerprint } from "./previewTiming";
 
 const HEADER_LIMIT = 4096;
