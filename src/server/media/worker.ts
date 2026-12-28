@@ -1098,7 +1098,8 @@ try {
               "-i",
               task.source,
               "-filter_complex",
-              `[0:v]setpts=0[base];[1:v]${scale},setpts=0,showinfo=checksum=0[tile];[base][tile]overlay=x=${col * tileW}:y=${row * mediaSettings.tileHeight}:eof_action=endall`,
+              // FFmpeg 7's default overlay mixes a limited-range tile into the full-range JPEG.
+              `[0:v]setpts=0[base];[1:v]${scale},setpts=0,showinfo=checksum=0[tile];[base][tile]overlay=x=${col * tileW}:y=${row * mediaSettings.tileHeight}:eof_action=endall:format=auto`,
               "-frames:v",
               "1",
               "-threads",
