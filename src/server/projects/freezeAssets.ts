@@ -4,7 +4,10 @@ import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
 import { isMissing, projectStatePath } from "./path";
 
-export async function freezeCompanion(project: Project, preview: string) {
+export async function freezeCompanion(
+  project: Pick<Project, "path">,
+  preview: string,
+) {
   const path = freezeExportPath(preview);
   if (!path) return;
   const absolute = await projectStatePath(project, path, true);

@@ -6,16 +6,13 @@ import { stat, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { HttpError } from "../../shared/errors";
-import { freezeExportPath } from "../../shared/media";
+import { freezeCompanion } from "../projects/freezeAssets";
 import { pictureRevision } from "../media/cacheKeys";
 import { TimelineError } from "../../shared/timeline/errors";
 import { pictureAt } from "../../shared/timeline/piece";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import type { Project } from "../../shared/project";
-import {
-  chromeSdrColourFilters,
-  previewSdrColourFilters,
-} from "../hyperframes/videoColour";
+import { chromeSdrColourFilters } from "../hyperframes/videoColour";
 import { ordinalDecode } from "../hyperframes/pictureSelection";
 import { sourcePictures } from "../media/pictureIndex";
 import type { SourcePictures } from "../media/pictureIndex";
@@ -44,21 +41,7 @@ export async function prepareFrozenFrames(
           "unsupported",
           "Freeze frame is available for SDR video.",
         );
-      const preview = previewSdrColourFilters(metadata);
-      const exported = chromeSdrColourFilters(metadata);
-      const exportPath = Bun.deepEquals(preview, exported)
-        ? undefined
-        : freezeExportPath(frame.path);
-      return {
-        frame,
-        path,
-        projectDir: project.path,
-        version,
-        metadata,
-        preview,
-        exported,
-        exportPath,
-      };
+      return { frame, path, projectDir: project.path, version, metadata };
     }),
   );
 }
@@ -149,20 +132,11 @@ export async function extractSourcePicture(
   );
 }
 
-async function frozenPictures(input: FrozenFrame) {
+async function frozenPicture(input: FrozenFrame) {
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg)
     throw new HttpError(503, "FFmpeg is required to freeze a frame.");
-  const {
-    frame,
-    path,
-    projectDir,
-    metadata,
-    preview,
-    exported,
-    exportPath,
-    version,
-  } = input;
+  const { frame, path, projectDir, metadata, version } = input;
   const signal = AbortSignal.timeout(30_000);
   const source = await sourcePictures(path, { signal, projectDir });
   // The picture export shows at the frozen frame, held past the source's last.
@@ -172,30 +146,26 @@ async function frozenPictures(input: FrozenFrame) {
       "out_of_bounds",
       "There is no video picture on that frame yet.",
     );
-  const read = (colour: string[]) =>
-    extractSourcePicture(
-      ffmpeg,
-      source,
-      Number(ordinal),
-      metadata,
-      colour,
-      signal,
-    ).catch((error: unknown) => {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new TimelineError(
-        "unsupported",
-        `Could not freeze this frame. ${reason}`,
-      );
-    });
-  const pictures = [{ path: frame.path, png: await read(preview) }];
-  if (exportPath)
-    pictures.push({ path: exportPath, png: await read(exported) });
+  const png = await extractSourcePicture(
+    ffmpeg,
+    source,
+    Number(ordinal),
+    metadata,
+    chromeSdrColourFilters(metadata),
+    signal,
+  ).catch((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new TimelineError(
+      "unsupported",
+      `Could not freeze this frame. ${reason}`,
+    );
+  });
   if (version !== pictureRevision(path, await stat(path, { bigint: true })))
     throw new HttpError(
       409,
       "The video changed while freezing its frame. Try again.",
     );
-  return pictures;
+  return png;
 }
 
 /** Publish each still inside the same history window as the timeline write. */
@@ -207,27 +177,29 @@ export async function saveFrozenFrames<T>(
 ) {
   const created: string[] = [];
   try {
-    for (const frame of frames)
-      for (const { path, png } of await frozenPictures(frame)) {
-        const asset = await projectStatePath(project, path, true);
-        await mkdirWithinProjectAsync(project.path, dirname(asset));
-        try {
-          createFileAtomically(asset, png);
-          capture(asset, png);
-        } catch (error) {
-          if (
-            error instanceof Error &&
-            "code" in error &&
-            error.code === "EEXIST"
-          )
-            throw new HttpError(
-              409,
-              "A file already exists at the freeze frame's path.",
-            );
-          throw error;
-        }
-        created.push(asset);
+    for (const input of frames) {
+      const { path } = input.frame;
+      const png = await frozenPicture(input);
+      const asset = await projectStatePath(project, path, true);
+      const conflict = "A file already exists at the freeze frame's path.";
+      // Older projects associate an export-only PNG with a still by filename.
+      if (await freezeCompanion(project, path))
+        throw new HttpError(409, conflict);
+      await mkdirWithinProjectAsync(project.path, dirname(asset));
+      try {
+        createFileAtomically(asset, png);
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "EEXIST"
+        )
+          throw new HttpError(409, conflict);
+        throw error;
       }
+      created.push(asset);
+      capture(asset, png);
+    }
     return await save();
   } catch (error) {
     for (const path of created)

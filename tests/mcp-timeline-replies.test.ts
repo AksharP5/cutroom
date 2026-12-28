@@ -314,8 +314,7 @@ test("timeline_edit adds a freeze clip with its PNG through the typed MCP comman
       ],
     });
     const before = await mcp.read();
-    // The export variant is written second. A collision must leave the HTML and
-    // the preview asset untouched, and keep the file the edit did not create.
+    // A new freeze must never inherit an unrelated export PNG from an older project.
     const freezeDir = join(mcp.project.path, "assets/freeze");
     await mkdir(join(freezeDir, "export"), { recursive: true });
     const taken = join(freezeDir, "export/taken.png");
@@ -462,7 +461,7 @@ test("timeline_edit holds VFR predecessors and the final picture across a longer
     for (const [{ colour }, index] of cases.map(
       (item, index) => [item, index] as const,
     )) {
-      const [red, , blue] = ffmpeg(
+      const pixel = ffmpeg(
         "-i",
         join(project, `assets/freeze/still${index}.png`),
         "-frames:v",
@@ -473,8 +472,10 @@ test("timeline_edit holds VFR predecessors and the final picture across a longer
         "rawvideo",
         "pipe:1",
       );
-      expect(colour === "red" ? red : blue).toBeGreaterThan(240);
-      expect(colour === "red" ? blue : red).toBeLessThan(15);
+      // Untagged SD red and blue as displayed by Chromium (see export-colour.test.ts).
+      const expected = colour === "red" ? [248, 36, 0] : [26, 34, 254];
+      for (const [channel, value] of expected.entries())
+        expect(Math.abs(pixel[channel]! - value)).toBeLessThanOrEqual(4);
     }
   } finally {
     await mcp.close();
