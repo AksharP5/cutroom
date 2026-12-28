@@ -138,6 +138,6 @@ export function titleNotices(
   });
   return found.map(
     ({ title, at, assumed, src }) =>
-      `"${title.text}" looks to cover the speaker's head at ${toSeconds(at, timeline.fps)} seconds. Check it with timeline_view, and shorten it, break it onto two lines or move it if so.${assumed ? ` The head is taken to be in the middle of ${src}; setSource head says where it is.` : ""}`,
+      `"${title.text}" may cover the speaker's head at ${toSeconds(at, timeline.fps)}s. Check timeline_view and move or shorten the title if needed.${assumed ? ` Cutroom assumed the centre of ${src}. Use setSource with head to specify the speaker's position.` : ""}`,
   );
 }
