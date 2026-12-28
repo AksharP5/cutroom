@@ -685,7 +685,12 @@ test("find a hidden passage by its last words or its source time without restori
   const results = menu.getByRole("menuitem");
   await expect(field).toBeFocused();
   await expect(results.first()).toContainText("word24");
+  await expect(results.first()).toHaveAccessibleDescription(
+    "word23 word24 word25",
+  );
   const before = await field.boundingBox();
+  await field.fill("word23");
+  await expect(results).toHaveCount(0);
   await field.fill("00:03.00");
   await expect(results).toHaveCount(1);
   await expect(results).toContainText("word12");

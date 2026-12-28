@@ -223,7 +223,7 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
         if (item === "separator") return false;
         if ("searchable" in item && item.searchable === false) return false;
         return (
-          ("timecode" in item && item.timecode?.includes(needle)) ||
+          ("passage" in item && item.passage?.timecode.includes(needle)) ||
           itemText(item).label.toLocaleLowerCase().includes(needle)
         );
       })
@@ -432,7 +432,7 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
         data-timed={
           (props.top &&
             menu.items.some(
-              (item) => item !== "separator" && "timecode" in item,
+              (item) => item !== "separator" && "passage" in item,
             )) ||
           undefined
         }
@@ -476,6 +476,11 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
           if (item === "separator") return <hr key={index} />;
           const { label, keys } = itemText(item);
           const group = "items" in item;
+          const passage = group ? undefined : item.passage;
+          const context =
+            passage && (passage.before || passage.after)
+              ? [passage.before, label, passage.after].filter(Boolean).join(" ")
+              : undefined;
           const open = group && sub?.index === index;
           // A group with nothing it can do is dimmed and skipped like any unavailable row.
           const disabled = group
@@ -496,7 +501,7 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
               aria-haspopup={group ? "menu" : undefined}
               aria-expanded={group ? open : undefined}
               aria-label={group && item.value ? label : undefined}
-              aria-description={group ? item.value : undefined}
+              aria-description={group ? item.value : context}
               aria-keyshortcuts={keys?.replace("Ctrl", "Control")}
               data-label={label}
               data-sub={group ? index : undefined}
@@ -533,11 +538,24 @@ function Menu({ menu, leaving }: { menu: OpenMenu; leaving: boolean }) {
               )}
               {glyphs &&
                 ((!group && item.glyph) || <span aria-hidden="true" />)}
-              {!group && item.timecode && (
-                <span className="context-menu-time">{item.timecode}</span>
+              {passage && (
+                <span className="context-menu-time">{passage.timecode}</span>
               )}
               <span className="context-menu-label">
-                {!group && item.timecode ? passageText(label, needle) : label}
+                {passage?.before && (
+                  <>
+                    <span aria-hidden="true" className="context-menu-before">
+                      {passage.before}
+                    </span>{" "}
+                  </>
+                )}
+                {passage ? passageText(label, needle) : label}
+                {passage?.after && (
+                  <span aria-hidden="true" className="context-menu-after">
+                    {" "}
+                    {passage.after}
+                  </span>
+                )}
               </span>
               {group ? (
                 <span className="context-menu-group">

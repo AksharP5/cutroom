@@ -2727,15 +2727,24 @@ export const ScriptPanel = memo(function ScriptPanel({
                 className="text-button script-hidden"
                 tip="Show hidden words, most recently hidden first"
                 items={() => [
-                  ...hidden.runs.map((run) => ({
-                    timecode: timecode(run[0]!.start),
-                    label: run.map((word) => word.text).join(" "),
-                    run: () => {
-                      showPassage.current = run;
-                      rememberPosition();
-                      hidden.show(run);
-                    },
-                  })),
+                  ...hidden.runs.map((run) => {
+                    const first = run[0]!;
+                    const at = sourceOrder.get(first.id)!;
+                    const words = run.length === 1 ? active.words : undefined;
+                    return {
+                      label: run.map((word) => word.text).join(" "),
+                      passage: {
+                        timecode: timecode(first.start),
+                        before: words?.[at - 1]?.text,
+                        after: words?.[at + 1]?.text,
+                      },
+                      run: () => {
+                        showPassage.current = run;
+                        rememberPosition();
+                        hidden.show(run);
+                      },
+                    };
+                  }),
                   "separator",
                   {
                     label: "Show all hidden words",
