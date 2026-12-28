@@ -17,6 +17,8 @@ import {
   SEPARATE_PAGE_PARAM,
   TrackGainPreviewSchema,
 } from "../../shared/preview";
+import { PREVIEW_GRACE_MS } from "../../shared/eventStream";
+import { subscribeProjectEvents } from "../api";
 import { sameValue } from "./anchors";
 import type {
   ExpectedLine,
@@ -1853,6 +1855,16 @@ export function Viewer({
         reload(shownRevision.current);
       }),
     [],
+  );
+  // The server may have retired the playing document during a long disconnect.
+  useEffect(
+    () =>
+      subscribeProjectEvents(projectId, "reconnected", ({ data }) => {
+        if (Number(data) < PREVIEW_GRACE_MS) return;
+        checking.current?.abort();
+        reload(shownRevision.current);
+      }),
+    [projectId],
   );
   // The browser's Back button can bring this page back from memory with its preview shut down.
   useEffect(() => {

@@ -515,6 +515,14 @@ test("an edit that changes no sound keeps the loaded page's mix", async () => {
   expect(await played(response)).toEqual(loaded.sounds);
 });
 
+test("rebuilding one project leaves a second window's playing document available", async () => {
+  const other = await readings(before, after);
+  const editing = await readings(before, after);
+  for (let i = 0; i < 70; i++) await editing.load("revision-" + i);
+  const timing = await app.request(`${other.loaded.url}&cutroom-timing=1`);
+  expect(timing.status).toBe(200);
+}, 20_000);
+
 test("a paused update the page may not have taken leaves its own sounds readable", async () => {
   const { loaded, read, load } = await readings(before, after);
   const timing = await app.request(`${loaded.url}&cutroom-timing=1`);

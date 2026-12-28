@@ -64,6 +64,7 @@ import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { PREVIEW_GRACE_MS } from "../../shared/eventStream";
 import { formatValidationError } from "../../shared/validationError";
 import {
   bundleToSingleHtml,
@@ -508,6 +509,27 @@ export function createHyperframesApi(
   >;
   type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
+  const expiringPreviews = new Map<string, ReturnType<typeof setTimeout>>();
+  const forgetPreview = (id: string, record: TimingDocument) => {
+    timingDocuments.delete(id);
+    sourceTimings.delete(id);
+    if (rampPreviews.get(record.projectId) === record) {
+      rampPreviews.delete(record.projectId);
+      record.pins?.release();
+      retirePlacement(record);
+    }
+  };
+  // A dropped event stream can reconnect to the same playing document.
+  const expirePreviews = (projectId: string) => {
+    if (disposed || expiringPreviews.has(projectId)) return;
+    const timer = setTimeout(() => {
+      expiringPreviews.delete(projectId);
+      for (const [id, record] of timingDocuments)
+        if (record.projectId === projectId) forgetPreview(id, record);
+    }, PREVIEW_GRACE_MS);
+    timer.unref();
+    expiringPreviews.set(projectId, timer);
+  };
   const sounding = async (
     project: Project,
     content: string,
@@ -2507,6 +2529,7 @@ export function createHyperframesApi(
       c.req.header("sec-fetch-dest") === "iframe" &&
       c.req.header("sec-fetch-site") === "same-origin" &&
       !timingDocuments.has(documentId);
+    const watching = navigation && watchers.has(project.path);
     // Preview variants still use the compiler, which applies their requested values.
     const sourceTimingRequest =
       (navigation || timingOnly) &&
@@ -3407,6 +3430,7 @@ export function createHyperframesApi(
               : undefined,
         };
         timingDocuments.set(documentId, record);
+        if (watching && !watchers.has(project.path)) expirePreviews(projectId);
         // The project's newest preview is the open one: what it names stays through cache eviction.
         const previous = rampPreviews.get(projectId);
         if (previous) {
@@ -3495,13 +3519,16 @@ export function createHyperframesApi(
           }
         }
         if (timingDocuments.size > 64) {
-          const oldest = timingDocuments.keys().next().value!;
-          retirePlacement(timingDocuments.get(oldest)!);
-          timingDocuments.delete(oldest);
-          sourceTimings.delete(oldest);
+          // Rebuilding one project repeatedly must not evict another project's current page.
+          const documents = [...timingDocuments];
+          const replaced = documents.find(
+            ([, page]) => rampPreviews.get(page.projectId) !== page,
+          );
+          forgetPreview(...(replaced ?? documents[0]!));
         }
         recorded = true;
-        if (checked) rememberSourceTiming(documentId, checked, projectId);
+        if (checked && timingDocuments.get(documentId) === record)
+          rememberSourceTiming(documentId, checked, projectId);
       }
     }
     // A document no record owns is not the open preview; what it names is only recently used.
@@ -3958,12 +3985,15 @@ export function createHyperframesApi(
             title: project.name,
           }),
         };
+        clearTimeout(expiringPreviews.get(projectId));
+        expiringPreviews.delete(projectId);
         watchers.set(project.path, entry);
       }
       const shared = entry;
       shared.users++;
       const release = () => {
         if (--shared.users) return;
+        expirePreviews(projectId);
         watchers.delete(project.path);
         signatures.delete(project.path);
         for (const key of fullLints.keys())
@@ -3994,6 +4024,9 @@ export function createHyperframesApi(
     },
     async dispose() {
       disposed = true;
+      for (const timer of expiringPreviews.values()) clearTimeout(timer);
+      expiringPreviews.clear();
+      for (const [id, record] of timingDocuments) forgetPreview(id, record);
       const opened = await Promise.allSettled(
         [...watchers.values()].map((entry) => entry.ready),
       );
