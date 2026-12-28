@@ -133,6 +133,8 @@ export function publishSelection(projectId: string) {
     const clip = selection.ids.size
       ? view?.timeline.clips.find((item) => selection.ids.has(item.id))
       : null;
+    // A settled frame can already be queued when the next drag starts.
+    if (clip && pictureBox.drafting(clip.id)) return;
     const current = pictureBox.current();
     const box =
       current && current.clipId === clip?.id && !current.part
@@ -142,7 +144,7 @@ export function publishSelection(projectId: string) {
     put(view && clip ? selectionSnapshot(projectId, view, clip, box) : null);
   };
   // Keep the selection itself off the input path. Movement can produce a box every frame:
-  // send the first one, then the final position once the playhead or drag has settled.
+  // send the first one, then the final position once the playhead has settled.
   const schedule = (when: "now" | "settled") => {
     if (immediate) return;
     immediate = when === "now";
@@ -156,6 +158,7 @@ export function publishSelection(projectId: string) {
   });
   const boxChanged = pictureBox.subscribe(() => {
     const current = pictureBox.current();
+    if (current && pictureBox.drafting(current.clipId)) return;
     if (current?.box && !current.part && current.clipId === awaitingBox)
       schedule("now");
     else if (useTransport.getState().state.kind === "stopped")

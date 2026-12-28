@@ -87,6 +87,8 @@ test("500 clips: position scrubs paint live, cancel cleanly and commit one undo 
     await page.mouse.move(box.x + 10 + i * 2, box.y + 5);
     await waitFrames(page, 1);
   }
+  // Holding the mouse still is still part of the drag.
+  await waitFrames(page, 12);
   measuring = false;
   const during = await x();
   const stats = await page.evaluate(
@@ -105,6 +107,11 @@ test("500 clips: position scrubs paint live, cancel cleanly and commit one undo 
   await page.mouse.up();
   await expect(field).toHaveValue("120 px");
   await expect.poll(() => commands.length).toBe(1);
+  const publishedPosition = async () => {
+    const response = await request.get(`/api/projects/${project.id}/selection`);
+    return (await response.json()).selection?.boundingBox.x;
+  };
+  await expect.poll(publishedPosition).toBe(180);
   await page.locator(".project-switcher").hover();
   const changes = inspector.getByRole("heading", { name: "Changes 1" });
   await expect(changes).toBeVisible();
@@ -119,6 +126,7 @@ test("500 clips: position scrubs paint live, cancel cleanly and commit one undo 
     await historyStep(page, "Undo");
     await expect(field).toHaveValue("0 px");
     await expect.poll(x).toBe(60);
+    await expect.poll(publishedPosition).toBe(60);
     await expect(changes).toBeVisible();
 
     const afterUndo = await label.boundingBox();
@@ -128,6 +136,8 @@ test("500 clips: position scrubs paint live, cancel cleanly and commit one undo 
     await page.mouse.down();
     await page.mouse.move(afterUndo.x + 50, afterUndo.y + 5);
     await expect.poll(x).toBe(100);
+    await waitFrames(page, 12);
+    expect(await publishedPosition()).toBe(60);
     await page.keyboard.press("Escape");
     await page.mouse.up();
   } finally {
