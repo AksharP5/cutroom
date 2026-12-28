@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -100,6 +107,45 @@ function factory(
 }
 
 describe("agent conversations", () => {
+  test("a failed chat save cannot leak a new conversation or rename into another project's save", async () => {
+    const { service, projects, project, dataDir } = await setup(
+      factory(async () => {}),
+    );
+    const other = await projects.create({ name: "Second video" });
+    const chat = await service.create({
+      projectId: project.id,
+      provider: "codex",
+      title: "Original",
+    });
+    const file = join(dataDir, "agents.json");
+    await rename(file, file + ".saved");
+    await mkdir(file);
+    const create = () =>
+      service.create({
+        projectId: other.id,
+        provider: "codex",
+        title: "Second",
+      });
+    const failures = await Promise.allSettled([
+      service.configure(chat.id, { title: "Rejected" }),
+      create(),
+    ]);
+    expect(failures.map(({ status }) => status)).toEqual([
+      "rejected",
+      "rejected",
+    ]);
+    await rm(file, { recursive: true });
+    await rename(file + ".saved", file);
+    expect(service.get(chat.id).title).toBe("Original");
+    expect(service.list(other.id)).toHaveLength(0);
+
+    await create();
+    const saved: unknown = JSON.parse(await readFile(file, "utf8"));
+    expect(saved).toMatchObject({
+      sessions: [{ title: "Original" }, { title: "Second" }],
+    });
+  });
+
   test("a normal turn keeps its attached files on the saved user message", async () => {
     const runtimeFactory = factory(async () => {});
     const { project, projects, review, service, dataDir } =

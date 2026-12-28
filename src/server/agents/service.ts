@@ -69,10 +69,22 @@ type TurnOperation = {
 };
 type SessionOperation = TurnOperation | { kind: "configure" };
 type FollowUps = NonNullable<AgentSession["queuedTurns"]>;
-type FollowUpChange = {
-  session: AgentSession;
-  apply: (current: FollowUps) => FollowUps;
-};
+type SessionChange =
+  | { add: StoredSession }
+  | {
+      session: StoredSession;
+      update: () => Partial<
+        Pick<
+          StoredSession,
+          | "title"
+          | "customTitle"
+          | "updatedAt"
+          | "model"
+          | "effort"
+          | "queuedTurns"
+        >
+      >;
+    };
 export type AgentServiceOptions = {
   projects: ProjectStore;
   review: ReviewService;
@@ -289,8 +301,7 @@ export class AgentService {
       status: "idle",
       messages: [],
     };
-    this.sessions.set(session.id, session);
-    await this.persist();
+    await this.persist({ add: session });
     return this.get(session.id);
   }
 
@@ -421,47 +432,31 @@ export class AgentService {
         409,
         "Stop the current run before changing the model or effort.",
       );
-    if (!changesModel) {
-      if (input.title === undefined) return this.get(id);
-      session.title = input.title;
-      session.customTitle = true;
-      session.updatedAt = new Date().toISOString();
-      await this.persist();
-      const updated = this.get(id);
-      this.emit(id, { type: "snapshot", session: updated });
-      return updated;
-    }
+    if (!changesModel && input.title === undefined) return this.get(id);
     const operation: SessionOperation = { kind: "configure" };
-    this.operations.set(id, operation);
+    if (changesModel) this.operations.set(id, operation);
     try {
-      const selection = await this.modelSelection(session, session, input);
+      const selection = changesModel
+        ? await this.modelSelection(session, session, input)
+        : undefined;
       this.requireOpen();
-      this.requireSession(id);
-      const sameSelection =
-        selection.model === session.model &&
-        selection.effort === session.effort;
-      if (sameSelection && input.title === undefined) return this.get(id);
-      const { model, effort, updatedAt, title, customTitle } = session;
-      Object.assign(session, selection, {
-        updatedAt: new Date().toISOString(),
+      const changed =
+        selection &&
+        (selection.model !== session.model ||
+          selection.effort !== session.effort);
+      if (!changed && input.title === undefined) return this.get(id);
+      await this.persist({
+        session,
+        update: () => ({
+          ...selection,
+          ...(input.title !== undefined && {
+            title: input.title,
+            customTitle: true,
+          }),
+          updatedAt: new Date().toISOString(),
+        }),
       });
-      if (input.title !== undefined) {
-        session.title = input.title;
-        session.customTitle = true;
-      }
-      try {
-        await this.persist();
-      } catch (error) {
-        Object.assign(session, {
-          model,
-          effort,
-          updatedAt,
-          title,
-          customTitle,
-        });
-        throw error;
-      }
-      if (!sameSelection) {
+      if (changed) {
         const runtime = this.runtimes.get(id);
         if (runtime?.configureModel) runtime.configureModel(selection);
         else {
@@ -604,7 +599,10 @@ export class AgentService {
     session: AgentSession,
     change: (current: FollowUps) => FollowUps,
   ) {
-    await this.persist({ session, apply: change });
+    await this.persist({
+      session,
+      update: () => ({ queuedTurns: change(session.queuedTurns ?? []) }),
+    });
     return this.get(session.id);
   }
 
@@ -1208,28 +1206,34 @@ export class AgentService {
     }
   }
 
-  private persist(change?: FollowUpChange) {
+  private persist(change?: SessionChange) {
     const write = async () => {
-      const turns = change?.apply(change.session.queuedTurns ?? []);
+      const sessions = [...this.sessions.values()];
+      let commit: (() => void) | undefined;
+      if (change && "add" in change) {
+        const session = change.add;
+        sessions.push(session);
+        commit = () => this.sessions.set(session.id, session);
+      } else if (change) {
+        const { session } = change;
+        const index = sessions.indexOf(session);
+        if (index < 0) throw new HttpError(404, "Chat not found.");
+        const update = change.update();
+        sessions[index] = { ...session, ...update };
+        commit = () => {
+          if (this.sessions.get(session.id) !== session) return;
+          Object.assign(session, update);
+          if (update.queuedTurns) this.publishFollowUps(session);
+        };
+      }
       const content = JSON.stringify({
         version: 1,
-        sessions: [...this.sessions.values()].map((session) =>
-          change?.session === session
-            ? { ...session, queuedTurns: turns }
-            : session,
-        ),
+        sessions,
         cutroomEdits: this.cutroomEdits,
       });
       await mkdir(this.options.dataDir, { recursive: true });
       await writeFileAtomically(this.path, content, 0o600);
-      if (
-        change &&
-        turns &&
-        this.sessions.get(change.session.id) === change.session
-      ) {
-        change.session.queuedTurns = turns;
-        this.publishFollowUps(change.session);
-      }
+      commit?.();
     };
     this.writeChain = this.writeChain.then(write, write);
     return this.writeChain;
