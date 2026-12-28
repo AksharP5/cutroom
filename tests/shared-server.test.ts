@@ -26,6 +26,7 @@ import { importSocketPath } from "../src/local/mediaImport";
 import { connectLocalServer, requestStop } from "../src/local/server";
 import type { LocalServer } from "../src/local/server";
 import { createLifetime } from "../src/server/lifetime";
+import { ProjectSchema } from "../src/shared/project";
 import { STREAM_GONE } from "../src/shared/eventStream";
 import { reservePort } from "./reserve-port";
 
@@ -225,6 +226,39 @@ test("the server stops itself once nobody is connected, and only the local socke
   expect(await answers(baseUrl)).toBe(true);
   tab.socket.close();
   expect(await gone(baseUrl)).toBe(true);
+}, 30_000);
+
+test("HyperFrames finds the right Cutroom project when two agents ask at once", async () => {
+  const { baseUrl, env } = await workspace();
+  await connectLocalServer({ root: repository, baseUrl, env });
+  const create = async () => {
+    const response = await fetch(`${baseUrl}/api/cutroom/projects`, {
+      method: "POST",
+      headers: { origin: baseUrl, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Interview" }),
+    });
+    return ProjectSchema.parse(await response.json());
+  };
+  const projects = await Promise.all([create(), create()]);
+  expect(projects[0].path).not.toBe(projects[1].path);
+  const cli = join(repository, "node_modules/.bin/hyperframes");
+  await Promise.all(
+    projects.map(async ({ path, id }) => {
+      const result =
+        await Bun.$`${cli} preview --context --json --context-fields server --port ${env.CUTROOM_PORT}`
+          .env({ ...env, HYPERFRAMES_NO_TELEMETRY: "1" })
+          .cwd(path)
+          .json();
+      expect(result).toMatchObject({
+        ok: true,
+        server: {
+          projectName: id,
+          projectDir: path,
+          port: Number(env.CUTROOM_PORT),
+        },
+      });
+    }),
+  );
 }, 30_000);
 
 test("only Cutroom's own pages follow its events over a WebSocket", async () => {
