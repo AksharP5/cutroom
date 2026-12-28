@@ -51,6 +51,10 @@ test("a page whose process dies is reported as a crash, not as a busy script", a
   );
   const page = Bun.spawn(
     [
+      // A core dump from this deliberate renderer crash can outlast the test.
+      "sh",
+      "-c",
+      'ulimit -c 0 && exec "$0" "$@"',
       process.execPath,
       join(import.meta.dir, "fixtures/capture-crash-page.ts"),
       dir,
