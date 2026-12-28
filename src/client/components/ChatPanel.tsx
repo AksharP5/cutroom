@@ -44,7 +44,7 @@ import { openNativeChat } from "./chat/SharedChats";
 import { Attachments } from "./chat/Attachments";
 import { FailureDetail } from "./chat/FailureDetail";
 import { RequestCard } from "./chat/RequestCard";
-import { Transcript } from "./chat/Transcript";
+import type { Transcript } from "./chat/Transcript";
 import { chatClock } from "./chat/clock";
 import { waitForNoteCaptures } from "../edit/noteStore";
 
@@ -332,6 +332,17 @@ export function ChatPanel({
   const skillCaret = useRef<number | null>(null);
   const messages = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const [renderer, setRenderer] = useState<
+    { Transcript: typeof Transcript } | Error
+  >();
+  useEffect(() => {
+    if (!sessionId || renderer) return;
+    void import("./chat/Transcript")
+      .then(setRenderer)
+      .catch((error: unknown) =>
+        setRenderer(error instanceof Error ? error : new Error(String(error))),
+      );
+  }, [sessionId, renderer]);
   const pendingDraft = useRef({
     version: 1 as const,
     text: draft,
@@ -552,14 +563,20 @@ export function ChatPanel({
     !linkedThread && session?.pendingRequest?.kind === "question"
       ? session.pendingRequest.id
       : null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (pendingQuestion) follow.current = true;
   }, [pendingQuestion]);
   const busy = session ? chatIsBusy(session) : false;
-  useEffect(() => {
-    if (follow.current && messages.current)
+  useLayoutEffect(() => {
+    if (visible && follow.current && messages.current)
       messages.current.scrollTop = messages.current.scrollHeight;
-  }, [session?.messages, session?.pendingRequest, session?.status]);
+  }, [
+    renderer,
+    visible,
+    session?.messages,
+    session?.pendingRequest,
+    session?.status,
+  ]);
 
   useEffect(() => {
     if (prompt === null) return;
@@ -1041,36 +1058,49 @@ export function ChatPanel({
       {chat.phase === "new" && (
         <RecentChats chats={sessions} onSelect={selectChat} />
       )}
-      <Transcript
-        project={project}
-        messages={session?.messages}
-        provider={session?.provider ?? provider}
-        busy={busy}
-        problem={
-          unavailable && (
-            <>
-              {capabilities.error ?? "Choose an installed agent to begin."}
-              <FailureDetail detail={capabilities.detail} />
-              <button
-                type="button"
-                className="text-button"
-                onClick={refreshAgents}
-              >
-                Refresh agents
-              </button>
-            </>
-          )
-        }
-        importedCount={
-          session?.nativeImport?.omittedMessages
-            ? Math.min(session.messages.length, 200)
-            : undefined
-        }
-        messagesRef={messages}
-        followRef={follow}
+      <div
+        className="chat-messages"
+        ref={messages}
+        aria-busy={hasMessages && !renderer}
+        onScroll={({ currentTarget }) => {
+          const { scrollHeight, scrollTop, clientHeight } = currentTarget;
+          follow.current = scrollHeight - scrollTop - clientHeight < 72;
+        }}
       >
+        {!hasMessages && unavailable && (
+          <div className="chat-empty">
+            {capabilities.error ?? "Choose an installed agent to begin."}
+            <FailureDetail detail={capabilities.detail} />
+            <button
+              type="button"
+              className="text-button"
+              onClick={refreshAgents}
+            >
+              Refresh agents
+            </button>
+          </div>
+        )}
+        {!!session?.nativeImport?.omittedMessages && (
+          <p className="chat-import-count">
+            Showing the latest {Math.min(session.messages.length, 200)} messages
+          </p>
+        )}
+        {hasMessages && renderer instanceof Error && (
+          <div className="chat-empty" role="alert">
+            Couldn’t load messages. Reload Cutroom to try again.
+            <FailureDetail detail={renderer.message} />
+          </div>
+        )}
+        {session && renderer && !(renderer instanceof Error) && (
+          <renderer.Transcript
+            project={project}
+            messages={session.messages}
+            provider={session.provider}
+            busy={busy}
+          />
+        )}
         {question}
-      </Transcript>
+      </div>
       {notice && (
         <div
           className="chat-error"
