@@ -2,6 +2,12 @@ import { test as base, type BrowserContext, type Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { addStarterClips } from "../tests/starter-clips";
 
+/** FFmpeg's generated SD bars use a 601 matrix. Keep sRGB primaries for exact pixel checks. */
+export const sdColourTags = [
+  "-vf",
+  "setparams=colorspace=smpte170m:color_primaries=bt709:color_trc=bt709:range=tv",
+];
+
 /** Seeds the left column's layout for a context made outside the fixture, unless one was chosen. */
 export const seedLeftLayout = (
   context: BrowserContext,

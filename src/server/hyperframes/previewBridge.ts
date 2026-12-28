@@ -21,6 +21,8 @@ import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
 import { gradeDefaults, mergeGrade } from "../../shared/timeline/grade";
 import { canonicalText } from "../../shared/timeline/schema";
+import { smpte170mFilter } from "../../shared/videoColour";
+import { useFreezeExportSources } from "./freezeSources";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type {
@@ -294,6 +296,7 @@ function installPreviewBridge(
    * gain stage's ceiling, which a fader set in place must stay under.
    */
   [minRate, maxRate, maxGain]: [number, number, number],
+  canvasColourFilter: string,
   texts: [string, string[]][],
   initialTiming:
     | (Pick<
@@ -4141,6 +4144,10 @@ function installPreviewBridge(
         throw new Error("The preview could not hold the video frame.");
       if (!drawn) {
         if (!proxy) context.clearRect(0, 0, canvas.width, canvas.height);
+        context.filter =
+          frame.colorSpace.primaries === "smpte170m"
+            ? canvasColourFilter
+            : "none";
         context.drawImage(frame, 0, 0, canvas.width, canvas.height);
       }
       if (video.nextElementSibling !== canvas) video.after(canvas);
@@ -8634,6 +8641,7 @@ export function previewDocument(
   /** Whether the page's scenes were inlined, or are left for the runtime to fetch. */
   bundled = true,
 ) {
+  html = useFreezeExportSources(html);
   if (!html.includes("data-hf-cutroom-clip-id="))
     html = withPreviewClipIdentities(html);
   const document = parse(html, { sourceCodeLocationInfo: true });
@@ -8758,6 +8766,7 @@ export function previewDocument(
       : null;
   // Escape '<' so authored words cannot terminate the bridge's script element.
   const args = JSON.stringify([
+    smpte170mFilter,
     sourceTexts,
     timing && {
       ...timing,
