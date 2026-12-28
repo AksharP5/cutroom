@@ -25,7 +25,7 @@ import {
   streamBoxes,
 } from "./pieces";
 import { makesProxy, mediaSettings } from "../../shared/media";
-import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
+import { proxyFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
   parseFramecrcKeyframes,
@@ -33,9 +33,11 @@ import {
   readMp4Keyframes,
 } from "./filmstrip";
 import {
-  chromeColourGuess,
-  chromeSdrColourFilters,
-} from "../hyperframes/videoColour";
+  frameCommand,
+  videoColour,
+  thumbnailFilter,
+  mediaFfmpeg,
+} from "./thumbnail";
 import {
   isMatroska,
   localMediaInputOptions,
@@ -135,40 +137,12 @@ async function run(
     child = undefined;
   }
 }
-const ffmpeg = [
-  task.ffmpeg,
-  "-nostdin",
-  "-v",
-  "error",
-  "-threads",
-  "1",
-  "-filter_threads",
-  "1",
-];
+const ffmpeg = mediaFfmpeg(task.ffmpeg);
 async function probeFile(args: string[]) {
   const raw = await run([task.ffprobe, "-v", "error", ...args, task.source]);
   return z.string().parse(raw);
 }
 
-function videoColour(video: { height: number; codec: string }) {
-  const stream = task.info?.colour;
-  const guess = chromeColourGuess(stream?.height ?? video.height, video.codec);
-  const tag = (value: string | undefined, fallback: string) =>
-    value &&
-    value !== "unknown" &&
-    value !== "reserved" &&
-    /^[a-z0-9-]+$/.test(value)
-      ? value
-      : fallback;
-  const colorSpace = tag(stream?.color_space, guess);
-  const colorPrimaries = tag(
-    stream?.color_primaries,
-    colorSpace === "bt709" ? "bt709" : guess,
-  );
-  const colorTransfer = tag(stream?.color_transfer, "bt709");
-  const colorRange = stream?.color_range === "pc" ? "pc" : "tv";
-  return { colorSpace, colorPrimaries, colorTransfer, colorRange };
-}
 try {
   if (task.kind === "probe") {
     const raw =
@@ -318,27 +292,14 @@ try {
         },
       },
     );
+  } else if (task.kind === "frame" || task.kind === "thumbnail") {
+    await run(frameCommand(task));
   } else {
     const video = task.info?.video;
     if (!video) throw new Error("The media has no video stream.");
-    const colour = videoColour(video);
+    const colour = videoColour(task, video);
     // FFmpeg 8+ copies frame tags over encoder options. Keep the original colour tags on resized proxies.
     const tags = `setparams=colorspace=${colour.colorSpace}:color_primaries=${colour.colorPrimaries}:color_trc=${colour.colorTransfer}:range=${colour.colorRange}`;
-    const thumbnailFilter = (scale: string) =>
-      [
-        scale,
-        ...chromeSdrColourFilters(
-          {
-            height: video.height,
-            videoCodec: video.codec,
-            colorSpace: colour,
-            colorRange: colour.colorRange,
-            hasAlpha: video.alpha,
-            alphaPlaneDecoded: video.alpha,
-          },
-          "jpeg",
-        ),
-      ].join(",");
     if (task.kind === "scrub") {
       // A scrub proxy takes minutes: it gives way to the preview's own work.
       setPriority(19);
@@ -652,31 +613,6 @@ try {
           },
         );
       }
-    } else if (task.kind === "frame" || task.kind === "thumbnail") {
-      await run([
-        ...ffmpeg,
-        ...localMediaInputOptions,
-        "-ss",
-        String(task.time),
-        "-i",
-        task.source,
-        "-map",
-        "0:v:0",
-        "-an",
-        "-vf",
-        thumbnailFilter(scaleFilter(video)),
-        "-frames:v",
-        "1",
-        "-threads",
-        "1",
-        "-q:v",
-        String(mediaSettings.jpegQuality),
-        "-update",
-        "1",
-        "frame.jpg",
-      ]);
-      if (!(await Bun.file(join(task.directory, "frame.jpg")).exists()))
-        throw new Error("No video frame exists at that time.");
     } else {
       // Strips are made while someone edits: they give way to the editor and the preview.
       setPriority(19);
@@ -686,7 +622,7 @@ try {
       const from = sheet.start * interval;
       const span = Math.min(sheet.count * interval, video.duration - from);
       const sprite = `sprite-${sheet.index}.jpg`;
-      const scale = thumbnailFilter(filmstripScaleFilter(video));
+      const scale = thumbnailFilter(video, colour, filmstripScaleFilter(video));
       const tile = `tile=${sheet.columns}x${sheet.rows}:nb_frames=${sheet.count}`;
       const tileW = tileWidth(video);
 
