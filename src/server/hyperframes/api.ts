@@ -164,12 +164,13 @@ import type { SourceTimingRead } from "./previewTiming";
 import { captionDataUpdate } from "./captionScenes";
 import {
   onlyCaptionsChanged,
+  preparePageSounds,
   readSounds,
   sameSounds,
   savedSounds,
   silentSceneFiles,
 } from "./previewSound";
-import type { SoundRead } from "./previewSound";
+import type { PageSounds } from "./previewSound";
 import { SEPARATE_PAGE_PARAM } from "../../shared/preview";
 import type {
   PreviewScenes,
@@ -490,7 +491,7 @@ export function createHyperframesApi(
     /** What the page held before the last paused update sent to it, which it may not have taken. */
     prior?: SourceTiming;
     /** The sounds in `source`, read ahead of the first edit during Play. */
-    sounds?: Promise<SoundRead | null>;
+    sounds?: Promise<PageSounds | null>;
     /** The updates last sent to the page without a compile, which it may not have taken. */
     retimed?: SoundPage[];
   };
@@ -507,6 +508,29 @@ export function createHyperframesApi(
   >;
   type PageLayouts = { signature: string; layouts: SceneLayouts };
   const sourceTimings = new Map<string, SourceTiming>();
+  const sounding = async (
+    project: Project,
+    content: string,
+    settings: TimelineSettings,
+  ) =>
+    readSounds(
+      content,
+      settings,
+      (
+        await mediaFacts(
+          project,
+          "index.html",
+          mediaSources(content, compositionScope("index.html")),
+        )
+      ).lengths,
+      await silentSceneFiles(content, async (path) =>
+        readSource(project, path).then(({ content }) => content),
+      ),
+    );
+  const loadedSounds = (project: Project, page: SoundPage) =>
+    (page.sounds ??= sounding(project, page.source, page.settings)
+      .then((read) => read && preparePageSounds(read, page.compiled.clips))
+      .catch(() => null));
   const rememberSourceTiming = (
     id: string,
     timing: SourceTiming,
@@ -520,9 +544,10 @@ export function createHyperframesApi(
       sourceTimings.delete(sourceTimings.keys().next().value!);
     // After the response, off the path of the first live edit.
     setTimeout(async () => {
+      if (sourceTimings.get(id) !== timing) return;
       prepareLivePictures(timing.served);
       const project = await store.get(projectId).catch(() => null);
-      if (project) await playedSounds(project, timing).catch(() => null);
+      if (project) await loadedSounds(project, timing);
     });
   };
   /** The saved sounds a loaded page may take while it plays, or null when only a compile can say. */
@@ -557,31 +582,15 @@ export function createHyperframesApi(
       ))
     )
       return null;
-    const sounding = async (content: string, settings: TimelineSettings) =>
-      readSounds(
-        content,
-        settings,
-        (
-          await mediaFacts(
-            project,
-            "index.html",
-            mediaSources(content, compositionScope("index.html")),
-          )
-        ).lengths,
-        await silentSceneFiles(content, async (path) =>
-          readSource(project, path).then(({ content }) => content),
-        ),
-      );
-    // Nothing it was read from has changed since, so one read of the loaded page serves every edit.
-    page.sounds ??= sounding(page.source, page.settings).catch(() => null);
-    const before = await page.sounds;
+    const before = await loadedSounds(project, page);
     const after =
       before &&
       (await sounding(
+        project,
         source.content,
         document.timelines["index.html"] ?? emptyTimelineSettings(),
       ));
-    const sounds = after && savedSounds(before, after, page.compiled.clips);
+    const sounds = after && savedSounds(before, after);
     if (!sounds) return null;
     const now = await read();
     if (
