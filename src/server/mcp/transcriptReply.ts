@@ -1,17 +1,34 @@
 import { z } from "zod";
 import { cueOf } from "../captions/subtitles.ts";
 import {
-  TranscriptListSchema,
   TranscriptImportedSchema,
   TranscriptViewSchema,
 } from "../../shared/project.ts";
-import type { TranscriptView } from "../../shared/project.ts";
+import type { TranscriptList, TranscriptView } from "../../shared/project.ts";
 import { findRepeats } from "../../shared/repeats.ts";
 
-export const TranscriptDetailSchema = z.enum(["auto", "lines", "words"]);
-type Detail = z.infer<typeof TranscriptDetailSchema>;
+export const TranscriptReadSchema = z.object({
+  transcriptId: z
+    .string()
+    .optional()
+    .describe("One transcript's ID; omit for all"),
+  from: z
+    .number()
+    .nonnegative()
+    .optional()
+    .describe("Timeline seconds; words ending after it are returned"),
+  to: z
+    .number()
+    .positive()
+    .optional()
+    .describe("Timeline seconds; words starting before it are returned"),
+  detail: z
+    .enum(["auto", "lines", "words"])
+    .default("auto")
+    .describe("words, lines, or auto: words while they fit in 64 KB"),
+});
 type Word = TranscriptView["words"][number];
-type Range = { from?: number; to?: number };
+type Range = Pick<z.input<typeof TranscriptReadSchema>, "from" | "to">;
 
 /**
  * An unfiltered read lists every word while their JSON stays under this, about 400 words, and
@@ -31,28 +48,28 @@ const seconds = (value: number) => value.toFixed(2);
  * Each word's span on the timeline. A cut word has none, so it sits where restoring it would put
  * it: at the end of the kept word before it, or at the start of the first kept word when none is.
  */
-function placed(words: readonly Word[]) {
+function wordsInRange(words: Word[], { from, to }: Range) {
+  if (from === undefined && to === undefined) return words;
+  const start = from ?? -Infinity;
+  const end = to ?? Infinity;
   const first = words.find((word) => word.timelineStart !== null);
   let previous = first?.timelineStart ?? 0;
-  return words.map(({ timelineStart, timelineEnd }) => {
+  return words.filter(({ timelineStart, timelineEnd }) => {
     if (timelineStart === null || timelineEnd === null)
-      return { start: previous, end: previous };
+      return previous >= start && previous < end;
     previous = timelineEnd;
-    return { start: timelineStart, end: timelineEnd };
+    return (
+      timelineStart < end && (timelineEnd > start || timelineStart >= start)
+    );
   });
 }
-
-const within = (
-  { start, end }: { start: number; end: number },
-  { from = -Infinity, to = Infinity }: Range,
-) => start < to && (end > from || start >= from);
 
 /**
  * Subtitle words break where their cues do; transcribed ones at a sentence's end, and at a pause in
  * the recording, so a false start and its retake read apart. Either breaks where the timeline plays
  * a word before the one ahead of it, so every line reads forward.
  */
-function lines(words: readonly Word[]) {
+function lines(words: Word[], selected: Word[]) {
   const grouped: Word[][] = [];
   let played: number | null = null;
   for (const word of words) {
@@ -75,7 +92,11 @@ function lines(words: readonly Word[]) {
     } else line!.push(word);
     played = word.timelineStart ?? played;
   }
-  return grouped;
+  if (selected === words) return grouped.map(lineText);
+  const included = new Set(selected);
+  return grouped
+    .filter((line) => line.some((word) => included.has(word)))
+    .map(lineText);
 }
 
 /** `12.40-15.10 cue-5-1..cue-5-7 So [um uh] we keep going`, with cut words in brackets. */
@@ -131,33 +152,20 @@ const summary = (transcript: TranscriptView) => ({
  * words. A line reads whole when any of its words is in the range.
  */
 export function transcriptsReply(
-  result: unknown,
+  list: TranscriptList,
   {
     transcriptId,
     detail = "auto",
     ...range
-  }: Range & {
-    transcriptId?: string;
-    detail?: Detail;
-  },
+  }: z.input<typeof TranscriptReadSchema>,
 ) {
-  const list = TranscriptListSchema.parse(result);
   const transcripts = list.transcripts.filter(
     (transcript) => !transcriptId || transcript.id === transcriptId,
   );
-  const read = transcripts.map((transcript) => {
-    const spans = placed(transcript.words);
-    const shown = new Set(
-      transcript.words.filter((_, index) => within(spans[index]!, range)),
-    );
-    return {
-      transcript,
-      words: transcript.words.filter((word) => shown.has(word)),
-      lines: lines(transcript.words).filter((line) =>
-        line.some((word) => shown.has(word)),
-      ),
-    };
-  });
+  const read = transcripts.map((transcript) => ({
+    transcript,
+    words: wordsInRange(transcript.words, range),
+  }));
   const words =
     detail === "words" ||
     (detail === "auto" &&
@@ -165,10 +173,12 @@ export function transcriptsReply(
         WORD_DETAIL_BUDGET);
   return {
     detail: words ? "words" : "lines",
-    transcripts: read.map(({ transcript, words: inRange, lines: inLines }) => ({
+    transcripts: read.map(({ transcript, words: inRange }) => ({
       ...summary(transcript),
       ...repeatsIn(inRange),
-      ...(words ? { words: inRange } : { lines: inLines.map(lineText) }),
+      ...(words
+        ? { words: inRange }
+        : { lines: lines(transcript.words, inRange) }),
     })),
     // A composition whose timeline can't be read leaves out its scripts; this says why.
     ...(list.unreadable.length && { unreadable: list.unreadable }),

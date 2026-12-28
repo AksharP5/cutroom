@@ -983,7 +983,7 @@ export function createTranscriptService(
       for (const controller of controllers.values()) controller.abort();
       await Promise.allSettled([...running]);
     },
-    list: async (project: Project) => {
+    list: async (project: Project, transcriptId?: string) => {
       const document = await store.document(project);
       const timelines = new Map<string, Promise<Timeline | string>>();
       const views = await Promise.all(
@@ -1007,9 +1007,13 @@ export function createTranscriptService(
             timelines.set(sourceFile, timeline);
           }
           const read = await timeline;
-          return typeof read === "string"
-            ? null
-            : viewOf(project, transcript, read);
+          // Keep warnings for every composition, but only place the words we need.
+          if (
+            typeof read === "string" ||
+            (transcriptId && transcript.id !== transcriptId)
+          )
+            return null;
+          return viewOf(project, transcript, read);
         }),
       );
       const unreadable: TranscriptList["unreadable"] = [];

@@ -1444,6 +1444,7 @@ test("a composition the editor can't read leaves out only its own script, and im
         reason: expect.stringContaining("card has a negative data-track-index"),
       },
     ]);
+    expect(await service.list(project, take.id)).toEqual(listed);
     const importC = () =>
       service.importTranscript(project, {
         sourceFile: "scene.html",
@@ -1461,6 +1462,8 @@ test("a composition the editor can't read leaves out only its own script, and im
     const fixed = await service.list(project);
     expect(fixed.transcripts).toHaveLength(3);
     expect(fixed.unreadable).toEqual([]);
+    const selected = await service.list(project, take.id);
+    expect(selected.transcripts.map(({ id }) => id)).toEqual([take.id]);
     // A missing file with no length shows offline, so it no longer hides the scene's script.
     await writeFile(
       scene,

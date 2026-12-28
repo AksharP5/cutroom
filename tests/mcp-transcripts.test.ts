@@ -39,11 +39,17 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     `<main data-composition-id="main" data-fps="30" data-duration="600"><video id="talk" class="clip" src="talk.mp4" data-start="0" data-duration="600" data-media-start="0" data-track-index="0"></video></main>`,
   );
   await writeFile(join(project.path, "talk.mp4"), "media");
+  let localBytes = 0;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: createMcpHttpHandler({
-      fetch: (url, init) => fixture.app.request(url, init),
+      fetch: async (url, init) => {
+        const response = await fixture.app.request(url, init);
+        if (init?.method === "GET")
+          localBytes += (await response.clone().arrayBuffer()).byteLength;
+        return response;
+      },
     }),
   });
   const client = new Client({ name: "transcript-test", version: "1" });
@@ -112,12 +118,14 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     );
     expect(whole.bytes).toBeLessThan(64 * 1024);
 
-    // A stretch of it reads as words, with the ids to cut.
+    // Reading two cues should not send a whole interview to the local agent bridge.
+    localBytes = 0;
     const stretch = await call("transcripts_list", {
       transcriptId: transcript.id,
       from: 10,
       to: 14,
     });
+    expect(localBytes).toBeLessThan(8 * 1024);
     const [words] = Words.parse(stretch.result).transcripts;
     expect(words!.words.map(({ id }) => id)).toEqual(
       ["6", "7"].flatMap((cue) =>
