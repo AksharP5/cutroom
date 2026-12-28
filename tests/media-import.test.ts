@@ -25,7 +25,7 @@ import {
   requestMediaImport,
 } from "../src/local/mediaImport";
 import { createApp } from "../src/server/app";
-import { importMedia } from "../src/server/projects/mediaImport";
+import { importMedia, onCopyQueue } from "../src/server/projects/mediaImport";
 import { createReviewService } from "../src/server/projects/review";
 import type { Project } from "../src/shared/project";
 
@@ -293,6 +293,35 @@ test("free space is checked before a cross-device copy starts", async () => {
   ).rejects.toThrow("not enough free space");
   expect(progressed).toBe(false);
   expect(await mediaNames()).toEqual(["fonts", "vendor"]);
+});
+
+test("desktop cancellation drops a waiting import and releases its staged links before the active copy finishes", async () => {
+  const source = join(await otherFilesystem(), "queued.png");
+  const local = join(root, "linked.png");
+  await writeFile(source, "copy");
+  await writeFile(local, "link");
+
+  const gate = Promise.withResolvers<void>();
+  const held = onCopyQueue(() => gate.promise);
+  try {
+    const id = crypto.randomUUID();
+    const signal = AbortSignal.timeout(2_000);
+    const result = requestMediaImport(socket, project.id, [source, local], {
+      id,
+      signal,
+    });
+    while ((await stat(local)).nlink === 1) {
+      signal.throwIfAborted();
+      await Bun.sleep(5);
+    }
+    await cancelMediaImport(socket, project.id, id);
+    expect(await result).toBeNull();
+    expect((await stat(local)).nlink).toBe(1);
+    expect(await mediaNames()).toEqual(["fonts", "vendor"]);
+  } finally {
+    gate.resolve();
+    await held;
+  }
 });
 
 test("the desktop cancel request confirms cleanup before the import returns", async () => {

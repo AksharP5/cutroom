@@ -609,7 +609,7 @@ describe.each(disks)("on $base", ({ base, clones }) => {
     expect(await staging()).toEqual([]);
   });
 
-  test("cancelling a duplicate in the copy queue waits for staging cleanup", async () => {
+  test("a queued duplicate cleans up on cancel while another copy is still running", async () => {
     const original = await runtime.projects.create({ name: "Cancelled copy" });
     await addStarterClips(original);
     await Promise.all(
@@ -634,9 +634,10 @@ describe.each(disks)("on $base", ({ base, clones }) => {
       expect(current.state.status).toBe("cancelling");
       expect(existsSync(stagedPath)).toBe(true);
 
-      gate.resolve();
+      const deadline = AbortSignal.timeout(2_000);
       while (current.state.status === "cancelling") {
-        await Bun.sleep(0);
+        deadline.throwIfAborted();
+        await Bun.sleep(5);
         current = DuplicateJobSchema.parse(
           await (await request(jobPath)).json(),
         );
