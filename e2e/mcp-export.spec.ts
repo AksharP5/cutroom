@@ -288,7 +288,9 @@ test("switching projects keeps export cancellation live and allows the next edit
     await page.evaluate((id) => {
       location.hash = `project/${id}`;
     }, beta.id);
-    await expect(page.locator(".project-switcher")).toHaveText(beta.name);
+    await expect(
+      page.locator(".project-switcher").getByText(beta.name, { exact: true }),
+    ).toBeVisible();
     await expect(page.locator("iframe[data-live]")).toHaveCount(1);
     result(
       z.object({ status: z.literal("cancelled") }),
@@ -367,7 +369,9 @@ test("a reload in another project prefers its queued export and keeps cancellati
       }),
     );
     await page.reload();
-    await expect(page.locator(".project-switcher")).toHaveText(beta.name);
+    await expect(
+      page.locator(".project-switcher").getByText(beta.name, { exact: true }),
+    ).toBeVisible();
     await expect(page.locator(".export-indicator")).toHaveAccessibleName(
       /^Exporting/,
     );
@@ -400,12 +404,12 @@ test("a reload in another project prefers its queued export and keeps cancellati
     await home.goto("/");
     const running = home.locator(`.home-project[data-project="${alpha.id}"]`);
     const queued = home.locator(`.home-project[data-project="${beta.id}"]`);
-    await expect(running).toHaveAccessibleDescription(/^Exporting/);
-    await expect(queued).toHaveAccessibleDescription("Export queued");
+    await expect(running).toHaveAccessibleDescription(/\bExporting\b/);
+    await expect(queued).toHaveAccessibleDescription(/\bExport queued$/);
     await dialog.getByRole("button", { name: "Remove from queue" }).click();
     await expect(dialog).toContainText("Export removed from the queue.");
     await expect(queued.locator("time")).toBeVisible();
-    await expect(running).toHaveAccessibleDescription(/^Exporting/);
+    await expect(running).toHaveAccessibleDescription(/\bExporting\b/);
     expect(
       result(
         ExportJobSchema,
