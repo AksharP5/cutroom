@@ -95,6 +95,7 @@ async function open(
           probe.fftSize = samples.length;
           connect.call(this, channels);
           channels.connect(probe, silentChannel === "left" ? 0 : 1);
+          Object.assign(window, { cutChannel: probe });
           taps.push({ tap, probe });
         } else taps.push({ tap });
       }
@@ -680,7 +681,9 @@ test("a cut during Play is heard at once, however long the save takes", async ({
   request,
 }) => {
   test.setTimeout(90_000);
-  const { select, seek, heard, playPast, next } = await open(page, request);
+  const { select, seek, heard, playPast, next } = await open(page, request, {
+    isolated: "clip b",
+  });
   await page.route("**/commands", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await route.continue();
@@ -689,8 +692,40 @@ test("a cut during Play is heard at once, however long the save takes", async ({
   await seek("00000815");
   await page.keyboard.press("Space");
   await playPast(8.8);
+  const removal = await page
+    .frameLocator("iframe[data-live]")
+    .locator("#b-sound")
+    .evaluateHandle(() => {
+      const { __hf, cutChannel } = window as unknown as {
+        __hf: { silenceSounds: (clips: ReadonlySet<HTMLMediaElement>) => void };
+        cutChannel: AnalyserNode;
+      };
+      const silence = __hf.silenceSounds;
+      const result = Promise.withResolvers<number>();
+      __hf.silenceSounds = (clips) => {
+        if (!clips.size) return silence(clips);
+        __hf.silenceSounds = silence;
+        const { context, fftSize } = cutChannel;
+        const start = context.currentTime;
+        silence(clips);
+        // Only b is in the left channel. Read its last sample against the
+        // audio clock, including the time before the next clip starts.
+        setTimeout(() => {
+          const samples = new Float32Array(fftSize);
+          cutChannel.getFloatTimeDomainData(samples);
+          const elapsed = context.currentTime - start;
+          const last = samples.findLastIndex((v) => Math.abs(v) > 1e-6);
+          result.resolve(elapsed - (fftSize - last - 1) / context.sampleRate);
+        }, 100);
+      };
+      return { lastSample: result.promise };
+    });
   const cut = await page.evaluate(() => performance.now());
   await page.keyboard.press("Delete");
+  const tail = await removal.evaluate(({ lastSample }) => lastSample);
+  await removal.dispose();
+  expect(tail).toBeGreaterThan(-1 / 60);
+  expect(tail).toBeLessThan(1 / 60);
   const edited = await next(2_500);
   expect(misplaced(edited, () => 3)).toEqual([]);
   // A reading covers the 85 ms before it.
