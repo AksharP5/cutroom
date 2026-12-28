@@ -1788,15 +1788,21 @@ export function Timeline({
     }
     return ids.size ? ids : NO_CANVAS_CLIPS;
   }, [fitPpf, layout.rows, tracks, offline, mix, speedShown]);
-  // Keep a box for the selection anchor. Moving every selected clip into
-  // the DOM can give the next clip the same pixel and change what a press grabs.
+  // The anchor and its linked partners need their live boxes if caught mid-return.
+  // Promoting neighbours too can give the next clip the same pixel at Fit.
   const canvasClips = useMemo(() => {
     const anchor = selection.anchor;
-    if (!anchor || !eligibleCanvasClips.has(anchor)) return eligibleCanvasClips;
+    if (!anchor || !eligibleCanvasClips.size) return eligibleCanvasClips;
+    const link = timeline.clips.find((clip) => clip.id === anchor)?.link;
     const ids = new Set(eligibleCanvasClips);
     ids.delete(anchor);
+    if (link)
+      for (const clip of timeline.clips)
+        if (clip.link === link && selection.ids.has(clip.id))
+          ids.delete(clip.id);
+    if (ids.size === eligibleCanvasClips.size) return eligibleCanvasClips;
     return ids.size ? ids : NO_CANVAS_CLIPS;
-  }, [eligibleCanvasClips, selection.anchor]);
+  }, [eligibleCanvasClips, selection.anchor, selection.ids, timeline.clips]);
   const resize = useTrackResize({
     root: grid,
     tracks: shownTracks,
