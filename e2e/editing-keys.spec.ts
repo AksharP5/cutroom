@@ -732,6 +732,10 @@ test("X on a clip an agent deleted is refused, even after the agent cuts where i
     useInnerText: true,
   });
   await expect(page.locator(".toast")).toHaveCount(0);
+  // The inspector can still read the saved project after a refused lift.
+  await expect(
+    page.getByText("An agent changed those clips first"),
+  ).toHaveCount(1);
 });
 
 test("X never lifts an agent's piece over the same frames as the editor's refused cut", async ({

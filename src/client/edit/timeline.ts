@@ -1069,16 +1069,19 @@ export async function afterEditBurst(projectId: string, composition: string) {
 export function afterTimelineEdits<T>(
   projectId: string,
   start: () => Promise<T>,
-  { waitForRelease = false } = {},
+  { passiveRead = false } = {},
 ) {
   const edits = pending.filter((edit) => edit.projectId === projectId);
   const run = async () => {
     if (useTimeline.getState().projectId !== projectId)
       throw new Error("The open project changed. Try again.");
-    for (const edit of edits) if (edit.failure) throw new Error(edit.failure);
+    // Inspectors read what is on disk even when the edit was refused. A write
+    // or export needs the edit the user saw to have succeeded.
+    if (!passiveRead)
+      for (const edit of edits) if (edit.failure) throw new Error(edit.failure);
     return start();
   };
-  if (!waitForRelease) return enqueue(run);
+  if (!passiveRead) return enqueue(run);
   // A passive inspector read must leave the hold alone. Wait outside the queue so the
   // eventual keyup can enqueue the save the read needs.
   return Promise.all(edits.map((edit) => edit.saved)).then(() =>

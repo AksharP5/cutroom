@@ -157,7 +157,7 @@ export function useClipParts({
           signal: controller.signal,
         });
       },
-      { waitForRelease: true },
+      { passiveRead: true },
     )
       .then((snapshot) => {
         if (controller.signal.aborted || saving.current) return;
