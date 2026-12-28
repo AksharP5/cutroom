@@ -280,6 +280,22 @@ test(
     expect(
       selected.filter(([r, g, b]) => g > r + 30 && g > b).length,
     ).toBeGreaterThan(64);
+
+    // A single painted pixel has to move the group, even on a cut at Fit.
+    const distant = outline("voice-200");
+    const before = (await distant.boundingBox())!;
+    const grab = Math.round(image.left);
+    await page.mouse.move(grab, image.y);
+    await page.mouse.down();
+    await page.mouse.move(grab + 18, image.y, { steps: 3 });
+    await expect
+      .poll(async () => (await distant.boundingBox())?.x ?? 0)
+      .toBeGreaterThan(before.x + 8);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect
+      .poll(async () => (await distant.boundingBox())?.x ?? 0)
+      .toBeCloseTo(before.x, 0);
     await page.keyboard.press("Escape");
 
     const railPoint = await point("talk-4");

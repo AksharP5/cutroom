@@ -204,6 +204,8 @@ export const PREPARING_MIN_WIDTH = 140;
 export const NAME_MIN_WIDTH = 48;
 /** A run or standalone clip shows a name from this width. */
 export const CLIP_LABEL_MIN_WIDTH = 60;
+/** Each edge and the body between them need at least one pixel to grab. */
+export const CLIP_EDGE_MIN_WIDTH = 3;
 /** Below this width the cut is a notch in the rail, with the body drawn to the cut. */
 export const CLIP_GAP_MIN_WIDTH = 16;
 /** Ground between two clips at a cut. */

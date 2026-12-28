@@ -75,6 +75,7 @@ import {
   marksLabel,
   CLIP_GAP,
   CLIP_GAP_MIN_WIDTH,
+  CLIP_EDGE_MIN_WIDTH,
   rowLabels,
   labelHeight,
   CLIP_LABEL_MIN_WIDTH,
@@ -276,8 +277,6 @@ const pinLabels = {
 const MARKS_MIN_WIDTH = 28;
 /** A press on a span that travels this far scrubs instead of opening it. */
 const SPAN_CLICK_SLOP = 3;
-/** Keep positioned boxes once a fitted clip spans three CSS pixels. */
-const FIT_CANVAS_BODY_WIDTH = 3;
 const NO_CANVAS_CLIPS: ReadonlySet<string> = new Set();
 
 interface Mounted {
@@ -1782,7 +1781,7 @@ export function Timeline({
         if (!joinsClipBodies(run, fitPpf, row.track.kind, offline)) continue;
         for (const clip of run.clips) {
           if (
-            clip.duration * fitPpf < FIT_CANVAS_BODY_WIDTH &&
+            clip.duration * fitPpf < CLIP_EDGE_MIN_WIDTH &&
             clipVisible(clip, mix) &&
             !clip.title &&
             !clip.transitionIn &&
@@ -1798,15 +1797,21 @@ export function Timeline({
     }
     return ids.size ? ids : NO_CANVAS_CLIPS;
   }, [fitPpf, layout.rows, tracks, offline, mix, speedShown]);
+  // The anchor and its linked partners need their live boxes if caught mid-return.
+  // Promoting neighbours too can give the next clip the same pixel at Fit.
   const canvasClips = useMemo(() => {
-    const keep = [...selection.ids].filter((id) => eligibleCanvasClips.has(id));
-    if (selection.anchor && eligibleCanvasClips.has(selection.anchor))
-      keep.push(selection.anchor);
-    if (!keep.length) return eligibleCanvasClips;
+    const anchor = selection.anchor;
+    if (!anchor || !eligibleCanvasClips.size) return eligibleCanvasClips;
+    const link = timeline.clips.find((clip) => clip.id === anchor)?.link;
     const ids = new Set(eligibleCanvasClips);
-    for (const id of keep) ids.delete(id);
+    ids.delete(anchor);
+    if (link)
+      for (const clip of timeline.clips)
+        if (clip.link === link && selection.ids.has(clip.id))
+          ids.delete(clip.id);
+    if (ids.size === eligibleCanvasClips.size) return eligibleCanvasClips;
     return ids.size ? ids : NO_CANVAS_CLIPS;
-  }, [eligibleCanvasClips, selection.ids, selection.anchor]);
+  }, [eligibleCanvasClips, selection.anchor, selection.ids, timeline.clips]);
   const resize = useTrackResize({
     root: grid,
     tracks: shownTracks,
