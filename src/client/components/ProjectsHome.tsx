@@ -25,6 +25,7 @@ import { api, json } from "../api";
 import type { EventStream } from "../eventStream";
 import { durationLabel, editedLabel, gridStep, posterUrl } from "../home";
 import { showToast } from "../workspace";
+import { CompositionPoster } from "./CompositionPoster";
 import { openContextMenu, revealRows } from "./ContextMenu";
 import "./home.css";
 
@@ -38,28 +39,6 @@ export function followHomeExports(home: EventStream) {
   });
   home.listen("dropped", clear);
   return clear;
-}
-
-// All windows share six HTTP connections. Three reads and the server's one
-// render leave room for editor actions, even on a slow disk.
-let nextRead = 0;
-async function loadPoster(url: string, signal: AbortSignal) {
-  const read = async (path: string) => {
-    const response = await fetch(path, { signal, priority: "low" });
-    if (!response.ok) throw new Error(response.statusText);
-    return response.status === 204 ? null : response.blob();
-  };
-  const saved = await navigator.locks.request(
-    `cutroom:poster-read:${nextRead++ % 3}`,
-    { signal },
-    () => read(`${url}&cached=1`),
-  );
-  return (
-    saved ??
-    navigator.locks.request("cutroom:poster-render", { signal }, () =>
-      read(url),
-    )
-  );
 }
 
 /** The name being typed over a tile's name. Enter or leaving the field saves it; Esc keeps the old one. */
@@ -287,28 +266,6 @@ function ProjectTile({
 
   const empty = summary?.duration === 0;
   const url = summary?.duration ? summary.url : null;
-  const loadImage = useCallback(
-    (image: HTMLImageElement) => {
-      if (!url) return;
-      const closing = new AbortController();
-      let src: string | undefined;
-      void loadPoster(url, closing.signal)
-        .then((blob) => {
-          if (closing.signal.aborted) return;
-          if (!blob) return setPoster("missing");
-          src = URL.createObjectURL(blob);
-          image.src = src;
-        })
-        .catch(() => {
-          if (!closing.signal.aborted) setPoster("missing");
-        });
-      return () => {
-        closing.abort();
-        if (src) URL.revokeObjectURL(src);
-      };
-    },
-    [url],
-  );
   const open = unreadable ? onReopen : onOpen;
   const showPoster = near || posterState === "ready";
   const poster = unreadable
@@ -334,13 +291,7 @@ function ProjectTile({
           }
         >
           {url && showPoster && (
-            <img
-              ref={loadImage}
-              alt=""
-              draggable={false}
-              onLoad={() => setPoster("ready")}
-              onError={() => setPoster("missing")}
-            />
+            <CompositionPoster url={url} onState={setPoster} />
           )}
         </span>
         {empty && <FilmStrip className="home-blank" aria-hidden />}
