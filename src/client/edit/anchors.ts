@@ -117,6 +117,7 @@ export function editAnchors(
         type === "move" ||
         type === "pasteGrade" ||
         type === "setScene" ||
+        type === "setClipsEnabled" ||
         type === "setClip",
     )
   )

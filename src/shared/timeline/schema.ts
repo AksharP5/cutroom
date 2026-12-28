@@ -1318,6 +1318,15 @@ export const CommandSchema = z.discriminatedUnion("type", [
     ),
   z
     .object({
+      type: z.literal("setClipsEnabled"),
+      clipIds,
+      enabled: z.boolean(),
+    })
+    .describe(
+      "Turn the named clips on or off together. Disabled clips stay in place and are left out of playback and export. Include linked sound IDs to change them too.",
+    ),
+  z
+    .object({
       type: z.literal("setClip"),
       clipId,
       label: label.nullable().optional(),
