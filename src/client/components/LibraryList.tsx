@@ -1,5 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { RefObject } from "react";
+import { flushSync } from "react-dom";
 import { MagnifyingGlass, Shapes } from "@phosphor-icons/react";
 import { z } from "zod";
 import {
@@ -26,6 +34,7 @@ import { openContextMenu } from "./ContextMenu";
 import { SelectMenu } from "./SelectMenu";
 
 const ROWS_PER_GROUP = 32;
+const INITIAL_ROWS = 64;
 type Filter = "all" | LibraryCategory | "project";
 const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
@@ -255,7 +264,9 @@ export function LibraryList({
   const catalog = useLibrary((state) => state.catalog);
   const adding = useLibrary((state) => state.adding);
   const used = useLibrary((state) =>
-    state.used.projectId === projectId ? state.used.names : null,
+    state.used.projectId === projectId && state.used.names.size
+      ? state.used.names
+      : null,
   );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -309,14 +320,30 @@ export function LibraryList({
       return matches(item);
     };
     const groups = [];
+    let count = 0;
     for (let start = 0; start < catalog.items.length; start += ROWS_PER_GROUP) {
       const rows = catalog.items
         .slice(start, start + ROWS_PER_GROUP)
         .filter(visible);
-      if (rows.length) groups.push({ start, rows });
+      if (!rows.length) continue;
+      groups.push({ start, rows, initial: count < INITIAL_ROWS });
+      count += rows.length;
     }
     return groups;
   }, [catalog, query, filter, used]);
+
+  // Fill a 4K display and reserve the remaining height from the first paint.
+  // Focus and search need the entire list immediately, including Home and End.
+  const ready = useDeferredValue(!!catalog, false);
+  const [scrolled, setScrolled] = useState(false);
+  const pending =
+    !ready &&
+    !scrolled &&
+    !focused &&
+    !query &&
+    filter === "all" &&
+    !focusRequest &&
+    groups.at(-1)?.initial === false;
 
   // The panel key lands on the list's current row, or the search, once they are drawn.
   const focusHandled = useRef(0);
@@ -396,6 +423,10 @@ export function LibraryList({
         <ul
           className="media-list"
           aria-label="Library"
+          aria-busy={pending}
+          onScroll={
+            pending ? () => flushSync(() => setScrolled(true)) : undefined
+          }
           ref={list}
           onKeyDown={(event) => {
             if (
@@ -422,14 +453,14 @@ export function LibraryList({
             focusLibraryRow(rows[next]);
           }}
         >
-          {groups.map(({ start, rows }) => (
+          {groups.map(({ start, rows, initial }) => (
             <li
               key={start}
               role="presentation"
               className="library-group"
               style={{ height: `calc(${rows.length} * var(--size-media-row))` }}
             >
-              {rows.map((item) => (
+              {(!pending || initial ? rows : []).map((item) => (
                 <LibraryRow
                   key={item.name}
                   item={item}
