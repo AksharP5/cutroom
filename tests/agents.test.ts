@@ -5,6 +5,7 @@ import {
   readFile,
   rename,
   rm,
+  rmdir,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -106,6 +107,17 @@ function factory(
   };
 }
 
+async function withChatFileBlocked(file: string, check: () => Promise<void>) {
+  await rename(file, file + ".saved");
+  await mkdir(file);
+  try {
+    await check();
+  } finally {
+    await rmdir(file);
+    await rename(file + ".saved", file);
+  }
+}
+
 describe("agent conversations", () => {
   test("a failed chat save cannot leak a new conversation or rename into another project's save", async () => {
     const { service, projects, project, dataDir } = await setup(
@@ -118,24 +130,22 @@ describe("agent conversations", () => {
       title: "Original",
     });
     const file = join(dataDir, "agents.json");
-    await rename(file, file + ".saved");
-    await mkdir(file);
     const create = () =>
       service.create({
         projectId: other.id,
         provider: "codex",
         title: "Second",
       });
-    const failures = await Promise.allSettled([
-      service.configure(chat.id, { title: "Rejected" }),
-      create(),
-    ]);
-    expect(failures.map(({ status }) => status)).toEqual([
-      "rejected",
-      "rejected",
-    ]);
-    await rm(file, { recursive: true });
-    await rename(file + ".saved", file);
+    await withChatFileBlocked(file, async () => {
+      const failures = await Promise.allSettled([
+        service.configure(chat.id, { title: "Rejected" }),
+        create(),
+      ]);
+      expect(failures.map(({ status }) => status)).toEqual([
+        "rejected",
+        "rejected",
+      ]);
+    });
     expect(service.get(chat.id).title).toBe("Original");
     expect(service.list(other.id)).toHaveLength(0);
 
@@ -143,6 +153,29 @@ describe("agent conversations", () => {
     const saved: unknown = JSON.parse(await readFile(file, "utf8"));
     expect(saved).toMatchObject({
       sessions: [{ title: "Original" }, { title: "Second" }],
+    });
+  });
+
+  test("a failed reply save leaves other projects' idle chats alone", async () => {
+    const finish = Promise.withResolvers<void>();
+    const { service, projects, project, dataDir } = await setup(
+      factory(() => finish.promise),
+    );
+    const other = await projects.create({ name: "Another project" });
+    const chat = await service.create({
+      projectId: project.id,
+      provider: "codex",
+    });
+    const untouched = await service.create({
+      projectId: other.id,
+      provider: "codex",
+    });
+    await service.send(chat.id, { text: "Notes", attachments: [], skills: [] });
+
+    await withChatFileBlocked(join(dataDir, "agents.json"), async () => {
+      finish.resolve();
+      await idle(service, chat.id, "error");
+      expect(service.get(untouched.id).status).toBe("idle");
     });
   });
 

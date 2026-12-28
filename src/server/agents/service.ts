@@ -116,6 +116,8 @@ export class AgentService {
   private readonly runtimePermissions = new Map<string, boolean>();
   private readonly runtimeFolders = new Map<string, string>();
   private writeChain = Promise.resolve();
+  private queuedSnapshot?: Promise<void>;
+  private readonly unsavedEvents = new Map<string, number>();
   private saveTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private closing?: Promise<void>;
@@ -567,9 +569,7 @@ export class AgentService {
       this.requireOpen();
       const result = await this.t3
         .send(project, session.t3Thread.threadId, session, turn)
-        .finally(() =>
-          this.persist().catch((error) => this.storageFailed(error)),
-        );
+        .finally(() => this.saveEvents([id]));
       return { ...this.get(id), ...result };
     }
     if (session.queuedTurns?.length)
@@ -893,7 +893,7 @@ export class AgentService {
             // runTurn has already set the conversation error for this admission.
           });
         else if (succeeded) this.apply(id, { type: "status", status: "idle" });
-        void this.persist().catch((error) => this.storageFailed(error));
+        void this.saveEvents([id]);
       })
       .catch(async (error) => {
         await endReview();
@@ -910,7 +910,7 @@ export class AgentService {
             type: "error",
             ...describeFailure(error),
           });
-        void this.persist().catch((failure) => this.storageFailed(failure));
+        void this.saveEvents([id]);
       });
     return this.get(id);
   }
@@ -1180,8 +1180,8 @@ export class AgentService {
       this.emit(id, { type: "message", message });
       this.emit(id, { type: "status", status: "error" });
     }
-    this.emit(id, event);
-    this.scheduleSave();
+    const sequence = this.emit(id, event);
+    this.scheduleSave(id, sequence);
   }
 
   private emit(id: string, event: AgentEvent) {
@@ -1189,29 +1189,41 @@ export class AgentService {
     this.sequences.set(id, seq);
     for (const listener of this.listeners.get(id) ?? [])
       listener.send({ seq, event });
+    return seq;
   }
 
-  private scheduleSave() {
+  private scheduleSave(id: string, sequence: number) {
+    this.unsavedEvents.set(id, sequence);
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
-      void this.persist().catch((error) => this.storageFailed(error));
+      void this.saveEvents([...this.unsavedEvents.keys()]);
     }, 500);
   }
 
-  private storageFailed(error: unknown) {
-    const message = `Chat history could not be saved: ${error instanceof Error ? error.message : String(error)}`;
-    for (const session of this.sessions.values()) {
-      this.emit(session.id, { type: "error", message });
-      if (!this.operations.has(session.id)) {
-        session.status = "error";
-        this.emit(session.id, { type: "status", status: "error" });
+  private async saveEvents(ids: readonly string[]) {
+    try {
+      await this.persist();
+    } catch (error) {
+      const message = `Chat history could not be saved: ${error instanceof Error ? error.message : String(error)}`;
+      for (const id of ids) {
+        const session = this.sessions.get(id);
+        if (!session) continue;
+        this.emit(id, { type: "error", message });
+        if (!this.operations.has(id)) {
+          session.status = "error";
+          this.emit(id, { type: "status", status: "error" });
+        }
       }
     }
   }
 
   private persist(change?: SessionChange) {
+    // Until a snapshot starts, it will include all current turns. An ordered change needs its own place.
+    if (!change && this.queuedSnapshot) return this.queuedSnapshot;
     const write = async () => {
+      if (this.queuedSnapshot === pending) this.queuedSnapshot = undefined;
+      const events = [...this.unsavedEvents];
       const sessions = [...this.sessions.values()];
       let commit: (() => void) | undefined;
       if (change && "add" in change) {
@@ -1237,10 +1249,19 @@ export class AgentService {
       });
       await mkdir(this.options.dataDir, { recursive: true });
       await writeFileAtomically(this.path, content, 0o600);
+      for (const [id, sequence] of events)
+        if (this.unsavedEvents.get(id) === sequence)
+          this.unsavedEvents.delete(id);
+      if (this.saveTimer && !this.unsavedEvents.size) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = undefined;
+      }
       commit?.();
     };
-    this.writeChain = this.writeChain.then(write, write);
-    return this.writeChain;
+    const pending: Promise<void> = this.writeChain.then(write, write);
+    this.writeChain = pending;
+    this.queuedSnapshot = change ? undefined : pending;
+    return pending;
   }
 
   dispose() {
