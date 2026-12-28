@@ -89,6 +89,44 @@ function applyAll(
   return state;
 }
 
+test("Script only waits for a waveform when a gap could be shortened", () => {
+  const timeline = makeTimeline(60, [
+    makeClip({
+      id: "mic",
+      kind: "audio",
+      track: 1,
+      src: "mic.wav",
+      start: 0,
+      duration: 60,
+      mediaStart: 0,
+      sourceDuration: 2,
+    }),
+  ]);
+  const script = (start: number): PlayedTranscript => ({
+    id: "voice",
+    mediaPath: "mic.wav",
+    sourceFile: "index.html",
+    files: new Map(),
+    language: "en",
+    createdAt: "",
+    words: [
+      { id: "a", text: "I", start: 0, end: 0.2 },
+      { id: "b", text: "have", start, end: 0.85 },
+    ],
+  });
+  const building = { missing: "peaks building" };
+  expect(
+    transcriptView(script(0.25), timeline, building).checkingPauses,
+  ).toBeUndefined();
+  const gap = script(0.52);
+  expect(transcriptView(gap, timeline, building).checkingPauses).toBe(true);
+  const heard = transcriptView(gap, timeline, {
+    levels: { duration: 2, peak: () => -9 },
+  });
+  expect(heard.words[1]?.soundBefore).toBe(true);
+  expect(heard.checkingPauses).toBeUndefined();
+});
+
 test("omitted words seek to clip edges even when the edit skips minutes of source", () => {
   const take = {
     src: "mic.mkv",
