@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  mkdir,
   mkdtemp,
   readFile,
   readdir,
@@ -302,6 +303,40 @@ test("annotation captures cannot write through a project symlink", async () => {
   });
   expect(response.status).toBe(403);
   expect(await readdir(outside)).toEqual([]);
+});
+
+test("folder pickers omit files but can still follow linked folders", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cutroom-browse-"));
+  cleanup.push(() => rm(dataDir, { recursive: true, force: true }));
+  const projectsDir = join(dataDir, "projects");
+  const runtime = await createApp({ dataDir, projectsDir });
+  cleanup.push(() => runtime.dispose());
+  const entry = (name: string) => join(projectsDir, name);
+  await mkdir(entry("Edit 10"), { recursive: true });
+  await mkdir(entry(".hidden"));
+  await symlink(entry("Edit 10"), entry("Edit 2"));
+  await symlink(entry("Gone"), entry("Offline"));
+  await writeFile(entry("Shot.mp4"), "footage");
+  await symlink(entry("Shot.mp4"), entry("Linked.mp4"));
+
+  const listing = z.object({
+    entries: z.array(z.object({ name: z.string() })),
+  });
+  const names = async (query: string) => {
+    const response = await runtime.app.request(
+      `http://127.0.0.1:4317/api/cutroom/browse${query}`,
+    );
+    return listing
+      .parse(await response.json())
+      .entries.map((item) => item.name);
+  };
+  expect(await names("?kind=directory")).toEqual(["Edit 2", "Edit 10"]);
+  expect(await names("")).toEqual([
+    "Edit 2",
+    "Edit 10",
+    "Linked.mp4",
+    "Shot.mp4",
+  ]);
 });
 
 test("user-selected attachments are copied into the project and project files are reused", async () => {

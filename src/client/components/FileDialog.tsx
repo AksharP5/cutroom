@@ -56,9 +56,7 @@ export function FileDialog({
   const path = directory?.path ?? request.path;
   const input = draft ?? path;
   const editing = input !== path;
-  const entries = editing
-    ? []
-    : directory?.entries.filter((entry) => kind === "file" || entry.directory);
+  const entries = editing ? undefined : directory?.entries;
   const choice =
     directory && !editing
       ? kind === "directory"
@@ -75,11 +73,8 @@ export function FileDialog({
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void api(
-      `/browse?path=${encodeURIComponent(request.path)}`,
-      directorySchema,
-      { signal },
-    )
+    const query = new URLSearchParams({ path: request.path, kind });
+    void api(`/browse?${query}`, directorySchema, { signal })
       .then((directory) => {
         if (!signal.aborted) setResult({ status: "ready", request, directory });
       })
@@ -92,7 +87,7 @@ export function FileDialog({
           });
       });
     return () => controller.abort();
-  }, [request]);
+  }, [request, kind]);
 
   return (
     <Modal title={title} onClose={onClose} wide initialFocus={pathField}>

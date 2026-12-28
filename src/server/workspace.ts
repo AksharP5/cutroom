@@ -97,25 +97,27 @@ export function createWorkspaceRoutes(options: {
     const info = await stat(path);
     if (!info.isDirectory())
       throw new HttpError(400, "Choose a folder to browse.");
+    const foldersOnly = c.req.query("kind") === "directory";
     const items = await readdir(path, { withFileTypes: true });
     const entries = await Promise.all(
       items
         .filter(
           (item) =>
             !item.name.startsWith(".") &&
-            (item.isDirectory() || item.isFile() || item.isSymbolicLink()),
+            (item.isDirectory() ||
+              item.isSymbolicLink() ||
+              (!foldersOnly && item.isFile())),
         )
         .map(async (item) => {
           const target = join(path, item.name);
           const info = await stat(target).catch(() => null);
-          return info
-            ? {
-                name: item.name,
-                path: target,
-                directory: info.isDirectory(),
-                size: info.size,
-              }
-            : null;
+          if (!info || (foldersOnly && !info.isDirectory())) return null;
+          return {
+            name: item.name,
+            path: target,
+            directory: info.isDirectory(),
+            size: info.size,
+          };
         }),
     );
     return c.json({
