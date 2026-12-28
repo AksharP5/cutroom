@@ -250,6 +250,7 @@ export function createMediaService(
   const overBudget = new Set<string>();
   let nvenc: Promise<boolean> | undefined;
   const jobs = new Map<string, MediaJob>();
+  const checking = new Map<string, Promise<string | null>>();
   /** Filmstrips being made, by cache key. */
   const films = new Map<string, FilmWork>();
   const cpus = availableParallelism();
@@ -838,30 +839,57 @@ export function createMediaService(
     const directory =
       kind === "ramp" ? join(runs, `${key}.wav`) : join(cache, key);
     pins?.hold(directory);
-    const cached =
-      kind === "ramp"
-        ? (await lstat(directory).catch(() => null))?.isFile()
-          ? directory
-          : null
-        : await projectPath(
-            project,
-            `${cachePath}/${key}/${mediaArtifacts[kind]}`,
-          ).catch((error: unknown) => {
-            if (error instanceof HttpError && error.status === 404) return null;
-            throw error;
-          });
-    // A run is keyed by where it starts, so a file too short for this request is made again
-    // longer under the same key. The stretcher is causal: the samples it had stay the same.
+    const spare = kind === "proxy" && !makesProxy(info!.video!);
+    const checkDirectory = async () => {
+      const file = await projectPath(
+        project,
+        `${cachePath}/${key}/${mediaArtifacts[kind]}`,
+      ).catch((error: unknown) => {
+        if (error instanceof HttpError && error.status === 404) return null;
+        throw error;
+      });
+      if (file) return file;
+      if (
+        copyAudio &&
+        (await freeBytes(cache)) < DISK_ROOM + (await stat(source)).size
+      )
+        throw new HttpError(
+          503,
+          "There is not enough free disk space for a playback copy.",
+        );
+      if (spare) {
+        const { duration, fps } = info!.video!;
+        // Its pieces and the file they are joined into exist side by side for a moment.
+        const room = DISK_ROOM + 2 * duration * fps * PROXY_FRAME_BYTES;
+        if ((await freeBytes(cache)) < room)
+          throw new HttpError(
+            503,
+            "There is not enough free disk space to make an editing proxy.",
+          );
+      }
+      return null;
+    };
+
+    let cached: string | null = null;
+    if (kind === "ramp") {
+      // A longer run may be rendering while an earlier one still covers these frames.
+      if ((await lstat(directory).catch(() => null))?.isFile())
+        cached = directory;
+    } else {
+      // Share the lookup before the job starts, then follow the job through cache eviction.
+      // A late miss after the worker has finished would start the same render again.
+      const running = jobs.get(directory);
+      if (!running || running.machine.state.status === "failed") {
+        let check = checking.get(directory);
+        if (!check) {
+          check = checkDirectory().finally(() => checking.delete(directory));
+          checking.set(directory, check);
+        }
+        cached = await check;
+      }
+    }
     const short = ramp && cached && !(await covers(cached, ramp.frames));
-    // A directory-cache job stays in `jobs` until its post-publish cache eviction finishes;
-    // do not expose the newly renamed artifact while that job is still running. Ramp runs
-    // that already cover the requested frames remain valid even while a longer extension runs.
-    const inFlight = kind === "ramp" ? undefined : jobs.get(directory);
-    if (
-      cached &&
-      !short &&
-      (!inFlight || inFlight.machine.state.status === "failed")
-    ) {
+    if (cached && !short) {
       if (ramp || cached === join(directory, mediaArtifacts[kind])) {
         const now = new Date();
         await utimes(directory, now, now).catch(() => {});
@@ -884,26 +912,6 @@ export function createMediaService(
     for (const [key, job] of jobs)
       if (job.retryAt !== undefined && job.retryAt <= Date.now())
         jobs.delete(key);
-    const spare = kind === "proxy" && !makesProxy(info!.video!);
-    if (
-      copyAudio &&
-      !jobs.has(directory) &&
-      (await freeBytes(cache)) < DISK_ROOM + (await stat(source)).size
-    )
-      throw new HttpError(
-        503,
-        "There is not enough free disk space for a playback copy.",
-      );
-    if (spare && !jobs.has(directory)) {
-      const { duration, fps } = info!.video!;
-      // Its pieces and the file they are joined into exist side by side for a moment.
-      const room = DISK_ROOM + 2 * duration * fps * PROXY_FRAME_BYTES;
-      if ((await freeBytes(cache)) < room)
-        throw new HttpError(
-          503,
-          "There is not enough free disk space to make an editing proxy.",
-        );
-    }
     const existing = jobs.get(directory);
     if (existing && ramp?.foreground && !existing.foreground) {
       existing.foreground = true;
