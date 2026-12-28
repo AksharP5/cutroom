@@ -839,7 +839,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     keepPauses: boolean;
   } | null>(null);
   const page = useMemo(() => {
-    if (!active) return null;
+    if (!active || !hidden.ready) return null;
     const next = scriptLines(active, layout, showCutWords);
     const before = readingLayout.current;
     const script =
@@ -858,7 +858,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     const originalPauses =
       before?.keepPauses && script !== next ? before.originalPauses : pauses;
     return { view: active, layout, script, pauses, originalPauses };
-  }, [active, layout, showCutWords, rate, checking]);
+  }, [active, hidden.ready, layout, showCutWords, rate, checking]);
   // Once someone starts editing, late waveform results belong between the words.
   const keepPauses =
     !checking || !!stroke || saves.length > 0 || selected.length > 0;
@@ -1454,7 +1454,7 @@ export const ScriptPanel = memo(function ScriptPanel({
   // unless someone scrolled away from it to read while the video plays.
   useEffect(() => {
     const list = wordList.current;
-    if (!visible || !active || !list) return;
+    if (!visible || !active || !list || !words.length) return;
     const onScreen = (word: Element | undefined) => {
       const box = word?.getBoundingClientRect();
       return (

@@ -648,6 +648,53 @@ test("hidden cut words stay out of Restore across a reload until shown again", a
   ]);
 });
 
+test("two Script windows keep their place and save both hidden passages", async ({
+  page,
+  request,
+  context,
+}) => {
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 10, 0.5);
+  const button = (window: Page, name: string) =>
+    window
+      .getByRole("region", { name: "Script editor" })
+      .getByRole("button", { name, exact: true });
+  await button(page, "bravo").click();
+  await button(page, "golf").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Cut").click();
+  await expect(panel.locator(".word-cut")).toHaveCount(6);
+
+  const second = await context.newPage();
+  try {
+    await second.goto(page.url());
+    await second.getByRole("button", { name: "Script", exact: true }).click();
+    await expect(button(second, "echo")).toHaveClass(/word-cut/);
+    await button(page, "charlie").click();
+    await button(page, "Hide").click();
+    await button(second, "echo").click();
+    await button(second, "Hide").click();
+    await expect(button(page, "echo")).toBeVisible();
+    await expect(button(second, "charlie")).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "Script", exact: true }).click();
+    await expect(button(page, "2 hidden")).toBeVisible();
+    await button(page, "2 hidden").click();
+    await expect(page.getByRole("menuitem").first()).toContainText("echo");
+
+    // Show all in the second window applies only to the one passage hidden there.
+    await button(second, "1 hidden").click();
+    await second
+      .getByRole("menuitem", { name: "Show all hidden words" })
+      .click();
+    await page.reload();
+    await page.getByRole("button", { name: "Script", exact: true }).click();
+    await expect(button(page, "1 hidden")).toBeVisible();
+    await expect(button(page, "echo")).toHaveClass(/word-cut/);
+    await expect(button(page, "charlie")).toHaveCount(0);
+  } finally {
+    await second.close();
+  }
+});
+
 test("find a hidden passage by its last words or its source time without restoring the cut", async ({
   page,
   request,
@@ -2145,7 +2192,12 @@ test("the script keeps the word under the playhead in view, unless you scroll aw
   };
   const word = async () => Number((await current.textContent())!.slice(1));
 
+  // Open Script for the first time in this window after seeking. Its word
+  // positions are only known once the saved hidden passages have loaded.
+  await page.reload();
+  await waitForPreview(page);
   await goTo("00:01:00:00");
+  await page.getByRole("button", { name: "Script", exact: true }).click();
   await expect(current).toHaveText("w200");
   await expect(current).toBeInViewport({ ratio: 1 });
 
