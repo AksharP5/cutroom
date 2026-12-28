@@ -864,11 +864,11 @@ export interface SourceTimingRead {
   shapes: ReadonlyMap<string, readonly string[]>;
   /** IDs the mixer preserved on disk when it routed media to a track. */
   pinned: ReadonlyMap<string, string>;
-  /** Each sound's fades, for the sounds that have any. */
-  fades: ReadonlyMap<string, string>;
+  /** The words of a plain title or the fade attributes of a sound, separate from its shape. */
+  content: ReadonlyMap<string, string>;
   /**
-   * The approved clips a new clip may be cut from, or a sound whose fades changed itself, and the
-   * HF id a compile would give it.
+   * Which approved clips can supply this clip's compiled markup, and the HF id
+   * a compile would give it. An edit to words or fades reuses the clip itself.
    */
   pieces: ReadonlyMap<string, { of: readonly string[]; hfId: string }>;
   /** Whether a new clip draws a transition, which the preview adds only through animation discovery. */
@@ -884,7 +884,7 @@ export interface SourceTimingRead {
 export function previewSourceTiming(
   html: string,
   clipIds: ReadonlySet<string>,
-  /** The approved preview's read, to recognize the clips cut from it or whose fades changed. */
+  /** The approved preview's read, to recognize cuts and changes to words or fades. */
   approved?: SourceTimingRead,
   /** Whether the approved preview read its titles, which this must agree with. */
   titled = false,
@@ -909,7 +909,7 @@ export function previewSourceTiming(
   if (!rate.ok) return null;
   const fps = rate.value;
   const shapes = new Map<string, string[]>();
-  const fades = new Map<string, string>();
+  const content = new Map<string, string>();
   const pieces = new Map<string, { of: readonly string[]; hfId: string }>();
   let animated = false;
   for (const node of children(root)) {
@@ -921,7 +921,14 @@ export function previewSourceTiming(
     if (scene !== named) return null;
     if (!id) continue;
     if (!scene) {
-      const shape = shapeOf(node);
+      // A line break has its own compiler-generated identity. Only plain
+      // titles can share their compiled markup across different words.
+      const plainTitle =
+        titled &&
+        titleElement(node) &&
+        node.childNodes.every((child) => child.nodeName === "#text");
+      const shape = shapeOf(plainTitle ? { ...node, childNodes: [] } : node);
+      if (plainTitle) content.set(id, serialize(node));
       const known = clipIds.has(id);
       // A fader saves the clip's generated identity. A restored piece can have
       // its own, but an existing clip must still name the same element.
@@ -950,13 +957,16 @@ export function previewSourceTiming(
         ? node.attrs.filter(({ name }) => soundFades.test(name))
         : [];
       if (faded.length)
-        fades.set(
+        content.set(
           id,
           JSON.stringify(faded.map(({ name, value }) => [name, value])),
         );
-      if (!known || (approved && approved.fades.get(id) !== fades.get(id))) {
+      if (
+        !known ||
+        (approved && approved.content.get(id) !== content.get(id))
+      ) {
         const matches = approved?.shapes.get(shape);
-        // A fade edit can also change the clip's gain, media or routing.
+        // Changing words or fades must not mask a change to the clip's shape.
         if (known && !matches?.includes(id)) return null;
         const of = known ? [id] : matches;
         // A piece with nested elements would share their HF ids with its source.
@@ -984,7 +994,7 @@ export function previewSourceTiming(
     pinned,
     timing: timingOf(document, html, "", sourceRegionCss(html), titled).timing,
     shapes,
-    fades,
+    content,
     pieces,
     animated,
   };
@@ -1019,9 +1029,10 @@ function servedPiece(
   const source = element(authored.html);
   const node = element(served.html);
   const own = element(piece.html);
-  // The piece takes its twin's compiled children, so the compiler must have left them alone.
   if (!source || !node || !own || serialize(source) !== serialize(node))
     return null;
+  if (title) node.childNodes = own.childNodes;
+  else if (serialize(own) !== serialize(node)) return null;
   // A fade can change on the original sound. Only that clip can keep an
   // existing ID. A new piece must not take an ID the document already uses.
   const keepsId =
@@ -1148,8 +1159,8 @@ export function updatePreviewSourceTiming(
       clips.push(cut);
       continue;
     }
-    // A title's settings may change, as a cut turns off its transition there, but not its words:
-    // the compiled ones carry the HF ids of its line breaks.
+    // Plain text changes went through servedPiece. Other titles need the
+    // compiled HF ids of their line breaks.
     if (
       index! <= last ||
       old.body !== next.body ||

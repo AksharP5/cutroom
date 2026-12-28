@@ -1575,20 +1575,39 @@ ${clips.join("\n")}
       return { live, fresh };
     };
 
+    const footage = [
+      pair(1, "0", "3", "lk-1"),
+      pair(2, "3", "3", "lk-2"),
+      pair(3, "6", "3", "lk-3"),
+      music("music", "0", "9"),
+    ];
     await writeFile(
       path,
-      composition("9", [
-        pair(1, "0", "3", "lk-1"),
-        pair(2, "3", "3", "lk-2"),
-        pair(3, "6", "3", "lk-3"),
-        music("music", "0", "9"),
-        title("words", "0", "3"),
-      ]),
+      composition("9", [...footage, title("words", "0", "3")]),
     );
     // The voices play the file's sound copy, as a long take's do.
     while (!(await media.sound(project, "media.mp4"))?.artifact)
       await Bun.sleep(20);
     const loaded = await load("cut-timing");
+
+    // An agent renames one title and the editor adds a second one with its own words.
+    await writeFile(
+      path,
+      composition("9", [
+        ...footage,
+        title("words", "0", "3").replace("Cut through", "Alice &amp; Bob"),
+        title("next", "3", "3").replace("Cut through", "&lt;Part two&gt;"),
+      ]),
+    );
+    const named = await expectFresh(loaded, "cut-timing-titles");
+    for (const id of ["words", "next"]) {
+      const saved = named.fresh.timing.clips.find((clip) => clip.id === id)!;
+      const updated = named.live.timing.clips.find((clip) => clip.id === id)!;
+      expect(attributes(updated.html)).toEqual(attributes(saved.html));
+      expect(updated.html).toContain(
+        id === "words" ? ">Alice &amp; Bob</div>" : ">&lt;Part two&gt;</div>",
+      );
+    }
 
     // E at 1.5 s, as the timeline writes it: the right halves get new ids and a new link, and
     // neither half of the title animates at the cut.
