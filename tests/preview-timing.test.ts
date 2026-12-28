@@ -1655,11 +1655,26 @@ ${clips.join("\n")}
       ]),
     );
     const rippled = await expectFresh(loaded, "cut-timing-ripple");
+    const update = await read(
+      `${loaded}&cutroom-revision=${live.timing.revision}`,
+    );
+    expect(update.timing.clips.find(({ id }) => id === "a-3")?.html).toBeNull();
+    expect(
+      update.timing.clips.find(({ id }) => id === "music-t2b8")?.html,
+    ).toContain('id="music-t2b8"');
     expect(rippled.live.pictures.videos).toEqual(rippled.fresh.pictures.videos);
 
     // Undo brings the deleted pair back in place, beside its neighbours.
     await writeFile(path, razor);
     const undone = await expectFresh(loaded, "cut-timing-undo");
+    const restored = await read(
+      `${loaded}&cutroom-revision=${rippled.live.timing.revision}`,
+    );
+    expect(
+      restored.timing.clips.find(({ id }) => id === "a-2")?.html,
+    ).toContain('id="a-2"');
+    const unknown = await read(`${loaded}&cutroom-revision=stale`);
+    expect(unknown.timing.clips).toEqual(undone.live.timing.clips);
     expect(undone.live.pictures.videos).toEqual(undone.fresh.pictures.videos);
 
     // Undoing the razor in a preview loaded after it joins the title again, its exit restored.
