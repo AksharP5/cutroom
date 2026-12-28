@@ -638,11 +638,16 @@ export function pageUses(
     if (tag === "style")
       page.styles.push({ element, text, path: null, ...sheetOf(text) });
     else if (!isData(attrs)) {
+      // Preview pages include the entire player. Parse a script only when an edit needs its targets.
+      let uses: PlainScript | null | undefined;
       page.scripts.push({
         element,
         text,
         path: null,
-        uses: scriptUses(attrs, text),
+        get uses() {
+          if (uses === undefined) uses = scriptUses(attrs, text);
+          return uses;
+        },
       });
       const added = addedSheet(text);
       if (added)
