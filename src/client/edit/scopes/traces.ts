@@ -4,15 +4,9 @@ export const READ_WIDTH = 384;
 export const READ_HEIGHT = 216;
 export const SCOPE_WIDTH = 300;
 export const SCOPE_HEIGHT = 150;
-const COLUMN = SCOPE_WIDTH / 3;
+export const CHANNEL_WIDTH = SCOPE_WIDTH / 3;
 /** The vectorscope's radius in pixels for a BT.709 chroma of 0.5, a fully saturated primary. */
 export const VECTOR_RADIUS = 70;
-const CHANNELS = [
-  [255, 0, 0],
-  [0, 255, 0],
-  [0, 0, 255],
-] as const;
-
 const rowOf = (value: number) =>
   Math.round(((255 - value) * (SCOPE_HEIGHT - 1)) / 255);
 const strength = (count: number, full: number) =>
@@ -28,10 +22,10 @@ export function traceFrame(data: Uint8ClampedArray): ScopeTraces {
       const r = data[at]!;
       const g = data[at + 1]!;
       const b = data[at + 2]!;
-      const column = Math.floor((x * COLUMN) / READ_WIDTH);
+      const column = Math.floor((x * CHANNEL_WIDTH) / READ_WIDTH);
       parade[rowOf(r) * SCOPE_WIDTH + column]!++;
-      parade[rowOf(g) * SCOPE_WIDTH + COLUMN + column]!++;
-      parade[rowOf(b) * SCOPE_WIDTH + 2 * COLUMN + column]!++;
+      parade[rowOf(g) * SCOPE_WIDTH + CHANNEL_WIDTH + column]!++;
+      parade[rowOf(b) * SCOPE_WIDTH + 2 * CHANNEL_WIDTH + column]!++;
       const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       const cb = (b - luma) / 1.8556 / 255;
       const cr = (r - luma) / 1.5748 / 255;
@@ -42,15 +36,9 @@ export function traceFrame(data: Uint8ClampedArray): ScopeTraces {
   const paradeImage = new ImageData(SCOPE_WIDTH, SCOPE_HEIGHT);
   const vectorImage = new ImageData(SCOPE_WIDTH, SCOPE_HEIGHT);
   for (let at = 0; at < parade.length; at++) {
-    const [r, g, b] = CHANNELS[Math.floor((at % SCOPE_WIDTH) / COLUMN)]!;
-    paradeImage.data.set(
-      [r, g, b, Math.round(0.6 * 255 * strength(parade[at]!, 24))],
-      at * 4,
-    );
-    vectorImage.data.set(
-      [255, 255, 255, Math.round(255 * strength(vector[at]!, 16))],
-      at * 4,
-    );
+    const alpha = at * 4 + 3;
+    if (parade[at]) paradeImage.data[alpha] = 255 * strength(parade[at]!, 24);
+    if (vector[at]) vectorImage.data[alpha] = 255 * strength(vector[at]!, 16);
   }
   return { parade: paradeImage, vector: vectorImage };
 }

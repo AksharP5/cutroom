@@ -3,7 +3,12 @@ import { useKeymap } from "../../keymap";
 import { usePipeline } from "../../pipeline/setting";
 import { useWorkspace } from "../../workspace";
 import { useScopes } from "./scopes";
-import { SCOPE_HEIGHT, SCOPE_WIDTH, VECTOR_RADIUS } from "./traces";
+import {
+  CHANNEL_WIDTH,
+  SCOPE_HEIGHT,
+  SCOPE_WIDTH,
+  VECTOR_RADIUS,
+} from "./traces";
 import "./scopes.css";
 
 /** The skin tone line's hue angle on a BT.709 vectorscope, counterclockwise from the Cb axis. */
@@ -25,7 +30,7 @@ export function Scopes() {
   useEffect(() => {
     if (!parade.current || !vector.current) return;
     const style = getComputedStyle(parade.current);
-    const glyph = style.getPropertyValue("--glyph");
+    const glyph = style.getPropertyValue("--text-primary");
     const faint = style.getPropertyValue("--glyph-faint");
     const paradeContext = parade.current.getContext("2d")!;
     const vectorContext = vector.current.getContext("2d")!;
@@ -33,12 +38,23 @@ export function Scopes() {
     vectorContext.clearRect(0, 0, SCOPE_WIDTH, SCOPE_HEIGHT);
     if (traces) {
       paradeContext.putImageData(traces.parade, 0, 0);
+      paradeContext.globalCompositeOperation = "source-atop";
+      for (const [index, channel] of ["red", "green", "blue"].entries()) {
+        paradeContext.fillStyle = style.getPropertyValue(`--curve-${channel}`);
+        paradeContext.fillRect(
+          index * CHANNEL_WIDTH,
+          0,
+          CHANNEL_WIDTH,
+          SCOPE_HEIGHT,
+        );
+      }
       vectorContext.putImageData(traces.vector, 0, 0);
       vectorContext.globalCompositeOperation = "source-in";
       vectorContext.fillStyle = glyph;
       vectorContext.fillRect(0, 0, SCOPE_WIDTH, SCOPE_HEIGHT);
-      vectorContext.globalCompositeOperation = "source-over";
     }
+    paradeContext.globalCompositeOperation = "destination-over";
+    vectorContext.globalCompositeOperation = "destination-over";
     paradeContext.fillStyle = faint;
     for (const level of [0, 0.25, 0.5, 0.75, 1])
       paradeContext.fillRect(
