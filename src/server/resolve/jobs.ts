@@ -28,7 +28,10 @@ export function createResolveJobs(queue: ExportQueue) {
     }
   };
   return {
-    active: (projectId: string) => running.get(projectId),
+    active: (projectId?: string) =>
+      projectId === undefined
+        ? running.values().next().value
+        : running.get(projectId),
     get(jobId: string) {
       prune();
       return jobs.get(jobId);

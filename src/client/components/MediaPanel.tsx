@@ -702,7 +702,9 @@ export function MediaPanel({
   const librarySearch = useRef<HTMLInputElement>(null);
   /** Counts Ctrl+6 presses; the list takes focus for each once its rows are drawn. */
   const [libraryFocus, setLibraryFocus] = useState(0);
-  const libraryCatalog = useLibrary((state) => state.catalog);
+  const offlineLibrary = useLibrary(({ catalog }) =>
+    catalog?.offline ? catalog.savedAt : null,
+  );
   const openLibrary = () => {
     setView("library");
     setLibraryOpened(true);
@@ -1246,10 +1248,10 @@ export function MediaPanel({
             Library
           </button>
         </h2>
-        {showing === "library" && libraryCatalog?.offline && (
+        {showing === "library" && offlineLibrary && (
           <span
             className="library-status"
-            title={offlineReason(libraryCatalog.savedAt)}
+            title={offlineReason(offlineLibrary)}
           >
             Offline
           </span>

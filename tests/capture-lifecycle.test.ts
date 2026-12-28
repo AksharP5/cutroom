@@ -166,8 +166,9 @@ for (const { signal, paused, longTemp } of [
         await fixture.capture();
         if (paused) await fixture.pauseBrowser();
         server.kill(signal);
-        await server.exited;
+        const exit = await server.exited;
         await fixture.expectStopped();
+        if (signal !== "SIGKILL") expect(exit).toBe(0);
       } finally {
         server.kill("SIGKILL");
         await server.exited;
@@ -220,7 +221,7 @@ test.skipIf(!supported)(
 );
 
 test.skipIf(!supported)(
-  "a failed browser launch reports the cause and removes its profile",
+  "a failed preview launch reports the cause and a cancelled startup closes cleanly",
   async () => {
     const fixture = await captureFixture();
     const executable = join(fixture.root, "missing-chromium");
@@ -228,8 +229,21 @@ test.skipIf(!supported)(
       [
         process.execPath,
         "-e",
-        `import { launchCaptureBrowser } from './src/server/hyperframes/captureBrowser';
-     await launchCaptureBrowser();`,
+        `import assert from "node:assert/strict";
+         import { createThumbnailRenderer } from "./src/server/hyperframes/thumbnails";
+         const renderer = createThumbnailRenderer();
+         const capture = () => renderer.capture({
+           project: { id: "test", dir: process.env.TMPDIR },
+           compPath: "index.html", seekTime: 0, format: "png",
+           width: 320, height: 240, outputWidth: 320, outputHeight: 240,
+           previewUrl: "http://127.0.0.1/api/isolated/test/",
+           signal: new AbortController().signal,
+         });
+         await assert.rejects(capture(), error =>
+           error.message.includes(process.env.PRODUCER_HEADLESS_SHELL_PATH));
+         const pending = capture();
+         await renderer.close();
+         assert.equal(await pending, null);`,
       ],
       {
         cwd: root,
@@ -243,8 +257,8 @@ test.skipIf(!supported)(
     );
     const diagnostics = new Response(server.stderr).text();
     try {
-      expect(await server.exited).not.toBe(0);
-      expect(await diagnostics).toContain(executable);
+      const exit = await server.exited;
+      expect(exit, await diagnostics).toBe(0);
       await fixture.expectStopped();
     } finally {
       server.kill("SIGKILL");

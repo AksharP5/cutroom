@@ -233,6 +233,17 @@ export class AgentService {
     return promise;
   }
 
+  working(projectId?: string) {
+    let latest: AgentSessionSummary | undefined;
+    for (const session of this.sessions.values()) {
+      if (projectId !== undefined && projectId !== session.projectId) continue;
+      if (session.status !== "running" && session.status !== "waiting")
+        continue;
+      if (!latest || session.updatedAt > latest.updatedAt) latest = session;
+    }
+    return latest && { title: latest.title };
+  }
+
   list(projectId?: string): AgentSessionSummary[] {
     return [...this.sessions.values()]
       .filter((session) => !projectId || session.projectId === projectId)

@@ -3891,7 +3891,7 @@ export function createHyperframesApi(
       timingDocuments.get(page)?.placement?.check(target, page, ...args) ??
       Promise.resolve(undefined)) satisfies PlacementCheck,
     /** A queued export also keeps its project and server alive. */
-    runningExport(projectId: string) {
+    runningExport(projectId?: string) {
       return resolveJobs.active(projectId) ?? renders.active(projectId);
     },
     subscribeExports(

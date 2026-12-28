@@ -47,6 +47,7 @@ interface LoadedPage {
  */
 export function createThumbnailRenderer() {
   let browser: ReturnType<typeof launchCaptureBrowser> | undefined;
+  const shutdown = new AbortController();
   let closing: Promise<void> | undefined;
   let releasing: Promise<void> | undefined;
   let capturing = 0;
@@ -82,7 +83,7 @@ export function createThumbnailRenderer() {
       takeIdle();
     };
     const started = (async () => {
-      const instance = await launchCaptureBrowser();
+      const instance = await launchCaptureBrowser(shutdown.signal);
       void instance.closed
         .finally(forget)
         .catch((error: unknown) =>
@@ -303,12 +304,13 @@ export function createThumbnailRenderer() {
     },
     close() {
       closing ??= (async () => {
+        shutdown.abort();
         await releasing;
-        await takeIdle()
-          ?.page.close()
-          .catch(() => {});
-        const current = browser;
-        if (current) await (await current).close();
+        // The browser owner can stop a frozen tab. Waiting for page.close() first cannot.
+        takeIdle();
+        // The pending capture owns launch errors. A live browser must still close.
+        const instance = await browser?.catch(() => undefined);
+        await instance?.close();
       })();
       return closing;
     },
