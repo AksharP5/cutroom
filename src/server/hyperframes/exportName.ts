@@ -1,6 +1,11 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { HttpError } from "../../shared/errors";
+import {
+  EXPORT_NAME_LIMIT,
+  MAX_FILENAME_BYTES,
+  exportStem,
+} from "../../shared/export";
 import type { ExportOptions } from "../../shared/export";
 import { loudnessStems } from "../../shared/timeline/loudness";
 
@@ -8,11 +13,16 @@ type Sidecars = Pick<ExportOptions, "chapters" | "captions" | "stems">;
 
 export function sidecarNames(filename: string, options: Sidecars) {
   const stem = filename.slice(0, -extname(filename).length);
+  const companion = (suffix: string) =>
+    exportStem(stem, MAX_FILENAME_BYTES - suffix.length) + suffix;
   return {
-    chapters: options.chapters ? `${stem}.chapters.txt` : undefined,
+    chapters: options.chapters ? companion(".chapters.txt") : undefined,
     captions: options.captions ? `${stem}.srt` : undefined,
     stems: options.stems
-      ? loudnessStems.map((role) => ({ role, filename: `${stem} ${role}.wav` }))
+      ? loudnessStems.map((role) => ({
+          role,
+          filename: companion(` ${role}.wav`),
+        }))
       : [],
   };
 }
@@ -61,10 +71,13 @@ export async function exportNames(
     };
     if (take(filename)) return filename;
     const extension = extname(filename);
-    const stem = filename.slice(0, -extension.length);
+    const title = filename.slice(0, -extension.length);
+    const angle = / (camera|screen)$/.exec(title)?.[0] ?? "";
+    const stem = title.slice(0, title.length - angle.length);
     for (let number = 2; ; number++) {
-      const suffix = ` ${number}${extension}`;
-      const candidate = `${stem.slice(0, 200 - suffix.length)}${suffix}`;
+      const suffix = `${angle} ${number}${extension}`;
+      const candidate =
+        exportStem(stem, EXPORT_NAME_LIMIT - suffix.length) + suffix;
       if (take(candidate)) return candidate;
     }
   };

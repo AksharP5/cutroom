@@ -232,7 +232,7 @@
 .export-folder-field:has(input:focus) .export-location-display {
   display: none;
 }
-.export-folder-change {
+.export-field-action {
   flex: none;
   height: 22px;
   padding: 0 8px;
@@ -241,7 +241,7 @@
   font-size: var(--type-xs);
   font-weight: var(--weight-medium);
 }
-.export-folder-change:hover:not(:disabled) {
+.export-field-action:hover:not(:disabled) {
   color: var(--text-primary);
 }
 .export-check {

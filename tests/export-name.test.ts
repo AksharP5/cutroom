@@ -6,8 +6,12 @@ import {
   ExportDestinationSchema,
   ExportStartSchema,
   compositionExportName,
+  exportFilename,
 } from "../src/shared/export";
-import { nextExportName } from "../src/server/hyperframes/exportName";
+import {
+  nextExportName,
+  sidecarNames,
+} from "../src/server/hyperframes/exportName";
 import { projectFixture } from "./project-fixture";
 
 test("export defaults read the chosen folder, fill numbering gaps and never reserve a file", async () => {
@@ -48,6 +52,12 @@ test("export defaults read the chosen folder, fill numbering gaps and never rese
     expect((await defaults(chosen)).filename).toBe("Cut.mp4");
     await writeFile(join(chosen, "Cut.mp4"), "another export");
     expect((await defaults(chosen)).filename).toBe("Cut 2.mp4");
+    const camera = exportFilename("収録".repeat(50), "mp4", "camera");
+    await writeFile(join(chosen, camera), "first angle");
+    const second = await nextExportName(chosen, camera);
+    expect(second).toEndWith(" camera 2.mp4");
+    await writeFile(join(chosen, second), "second angle", { flag: "wx" });
+
     const invalid = await fixture.request(
       `/projects/${project.id}/export-defaults?filename=Cut.mp4&directory=relative`,
     );
@@ -55,6 +65,20 @@ test("export defaults read the chosen folder, fill numbering gaps and never rese
   } finally {
     await fixture.close();
   }
+});
+
+test("keep accents intact and leave space for chapters and sound stems", () => {
+  const title = "a".repeat(195);
+  expect(exportFilename(title + "e\u0301")).toBe(title + ".mp4");
+  const name = "音".repeat(83);
+  const { chapters, stems } = sidecarNames(name + ".mp4", {
+    chapters: true,
+    stems: true,
+  });
+  expect(chapters).toEndWith(".chapters.txt");
+  expect(stems[0]?.filename).toEndWith(" dialogue.wav");
+  for (const file of [chapters!, ...stems.map((stem) => stem.filename)])
+    expect(Buffer.byteLength(file)).toBeLessThanOrEqual(255);
 });
 
 test("a timeline is exported under the project's name once, even when it is named after the project", () => {
@@ -91,6 +115,9 @@ test("a Resolve export takes a plain folder name and a video export keeps its ex
     ExportStartSchema.parse({ format: "resolve", filename: " cut " }).filename,
   ).toBe("cut");
 
+  expect(accepts("mp4", "音".repeat(83) + ".mp4")).toBe(true);
+  expect(accepts("mp4", "音".repeat(84) + ".mp4")).toBe(false);
+  expect(accepts("resolve", "音".repeat(86))).toBe(false);
   expect(accepts("mp4", "Cut.mp4")).toBe(true);
   expect(accepts("gif", "Cut.GIF")).toBe(true);
   for (const name of ["review9-resolve", "../Cut.mp4", "a/Cut.mov", "Cut.mkv"])

@@ -19,6 +19,11 @@ import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { audioClockFilter } from "@hyperframes/parsers/media-streams";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath, mediaKind, mediaName } from "../../shared/media";
+import {
+  EXPORT_NAME_LIMIT,
+  MAX_FILENAME_BYTES,
+  exportStem,
+} from "../../shared/export";
 import type { ResolveExport } from "../../shared/export";
 import type { Project } from "../../shared/project";
 import { isAudioKind } from "../../shared/timeline/schema";
@@ -71,12 +76,15 @@ import {
 
 /** A name Cutroom writes inside the export folder: one path segment, no hidden or control characters. */
 export const safeName = (name: string, fallback: string) =>
-  wellFormed(
-    name
-      .replace(/[/\\\x00-\x1f\x7f]/g, "-")
-      .replace(/^[.\s]+/, "")
-      .trim()
-      .slice(0, 120),
+  exportStem(
+    wellFormed(
+      name
+        .replace(/[/\\\x00-\x1f\x7f]/g, "-")
+        .replace(/^[.\s]+/, "")
+        .trim(),
+    ),
+    EXPORT_NAME_LIMIT,
+    120,
   ) || fallback;
 
 const staging = unfinishedName("\\.cutroom-render-", RANDOM_NAME);
@@ -93,7 +101,11 @@ export async function sweepPackage(folder: string) {
 /** Claims a new folder in `directory`, adding a number when the name is taken. */
 async function claimFolder(directory: string, name: string) {
   for (let number = 1; ; number++) {
-    const path = join(directory, number === 1 ? name : `${name} ${number}`);
+    const suffix = number === 1 ? "" : ` ${number}`;
+    const path = join(
+      directory,
+      exportStem(name, MAX_FILENAME_BYTES - suffix.length) + suffix,
+    );
     try {
       await mkdir(path);
       return path;

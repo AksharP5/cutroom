@@ -9,7 +9,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { freemem, tmpdir, totalmem } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
@@ -217,7 +217,10 @@ async function checkDelivery(
     }
     if (pass === 3) break;
     reduction += truePeak + 1.5;
-    delivery = join(dirname(rendered), `lowered-${basename(rendered)}`);
+    delivery = join(
+      dirname(rendered),
+      `lowered-${state.id}${extname(rendered)}`,
+    );
     const webm = state.format === "webm";
     const result = await runFfmpeg(
       [
