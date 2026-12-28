@@ -12,20 +12,23 @@ import { formatTimecode, quietTimecode } from "../../shared/timeline/timecode";
 import { clipVisible, trackMix } from "../../shared/timeline/tracks";
 import { clipsByTrack, clipsInRange } from "../timeline/math";
 import { peekTimelineTile } from "../timeline/media";
-import { readReviewEntries } from "./timeline";
+import { useAgentEditsVisible } from "../workspace";
+import { readReviewEntries, useTimeline } from "./timeline";
 import "./programme-rail.css";
 
 /** Default hover dwell for the programme rail; ruler skim passes dwellMs={0} and owns its 120ms dwell. */
 const DWELL_MS = 80;
-type ReviewResult = Awaited<ReturnType<typeof readReviewEntries>>;
-const reviewCache = new Map<string, Promise<ReviewResult>>();
+type AgentLabels = ReadonlyMap<string, AgentLabel>;
+const reviewCache = new Map<string, Promise<AgentLabels>>();
 
-function cachedReviewEntries(
+/** The ruler and programme rail share the labels, without retaining every edit. */
+function agentLabels(
   projectId: string,
   composition: string,
   reviewKey: string,
-): Promise<ReviewResult> {
-  const key = `${projectId}\0${composition}\0${reviewKey}`;
+  pendingKey: string,
+): Promise<AgentLabels> {
+  const key = `${projectId}\0${composition}\0${reviewKey}\0\0${pendingKey}`;
   const existing = reviewCache.get(key);
   if (existing) return existing;
   if (reviewCache.size >= 8) {
@@ -36,10 +39,29 @@ function cachedReviewEntries(
     projectId,
     composition,
     reviewKey.split("\0"),
-  ).catch((error: unknown) => {
-    reviewCache.delete(key);
-    throw error;
-  });
+  )
+    .then(({ clipEdits }) => {
+      const pending = new Set(pendingKey.split("\0"));
+      const labels = new Map<string, AgentLabel>();
+      const edits =
+        clipEdits?.filter(
+          (edit) =>
+            edit.clipId !== null &&
+            pending.has(edit.clipId) &&
+            pendingEdit(edit),
+        ) ?? [];
+      for (const row of ledgerChanges(edits)) {
+        const text = row.agentLabel ?? row.label;
+        for (const member of row.members)
+          if (member.clipId !== null)
+            labels.set(member.clipId, { at: member.at, text });
+      }
+      return labels;
+    })
+    .catch((error: unknown) => {
+      if (reviewCache.get(key) === request) reviewCache.delete(key);
+      throw error;
+    });
   reviewCache.set(key, request);
   return request;
 }
@@ -77,8 +99,6 @@ export function FramePreview({
   projectId,
   composition,
   timeline,
-  agentChanges,
-  reviewEntries,
   left = 0,
   stageWidth = 0,
   width = 176,
@@ -95,8 +115,6 @@ export function FramePreview({
   projectId: string;
   composition: string;
   timeline: Timeline;
-  agentChanges: readonly string[] | undefined;
-  reviewEntries: readonly string[] | undefined;
   left?: number;
   stageWidth?: number;
   width?: number;
@@ -115,40 +133,31 @@ export function FramePreview({
   const lead = useRef<HTMLSpanElement>(null);
   const time = useRef<HTMLSpanElement>(null);
   const label = useRef<HTMLSpanElement>(null);
-  const labels = useRef(new Map<string, AgentLabel>());
+  const labels = useRef<AgentLabels | undefined>(undefined);
   const refresh = useRef<(() => void) | null>(null);
   const onRenderRef = useRef(onRender);
   onRenderRef.current = onRender;
   const onHideRef = useRef(onHide);
   onHideRef.current = onHide;
+  const inspecting = useAgentEditsVisible();
+  const review = useTimeline((state) =>
+    inspecting &&
+    state.projectId === projectId &&
+    state.composition === composition
+      ? state.view
+      : undefined,
+  );
+  const agentChanges = review?.agentChanges;
   const pendingKey = agentChanges?.join("\0");
-  const reviewKey = reviewEntries?.join("\0");
+  const reviewKey = review?.reviewEntries?.join("\0");
 
   useEffect(() => {
-    if (!pendingKey || !reviewKey) {
-      labels.current.clear();
-      refresh.current?.();
-      return;
-    }
+    labels.current = undefined;
+    if (!pendingKey || !reviewKey) return;
     let cancelled = false;
-    const pending = new Set(pendingKey.split("\0"));
-    void cachedReviewEntries(projectId, composition, reviewKey)
-      .then(({ clipEdits }) => {
+    void agentLabels(projectId, composition, reviewKey, pendingKey)
+      .then((next) => {
         if (cancelled) return;
-        const next = new Map<string, AgentLabel>();
-        const edits =
-          clipEdits?.filter(
-            (edit) =>
-              edit.clipId !== null &&
-              pending.has(edit.clipId) &&
-              pendingEdit(edit),
-          ) ?? [];
-        for (const row of ledgerChanges(edits)) {
-          const text = row.agentLabel ?? row.label;
-          for (const member of row.members)
-            if (member.clipId !== null)
-              next.set(member.clipId, { at: member.at, text });
-        }
         labels.current = next;
         refresh.current?.();
       })
@@ -323,7 +332,7 @@ export function FramePreview({
           from: frame,
           to: frame + 1,
         })) {
-          const candidate = labels.current.get(id);
+          const candidate = labels.current?.get(id);
           if (candidate && (!named || candidate.at >= named.at))
             named = candidate;
         }

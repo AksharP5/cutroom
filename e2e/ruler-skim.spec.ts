@@ -112,8 +112,8 @@ test("ruler skim waits 120ms, borrows cached tiles, clamps the card, and hides o
   );
   await page.goto(`/#project/${project.id}`);
   await expect(page.locator(".edit-stage[data-preview-ready]")).toBeVisible();
-  await labels;
   await openAgentEdits(page);
+  await labels;
   await filmstripSettle(page, view.timeline.clips);
 
   const ruler = page.locator(".tl-ruler");

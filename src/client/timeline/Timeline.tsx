@@ -1446,11 +1446,6 @@ export function Timeline({
   const footage = timeline.clips.some(
     (clip) => !clip.title && !clip.adjustment,
   );
-  const reviewEntries = useTimeline((state) => state.view?.reviewEntries);
-  const agentChangeIds = useMemo(
-    () => (agentChanges?.size ? [...agentChanges] : undefined),
-    [agentChanges],
-  );
   const readRulerGeometry = useCallback((): RulerGeometry | null => {
     const scrollEl = scroller.current;
     const headEl = header.current;
@@ -3080,8 +3075,6 @@ export function Timeline({
         projectId={source.projectId}
         composition={source.composition}
         timeline={timeline}
-        agentChanges={agentChangeIds}
-        reviewEntries={reviewEntries}
         width={SKIM_PREVIEW_WIDTH}
         height={SKIM_PREVIEW_HEIGHT}
         dwellMs={0}

@@ -83,7 +83,6 @@ export function ProgrammeRail({
   const timeline = useTimeline((state) => state.view?.timeline);
   const projectId = useTimeline((state) => state.projectId);
   const composition = useTimeline((state) => state.composition);
-  const reviewEntries = useTimeline((state) => state.view?.reviewEntries);
   const markers = timeline?.markers;
   const mask = useMemo(
     () => chapterMask(markers?.map(({ frame }) => frame) ?? [], duration),
@@ -351,8 +350,6 @@ export function ProgrammeRail({
           projectId={projectId}
           composition={composition}
           timeline={timeline}
-          agentChanges={agentChanges}
-          reviewEntries={reviewEntries}
           left={resolvedLeft}
           stageWidth={stageWidth}
         />
