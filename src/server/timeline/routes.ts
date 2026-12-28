@@ -114,7 +114,7 @@ import {
   localMediaPath,
   sourceUrl,
 } from "../../shared/media";
-import { mediaVersion } from "../media/cacheKeys";
+import { pictureRevision } from "../media/cacheKeys";
 import {
   editLabel,
   joinEditLabels,
@@ -704,8 +704,10 @@ export function createTimelineRoutes(
         localMediaPath(composition, video.src);
       if (
         !path ||
-        mediaVersion(path, await stat(await projectPath(project, path))) !==
-          format.matchSourceVersion
+        pictureRevision(
+          path,
+          await stat(await projectPath(project, path), { bigint: true }),
+        ) !== format.matchSourceVersion
       )
         throw new TimelineError(
           "not_found",

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { BigIntStats, Stats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { fileFingerprint, mediaKind } from "../../shared/media.ts";
 import { proxySamplesFile } from "./pieces.ts";
@@ -45,23 +45,14 @@ const recipe = {
   copy: "copy-v1",
 } satisfies Record<MediaKind, string>;
 
-/** An editor must notice a recording replaced in place, even if a sync kept its size and date. */
-export function mediaVersion(path: string, info: Stats) {
-  return JSON.stringify([
-    path,
-    info.size,
-    info.mtimeMs,
-    info.dev,
-    info.ino,
-    info.ctimeMs,
-  ]);
-}
-
-/** Project listings and watch events also carry the original three-field versions of documents. */
-export function editorFileVersion(path: string, info: Stats) {
-  return mediaKind(path)
-    ? mediaVersion(path, info)
-    : fileFingerprint(path, info);
+/** Use the matte's exact take for media. Documents keep their saved editor versions. */
+export async function editorFile(path: string, absolute: string) {
+  if (mediaKind(path)) {
+    const info = await stat(absolute, { bigint: true });
+    return { info, version: pictureRevision(path, info) };
+  }
+  const info = await stat(absolute);
+  return { info, version: fileFingerprint(path, info) };
 }
 
 /** A file's media identity: its real path and every time it changed, so a rewrite misses. */

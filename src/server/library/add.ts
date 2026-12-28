@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { HttpError } from "../../shared/errors";
 import { COMPONENT_SECONDS, libraryTitle } from "../../shared/library";
 import type { LibraryAdd, LibraryAdded } from "../../shared/library";
 import { sourceUrl } from "../../shared/media";
-import { editorFileVersion } from "../media/cacheKeys";
+import { editorFile } from "../media/cacheKeys";
 import type { Project } from "../../shared/project";
 import { applyAll, randomClipId, toFrames } from "../../shared/timeline/apply";
 import { TimelineError } from "../../shared/timeline/errors";
@@ -504,14 +504,14 @@ export async function addLibraryItem({
             await Promise.all(
               [...placedFiles].map(async (path) => [
                 path,
-                editorFileVersion(
-                  path,
-                  await stat(
+                (
+                  await editorFile(
+                    path,
                     await projectWritePath(project, path, {
                       sourceOnly: false,
                     }),
-                  ),
-                ),
+                  )
+                ).version,
               ]),
             ),
           );
