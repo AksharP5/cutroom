@@ -31,6 +31,10 @@ test("pending command sentences name their targets and use the composition's fra
       "Set opacity to 50% for Lower third",
     ],
     [
+      { type: "setClips", clipIds: ["cta-id", "lower-id"], x: 16 },
+      "Set position X to 16 px for Call to action and Lower third",
+    ],
+    [
       { type: "setMarker", id: "hook", name: "Hook", frame: 72 },
       'Add marker "Hook" at 00:00:03:00',
     ],

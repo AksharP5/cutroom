@@ -1004,6 +1004,58 @@ export const SetFormatSchema = ProjectFormatSchema.safeExtend({
   "Change the picture size and frame rate, on its own in the batch. Each clip edge snaps to the new grid and source timing is preserved; timeline_format_preview shows the effect first. The reply is always the complete timeline at the new rate, with every clip field",
 );
 
+const clipAttributes = {
+  volume: volume
+    .nullable()
+    .optional()
+    .describe(
+      "Linear clip gain, 0 for silence, 1 = 0 dB, null = unity, up to +12 dB",
+    ),
+  fx: FxChainInputSchema.optional().describe(
+    "Replace the clip's audio effects, in signal order. Each entry is an effect {type, params, enabled, id}, a preset {preset} or a job {job}; an entry naming an existing id keeps the values it leaves out. [] removes them",
+  ),
+  opacity: opacity.nullable().optional(),
+  x: position.optional(),
+  y: position.optional(),
+  scale: scale
+    .nullable()
+    .optional()
+    .describe("Both scale axes; 1 or null resets"),
+  scaleX: scale
+    .nullable()
+    .optional()
+    .describe("Width scale; 1 is the clip's own size"),
+  scaleY: scale
+    .nullable()
+    .optional()
+    .describe("Height scale; 1 is the clip's own size"),
+  rotation: rotation
+    .nullable()
+    .optional()
+    .describe("Degrees clockwise about the centre; 0 or null resets"),
+  crop: CropSchema.partial()
+    .nullable()
+    .optional()
+    .describe(
+      "Pixels off each edge of the clip's own box; omitted edges keep their values, null clears",
+    ),
+  keyframes: KeyframesSchema.nullable()
+    .optional()
+    .describe(
+      "Replace the clip's complete set of animation tracks. Null clears the tracks.",
+    ),
+  grade: GradeEditSchema.nullable()
+    .optional()
+    .describe(
+      "Change a video, image or adjustment layer's colour grade: fields left out keep their values. null resets the grade, keeping additional source settings and their LUT on clips with gradeExtras. Use lut: null to remove an editable LUT. Otherwise null returns a clip to its file's source grade if present. Check the picture with timeline_view.",
+    ),
+  region: RegionEditSchema.nullable()
+    .optional()
+    .describe(
+      "Set, change or remove the clip's zoom, or an adjustment layer's effect. Omitted fields keep their values, or take the effect's defaults when the clip has none; null removes it. Blur and highlight need an adjustment layer.",
+    ),
+};
+
 export const CommandSchema = z.discriminatedUnion("type", [
   SetFormatSchema,
   z
@@ -1333,13 +1385,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("setClip"),
       clipId,
+      ...clipAttributes,
       label: label.nullable().optional(),
-      volume: volume
-        .nullable()
-        .optional()
-        .describe(
-          "Linear clip gain, 0 for silence, 1 = 0 dB, null = unity, up to +12 dB",
-        ),
       automation: z
         .object({
           volume: z
@@ -1364,9 +1411,6 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe(
           "Authored fade-out length in frames; 0 clears it. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
         ),
-      fx: FxChainInputSchema.optional().describe(
-        "Replace the clip's audio effects, in signal order. Each entry is an effect {type, params, enabled, id}, a preset {preset} or a job {job}; an entry naming an existing id keeps the values it leaves out. [] removes them",
-      ),
       carve: CarveSettingsSchema.omit({ enabled: true })
         .extend({
           bands: z
@@ -1384,31 +1428,6 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe(
           "Carve the clip under voices: these peaking cuts replace the ones an earlier carve wrote, and the settings are saved in data-fx-carve. audio_carve measures them",
         ),
-      opacity: opacity.nullable().optional(),
-      x: position.optional(),
-      y: position.optional(),
-      scale: scale
-        .nullable()
-        .optional()
-        .describe("Both scale axes; 1 or null resets"),
-      scaleX: scale
-        .nullable()
-        .optional()
-        .describe("Width scale; 1 is the clip's own size"),
-      scaleY: scale
-        .nullable()
-        .optional()
-        .describe("Height scale; 1 is the clip's own size"),
-      rotation: rotation
-        .nullable()
-        .optional()
-        .describe("Degrees clockwise about the centre; 0 or null resets"),
-      crop: CropSchema.partial()
-        .nullable()
-        .optional()
-        .describe(
-          "Pixels off each edge of the clip's own box; omitted edges keep their values, null clears",
-        ),
       text: titleText
         .optional()
         .describe(
@@ -1420,16 +1439,6 @@ export const CommandSchema = z.discriminatedUnion("type", [
       style: ElementStyleEditSchema.optional().describe(
         "Restyle any visual clip, written as inline CSS on its element. A Cutroom title takes only blend here; change the rest of its look with title: omitted fields keep their values, null removes one and hands it back to the composition's stylesheets. Text fields need an element clip, objectFit a video or image. Inline style draws over stylesheets but not over the composition's own animation of the same property.",
       ),
-      keyframes: KeyframesSchema.nullable()
-        .optional()
-        .describe(
-          "Replace the clip's complete set of animation tracks. Null clears the tracks.",
-        ),
-      grade: GradeEditSchema.nullable()
-        .optional()
-        .describe(
-          "Change a video, image or adjustment layer's colour grade: fields left out keep their values. null resets the grade, keeping additional source settings and their LUT on clips with gradeExtras. Use lut: null to remove an editable LUT. Otherwise null returns a clip to its file's source grade if present. Check the picture with timeline_view.",
-        ),
       background: BackgroundEditSchema.nullable()
         .optional()
         .describe(
@@ -1445,14 +1454,24 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe(
           "True mutes a video's own sound and keeps its picture, gain, fades, effects and automation; false plays it again",
         ),
-      region: RegionEditSchema.nullable()
-        .optional()
-        .describe(
-          "Set, change or remove the clip's zoom, or an adjustment layer's effect. Omitted fields keep their values, or take the effect's defaults when the clip has none; null removes it. Blur and highlight need an adjustment layer.",
-        ),
     })
     .describe(
       "Change clip properties. Null clears a property. x, y, scale, rotation and crop apply on top of authored CSS and transforms, and never move linked audio. The composition's own animation can override them, so check with timeline_view.",
+    ),
+  z
+    .strictObject({
+      type: z.literal("setClips"),
+      clipIds,
+      ...clipAttributes,
+      style: ElementStyleEditSchema.pick({
+        blend: true,
+        mask: true,
+      })
+        .strict()
+        .optional(),
+    })
+    .describe(
+      "Apply the same picture or sound attributes to every named clip. Use setClip rules for each property. Include the IDs of linked sound clips to change their gain or effects. The edit fails as a whole if a clip cannot take the change.",
     ),
   z
     .object({
@@ -2091,6 +2110,10 @@ export type Title = z.infer<typeof TitleSchema>;
 export type Transition = z.infer<typeof TransitionSchema>;
 export type TitleEdit = z.infer<typeof TitleEditSchema>;
 export type Command = z.infer<typeof CommandSchema>;
+export type ClipChanges = Omit<
+  Extract<Command, { type: "setClip" }>,
+  "type" | "clipId"
+>;
 export type CommandInput = z.input<typeof CommandSchema>;
 export type CommandBatch = z.infer<typeof CommandBatchSchema>;
 export type TimelineView = z.infer<typeof TimelineViewSchema>;

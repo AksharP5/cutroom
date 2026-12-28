@@ -6,7 +6,7 @@ import { mediaName } from "../media";
 import { closableGaps, gapAt, toFrames } from "./apply";
 import { SPEED_PRESETS } from "./speed";
 import { firstTextLine, isAudioKind } from "./schema";
-import type { Clip, Command, Timeline } from "./schema";
+import type { Clip, ClipChanges, Command, Timeline } from "./schema";
 import { adjustmentScale, GRADE_PRESETS } from "./grade";
 import type { GradeEdit } from "./grade";
 import { audioTrackRoleLabels } from "./tracks";
@@ -404,27 +404,37 @@ export function editLabel(
           if (count > 1) return `${verb} ${count} clips`;
           return `${verb} ${named ? target([command.clipIds[0]!]) : "clip"}`;
         }
+        case "setClips":
         case "setClip": {
+          const changes: ClipChanges = command;
+          const ids =
+            command.type === "setClip"
+              ? [command.clipId]
+              : [...new Set(command.clipIds)];
           const parts: string[] = [];
           const reset =
-            command.x === null &&
-            command.y === null &&
-            command.scale === null &&
-            command.rotation === null &&
-            command.crop === null;
+            changes.x === null &&
+            changes.y === null &&
+            changes.scale === null &&
+            changes.rotation === null &&
+            changes.crop === null;
           if (reset) parts.push("Reset transform");
-          else if (command.x === null && command.y === null)
+          else if (changes.x === null && changes.y === null)
             parts.push("Reset position");
           else
             for (const axis of ["x", "y"] as const) {
-              const value = command[axis];
+              const value = changes[axis];
               if (value === undefined) continue;
               if (value === null) {
                 parts.push(`Reset position ${axis.toUpperCase()}`);
                 continue;
               }
+              if (ids.length > 1) {
+                parts.push(`Set position ${axis.toUpperCase()} to ${value} px`);
+                continue;
+              }
               const before =
-                clips.find((clip) => clip.id === command.clipId)?.[axis] ?? 0;
+                clips.find((clip) => clip.id === ids[0])?.[axis] ?? 0;
               const delta = Number((value - before).toFixed(6));
               if (delta)
                 parts.push(
@@ -432,14 +442,14 @@ export function editLabel(
                 );
             }
           const scale = [
-            command.scaleX ?? command.scale,
-            command.scaleY ?? command.scale,
+            changes.scaleX ?? changes.scale,
+            changes.scaleY ?? changes.scale,
           ];
           if (
             !reset &&
-            (command.scale !== undefined ||
-              command.scaleX !== undefined ||
-              command.scaleY !== undefined)
+            (changes.scale !== undefined ||
+              changes.scaleX !== undefined ||
+              changes.scaleY !== undefined)
           )
             parts.push(
               scale.every((value) => value === null || value === 1)
@@ -456,30 +466,30 @@ export function editLabel(
                       )
                       .join("; "),
             );
-          if (!reset && command.rotation !== undefined)
+          if (!reset && changes.rotation !== undefined)
             parts.push(
-              command.rotation
-                ? `Set rotation to ${command.rotation}°`
+              changes.rotation
+                ? `Set rotation to ${changes.rotation}°`
                 : "Reset rotation",
             );
-          if (!reset && command.crop !== undefined)
+          if (!reset && changes.crop !== undefined)
             parts.push(
-              command.crop === null
+              changes.crop === null
                 ? "Reset crop"
                 : `Set crop ${(["left", "right", "top", "bottom"] as const)
                     .flatMap((edge) =>
-                      command.crop?.[edge] === undefined
+                      changes.crop?.[edge] === undefined
                         ? []
-                        : [`${edge} to ${command.crop[edge]} px`],
+                        : [`${edge} to ${changes.crop[edge]} px`],
                     )
                     .join(", ")}`,
             );
-          if (command.text !== undefined) {
-            const words = command.text.replaceAll("\n", " ");
+          if (changes.text !== undefined) {
+            const words = changes.text.replaceAll("\n", " ");
             parts.push(`Set text to “${shorten(words, 40)}”`);
           }
-          if (command.title !== undefined) {
-            const { in: entrance, out: exit, ...look } = command.title;
+          if (changes.title !== undefined) {
+            const { in: entrance, out: exit, ...look } = changes.title;
             const names = {
               position: "position",
               font: "font",
@@ -536,8 +546,8 @@ export function editLabel(
               );
             }
           }
-          if (command.style !== undefined) {
-            const fields = Object.entries(command.style);
+          if (changes.style !== undefined) {
+            const fields = Object.entries(changes.style);
             if (fields.length > 3)
               parts.push(
                 fields.every(([, value]) => value === null)
@@ -547,22 +557,22 @@ export function editLabel(
             else
               for (const [field, value] of fields) {
                 const name = STYLE_NAMES.get(field);
-                if (field === "blend" && command.style.blend) {
+                if (field === "blend" && changes.style.blend) {
                   parts.push(
-                    `Set ${name} to ${BLEND_MODES[command.style.blend].label}`,
+                    `Set ${name} to ${BLEND_MODES[changes.style.blend].label}`,
                   );
                   continue;
                 }
-                if (field === "mask" && command.style.mask) {
+                if (field === "mask" && changes.style.mask) {
                   parts.push(
-                    `Set ${name} to ${MASK_SHAPES[command.style.mask.shape].toLowerCase()}`,
+                    `Set ${name} to ${MASK_SHAPES[changes.style.mask.shape].toLowerCase()}`,
                   );
                   continue;
                 }
-                const { fill } = command.style;
+                const { fill } = changes.style;
                 const line =
                   field === "stroke" || field === "border"
-                    ? command.style[field]
+                    ? changes.style[field]
                     : null;
                 const drawn =
                   field === "fill" && typeof fill === "object" ? fill : null;
@@ -588,57 +598,59 @@ export function editLabel(
                 );
               }
           }
-          if (command.grade === null)
+          if (changes.grade === null)
             parts.push(`${pending ? "Remove" : "Removed"} grade`);
-          else if (command.grade)
-            parts.push(...gradeParts(command.grade, tense));
-          if (command.opacity !== undefined)
+          else if (changes.grade)
+            parts.push(...gradeParts(changes.grade, tense));
+          if (changes.opacity !== undefined)
             parts.push(
-              `Set opacity to ${command.opacity === null ? "Auto" : formatPercent(command.opacity)}`,
+              `Set opacity to ${changes.opacity === null ? "Auto" : formatPercent(changes.opacity)}`,
             );
-          if (command.label !== undefined)
+          if (changes.label !== undefined)
             parts.push(
-              command.label === null
+              changes.label === null
                 ? `${pending ? "Clear" : "Cleared"} clip name`
-                : `${pending ? "Rename" : "Renamed"} to ${command.label}`,
+                : `${pending ? "Rename" : "Renamed"} to ${changes.label}`,
             );
-          if (command.volume !== undefined)
+          if (changes.volume !== undefined)
             parts.push(
-              command.volume === 0
+              changes.volume === 0
                 ? `${pending ? "Silence" : "Silenced"} clip`
-                : `Set gain to ${audioGainToText(command.volume ?? 1)}`,
+                : `Set gain to ${audioGainToText(changes.volume ?? 1)}`,
             );
-          if (command.fadeIn !== undefined)
-            parts.push(`Set fade in to ${time(command.fadeIn)}`);
-          if (command.fadeOut !== undefined)
-            parts.push(`Set fade out to ${time(command.fadeOut)}`);
-          if (command.enabled !== undefined)
-            parts.push(`${enableVerb(command.enabled)} clip`);
-          if (command.audioMuted !== undefined)
+          if (changes.fadeIn !== undefined)
+            parts.push(`Set fade in to ${time(changes.fadeIn)}`);
+          if (changes.fadeOut !== undefined)
+            parts.push(`Set fade out to ${time(changes.fadeOut)}`);
+          if (changes.enabled !== undefined)
+            parts.push(`${enableVerb(changes.enabled)} clip`);
+          if (changes.audioMuted !== undefined)
             parts.push(
-              `${command.audioMuted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} clip audio`,
+              `${changes.audioMuted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} clip audio`,
             );
           const details: string[] = [];
-          if (command.keyframes !== undefined)
+          if (changes.keyframes !== undefined)
             details.push(
-              command.keyframes === null
+              changes.keyframes === null
                 ? `${pending ? "Clear" : "Cleared"} keyframes`
                 : `${pending ? "Replace" : "Replaced"} keyframes`,
             );
-          if (command.region !== undefined) {
+          if (changes.region !== undefined) {
             const effect =
-              command.region?.effect ??
-              clips.find(({ id }) => id === command.clipId)?.region?.effect ??
-              "zoom";
-            const name = REGION_NAMES[effect].toLowerCase();
+              changes.region?.effect ??
+              (ids.length === 1
+                ? (clips.find(({ id }) => id === ids[0])?.region?.effect ??
+                  "zoom")
+                : null);
+            const name = effect ? REGION_NAMES[effect].toLowerCase() : "region";
             details.push(
-              command.region === null
+              changes.region === null
                 ? `${pending ? "Remove" : "Removed"} ${name}`
                 : `Set ${name}`,
             );
           }
-          if (command.background !== undefined) {
-            const mode = command.background ? command.background.mode : "keep";
+          if (changes.background !== undefined) {
+            const mode = changes.background ? changes.background.mode : "keep";
             details.push(
               mode === undefined
                 ? `${pending ? "Change" : "Changed"} background edge`
@@ -647,23 +659,25 @@ export function editLabel(
                   : `${pending ? "Keep" : "Kept"} background`,
             );
           }
-          if (command.fx !== undefined)
+          if (changes.fx !== undefined)
             details.push(
-              command.fx.length
+              changes.fx.length
                 ? `${pending ? "Change" : "Changed"} audio effects`
                 : `${pending ? "Remove" : "Removed"} audio effects`,
             );
-          if (command.carve !== undefined)
+          if (changes.carve !== undefined)
             details.push(`${pending ? "Carve" : "Carved"} under voices`);
-          if (command.automation !== undefined)
+          if (changes.automation !== undefined)
             details.push(
-              command.automation === null
+              changes.automation === null
                 ? `${pending ? "Clear" : "Cleared"} audio automation`
                 : `${pending ? "Edit" : "Edited"} volume automation`,
             );
           // The app names these edits itself, down to the effect.
           if (tense !== "history" || parts.length) parts.push(...details);
-          return `${parts.join("; ") || (pending ? fallback : "")}${named && (pending || parts.length) ? ` for ${target([command.clipId])}` : ""}`;
+          if (!named && ids.length > 1 && parts.length)
+            return `${parts.join("; ")} on ${ids.length} clips`;
+          return `${parts.join("; ") || (pending ? fallback : "")}${named && (pending || parts.length) ? ` for ${target(ids)}` : ""}`;
         }
         case "recordMove":
           return `${pending ? "Record" : "Recorded"} a move${named ? ` on ${target([command.clipId])}` : ""}`;

@@ -16,7 +16,10 @@ import {
   slipRange,
 } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
-import { CommandSchema } from "../src/shared/timeline/schema";
+import {
+  CommandBatchSchema,
+  CommandSchema,
+} from "../src/shared/timeline/schema";
 import { resolveClip } from "../src/shared/timeline/clipTiming";
 import {
   encode,
@@ -5202,6 +5205,63 @@ test("Paste Attributes replaces the animation tracks and skips speed ramps on ei
       opacity: null,
     });
   }
+});
+
+test("Paste Attributes fits a long linked interview in one edit and replaces old corrections", () => {
+  const shots = Array.from({ length: 550 }, (_, i) => {
+    const link = String(i);
+    return [
+      clip(`v${i}`, 0, i * 90, 90, {
+        link,
+        grade: i % 2 ? { adjust: { contrast: 0.8 } } : null,
+      }),
+      clip(`a${i}`, 1, i * 90, 90, { link, kind: "audio", hasAudio: true }),
+    ];
+  }).flat();
+  const state = timeline(shots);
+  const source = clip("camera", 0, 0, 90, {
+    link: "source",
+    scaleX: 1.25,
+    scaleY: 1.25,
+    grade: { adjust: { saturation: 0.5 } },
+  });
+  const voice = clip("mic", 1, 0, 90, {
+    link: "source",
+    kind: "audio",
+    hasAudio: true,
+    volume: 0.5,
+  });
+  const selected = new Set(shots.map(({ id }) => id));
+  selected.delete("v0");
+  selected.delete("a0");
+  const { commands } = pasteAttributes(
+    state,
+    [source, voice],
+    source.id,
+    selected,
+  );
+  const batch = CommandBatchSchema.parse({
+    expectedRevision: "before",
+    commands,
+  });
+  const pasted = applyAll(state, batch.commands);
+  expect(
+    pasted.clips.filter(
+      (c) =>
+        c.kind === "video" &&
+        c.scaleX === 1.25 &&
+        c.grade?.adjust?.saturation === 0.5,
+    ),
+  ).toHaveLength(549);
+  expect(
+    pasted.clips.filter((c) => c.kind === "audio" && c.volume === 0.5),
+  ).toHaveLength(549);
+  expect(
+    pasted.clips.some((c) => c.grade?.adjust?.contrast !== undefined),
+  ).toBe(false);
+  expect(pasted.clips.filter((c) => !selected.has(c.id))).toEqual(
+    shots.slice(0, 2),
+  );
 });
 
 test("Paste Attributes copies masks to footage and only the blend mode to titles", () => {
