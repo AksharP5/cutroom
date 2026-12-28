@@ -102,6 +102,7 @@ import {
 } from "./selection";
 import type { Selection } from "./selection";
 import type { TimelineViewport } from "./view";
+import { createClipNames } from "./names";
 
 /** Where files from outside were dropped, before their lengths are known. */
 export interface ImportDrop {
@@ -409,6 +410,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const hoverLabel = useRef<HTMLElement | null>(null);
   /** The name of a hovered clip that is too narrow for a label of its own. */
   const hoverTag = useRef<HTMLDivElement>(null);
+  const [names] = useState(createClipNames);
   /** Snap targets for the blade's hover, made again when the timeline or playhead changes. */
   const hoverTargets = useRef<{
     timeline: Timeline;
@@ -2165,10 +2167,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
         );
       } else delete tag.dataset.clipTag;
     }
+    if (tag && !bare) names.hover(tag, null);
     if (!clip || !row || !ppf) return;
     const shift = clipOffset(latest.current.lanes.current, clip.id);
-    if (tag && bare)
+    if (tag && bare) {
+      names.hover(tag, clip, shift?.x);
       tag.style.transform = `translate(${clip.start * ppf + (shift?.x ?? 0)}px, ${row.top + (shift?.y ?? 0)}px)`;
+    }
     // The clip layer may still be laid out at an earlier zoom while a wheel or pinch stretches it.
     const toLayer = canvasBox
       ? 1
@@ -3094,6 +3099,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
       onDragLeave,
       onDrop,
     },
+    names,
     marks: {
       snapLine,
       bladeLine,
@@ -3117,7 +3123,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
       }
     },
     /** The view scrolled or zoomed: a drag or resting hover is updated from where the pointer is. */
-    refresh() {
+    refresh(state = view()) {
+      if (state) names.refresh(state);
       if (gesture.current.phase === "idle") {
         rehover();
         return;

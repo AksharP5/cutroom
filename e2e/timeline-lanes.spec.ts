@@ -431,13 +431,14 @@ test("selecting a clip keeps wide labels inside bounds, uses a dark callout unde
 <video id="run-2" muted src="take_04.mp4" data-start="22.333333" data-duration="0.933333" data-media-start="1" data-track-index="0"></video>
 <video id="run-3" muted src="take_04.mp4" data-start="23.266667" data-duration="0.933333" data-media-start="2" data-track-index="0"></video>
 <video id="run-4" muted src="take_04.mp4" data-start="24.2" data-duration="0.933333" data-media-start="3" data-track-index="0"></video>
-<video id="tail" muted src="outro_sequence.mp4" data-start="25.133333" data-duration="12.866667" data-media-start="0" data-track-index="0"></video>
+<video id="tail" muted src="outro_sequence.mp4" data-start="25.133333" data-duration="11.866667" data-media-start="0" data-track-index="0"></video>
+<video id="last" muted src="interview_wide_a.mp4" data-start="37" data-duration="1" data-media-start="0" data-track-index="0"></video>
 <audio id="aud-40" src="broll_closeup_01.mp4" data-start="0" data-duration="1.333333" data-media-start="0" data-track-index="1" data-link="l1"></audio>
 </main></body></html>`,
   );
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
-  await expect(timeline.locator(".tl-lanes [data-clip]")).toHaveCount(9);
+  await expect(timeline.locator(".tl-lanes [data-clip]")).toHaveCount(10);
   const runLabel = timeline.locator('[data-run="run-1"]');
   await expect(runLabel).toBeVisible();
 
@@ -543,7 +544,40 @@ test("selecting a clip keeps wide labels inside bounds, uses a dark callout unde
   // Selecting the second clip of the run restores the run name and shows a callout for the narrow clip.
   await timeline.locator('.tl-lanes [data-clip="run-2"]').click();
   await expect(runLabel).toBeVisible();
-  await expect(timeline.locator('[data-clip-label="run-2"]')).toHaveClass(
-    /\btag\b/,
+  const second = timeline.locator('[data-clip-label="run-2"]');
+  await expect(second).toHaveClass(/\btag\b/);
+  const shared = (await runLabel.locator(".tl-name").boundingBox())!;
+  expect(shared.x + shared.width).toBeLessThanOrEqual(
+    (await second.boundingBox())!.x + 1,
   );
+
+  // Hovering a neighbour borrows the callout without changing the selection.
+  await timeline.locator('.tl-lanes [data-clip="run-3"]').hover();
+  await expect(timeline.locator('[data-clip-tag="run-3"]')).toBeVisible();
+  await expect(second).toBeHidden();
+  await page.mouse.move(10, 10);
+  await expect(second).toBeVisible();
+
+  // The last second has no room to its right. Keep the entire duration in view.
+  const last = timeline.locator('.tl-lanes [data-clip="last"]');
+  const scroller = timeline.locator(".tl-scroll");
+  const right = await scroller.evaluate(
+    (el) => el.getBoundingClientRect().right,
+  );
+  await last.hover();
+  const over = timeline.locator('[data-clip-tag="last"] .tl-length');
+  await expect(over).toBeVisible();
+  const hover = (await over.boundingBox())!;
+  expect(hover.x + hover.width).toBeLessThanOrEqual(right);
+  await last.click();
+  await page.mouse.move(10, 10);
+  const selected = timeline.locator('[data-clip-label="last"] .tl-length');
+  await expect(selected).toBeVisible();
+  expect((await selected.boundingBox())!.x).toBeCloseTo(hover.x, 0);
+  await scroller.evaluate((el) => {
+    el.scrollLeft += 200;
+  });
+  await expect
+    .poll(async () => (await selected.boundingBox())!.x)
+    .toBeLessThan(hover.x - 20);
 });
