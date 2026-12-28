@@ -64,16 +64,10 @@ async function pictures(page: Page, name: string) {
           1,
         ).data,
     ];
-    const thumb = document.querySelector<HTMLImageElement | HTMLVideoElement>(
-      `.media-row[data-path="${name}"] .media-thumb img, .media-row[data-path="${name}"] .media-thumb video`,
+    const thumb = document.querySelector<HTMLImageElement>(
+      `.media-row[data-path="${name}"] .media-thumb img`,
     );
-    if (
-      !thumb ||
-      (thumb instanceof HTMLImageElement
-        ? !thumb.complete || thumb.naturalWidth === 0
-        : thumb.readyState < 2)
-    )
-      return { strip, thumb: [] };
+    if (!thumb?.complete || !thumb.naturalWidth) return { strip, thumb: [] };
     const sample = document.createElement("canvas");
     sample.width = sample.height = 1;
     const ctx = sample.getContext("2d")!;

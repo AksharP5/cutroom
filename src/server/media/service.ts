@@ -160,8 +160,8 @@ const SHARED_WORKERS = 2;
 /**
  * Frames and the probes they wait on have their own workers, so a picture the viewer waits on
  * never queues behind a proxy or a filmstrip. Two keep a newest frame from waiting on a stale one.
- * A Media row's thumbnail is one picture too: it starts only while no frame or probe decodes,
- * one at a time, and never takes a frame's worker.
+ * Media thumbnails can run alongside a header read, but wait behind an actual
+ * frame request and never take a frame's worker.
  */
 const FRAME_WORKERS = 2;
 const framed = (kind: MediaKind) =>
@@ -253,6 +253,7 @@ export function createMediaService(
   /** Filmstrips being made, by cache key. */
   const films = new Map<string, FilmWork>();
   const cpus = availableParallelism();
+  const thumbnailLimit = cpus >= 4 ? 2 : 1;
   const sheetLimit =
     process.platform === "win32" ? Math.max(1, Math.floor(cpus / 4)) : cpus;
   const previews = new Set<ReturnType<typeof startMediaWorker>>();
@@ -416,7 +417,11 @@ export function createMediaService(
         // Strips share the sheet decoders rather than a slot, and hold the other background
         // passes back until they are made.
         if (job.kind === "filmstrip") return true;
-        if (job.kind === "thumbnail") return !decoding.length;
+        if (job.kind === "thumbnail")
+          return (
+            decoding.length - frames < thumbnailLimit &&
+            !decoding.some((active) => active.kind === "frame")
+          );
         if (job.spare)
           return !resume && !active.length && queue.every(({ spare }) => spare);
         if (framed(job.kind)) return frames < FRAME_WORKERS;

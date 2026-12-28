@@ -14,11 +14,9 @@ import {
   MediaTrashSchema,
   isHeic,
   isMediaItem,
-  isMkvRecording,
   mediaKind,
   mediaKinds,
   mediaSearch,
-  needsVideoProxy,
   previewMediaPath,
 } from "../../shared/media";
 import type {
@@ -173,7 +171,7 @@ function usedMediaCount(view: TimelineView, name: string) {
   return counts.get(name) ?? 0;
 }
 
-/** The timeline's cached JPEG is enough for a row, even if its editing proxy is still being made. */
+/** Keep a small still for each row without retaining a player for every file visited. */
 function VideoFrameThumbnail({ url }: { url: string }) {
   const [src, setSrc] = useState<string>();
   useEffect(() => {
@@ -244,18 +242,29 @@ function MediaRow({
     const made = state.progress.get(path);
     return made === undefined ? null : Math.floor(made * 100);
   });
-  // Decoders start only for rows that have been on screen.
+  // Fetch metadata only for rows that have been on screen.
   const row = useRef<HTMLLIElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
     const element = row.current;
     if (!element || seen) return;
-    // One callback can carry several entries, such as a hidden panel's and then the shown one's.
+    // Start the first screen immediately. While scrolling, skip rows that
+    // leave again before their metadata would arrive.
+    let initial = true;
+    let pending: number | undefined;
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+      clearTimeout(pending);
+      if (entries.at(-1)?.isIntersecting) {
+        if (initial) setSeen(true);
+        else pending = window.setTimeout(() => setSeen(true), 90);
+      }
+      initial = false;
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      clearTimeout(pending);
+      observer.disconnect();
+    };
   }, [seen]);
   const changed = useWorkspace((state) => state.fileChanges[path]);
   // The file left this name, by a rename or a move, before the list read it again: asking for
@@ -589,16 +598,11 @@ function MediaRow({
       }}
     >
       <span className="media-thumb" aria-hidden="true">
-        {video &&
-          (needsVideoProxy(video.codec) || isMkvRecording(path) ? (
-            <VideoFrameThumbnail key={thumbnail} url={thumbnail} />
-          ) : (
-            <video src={`${src}#t=0.1`} preload="metadata" muted playsInline />
-          ))}
+        {video && <VideoFrameThumbnail key={thumbnail} url={thumbnail} />}
         {!gone && kind === "audio" && (
           <>
             <Waveform size={14} />
-            {seen && (
+            {seen && audioDuration === null && (
               <audio
                 src={src}
                 preload="metadata"
