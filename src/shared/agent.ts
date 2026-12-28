@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+/**
+ * Header Cutroom's MCP bridge adds to every request it forwards. A native agent's bridge
+ * sends the server's agent token. Outside clients send a per-session credential.
+ * Older bridges send `external`. The Review panel sends no header.
+ */
+export const AGENT_HEADER = "x-cutroom-agent";
+export const AGENT_NAME_HEADER = "x-cutroom-agent-name";
+export const AgentNameSchema = z.string().trim().min(1).max(200);
+
 export const agentProviderSchema = z.enum(["codex", "claude"]);
 export type AgentProvider = z.infer<typeof agentProviderSchema>;
 

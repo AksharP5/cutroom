@@ -2,20 +2,12 @@ import { z } from "zod";
 import { AnnotationSchema } from "./project";
 import type { Annotation } from "./project";
 import { HttpError } from "./errors";
+export { AGENT_HEADER, AGENT_NAME_HEADER, AgentNameSchema } from "./agent";
 
 const text = z.string().trim().min(1).max(4_000);
 const updatedAt = z.string();
 /** A person in Review, an agent in a Cutroom run, or an outside MCP client. */
 const by = z.enum(["human", "agent", "external"]);
-
-/**
- * Header Cutroom's MCP bridge adds to every request it forwards. A native agent's bridge
- * sends the server's agent token. Outside clients send a per-session credential.
- * Older bridges send `external`. The Review panel sends no header.
- */
-export const AGENT_HEADER = "x-cutroom-agent";
-export const AGENT_NAME_HEADER = "x-cutroom-agent-name";
-export const AgentNameSchema = z.string().trim().min(1).max(200);
 
 /** Outside project history and the preview watcher, so status changes are never undone. */
 export const REVIEW_STATE_PATH = ".cutroom/review.json";

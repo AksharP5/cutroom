@@ -1,9 +1,10 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { agentServerUrl } from "../../local/server";
 import { externalHistoryCredential } from "../projects/historyActor";
-import { createLocalMcpServer, serverUrl } from "./local";
+import { createLocalMcpServer } from "./local";
 
 const server = createLocalMcpServer(
-  serverUrl(),
+  agentServerUrl(),
   process.env.CUTROOM_AGENT_TOKEN ?? externalHistoryCredential(),
 );
 await server.connect(new StdioServerTransport());

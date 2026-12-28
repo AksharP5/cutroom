@@ -49,20 +49,18 @@ else if (args.includes("--version") || args.includes("-v"))
 else if (command === "mcp") await import("./mcp/stdio");
 else if (command === "server") await serve();
 else {
-  const { callTool, listTools, status, stop, UsageError } =
-    await import("./shell");
-  const commands: Record<string, () => string | Promise<string>> = {
-    tools: () => listTools(name, input),
-    call: () => callTool(name, input),
-    status,
-    stop,
-  };
-  try {
-    const run = commands[command];
-    if (!run)
+  const { status, stop, UsageError } = await import("./shellControl");
+  async function run() {
+    if (command === "status") return status();
+    if (command === "stop") return stop();
+    if (command !== "tools" && command !== "call")
       throw new UsageError(
         `There is no command called ${command}. Run cutroom help.`,
       );
+    const { callTool, listTools } = await import("./shell");
+    return command === "tools" ? listTools(name, input) : callTool(name, input);
+  }
+  try {
     process.stdout.write(`${await run()}\n`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

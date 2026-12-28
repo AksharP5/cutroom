@@ -26,7 +26,8 @@ import {
   SourceSchema,
   TranscriptJobSchema,
 } from "../src/shared/project";
-import { createMcpHttpHandler, localApiBase } from "../src/server/mcp/server";
+import { createMcpHttpHandler } from "../src/server/mcp/server";
+import { localApiBase } from "../src/local/server";
 import { projectFixture } from "./project-fixture";
 import { z } from "zod";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";

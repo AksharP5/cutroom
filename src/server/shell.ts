@@ -19,31 +19,21 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { hasCode, importSocketPath } from "../local/mediaImport";
-import {
-  connectLocalServer,
-  isConnectionRefused,
-  refusalMessage,
-  requestStop,
-} from "../local/server";
-import { ActiveWorkSchema, workNames } from "../shared/activeWork";
-import { AgentNameSchema } from "../shared/review";
+import { hasCode } from "../local/mediaImport";
+import { connectLocalServer } from "../local/server";
+import { AgentNameSchema } from "../shared/agent";
 import { version } from "../shared/version";
-import { UNAVAILABLE_HEADER } from "./lifetime";
-import { createLocalMcpServer, installedApp, serverUrl } from "./mcp/local";
+import { installedApp } from "./mcp/installed";
+import { createLocalMcpServer } from "./mcp/local";
 import { commandSchemas, firstSentence } from "./mcp/timelineCommands";
 import { externalHistoryCredential } from "./projects/historyActor";
+import { baseUrl, UsageError } from "./shellControl";
 
 const PICTURES_KEPT_MS = 24 * 60 * 60 * 1000;
 const STDIN_NOTICE_MS = 2_000;
-const STOP_MS = 15_000;
-const baseUrl = serverUrl();
 const dataDir = resolve(
   process.env.CUTROOM_DATA_DIR || join(homedir(), ".local", "share", "cutroom"),
 );
-
-/** What the person or agent at the shell must change, as opposed to a tool that failed. */
-export class UsageError extends Error {}
 
 /** The same tools an MCP client gets, from the same registry. */
 async function openTools(
@@ -230,59 +220,4 @@ async function savePictures({ content }: CallToolResult) {
       return { type, mimeType, path };
     }),
   );
-}
-
-const StatusSchema = z.object({
-  version: z.string().optional(),
-  activeWork: ActiveWorkSchema,
-});
-
-async function readStatus() {
-  const response = await fetch(`${baseUrl}/api/cutroom/status?detail=work`, {
-    signal: AbortSignal.timeout(5_000),
-  }).catch((error: unknown) => {
-    if (isConnectionRefused(error)) return undefined;
-    throw new Error(`Cutroom did not answer at ${baseUrl}.`);
-  });
-  if (!response) return undefined;
-  if (response.headers.has(UNAVAILABLE_HEADER))
-    throw new Error("Cutroom is starting or closing. Try again in a moment.");
-  const { data } = StatusSchema.safeParse(
-    await response.json().catch(() => undefined),
-  );
-  if (!data) throw new Error(`Something else is answering at ${baseUrl}.`);
-  return data;
-}
-
-export async function status() {
-  const live = await readStatus();
-  return JSON.stringify(
-    live
-      ? {
-          running: true,
-          version: live.version,
-          url: baseUrl,
-          work: workNames(live.activeWork),
-        }
-      : { running: false },
-  );
-}
-
-export async function stop() {
-  const live = await readStatus();
-  if (!live) return JSON.stringify({ running: false });
-  const answer = await requestStop(importSocketPath(baseUrl), "agent");
-  if (!answer)
-    throw new Error(
-      `Cutroom ${live.version ?? ""} cannot be stopped from here. Close its window.`,
-    );
-  if (answer !== "stopping")
-    throw new Error(refusalMessage(answer, live.version));
-  const deadline = Date.now() + STOP_MS;
-  while (await readStatus().catch(() => true)) {
-    if (Date.now() > deadline)
-      throw new Error("Cutroom is still closing. Check cutroom status.");
-    await Bun.sleep(100);
-  }
-  return JSON.stringify({ running: false });
 }
