@@ -2476,15 +2476,18 @@ test("undoing a razor keeps the document when the footage canvas hands the clip 
   await waitForPreview(page);
   expect(await live(page), "razor").toBe(original);
   const root = page.locator("iframe[data-live]").contentFrame().locator("html");
+  previous = await page
+    .locator(".edit-stage[data-preview-ready]")
+    .getAttribute("data-preview-ready");
   await root.evaluate(() => Object.assign(window, { holdHandover: true }));
-  previous = await token(page);
   const priorCorrections = await corrections(page);
   await page.getByRole("button", { name: /^Current time/ }).focus();
   await page.keyboard.press("Control+z");
+  await expect
+    .poll(() => root.evaluate(() => "handedOver" in window))
+    .toBe(true);
   await waitForPreview(page, { after: previous });
-  await waitForPreview(page);
   expect(await live(page), "undo razor").toBe(original);
-  expect(await root.evaluate(() => "handedOver" in window)).toBe(true);
   await matchesFresh(page, project.id, [199, 200, 201], "undo razor", {
     priorCorrections,
   });
