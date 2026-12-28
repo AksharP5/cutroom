@@ -954,11 +954,14 @@ export function majorTicks({ from, to }: FrameRange, major: number): number[] {
   );
 }
 
-/** Whether a clip's picture starts under a strip that holds its name. */
-export const hasNameStrip = (
-  clip: Pick<Clip, "src">,
-  row: Pick<Row, "track" | "height">,
-) =>
-  row.track.kind === "video" &&
-  clip.src !== null &&
-  row.height >= NAME_STRIP_MIN_HEIGHT;
+/** Labels and selection follow the same height thresholds as the filmstrip and captions. */
+export function rowLabels({ track, height }: Row) {
+  if (height < CAPTION_NAME_MIN_HEIGHT) return "compact";
+  return track.kind === "video" && height >= NAME_STRIP_MIN_HEIGHT
+    ? "strip"
+    : "overlay";
+}
+
+/** Text needs the exact height only while its second line is squeezed. */
+export const labelHeight = (row: Row) =>
+  `${Math.min(row.height, CAPTION_NAME_MIN_HEIGHT)}px`;

@@ -75,8 +75,8 @@ import {
   marksLabel,
   CLIP_GAP,
   CLIP_GAP_MIN_WIDTH,
-  hasNameStrip,
-  CAPTION_NAME_MIN_HEIGHT,
+  rowLabels,
+  labelHeight,
   CLIP_LABEL_MIN_WIDTH,
   clipGap,
   clipRuns,
@@ -374,7 +374,7 @@ const ClipOutline = memo(function ClipOutline({
   return (
     <i
       className={`tl-selected on-${row.track.kind}`}
-      data-name-strip={hasNameStrip(clip, row) || undefined}
+      data-media={clip.src !== null || undefined}
       data-clip-outline={clip.id}
       style={{ ...spanBox(clip.start, clip.duration, gap), top: 0 }}
     />
@@ -466,7 +466,8 @@ const ClipLabel = memo(function ClipLabel({
   return (
     <div
       className={className}
-      data-name-strip={(!tag && hasNameStrip(clip, row)) || undefined}
+      data-media={clip.src !== null || undefined}
+      data-captions={!!clip.captions || undefined}
       data-clip-label={clip.id}
       data-kind={clip.kind}
       style={style}
@@ -2721,6 +2722,7 @@ export function Timeline({
                       className="tl-row"
                       key={row.track.index}
                       data-row={row.track.index}
+                      data-labels={rowLabels(row)}
                       style={{ top: row.top, height: row.height }}
                     >
                       {wash?.close.has(row.track.index) && (
@@ -2871,10 +2873,11 @@ export function Timeline({
                     className="tl-row"
                     key={row.track.index}
                     data-row={row.track.index}
+                    data-labels={rowLabels(row)}
                     style={{
                       top: row.top,
                       height: row.height,
-                      "--row-height": `${row.height}px`,
+                      "--label-height": labelHeight(row),
                     }}
                   >
                     {mounted &&
@@ -2922,12 +2925,6 @@ export function Timeline({
                             zoom >= CLIP_LABEL_MIN_WIDTH / clip.duration;
                           const named = (sole || (!inRun && !picture)) && wide;
                           const tag = sole && !wide;
-                          if (
-                            clip.captions &&
-                            row.height < CAPTION_NAME_MIN_HEIGHT &&
-                            !tag
-                          )
-                            return null;
                           const offset = offsets.get(clip.id);
                           const offlineClip = offline.has(clip.id);
                           // The name strip does not control title text, sync, or version badges.
