@@ -679,12 +679,12 @@ export function createRenderWorkers(configuration: {
         jobs.delete(id);
     }
   };
-  const active = (projectId?: string) =>
-    [...jobs.values()].find(
-      (job) =>
-        job.status === "rendering" &&
-        (projectId === undefined || job.projectId === projectId),
-    );
+  const active = (projectId?: string) => {
+    for (const job of jobs.values()) {
+      if (job.status !== "rendering") continue;
+      if (projectId === undefined || job.projectId === projectId) return job;
+    }
+  };
   const closing = new AbortController();
   let checking = Promise.resolve();
   function queueCheck(

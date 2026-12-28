@@ -585,6 +585,11 @@ describe("agent conversations", () => {
       attachments: [],
     });
     await idle(service, session.id, "waiting");
+    expect(service.working()).toBeDefined();
+    expect(service.working(project.id)?.title).toBe(
+      service.get(session.id).title,
+    );
+    expect(service.working("another-project")).toBeUndefined();
     expect(service.get(session.id).pendingRequest?.title).toBe(
       "Edit this source?",
     );
@@ -599,6 +604,7 @@ describe("agent conversations", () => {
       decision: "deny",
     });
     await idle(service, session.id);
+    expect(service.working()).toBeUndefined();
     expect(service.get(session.id).messages.at(-1)?.text).toBe("Edit declined");
     expect(service.get(session.id).pendingRequest).toBeUndefined();
   });

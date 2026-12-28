@@ -77,7 +77,7 @@ export async function createApp(
   const port = options.port ?? Number(process.env.CUTROOM_PORT || 4317);
   const baseUrl = `http://127.0.0.1:${port}`;
   const projects = await createProjectStore({ dataDir, projectsDir });
-  const listed = await projects.list();
+  const listed = projects.registered();
   await Promise.all(listed.map(sweepMediaImports));
   // Cutouts of exports a closed server never finished.
   await Promise.all(
@@ -224,12 +224,7 @@ export async function createApp(
       return `"${project.name}" is exporting. Wait for the export to finish or cancel it, then ${then}.`;
     // The agent asking is waiting on this request, so it is not writing.
     if (caller === "agent") return;
-    const working = agents
-      .list(project.id)
-      .find(
-        (session) =>
-          session.status === "running" || session.status === "waiting",
-      );
+    const working = agents.working(project.id);
     if (working)
       return `An agent is working in "${project.name}" (${working.title}). Stop it or wait for it to finish, then ${then}.`;
   };
@@ -256,12 +251,8 @@ export async function createApp(
   const variables = createVariableRoutes(projects, review);
   const webMedia = createWebMediaRoutes(projects, review);
   const activeWork = async () => ({
-    exporting: (await projects.list()).some(
-      ({ id }) => !!editor.runningExport(id),
-    ),
-    agentRunning: agents
-      .list()
-      .some(({ status }) => status === "running" || status === "waiting"),
+    exporting: !!editor.runningExport(),
+    agentRunning: !!agents.working(),
     transcribing: transcripts.running(),
     importing: mediaImport.running() || webMedia.running(),
     removingBackground: matteService.running(),

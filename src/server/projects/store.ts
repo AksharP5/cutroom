@@ -749,6 +749,8 @@ export async function createProjectStore(options: {
   return {
     dataDir,
     projectsDir,
+    /** Registry snapshot without reading project files for Home's edit dates. */
+    registered: () => projects.map((project) => ({ ...project })),
     list: async () => {
       const current = await Promise.all(
         projects.map(async (project) => ({
