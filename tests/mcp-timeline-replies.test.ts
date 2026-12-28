@@ -35,13 +35,14 @@ async function connect() {
     }),
   });
   const client = new Client({ name: "reply-test", version: "1" });
-  await client.connect(
-    new StreamableHTTPClientTransport(
-      new URL(`http://127.0.0.1:${server.port}/mcp`),
-    ),
-  );
-  const result = async (name: string, args: Record<string, unknown>) => {
-    const answer = await client.callTool({
+  const endpoint = new URL(`http://127.0.0.1:${server.port}/mcp`);
+  await client.connect(new StreamableHTTPClientTransport(endpoint));
+  const result = async (
+    name: string,
+    args: Record<string, unknown>,
+    caller = client,
+  ) => {
+    const answer = await caller.callTool({
       name,
       arguments: { projectId: project.id, ...args },
     });
@@ -54,6 +55,7 @@ async function connect() {
     TimelineViewSchema.parse(await result("timeline_read", args));
   return {
     client,
+    endpoint,
     requests,
     result,
     read,
@@ -181,6 +183,49 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     }
   },
 );
+
+test("accepting a review note leaves another MCP session's edits pending", async () => {
+  const mcp = await connect();
+  const other = new Client({ name: "reply-test", version: "1" });
+  try {
+    await other.connect(new StreamableHTTPClientTransport(mcp.endpoint));
+    const { id: noteId } = z
+      .object({ id: z.string() })
+      .parse(
+        await mcp.result("review_add", {
+          body: "Rename the headline",
+          time: 0,
+        }),
+      );
+    await mcp.result("review_claim", { noteId });
+    for (const [client, clipId] of [
+      [mcp.client, "headline"],
+      [other, "caption"],
+    ] as const) {
+      await mcp.result(
+        "timeline_edit",
+        {
+          expectedRevision: (await mcp.read()).revision,
+          commands: [{ type: "setClip", clipId, label: "New " + clipId }],
+        },
+        client,
+      );
+    }
+    expect((await mcp.read()).agentChanges?.sort()).toEqual([
+      "caption",
+      "headline",
+    ]);
+    await mcp.result("review_complete", {
+      noteId,
+      note: "Renamed the headline",
+    });
+    await mcp.result("review_accept", { noteId });
+    expect((await mcp.read()).agentChanges).toEqual(["caption"]);
+  } finally {
+    await other.close();
+    await mcp.close();
+  }
+});
 
 test("timeline_edit creates a named audio group and reports its routed clips", async () => {
   const mcp = await connect();
