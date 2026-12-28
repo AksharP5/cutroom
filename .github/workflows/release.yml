@@ -157,7 +157,10 @@ jobs:
           if command -v desktop-file-validate >/dev/null 2>&1; then
             desktop-file-validate "$fake_home/.local/share/applications/io.github.AksharP5.Cutroom.desktop"
           fi
-          CUTROOM_TEST_DESKTOP=1 \
+          HOME="$fake_home" \
+            XDG_DATA_HOME="$fake_home/.local/share" \
+            PATH="$fake_home/.local/bin:$PATH" \
+            CUTROOM_TEST_DESKTOP=1 \
             CUTROOM_TEST_PACKAGE="$installed_link" \
             CUTROOM_TEST_NO_SANDBOX=1 \
             bun test tests/desktop-runtime.test.ts

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { isApplicationUrl } from "../src/desktop/runtime";
 import { connectLocalServer, localServerUrl } from "../src/local/server";
+import { expectCopiedCommandToList } from "./copied-command";
 import { reservePort } from "./reserve-port";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
@@ -317,16 +318,6 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
       );
       expect(await name.inputValue()).toBe("Half a name");
       if (packaged) {
-        const status = z
-          .object({ mcpCommand: z.string() })
-          .parse(
-            await (
-              await fetch(`http://127.0.0.1:${port}/api/cutroom/status`)
-            ).json(),
-          );
-        expect(status.mcpCommand).toContain(
-          join(packaged, "resources/app/src/server/mcp/stdio.ts"),
-        );
         const project = z.object({ id: z.string() }).parse(
           await (
             await fetch(`http://127.0.0.1:${port}/api/cutroom/projects`, {
@@ -344,6 +335,7 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
             })
           ).json(),
         );
+        await expectCopiedCommandToList(port, project.id);
         const rendered = await fetch(
           `http://127.0.0.1:${port}/api/projects/${project.id}/render`,
           {
