@@ -277,6 +277,8 @@ Video with sound becomes a muted picture and a linked audio clip. Overwrite puts
 
 ### Clip properties
 
+`setClipsEnabled` turns all the named clips on or off in a single command. For example, `{ "type": "setClipsEnabled", "clipIds": ["shot", "shot-sound"], "enabled": false }` leaves both clips in place and skips them during playback and export. Name each partner to change. A locked track or a scene that controls a clip's placement prevents the whole edit.
+
 `setClip` sets a clip's properties, each change one undo step. The inspector uses the same commands.
 
 - `x` and `y` are offsets in composition pixels from where the clip is authored, positive right and down. `null` or 0 clears one. Linked audio has no position.

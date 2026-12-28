@@ -1039,12 +1039,22 @@ export const editKeys = {
   editDelete: { label: "Ripple delete", commands: removeSelection(true) },
   editClipEnabled: {
     label: "Turn clips on or off",
-    commands: (timeline, target) =>
-      selectedIn(timeline, target).map((clip): CommandInput => ({
-        type: "setClip",
-        clipId: clip.id,
-        enabled: !clip.enabled,
-      })),
+    commands: (timeline, target) => {
+      const on: string[] = [];
+      const off: string[] = [];
+      for (const clip of selectedIn(timeline, target))
+        (clip.enabled ? off : on).push(clip.id);
+      const commands: CommandInput[] = [];
+      if (off.length)
+        commands.push({
+          type: "setClipsEnabled",
+          clipIds: off,
+          enabled: false,
+        });
+      if (on.length)
+        commands.push({ type: "setClipsEnabled", clipIds: on, enabled: true });
+      return commands;
+    },
   },
   cutroomNextVersion: { label: "Show next version", commands: cycleVersion(1) },
   cutroomPreviousVersion: {

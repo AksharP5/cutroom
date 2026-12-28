@@ -591,6 +591,7 @@ const usedNames = (timeline: Timeline, retired: ReadonlySet<string>) =>
 
 const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
   "setClip",
+  "setClipsEnabled",
   "setTrack",
   "removeTrack",
   "setMarker",
@@ -958,6 +959,14 @@ export function applyAll(
       return written;
     }),
   };
+}
+
+function assertManualPlacement(clip: Clip) {
+  if (clip.scene || clip.sceneSteps)
+    throw new TimelineError(
+      "unsupported",
+      `${clipName(clip)} is placed by its scene. Set the scene to None to place it by hand.`,
+    );
 }
 
 /** Audio clips belong on audio tracks and everything else on video tracks. */
@@ -2785,6 +2794,18 @@ function run(
         }),
       };
     }
+    case "setClipsEnabled": {
+      const targets = new Set(command.clipIds.map(find));
+      for (const clip of targets) assertManualPlacement(clip);
+      return {
+        ...timeline,
+        clips: clips.map((clip) =>
+          targets.has(clip) && clip.enabled !== command.enabled
+            ? { ...clip, enabled: command.enabled }
+            : clip,
+        ),
+      };
+    }
     case "setClip": {
       const target = find(command.clipId);
       const transform = hasTransformEdit(command);
@@ -2806,26 +2827,22 @@ function run(
           `Audio clips have no ${transform ? "transform" : "position"}.`,
         );
       if (
-        (target.scene || target.sceneSteps) &&
-        (command.x !== undefined ||
-          command.y !== undefined ||
-          command.enabled !== undefined ||
-          command.scale !== undefined ||
-          command.scaleX !== undefined ||
-          command.scaleY !== undefined ||
-          command.crop !== undefined ||
-          command.keyframes?.position ||
-          command.keyframes?.scale ||
-          command.keyframes?.rotation ||
-          command.keyframes?.crop ||
-          command.style?.width !== undefined ||
-          command.style?.height !== undefined ||
-          command.style?.objectFit !== undefined)
+        command.x !== undefined ||
+        command.y !== undefined ||
+        command.enabled !== undefined ||
+        command.scale !== undefined ||
+        command.scaleX !== undefined ||
+        command.scaleY !== undefined ||
+        command.crop !== undefined ||
+        command.keyframes?.position ||
+        command.keyframes?.scale ||
+        command.keyframes?.rotation ||
+        command.keyframes?.crop ||
+        command.style?.width !== undefined ||
+        command.style?.height !== undefined ||
+        command.style?.objectFit !== undefined
       )
-        throw new TimelineError(
-          "unsupported",
-          `${clipName(target)} is placed by its scene. Set the scene to None to place it by hand.`,
-        );
+        assertManualPlacement(target);
       if (
         (transform || animatedTransform) &&
         target.sourceRestrictions?.transform
@@ -3086,11 +3103,7 @@ function run(
           "unsupported",
           target.sourceRestrictions.transform,
         );
-      if ((target.scene || target.sceneSteps) && property !== "opacity")
-        throw new TimelineError(
-          "unsupported",
-          `${clipName(target)} is placed by its scene. Set the scene to None to place it by hand.`,
-        );
+      if (property !== "opacity") assertManualPlacement(target);
       const keyframes = tracksOf(target)[property] ?? [];
       const at = (frame: number) =>
         keyframes.some((keyframe) => keyframe.frame === frame);

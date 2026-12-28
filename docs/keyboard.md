@@ -241,7 +241,7 @@ With an edit point selected, `,` and `.` trim it one frame, or five with Shift. 
 
 Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwise. Ctrl+D brings the selected clip's Duration into view in the inspector and selects its value. R does the same for Speed on video and audio clips. Press Enter to apply a new value or Esc to cancel. Ctrl+Alt+[ and Ctrl+Alt+] show the clip's previous and next version.
 
-Shift+R holds the whole video clip under the playhead on the current frame, keeping its position, length, fades and keyframes. Freeze frame in the clip menu inserts a two-second freeze instead. Alt+D turns the selected clips off or on. A clip that is off stays on the timeline, dimmed, and preview and export leave it out.
+Shift+R holds the whole video clip under the playhead on the current frame, keeping its position, length, fades and keyframes. Freeze frame in the clip menu inserts a two-second freeze instead. Alt+D switches each selected clip from on to off or off to on. Disabled clips stay on the timeline, dimmed, and preview and export leave them out. One Undo restores the whole selection.
 
 1, 2, 5, 6 and 7 set the Camera, Screen, Side by side, Inset and Camera half scenes of a synced take (5 puts the screen above the camera in a portrait project), while 3 and 4 still play reverse and forward. With synced pieces selected they set each run of them; otherwise they set the scene from the playhead to the next scene change. They work during playback without stopping it. [How scenes work](editing.md).
 

@@ -228,6 +228,10 @@ export function editLabel(
 ): string {
   const pending = tense === "pending";
   const named = tense === "done" || pending;
+  const enableVerb = (enabled: boolean) => {
+    if (enabled) return pending ? "Enable" : "Enabled";
+    return pending ? "Disable" : "Disabled";
+  };
   const time = (frame: number) =>
     timeline ? formatTimecode(frame, timeline.fps) : `frame ${frame}`;
   const clips = timeline?.clips ?? [];
@@ -384,6 +388,12 @@ export function editLabel(
           return pending
             ? `Add ${name} at ${time(command.at)}${command.mode !== "place" ? ` with ${command.mode}` : ""}`
             : `Added ${named || command.clip.kind === "adjustment" ? name : command.clip.kind} at ${time(command.at)}`;
+        }
+        case "setClipsEnabled": {
+          const count = new Set(command.clipIds).size;
+          const verb = enableVerb(command.enabled);
+          if (count > 1) return `${verb} ${count} clips`;
+          return `${verb} ${named ? target([command.clipIds[0]!]) : "clip"}`;
         }
         case "setClip": {
           const parts: string[] = [];
@@ -594,15 +604,7 @@ export function editLabel(
           if (command.fadeOut !== undefined)
             parts.push(`Set fade out to ${time(command.fadeOut)}`);
           if (command.enabled !== undefined)
-            parts.push(
-              command.enabled
-                ? pending
-                  ? "Enable clip"
-                  : "Enabled clip"
-                : pending
-                  ? "Disable clip"
-                  : "Disabled clip",
-            );
+            parts.push(`${enableVerb(command.enabled)} clip`);
           if (command.audioMuted !== undefined)
             parts.push(
               `${command.audioMuted ? (pending ? "Mute" : "Muted") : pending ? "Unmute" : "Unmuted"} clip audio`,

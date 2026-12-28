@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { applyAll, normalizeTimeline } from "../src/shared/timeline/apply";
-import { CommandSchema } from "../src/shared/timeline/schema";
+import {
+  CommandBatchSchema,
+  CommandSchema,
+} from "../src/shared/timeline/schema";
 import type {
   Clip,
   CommandInput,
@@ -204,9 +207,10 @@ test("X lifts and Shift+X ripple deletes the selection, and do nothing without o
   expect(press("editDelete", timeline, 0)).toEqual([]);
   // A second quick X, or an agent's delete, leaves selected clips that are gone; they are skipped.
   expect(press("editBackspace", lifted, 0, ["b"])).toEqual([]);
-  expect(press("editClipEnabled", lifted, 0, ["a", "b"])).toEqual([
-    { type: "setClip", clipId: "a", enabled: false },
-  ]);
+  const off = apply(lifted, press("editClipEnabled", lifted, 0, ["a", "b"]));
+  expect(
+    off.clips.filter((clip) => !clip.enabled).map((clip) => clip.id),
+  ).toEqual(["a"]);
 });
 
 test("With In and Out marked and nothing selected, X lifts and Shift+X ripple deletes the range", () => {
@@ -240,6 +244,27 @@ test("With In and Out marked and nothing selected, X lifts and Shift+X ripple de
   expect(() => press("editBackspace", onlyOut, 45)).toThrow(
     "Mark an In point.",
   );
+});
+
+test("Alt+D fits a full 1,100-clip selection in a single edit", () => {
+  const clips = Array.from({ length: 1100 }, (_, i) =>
+    clip(`shot-${i}`, 0, i * 30, 30, { enabled: i !== 0 }),
+  );
+  const timeline = { ...sequence(), clips, duration: clips.length * 30 };
+  const { commands } = CommandBatchSchema.parse({
+    expectedRevision: "before",
+    commands: press(
+      "editClipEnabled",
+      timeline,
+      0,
+      clips.map(({ id }) => id),
+    ),
+  });
+  const after = applyAll(timeline, commands);
+  expect(
+    after.clips.filter((item) => item.enabled).map(({ id }) => id),
+  ).toEqual(["shot-0"]);
+  expect(after.clips).toHaveLength(1100);
 });
 
 test("Alt+D turns each selected clip on or off, and M adds one marker at the playhead", () => {
@@ -513,6 +538,9 @@ test("scene keys paint forward from the playhead like a switcher, or set the sel
     expect(commands.length).toBeLessThanOrEqual(1);
     return apply(timeline, commands);
   };
+  expect(() => tap(take, "editClipEnabled", 0, ["voice", "cam"])).toThrow(
+    "is placed by its scene",
+  );
   // Pressing 5 again can update an entire older portrait shot without reframing a partial selection.
   const original = tap(take, "cutroomSceneSide", 0);
   const upright = { width: 1080, height: 1920 };
