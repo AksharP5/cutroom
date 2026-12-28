@@ -39,6 +39,7 @@ import {
   SourceWriteSchema,
   TranscribeInputSchema,
   TranscriptEditSchema,
+  TranscriptListSchema,
 } from "../../shared/project";
 import {
   mediaSettings,
@@ -75,7 +76,7 @@ import { registerBeatTools } from "./beatTools";
 import { registerGradeTools } from "./gradeTools";
 import { registerMatteTools } from "./matteTools";
 import {
-  TranscriptDetailSchema,
+  TranscriptReadSchema,
   transcriptChange,
   transcriptImported,
   transcriptsReply,
@@ -793,30 +794,28 @@ export function createMcpServer(options: McpOptions = {}) {
         'Read each transcript\'s words with their source timings, cut state and timeline positions in seconds. Pass transcriptId for one transcript and from/to for a stretch of the timeline. detail words lists each word: id, text, source start and end, cut, timelineStart and timelineEnd (null when cut). detail lines gives one line of text per subtitle cue, or per sentence and wherever the recording pauses for 0.8 seconds or more, so a false start and its retake read apart, as "12.40-15.10 cue-5-1..cue-5-7 So [um] we keep going": its timeline span (cut when every word is), its first and last word ids, and its words, cut ones in brackets. A line\'s ids run in transcript order; read the line\'s stretch with detail words for the ids between. auto, the default, lists words while they stay under 64 KB, about 400 words, and gives lines past that. A cut word sits where restoring it would put it. repeats lists words that play twice in a row in the stretch, such as "on the, on the", each with its time and the wordIds of the first saying, ready for transcript_edit to cut; some are meant, such as "very, very", so read each one first. It names 50 at most, with repeatCount for the total past that. wordCount, cutCount and duration cover the whole transcript.',
       inputSchema: {
         ...project,
-        transcriptId: z
-          .string()
-          .optional()
-          .describe("One transcript's ID; omit for all"),
-        from: z
-          .number()
-          .nonnegative()
-          .optional()
-          .describe("Timeline seconds; words ending after it are returned"),
-        to: z
-          .number()
-          .positive()
-          .optional()
-          .describe("Timeline seconds; words starting before it are returned"),
-        detail: TranscriptDetailSchema.default("auto").describe(
-          "words, lines, or auto: words while they fit in 64 KB",
-        ),
+        ...TranscriptReadSchema.shape,
       },
       annotations: readOnly,
     },
-    ({ projectId, ...input }) =>
-      request(`/projects/${id(projectId)}/transcripts`, "GET", undefined, {
-        reply: (result) => transcriptsReply(result, input),
-      }),
+    ({ projectId, ...input }) => {
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(input)) {
+        if (value !== undefined) query.set(key, String(value));
+      }
+      return request(
+        `/projects/${id(projectId)}/transcripts?${query}`,
+        "GET",
+        undefined,
+        {
+          // A bridge can connect to an older Cutroom that still returns the full editor view.
+          reply: (result) =>
+            result && typeof result === "object" && "detail" in result
+              ? result
+              : transcriptsReply(TranscriptListSchema.parse(result), input),
+        },
+      );
+    },
   );
   registry.registerTool(
     "transcript_import",

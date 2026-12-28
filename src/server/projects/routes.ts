@@ -66,6 +66,7 @@ import type { JobState } from "../../shared/jobs";
 import type { MediaClip, Project } from "../../shared/project";
 import { exportFolder, nextExportName } from "../hyperframes/exportName";
 import { revalidatedJson } from "../revalidate";
+import { TranscriptReadSchema, transcriptsReply } from "../mcp/transcriptReply";
 import { createTranscriptService } from "../transcript/service";
 import type { TranscriptService } from "../transcript/service";
 import { sweepLeftovers } from "./leftovers";
@@ -777,7 +778,17 @@ export function createProjectRoutes(
   );
   api.get("/projects/:id/transcripts", async (c) => {
     const project = await store.get(c.req.param("id"));
-    return revalidatedJson(c, await transcripts.list(project));
+    const query = c.req.query();
+    if (query.detail === undefined)
+      return revalidatedJson(c, await transcripts.list(project));
+
+    const read = parseInput(TranscriptReadSchema, {
+      ...query,
+      from: query.from === undefined ? undefined : Number(query.from),
+      to: query.to === undefined ? undefined : Number(query.to),
+    });
+    const list = await transcripts.list(project, read.transcriptId);
+    return c.json(transcriptsReply(list, read));
   });
   api.post("/projects/:id/transcripts/import", async (c) => {
     const project = await store.get(c.req.param("id"));
