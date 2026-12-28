@@ -12,7 +12,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server/app";
 import { agentSessionSchema } from "../src/shared/agent";
+import { projectFixture } from "./project-fixture";
 import { reservePort } from "./reserve-port";
+
+test("shutdown drains admitted timeline reads before releasing project history", async () => {
+  const fixture = await projectFixture();
+  const { store, review } = fixture;
+  try {
+    const project = await store.create({ name: "Interview" });
+    await store.history(project);
+    const read = () =>
+      review.readComposition(project, "index.html", () =>
+        store.document(project),
+      );
+    const first = read();
+    const queued = read();
+    const closing = store.close();
+    const [current, next] = await Promise.all([first, queued, closing]);
+    expect(next).toEqual(current);
+    await expect(read()).rejects.toMatchObject({ status: 503 });
+  } finally {
+    await fixture.close();
+  }
+});
 
 test("shutdown closes admission immediately and repeated callers share cleanup", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-shutdown-"));

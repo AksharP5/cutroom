@@ -804,6 +804,7 @@ export async function createProjectStore(options: {
     mutateWithEntry,
     captureHistoryCreation,
     createFile,
+    track,
     serializeMutation,
     document,
     writeDocument,
