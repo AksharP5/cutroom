@@ -186,17 +186,24 @@ function receiveResolveExport(job: ResolveExportJob) {
 }
 
 /** Discover jobs created by another editor or MCP client, including on reconnect. */
-export function observeExports(projectId: string) {
+export function observeExports(projectId: string, followingId?: string) {
   const closing = new AbortController();
   const observe = (job: z.infer<typeof ExportJobSchema>) => {
-    if (!closing.signal.aborted) receiveExport(job);
+    if (closing.signal.aborted) return;
+    if (
+      followingId &&
+      (job.jobId !== followingId ||
+        useExport.getState().job?.jobId !== followingId)
+    )
+      return;
+    receiveExport(job);
   };
   const stop = subscribeProjectEvents(projectId, "export", (event) => {
     const value: unknown = JSON.parse(String(event.data));
     const parsed = ExportJobSchema.safeParse(value);
     if (parsed.success) observe(parsed.data);
     const resolving = ResolveExportJobSchema.safeParse(value);
-    if (resolving.success) receiveResolveExport(resolving.data);
+    if (!followingId && resolving.success) receiveResolveExport(resolving.data);
   });
   const refresh = async () => {
     const current = useExport.getState().job;
@@ -214,12 +221,19 @@ export function observeExports(projectId: string) {
       );
       return;
     }
+    if (followingId) return;
     const { jobs } = await renderApi(
       "/export-jobs",
       z.object({ jobs: z.array(ExportJobSchema) }),
       { signal: closing.signal },
     );
-    jobs.forEach(observe);
+    // An open project owns its indicator. A previous export is still reachable
+    // after switching projects, until this project has one of its own.
+    const own = jobs.find((job) => job.projectId === projectId);
+    const state = useExport.getState();
+    if (own) return observe(own);
+    const running = jobs.find((job) => job.stage !== "Queued");
+    if (running && !state.job && !state.resolveJob) observe(running);
   };
   const load = () =>
     void refresh().catch((error: unknown) => {

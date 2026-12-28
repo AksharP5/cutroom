@@ -334,7 +334,7 @@ test("switching projects keeps export cancellation live and allows the next edit
   }
 });
 
-test("a reload in another project finds the running export and can cancel it", async ({
+test("a reload in another project prefers its queued export and keeps cancellation separate", async ({
   page,
   request,
   baseURL,
@@ -374,6 +374,44 @@ test("a reload in another project finds the running export and can cancel it", a
     await page.locator(".export-indicator").click();
     await expect(page.getByRole("dialog")).toContainText(alpha.name);
     await expect(page.getByRole("dialog")).toContainText(started.outputPath);
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Export this project" }).click();
+    const response = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/api/projects/${beta.id}/render`),
+    );
+    await dialog
+      .getByRole("button", { name: "Export MP4", exact: true })
+      .click();
+    const next = Started.parse(await (await response).json());
+    await expect(page.locator(".export-indicator")).toHaveAccessibleName(
+      "Export queued",
+    );
+    await page.reload();
+    await expect(page.locator(".export-indicator")).toHaveAccessibleName(
+      "Export queued",
+    );
+    await page.locator(".export-indicator").click();
+    await expect(dialog).toContainText(next.outputPath);
+    await expect(dialog).not.toContainText(started.outputPath);
+    await dialog.getByRole("button", { name: "Remove from queue" }).click();
+    await expect(dialog).toContainText("Export removed from the queue.");
+    expect(
+      result(
+        ExportJobSchema,
+        await client.callTool({
+          name: "export_status",
+          arguments: { jobId: started.jobId },
+        }),
+      ).status,
+    ).toBe("rendering");
+    await page.reload();
+    await expect(page.locator(".export-indicator")).toHaveAccessibleName(
+      /^Exporting/,
+    );
+    await page.locator(".export-indicator").click();
+    await expect(dialog).toContainText(started.outputPath);
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Stop", exact: true })

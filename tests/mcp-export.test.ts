@@ -1364,69 +1364,88 @@ test("native cancellation authorizes the job's project and owner-started jobs ar
   }
 });
 
-test("one active export refuses overlapping MCP and editor starts across projects", async () => {
+test("agents queue other projects and cancel only the requested export", async () => {
   const f = await fixture();
   try {
-    const alpha = await f.store.create({
-      name: "Alpha",
-      duration: 600,
-      width: 320,
-      height: 240,
-    });
-    await addStarterClips(alpha);
-    const beta = await f.store.create({
-      name: "Beta",
-      width: 320,
-      height: 240,
-    });
-    await addStarterClips(beta);
-    const running = result(
-      Started,
-      await f.client.callTool({
-        name: "export_start",
-        arguments: { projectId: alpha.id, filename: "Long.mp4" },
-      }),
-    );
-    const [mcp, editor] = await Promise.all([
-      f.client.callTool({
-        name: "export_start",
-        arguments: {
-          projectId: beta.id,
-          filename: "Short.mp4",
-          range: { start: 0, end: 1 },
-        },
-      }),
-      f.app.request(`/api/projects/${beta.id}/render`, {
-        method: "POST",
-        body: JSON.stringify({ format: "mp4" }),
-      }),
+    const create = async (name: string) => {
+      const project = await f.store.create({
+        name,
+        duration: 600,
+        width: 320,
+        height: 240,
+      });
+      await addStarterClips(project);
+      return project;
+    };
+    const [alpha, beta, gamma] = await Promise.all([
+      create("Alpha"),
+      create("Beta"),
+      create("Gamma"),
     ]);
-    expect(mcp.isError).toBe(true);
-    expect(editor.status).toBe(409);
-    const error = z
-      .object({ error: z.string() })
-      .parse(await editor.json()).error;
-    for (const message of [JSON.stringify(mcp), error]) {
-      expect(message).toContain("Alpha");
-      expect(message).toContain("Long.mp4");
-      expect(message).toContain(running.jobId);
-      expect(message).toContain("wait");
-      expect(message).toContain("export_cancel");
-    }
-    result(
-      z.object({ status: z.literal("cancelled") }),
-      await f.client.callTool({
-        name: "export_cancel",
-        arguments: { jobId: running.jobId },
-      }),
+    const start = async (projectId: string) =>
+      result(
+        Started,
+        await f.client.callTool({
+          name: "export_start",
+          arguments: { projectId, filename: "Demo.mp4" },
+        }),
+      );
+    const status = async (jobId: string) =>
+      result(
+        ExportJobSchema,
+        await f.client.callTool({
+          name: "export_status",
+          arguments: { jobId },
+        }),
+      );
+    const cancel = async (jobId: string) =>
+      result(
+        z.object({ status: z.literal("cancelled") }),
+        await f.client.callTool({
+          name: "export_cancel",
+          arguments: { jobId },
+        }),
+      );
+    const first = await start(alpha.id);
+    const second = await start(beta.id);
+    expect(await status(second.jobId)).toMatchObject({
+      projectId: beta.id,
+      stage: "Queued",
+      progress: 0,
+    });
+    expect(f.editor.runningExport(beta.id)).toBeDefined();
+    const conflict = await f.app.request(`/api/projects/${beta.id}/render`, {
+      method: "POST",
+      body: JSON.stringify({ format: "mp4" }),
+    });
+    expect(conflict.status).toBe(409);
+    const reason = await conflict.text();
+    expect(reason).toContain(second.jobId);
+    expect(reason).not.toContain(first.jobId);
+    await cancel(second.jobId);
+    expect(f.editor.runningExport(beta.id)).toBeUndefined();
+    expect((await status(first.jobId)).status).toBe("rendering");
+    const changed = await start(gamma.id);
+    const next = await start(beta.id);
+    const file = join(gamma.path, "index.html");
+    await writeFile(
+      file,
+      (await readFile(file, "utf8")) + "\n<!-- newer edit -->",
     );
-    result(
-      Started,
-      await f.client.callTool({
-        name: "export_start",
-        arguments: { projectId: beta.id },
-      }),
-    );
+    await cancel(first.jobId);
+    for (
+      let i = 0;
+      i < 150 && (await status(next.jobId)).stage === "Queued";
+      i++
+    )
+      await Bun.sleep(10);
+    const stale = await status(changed.jobId);
+    expect(stale.status).toBe("failed");
+    expect(stale.error).toContain("changed while its export was queued");
+    expect(await Bun.file(changed.outputPath).exists()).toBe(false);
+    expect((await status(next.jobId)).stage).not.toBe("Queued");
+    expect((await status(next.jobId)).status).toBe("rendering");
+    await cancel(next.jobId);
   } finally {
     await f.close();
   }
