@@ -1580,7 +1580,8 @@ export function Viewer({
     return {
       sounds: clips
         .filter(
-          ({ kind, start, duration }) =>
+          ({ kind, enabled, start, duration }) =>
+            enabled &&
             isAudioKind(kind) &&
             start + duration > frame - rate &&
             start < until,

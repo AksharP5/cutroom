@@ -32,6 +32,7 @@ async function open(
     gpu = true,
     speeds = false,
     voiceover = false,
+    silentCopy = false,
     delayLast = false,
     isolated,
     busyAt,
@@ -41,6 +42,7 @@ async function open(
     gpu?: boolean;
     speeds?: boolean;
     voiceover?: boolean;
+    silentCopy?: boolean;
     delayLast?: boolean;
     isolated?: "clip b" | "before d" | "from d";
     busyAt?: number;
@@ -172,6 +174,9 @@ async function open(
     ...["-pix_fmt", "yuv420p", join(project.path, "picture.mp4")],
     ...["-map", "1:a", join(project.path, "tone.wav")],
   ]);
+  const copy = silentCopy
+    ? '<audio id="scratch" src="tone.wav" data-start="0" data-duration="8" data-media-start="0" data-track-index="2" data-volume="0"></audio>'
+    : "";
   const cuts = [
     ["a", 0, 8],
     ["b", 8, 3],
@@ -193,7 +198,7 @@ async function open(
       })
       .join(
         "",
-      )}${speeds ? `<audio id="fast" src="tone.wav" data-start="30" data-duration="4" data-media-start="2" data-track-index="2" data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":1,"v":1},{"t":3,"v":2}]}]}'></audio>` : ""}</main></body></html>`,
+      )}${copy}${speeds ? `<audio id="fast" src="tone.wav" data-start="30" data-duration="4" data-media-start="2" data-track-index="2" data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":1,"v":1},{"t":3,"v":2}]}]}'></audio>` : ""}</main></body></html>`,
   );
   /** Applies commands as an agent does. */
   const edit = async (...commands: object[]) => {
@@ -791,6 +796,43 @@ test("clearing the timeline stops the sound even while the editor is busy drawin
   }
   expect((await saved).ok()).toBe(true);
   await expect(page.locator(".tl-lanes [data-clip]")).toHaveCount(0);
+});
+
+test("Alt+D silences a playing clip and brings it back in sync before either edit saves", async ({
+  page,
+  request,
+}) => {
+  const { select, playPast, heard, next } = await open(page, request, {
+    silentCopy: true,
+  });
+  const save = Promise.withResolvers<void>();
+  await page.route("**/commands", async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  try {
+    await select("a");
+    await page.keyboard.press("Space");
+    await playPast(3.2);
+    await page.keyboard.press("Alt+d");
+    const off = await page.evaluate(() => performance.now());
+    await expect
+      .poll(
+        async () =>
+          (await page.evaluate(() => performance.now())) -
+          (await heard()).at(-1)!.at,
+      )
+      .toBeGreaterThan(500);
+    // The analyser includes up to 85 ms of sound from before the switch.
+    expect((await heard()).filter(({ at }) => at > off + 200)).toEqual([]);
+
+    await page.keyboard.press("Alt+d");
+    const back = await next(0);
+    expect(back[0]!.time).toBeLessThan(8);
+    expect(misplaced(back, () => 0)).toEqual([]);
+  } finally {
+    save.resolve();
+  }
 });
 
 test("Mute and Unmute are heard during Play without a new preview", async ({
