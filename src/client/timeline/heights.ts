@@ -3,7 +3,7 @@ import type { PointerEvent, RefObject } from "react";
 import { MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import type { Track } from "../../shared/timeline/schema";
-import { FULL_HEADER_HEIGHT, trackRows } from "./math";
+import { FULL_HEADER_HEIGHT, labelHeight, rowLabels, trackRows } from "./math";
 import type { Row, RowLayout, RowSizes } from "./math";
 
 /**
@@ -49,6 +49,13 @@ export function useTrackResize(options: {
       )) {
         element.style.top = `${row.top}px`;
         element.style.height = `${row.height + (element.classList.contains("tl-row") ? 0 : latest.current.sizes.seam)}px`;
+        if (element.dataset.labels) {
+          const labels = rowLabels(row);
+          if (labels !== element.dataset.labels)
+            element.dataset.labels = labels;
+          if (element.style.getPropertyValue("--label-height"))
+            element.style.setProperty("--label-height", labelHeight(row));
+        }
         if (element.classList.contains("tl-head")) {
           element.toggleAttribute(
             "data-compact",

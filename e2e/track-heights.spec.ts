@@ -32,6 +32,53 @@ async function createHeightProject(
   return project;
 }
 
+test("compact track labels stay in place when the handle is released", async ({
+  page,
+  request,
+}) => {
+  const project = await createHeightProject(
+    request,
+    '<div id="opening" class="clip" data-start="0" data-duration="8" data-track-index="0">Welcome back</div><video id="talk" src="talk.mp4" muted data-start="8" data-duration="10" data-track-index="0"></video>',
+    { density: "normal", heights: { "0": 90 } },
+  );
+  await page.goto(`/#project/${project.id}`);
+  const grip = page.getByRole("separator", { name: "Height V1" });
+  const text = page.locator('[data-clip-label="opening"] .tl-text-line');
+  const duration = page.locator('[data-clip-label="talk"] .tl-length');
+  await expect(grip).toHaveAttribute("aria-valuenow", "90");
+  await expect(text).toBeVisible();
+  await expect(duration).toBeVisible();
+  const labels = async () => ({
+    line: await text.boundingBox(),
+    background: await duration.evaluate(
+      (node) => getComputedStyle(node).backgroundColor,
+    ),
+  });
+  const full = await labels();
+  const handle = (await grip.boundingBox())!;
+  await page.mouse.move(handle.x + 60, handle.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 60, handle.y - 60, { steps: 8 });
+  await expect(grip).toHaveAttribute("aria-valuenow", "28");
+  const compact = await labels();
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await request.get(
+              `/api/cutroom/projects/${project.id}/timeline-view`,
+            )
+          ).json()
+        ).heights,
+    )
+    .toEqual({ "0": 28 });
+  expect(await labels()).toEqual(compact);
+  expect(compact.line!.y).toBeLessThan(full.line!.y);
+  expect(compact.background).not.toBe(full.background);
+});
+
 for (const height of [28, 200]) {
   test(`overwrite preview pieces stay inside a ${height}px row`, async ({
     page,

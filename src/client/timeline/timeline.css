@@ -867,7 +867,7 @@ input.tl-track-gain {
     [data-kind="video"],
     [data-kind="image"],
     [data-kind="composition"]
-  ):not(.tag, .titled, .selected, [data-held], [data-name-strip])
+  ):not(.tag, .titled, .selected, [data-held])
   > .tl-length {
   --text-quiet: var(--text-tertiary);
   background: var(--surface-hud);
@@ -878,7 +878,12 @@ input.tl-track-gain {
   background: var(--selection);
   line-height: var(--size-clip-name);
 }
-.tl-label[data-name-strip]:not(.selected, [data-held]) > .tl-length {
+.tl-row[data-labels="compact"] > .tl-label[data-captions]:not(.tag) {
+  display: none;
+}
+.tl-row[data-labels="strip"]
+  > .tl-label[data-media]:not(.tag, .selected, [data-held])
+  > .tl-length {
   --text-quiet: var(--text-tertiary);
   background: var(--head);
 }
@@ -1018,7 +1023,7 @@ input.tl-track-gain {
   pointer-events: none;
 }
 /* A shadow draws over a background, so round the strip the dark line is a background too. */
-.tl-selected[data-name-strip] {
+.tl-row[data-labels="strip"] > .tl-selected[data-media] {
   --strip: calc(var(--stroke-rail) + var(--size-clip-name));
   box-shadow: inset 0 0 0 2px var(--selection);
   background:
@@ -1084,11 +1089,11 @@ input.tl-track-gain {
   /* A low lane gives the words the size a caption line has there. */
   --size: clamp(
     var(--type-lane),
-    var(--row-height) - 4px - var(--size-clip-name),
+    var(--label-height) - 4px - var(--size-clip-name),
     var(--type-2xs)
   );
   position: absolute;
-  top: min(var(--size-clip-name), var(--row-height) - 4px - var(--size));
+  top: min(var(--size-clip-name), var(--label-height) - 4px - var(--size));
   left: 0;
   right: 0;
   display: flex;
