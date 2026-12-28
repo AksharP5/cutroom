@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Clip, Timeline } from "./schema.ts";
+import type { Clip, Timeline, Track } from "./schema.ts";
 import { mixSilences, trackMix } from "./tracks.ts";
 
 export const loudnessStems = ["dialogue", "music", "effects"] as const;
@@ -12,29 +12,37 @@ const stems = {
   effects: "effects",
 } as const;
 
+export function linkedPictures(clips: readonly Clip[]) {
+  const pictures = new Map<string, number>();
+  for (const { kind, link, track } of clips)
+    if (kind === "video" && link !== null)
+      pictures.set(link, Math.min(track, pictures.get(link) ?? track));
+  return pictures;
+}
+
+export function clipStem(
+  { kind, link }: Clip,
+  role: Track["role"],
+  pictures: ReadonlyMap<string, number>,
+): LoudnessStem {
+  if (role) return stems[role];
+  return kind === "voiceover" ||
+    kind === "video" ||
+    (link && pictures.has(link))
+    ? "dialogue"
+    : "music";
+}
+
 export function clipStems(timeline: Timeline) {
   const roles = new Map(
     timeline.tracks.map(({ index, role }) => [index, role]),
   );
-  const pictured = new Set(
-    timeline.clips.flatMap(({ kind, link }) =>
-      kind === "video" && link ? [link] : [],
-    ),
-  );
-  const voice = ({ kind, link }: Clip) =>
-    kind === "voiceover" ||
-    kind === "video" ||
-    (link !== null && pictured.has(link));
+  const pictures = linkedPictures(timeline.clips);
   return Object.fromEntries(
     timeline.clips
       .filter((clip) => clip.hasAudio)
       .map((clip) => {
-        const role = roles.get(clip.track);
-        const stem: LoudnessStem = role
-          ? stems[role]
-          : voice(clip)
-            ? "dialogue"
-            : "music";
+        const stem = clipStem(clip, roles.get(clip.track), pictures);
         return [clip.id, { stem, track: clip.track }];
       }),
   );

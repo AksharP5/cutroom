@@ -119,6 +119,18 @@ test("what counts as the talk under a title or a sound", () => {
   ).toBe(false);
 });
 
+test("a voice exactly between two selections does not block Delete, but one under the second does", () => {
+  const overlays = title("first", at(8, 1, 2)) + title("last", at(8, 7, 2));
+  const close = (duration: number) =>
+    closesTime(
+      timelineOf(overlays + video("talk", at(0, 3, duration))),
+      "last",
+      "first",
+    );
+  expect(close(4)).toBe(true);
+  expect(close(5)).toBe(false);
+});
+
 test("deleting the talk still closes the time, alone or with what lies over it", () => {
   const linked = timelineOf(
     video("camera", at(1, 0, 6), 'data-link="take" muted') +
