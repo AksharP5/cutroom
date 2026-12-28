@@ -1,6 +1,4 @@
-import { STREAM_GONE } from "../shared/eventStream";
-
-const RECONNECT_MS = 3_000;
+import { RECONNECT_MS, STREAM_GONE } from "../shared/eventStream";
 
 /**
  * Follows one of the server's event streams, and comes back when it drops, as EventSource does.
@@ -10,7 +8,7 @@ export class EventStream {
   private readonly events = new EventTarget();
   private socket: WebSocket;
   private retry: ReturnType<typeof setTimeout> | undefined;
-  private dropped = false;
+  private droppedAt?: number;
 
   constructor(private readonly path: string) {
     this.socket = this.connect();
@@ -31,15 +29,16 @@ export class EventStream {
         );
         const type = fields.get("event") ?? "message";
         this.announce(type, fields.get("data"));
-        if (type !== "ready" || !this.dropped) continue;
-        this.dropped = false;
-        this.announce("reconnected");
+        if (type !== "ready" || this.droppedAt === undefined) continue;
+        const elapsed = Date.now() - this.droppedAt;
+        this.droppedAt = undefined;
+        this.announce("reconnected", String(elapsed));
       }
     };
     socket.onclose = ({ code }) => {
       if (code === STREAM_GONE) return;
-      if (!this.dropped) {
-        this.dropped = true;
+      if (this.droppedAt === undefined) {
+        this.droppedAt = Date.now();
         this.announce("dropped");
       }
       this.retry = setTimeout(() => {

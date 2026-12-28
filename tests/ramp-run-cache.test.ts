@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { mock } from "node:test";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
@@ -18,6 +19,7 @@ import { prepareRampExport } from "../src/server/hyperframes/rampExport";
 import { createMediaService } from "../src/server/media/service";
 import { createReviewService } from "../src/server/projects/review";
 import { createProjectStore } from "../src/server/projects/store";
+import { RECONNECT_MS } from "../src/shared/eventStream";
 import { placedMedia } from "../src/shared/timeline/placedMedia";
 import {
   documentRampRuns,
@@ -311,10 +313,12 @@ async function server() {
   });
   const media = createMediaService({ rampRunBytes: 1.5 * RUN_BYTES });
   const app = new Hono();
-  app.route(
-    "/api",
-    createHyperframesApi(projects, createReviewService(projects), media),
+  const editor = createHyperframesApi(
+    projects,
+    createReviewService(projects),
+    media,
   );
+  app.route("/api", editor);
   const listening = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -353,6 +357,7 @@ async function server() {
     media,
     projects,
     project: created,
+    watch: () => editor.subscribe(created.id, () => {}),
     base,
     write,
     open,
@@ -360,12 +365,52 @@ async function server() {
     files: () => runFiles(created.path),
     async close() {
       await listening.stop(true);
+      await editor.dispose();
       await media.dispose();
       await projects.close();
       await rm(root, { recursive: true, force: true });
     },
   };
 }
+
+test.skipIf(!tools)(
+  "a preview keeps its sound across a reconnect and frees it after the last window closes",
+  async () => {
+    const api = await server();
+    try {
+      const close = await api.watch();
+      const drop = await api.watch();
+      await api.write(0);
+      await api.open("playing");
+      const playing = await api.made(0);
+      let leave: () => void;
+      mock.timers.enable({ apis: ["setTimeout"] });
+      try {
+        close();
+        mock.timers.tick(60_000);
+        drop();
+        mock.timers.tick(RECONNECT_MS);
+        leave = await api.watch();
+        mock.timers.tick(60_000);
+      } finally {
+        mock.timers.reset();
+      }
+      await api.made(1);
+      expect(await api.files()).toEqual([playing]);
+      mock.timers.enable({ apis: ["setTimeout"] });
+      try {
+        leave();
+        mock.timers.tick(60_000);
+      } finally {
+        mock.timers.reset();
+      }
+      const next = await api.made(2);
+      expect(await api.files()).toEqual([next]);
+    } finally {
+      await api.close();
+    }
+  },
+);
 
 test.skipIf(!tools)(
   "pins through the API: the newest preview keeps its run; a replaced, mix-only or superseded document and a cancelled export keep nothing",
