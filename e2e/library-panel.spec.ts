@@ -574,6 +574,44 @@ test("the Library shows its offline and unreachable states", async ({
   await expect(rows.nth(1)).not.toHaveAttribute("aria-disabled");
 });
 
+test("jumping to the bottom as the Library opens shows the last row on the next frame", async ({
+  page,
+  request,
+}) => {
+  await openProject(page, request, "Jump down the Library");
+  const result = await page
+    .getByRole("button", { name: "Library", exact: true })
+    .evaluate(async (button: HTMLButtonElement) => {
+      button.click();
+      let list: HTMLUListElement | null | undefined;
+      do {
+        await new Promise(requestAnimationFrame);
+        list = document
+          .querySelector('[aria-label="Library"] .media-row')
+          ?.closest("ul");
+      } while (!list);
+      const height = list.scrollHeight;
+      list.scrollTop = height;
+      await new Promise(requestAnimationFrame);
+      const { x, width, bottom } = list.getBoundingClientRect();
+      const row = document
+        .elementFromPoint(x + width / 2, bottom - 12)
+        ?.closest(".media-row");
+      return {
+        height,
+        item: row?.getAttribute("data-name"),
+      };
+    });
+  const list = page.getByRole("list", { name: "Library" });
+  await expect(libraryRows(page)).toHaveCount(LIBRARY_SIZE);
+  expect(result.height).toBe(
+    await list.evaluate((element) => element.scrollHeight),
+  );
+  expect(result.item).toBe(
+    await libraryRows(page).last().getAttribute("data-name"),
+  );
+});
+
 test("@performance the Library opens within 100 ms, loads posters for rows in view, and costs nothing closed", async ({
   page,
   request,
