@@ -1,12 +1,16 @@
 import { resolve } from "node:path";
 import type { Project, ProjectDocument } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
+import { canonicalProjectPath } from "../projects/path";
+import { playedCompositions } from "../projects/sceneSources";
 import { isMissing, readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import {
   applyTrackMix,
+  compositionMarkup,
   compositionScope,
   mediaSources,
+  mixCompositionInstances,
   parseComposition,
 } from "./composition";
 import { mediaFacts } from "./media";
@@ -52,11 +56,63 @@ export function trackMixStamp(
 export async function readTrackMix(
   store: ProjectStore,
   project: Project,
+  entry: string | ReadonlySet<string> = "index.html",
   overrides?: Record<string, string>,
 ) {
-  const document = await store.document(project);
+  const { timelines } = await store.document(project);
+  if (!Object.keys(timelines).length) return [];
+  const played =
+    typeof entry === "string"
+      ? await playedCompositions(project.path, entry)
+      : entry;
+  const sources = await mixSources(project, timelines, played, overrides);
+  return sources.map((source) => {
+    const parsed = parseComposition(source.html, source.settings, {
+      scope: compositionScope(source.composition),
+      mediaLengths: source.lengths,
+    });
+    return { ...source, html: applyTrackMix(parsed) };
+  });
+}
+
+/** The compiler has already mounted these scenes. The active timeline gets its own mix last. */
+export async function mixMountedScenes(
+  html: string,
+  project: Project,
+  active: string,
+  timelines: ProjectDocument["timelines"],
+) {
+  const files = new Set<string>();
+  for (const { attrs } of compositionMarkup(html).all) {
+    const file = attrs["data-composition-file"];
+    if (file && attrs["data-composition-id"])
+      files.add(canonicalProjectPath(file));
+  }
+  files.delete(canonicalProjectPath(active));
+  if (!files.size) return html;
+  for (const source of await mixSources(project, timelines, files)) {
+    html = mixCompositionInstances(
+      html,
+      source.settings,
+      source.composition,
+      active,
+      source.lengths,
+    );
+  }
+  return html;
+}
+
+async function mixSources(
+  project: Project,
+  timelines: ProjectDocument["timelines"],
+  played: ReadonlySet<string>,
+  overrides?: Record<string, string>,
+) {
+  const entries = Object.entries(timelines).filter(([path]) =>
+    played.has(canonicalProjectPath(path)),
+  );
   const sources = await Promise.all(
-    Object.entries(document.timelines).map(async ([composition, settings]) => {
+    entries.map(async ([composition, settings]) => {
       const path = resolve(project.path, composition);
       const html =
         overrides?.[path] ??
@@ -83,17 +139,7 @@ export async function readTrackMix(
         composition,
         mediaSources(html, scope),
       );
-      const parsed = parseComposition(html, settings, {
-        scope,
-        mediaLengths: lengths,
-      });
-      return {
-        path,
-        settings,
-        lengths,
-        composition,
-        html: applyTrackMix(parsed),
-      };
+      return { path, settings, lengths, composition, html };
     }),
   );
   return sources.filter((source) => source !== null);

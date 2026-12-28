@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -10,6 +10,7 @@ import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { soundResponse } from "../src/server/hyperframes/soundPreview";
 import { createProjectStore } from "../src/server/projects/store";
 import { createReviewService } from "../src/server/projects/review";
+import { readTrackMix } from "../src/server/timeline/mix";
 import { PreviewSoundsSchema } from "../src/shared/preview";
 import { PROJECT_DOCUMENT_PATH } from "../src/shared/project";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
@@ -157,6 +158,46 @@ const scene = (body: string) =>
   `<template><div data-composition-id="scene" data-width="320" data-height="240" data-duration="4">${body}</div></template>`;
 const host = (start: number, { id = "scene", duration = 4, more = "" } = {}) =>
   `<div id="${id}" class="clip" data-composition-id="scene" data-composition-src="scene.html" data-start="${start}" data-duration="${duration}" data-track-index="6"${more}></div>`;
+
+test("an invalid draft leaves the selected timeline and its scenes mixed in preview and export", async () => {
+  const project = await store.create({ name: "Interview" });
+  const inner = settings(false);
+  inner.tracks[0]!.volume = 0.25;
+  const document = await store.document(project);
+  await Promise.all([
+    copyFile(join(root, "media.mp4"), join(project.path, "media.mp4")),
+    writeFile(
+      join(project.path, "index.html"),
+      page([sound("voice", 0, 4), host(0)]),
+    ),
+    writeFile(join(project.path, "scene.html"), scene(sound("inner", 0, 3))),
+    writeFile(join(project.path, "draft.html"), page([], { fps: "29.97" })),
+    writeFile(
+      join(project.path, PROJECT_DOCUMENT_PATH),
+      JSON.stringify({
+        ...document,
+        timelines: {
+          "index.html": settings(false),
+          "scene.html": inner,
+          "draft.html": settings(true),
+        },
+      }),
+    ),
+  ]);
+  const preview = await app.request(`/api/projects/${project.id}/preview`);
+  const { document: view } = parseHTML(await preview.text());
+  const gains = [
+    ...view.querySelectorAll('hf-audio-group[data-cutroom-track="1"]'),
+  ]
+    .map((group) => group.getAttribute("data-volume"))
+    .sort();
+  expect(gains).toEqual(["0.25", "0.5"]);
+  const output = await readTrackMix(store, project, "index.html");
+  expect(output.map(({ composition }) => composition).sort()).toEqual([
+    "index.html",
+    "scene.html",
+  ]);
+});
 
 /** Three clips that follow each other, and the same after the second is ripple deleted. */
 const ripple = (more: Clip = {}) =>

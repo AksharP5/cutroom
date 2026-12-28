@@ -186,7 +186,7 @@ import {
   previewScene,
   withPreviewClipIdentities,
 } from "./previewBridge";
-import { readTrackMix, trackMixStamp } from "../timeline/mix";
+import { mixMountedScenes, readTrackMix, trackMixStamp } from "../timeline/mix";
 import { scanLoudness } from "../timeline/loudness";
 import { clipStems, stemProblem } from "../../shared/timeline/loudness";
 import {
@@ -836,8 +836,13 @@ export function createHyperframesApi(
     },
     indexOutput: async (id, path, staged) =>
       renderIndex.record(await store.get(id), path, staged),
-    sourceOverrides: async (id, sources) => {
-      const mixed = await readTrackMix(store, await store.get(id), sources);
+    sourceOverrides: async (id, composition, sources) => {
+      const mixed = await readTrackMix(
+        store,
+        await store.get(id),
+        composition,
+        sources,
+      );
       return {
         ...sources,
         ...Object.fromEntries(mixed.map(({ path, html }) => [path, html])),
@@ -1382,12 +1387,13 @@ export function createHyperframesApi(
         )
           throw new HttpError(400, "Choose angles on this timeline.");
         const sources: Record<string, string> = { [entry]: base.parsed.html };
-        for (const path of await playedCompositions(project.path, source))
+        const played = await playedCompositions(project.path, source);
+        for (const path of played)
           if (path !== source)
             sources[resolve(project.path, path)] = (
               await readSource(project, path)
             ).content;
-        const mixed = await readTrackMix(store, project, sources);
+        const mixed = await readTrackMix(store, project, played, sources);
         for (const { path, html } of mixed)
           if (path in sources) sources[path] = html;
         return {
@@ -1945,14 +1951,13 @@ export function createHyperframesApi(
           project.dir,
           activeCompositionPath,
         );
-      for (const source of await readTrackMix(store, currentProject))
-        html = mixCompositionInstances(
-          html,
-          source.settings,
-          source.composition,
-          activeCompositionPath,
-          source.lengths,
-        );
+      const document = await store.document(currentProject);
+      html = await mixMountedScenes(
+        html,
+        currentProject,
+        activeCompositionPath,
+        document.timelines,
+      );
       const source = await readSource(currentProject, activeCompositionPath);
       const scope = compositionScope(activeCompositionPath);
       const { lengths } = await mediaFacts(
@@ -1960,7 +1965,6 @@ export function createHyperframesApi(
         activeCompositionPath,
         mediaSources(source.content, scope),
       );
-      const document = await store.document(currentProject);
       html = mixCompositionInstances(
         html,
         document.timelines[activeCompositionPath] ?? emptyTimelineSettings(),
@@ -3804,7 +3808,7 @@ export function createHyperframesApi(
     const composition = exportedComposition(c.req.query("composition"));
     const [{ timeline }, mixed] = await Promise.all([
       readComposition(project.id, composition),
-      readTrackMix(store, project),
+      readTrackMix(store, project, composition),
     ]);
     const report = await scanLoudness({
       project,
