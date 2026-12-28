@@ -1,7 +1,5 @@
 import type { MediaInfo } from "../../shared/media";
 
-export const isMkvRecording = (path: string) => /\.mkv$/i.test(path);
-
 /** A WAV file or a PCM track eligible for a WAV copy already starts at zero. */
 export function needsSoundTime(path: string, info: MediaInfo | undefined) {
   if (info?.soundCopy && info.soundCopy !== "m4a") return false;

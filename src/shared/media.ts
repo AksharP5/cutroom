@@ -29,6 +29,8 @@ export const MediaInfoSchema = z.object({
 });
 export type MediaInfo = z.infer<typeof MediaInfoSchema>;
 
+export const isMkvRecording = (path: string) => /\.mkv$/i.test(path);
+
 /** Codecs Chromium decodes in software on every platform it ships on. */
 const browserCodecs = new Set(["h264", "vp8", "vp9", "av1"]);
 export const needsVideoProxy = (codec: string) => !browserCodecs.has(codec);

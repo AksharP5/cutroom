@@ -154,6 +154,7 @@ export async function firstSoundTime(
   streams?: string,
 ) {
   const {
+    codec,
     frames,
     timeBase: units,
     format,
@@ -171,7 +172,7 @@ export async function firstSoundTime(
         start,
         mediaClock(streams ?? (await probe(mediaStreamsArgs))).zero,
       );
-  return { time, discardSamples };
+  return { time, discardSamples, codec };
 }
 
 export function mediaClockOrigin(

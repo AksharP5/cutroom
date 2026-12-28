@@ -6,7 +6,8 @@ import {
   PCM_CLOCK_FILTER,
 } from "@hyperframes/parsers/media-streams";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
-import { isMkvRecording, localMediaInputOptions } from "./input";
+import { isMkvRecording } from "../../shared/media";
+import { localMediaInputOptions } from "./input";
 
 const LONGEST_PART_BYTES = 1 << 20;
 
@@ -112,13 +113,14 @@ export async function decodeSoundPart(
     // At the start we can read the lead directly. Priming before zero adds no silence.
     filters.push("asetpts=PTS-min(0\\,STARTPTS)");
   }
+  const recording = wav || isMkvRecording(path);
   filters.push(
-    wav
+    recording
       ? PCM_CLOCK_FILTER
       : `aresample=${AUDIO_SAMPLE_RATE}:async=1:first_pts=0`,
   );
   if (skip) {
-    if (wav) filters.push(`aresample=${AUDIO_SAMPLE_RATE}`);
+    if (recording) filters.push(`aresample=${AUDIO_SAMPLE_RATE}`);
     filters.push(`atrim=start_sample=${skip}`, "asetpts=PTS-STARTPTS");
   }
   const duration = String(length / 2 / AUDIO_SAMPLE_RATE);

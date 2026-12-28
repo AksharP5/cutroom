@@ -6,6 +6,7 @@ import {
   inMediaTrash,
   isFreezeExport,
   isMediaItem,
+  isMkvRecording,
   localMediaPath,
 } from "../../shared/media";
 import { PROJECT_DOCUMENT_PATH } from "../../shared/project";
@@ -1852,6 +1853,10 @@ export function createHyperframesApi(
       }));
     },
     resolveProject,
+    async playbackCopy(project, path) {
+      if (!media || !isMkvRecording(path)) return null;
+      return media.playbackCopy(await store.get(project.id), path);
+    },
     history: (project) => store.historyForDir(project.dir),
     async bundle(dir, options) {
       const policy = previewTimingPolicy(dir);
@@ -2862,7 +2867,14 @@ export function createHyperframesApi(
     )
       response = c.json([]);
     const headers = new Headers(response.headers);
-    if (response.ok && assetContentType)
+    if (
+      response.ok &&
+      assetContentType &&
+      !(
+        assetContentType === "video/x-matroska" &&
+        headers.get("Content-Type") === "video/mp4"
+      )
+    )
       headers.set("Content-Type", assetContentType);
     isolate(headers);
     if (!headers.get("content-type")?.includes("text/html"))

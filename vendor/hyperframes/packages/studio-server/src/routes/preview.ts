@@ -1,4 +1,4 @@
-// Modified by Cutroom to let the preview route bundle another root entry and skip streaming bodies on HEAD.
+// Modified by Cutroom for other root entries, host playback copies and bodyless HEAD responses.
 import { responseBody } from "@hyperframes/core/failed-response";
 import { terminalFailure, terminalText } from "@hyperframes/core/terminal-text";
 import { referencedFontResponse } from "@hyperframes/share/referencedFont.mjs";
@@ -1440,8 +1440,13 @@ export function registerPreviewRoutes(
       }
     }
 
+    const destination = c.req.header("Sec-Fetch-Dest");
+    const playback =
+      !keptForOldPage && !proxyVariant && (destination === "video" || destination === "audio")
+        ? await adapter.playbackCopy?.(project, subPath)
+        : null;
     const tag = settledFileTag(stat);
-    const etag = !keptForOldPage && tag && `"${tag}${proxyEtagSalt(proxyVariant, proxyBox)}"`;
+    const etag = !keptForOldPage && tag && `"${tag}${playback ? "-mp4" : proxyEtagSalt(proxyVariant, proxyBox)}"`;
     const outOfDiskCache = isText || isMedia(contentType);
     const cacheHeaders: Record<string, string> = {
       "Cache-Control": outOfDiskCache ? "no-store" : "private, no-cache",
@@ -1458,8 +1463,8 @@ export function registerPreviewRoutes(
     // Resolve to the cached proxy (transcoding on miss) only after the 404/304
     // shortcuts above — the source's own mtime+size already salts the etag,
     // so a 304 never needs to await a transcode at all.
-    let servedPath = keptForOldPage?.path ?? file;
-    let servedContentType = keptForOldPage?.contentType ?? contentType;
+    let servedPath = keptForOldPage?.path ?? playback ?? file;
+    let servedContentType = playback ? "video/mp4" : (keptForOldPage?.contentType ?? contentType);
     if (proxyVariant !== undefined) {
       try {
         // A cached copy settles before any timer; a transcode never holds one of

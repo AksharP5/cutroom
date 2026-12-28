@@ -1,5 +1,5 @@
 // Modified by Cutroom to let a host bundle another root composition as the preview entry
-// and bring its own history.
+// and bring its own history and playback copies.
 import type { CanvasResolution } from "@hyperframes/parsers";
 import type { RegistryItem } from "@hyperframes/core";
 import type { BundleOptions } from "@hyperframes/core/compiler";
@@ -127,6 +127,9 @@ export interface StudioApiAdapter {
 
   /** Resolve a project ID (or session ID) to its directory. Returns null if not found. */
   resolveProject(id: string): Promise<ResolvedProject | null> | ResolvedProject | null;
+
+  /** A browser-playable MP4 of the same media for a video or audio element. */
+  playbackCopy?(project: ResolvedProject, path: string): Promise<string | null>;
 
   /**
    * Optional: the project's current history. A history refuses every call once its folder is replaced (a

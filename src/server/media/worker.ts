@@ -25,7 +25,12 @@ import {
   proxySamplesFile,
   streamBoxes,
 } from "./pieces";
-import { MediaInfoSchema, makesProxy, mediaSettings } from "../../shared/media";
+import {
+  MediaInfoSchema,
+  isMkvRecording,
+  makesProxy,
+  mediaSettings,
+} from "../../shared/media";
 import { proxyFilter, scaleFilter, scrubFilter, tileWidth } from "./settings";
 import {
   filmstripScaleFilter,
@@ -155,6 +160,16 @@ const rational = (value: string | undefined, separator: string) => {
 async function probeFile(args: string[]) {
   const raw = await run([task.ffprobe, "-v", "error", ...args, task.source]);
   return z.string().parse(raw);
+}
+
+// Chromium plays packets continuously even across a mic dropout. Put the
+// silence in the samples. Peaks and scrub audio add the lead separately.
+function recordingFilter(discardSamples: number, lead = 0) {
+  return [
+    ...(discardSamples ? [`atrim=start_sample=${discardSamples}`] : []),
+    `asetpts=PTS-STARTPTS+round(SR*${lead})`,
+    PCM_CLOCK_FILTER,
+  ].join(",");
 }
 
 /**
@@ -367,8 +382,10 @@ try {
       join(task.directory, mediaArtifacts.sound),
     ]);
   } else if (task.kind === "copy") {
-    // The picture rewrapped as MP4 for the footage pipeline, packets untouched. Its times stay
-    // the source's, which the pipeline's picture index counts on.
+    // Keep the original picture packets and clock. Only a late mic needs
+    // sound in this copy. Preserve PCM depth and store decoded speech as FLAC.
+    const sound = task.copyAudio ? await firstSoundTime(probeFile) : null;
+    const pcm = WAV_CODECS.find((name) => name === sound?.codec);
     await run([
       ...ffmpeg,
       ...localMediaInputOptions,
@@ -377,13 +394,24 @@ try {
       task.source,
       "-map",
       "0:v:0",
-      "-c",
+      "-c:v",
       "copy",
+      ...(sound
+        ? [
+            "-map",
+            "0:a:0",
+            "-af",
+            recordingFilter(sound.discardSamples, secondsOf(sound.time)),
+            "-c:a",
+            pcm ?? "flac",
+            ...(pcm ? [] : ["-compression_level", "1", "-sample_fmt", "s32"]),
+          ]
+        : []),
       // The start is written in this clock, whose default of milliseconds is off a frame's time.
       "-movie_timescale",
       "48000",
-      "-movflags",
-      "+faststart",
+      // Both local readers can fetch the movie header by range. Moving it to
+      // the front would rewrite the whole recording before the first frame.
       "-f",
       "mp4",
       join(task.directory, mediaArtifacts.copy),
@@ -399,8 +427,8 @@ try {
     const copyPcm = task.info?.soundCopy && task.info.soundCopy !== "m4a";
     const filter = copyPcm
       ? PCM_CLOCK_FILTER
-      : sound?.discardSamples
-        ? `atrim=start_sample=${sound.discardSamples}`
+      : sound && (isMkvRecording(task.source) || sound.discardSamples)
+        ? recordingFilter(sound.discardSamples)
         : undefined;
     await run(
       [
