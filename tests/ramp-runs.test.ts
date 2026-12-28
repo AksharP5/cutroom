@@ -1022,9 +1022,9 @@ test.skipIf(!Bun.which("ffmpeg"))(
             weighted / energy / 48 - (click - start) * 1000;
         }
       }
-      // Matroska stores packet times in milliseconds. Allow at most half a tick.
+      // Allow 0.05 ms for the spread of a click through the codec.
       expect(
-        Object.entries(off).filter(([, ms]) => Math.abs(ms) > 0.5),
+        Object.entries(off).filter(([, ms]) => Math.abs(ms) > 0.05),
       ).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });

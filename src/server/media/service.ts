@@ -802,12 +802,17 @@ export function createMediaService(
     const clockMoved =
       (kind === "proxy" || kind === "pieces") &&
       info?.video?.proxyOffset !== info?.video?.ffmpegOffset;
+    const trimPriming =
+      (kind === "pcm" || kind === "peaks") &&
+      isMkvRecording(path) &&
+      !info?.soundCopy;
     const key = mediaCacheKey(
       kind,
       identity,
       ramp
         ? JSON.stringify(ramp.run)
-        : (frame ?? (clockMoved ? "clamped-start" : "")),
+        : (frame ??
+            (clockMoved ? "clamped-start" : trimPriming ? "priming" : "")),
     );
     if (typeof requested !== "string" && key !== requested.completedProbe)
       throw new HttpError(409, "The source changed during its probe.");

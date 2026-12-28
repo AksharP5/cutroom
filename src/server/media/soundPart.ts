@@ -1,12 +1,12 @@
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import {
   alignSoundPackets,
+  firstSoundFrames,
   OPUS_FRAME_SAMPLES,
   PCM_CLOCK_FILTER,
 } from "@hyperframes/parsers/media-streams";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece";
-import { localMediaInputOptions } from "./input";
-import { firstSoundFrames } from "./pictureIndex";
+import { isMkvRecording, localMediaInputOptions } from "./input";
 
 const LONGEST_PART_BYTES = 1 << 20;
 
@@ -33,7 +33,7 @@ async function readAudio(
   return bytes;
 }
 
-type PacketClock = { samples: number; start: number };
+type PacketClock = { samples: number; start: number; discardSamples: number };
 // The media job covers one revision. Keep only completed reads so a cancelled scrub cannot poison the next.
 const clocks = new WeakMap<object, PacketClock>();
 
@@ -41,30 +41,28 @@ const clocks = new WeakMap<object, PacketClock>();
 async function packetClock(path: string, signal: AbortSignal, job?: object) {
   const known = job && clocks.get(job);
   if (known) return known;
-  const {
-    streams: [stream],
-    frames,
-  } = await firstSoundFrames(async (args) =>
-    new TextDecoder().decode(
-      await readAudio("ffprobe", [...args, path], signal),
-    ),
+  const { codec, timeBase, frames, discardSamples } = await firstSoundFrames(
+    async (args) =>
+      new TextDecoder().decode(
+        await readAudio(
+          "ffprobe",
+          [...localMediaInputOptions, ...args, path],
+          signal,
+        ),
+      ),
   );
   const first = frames[0];
-  if (
-    stream.time_base !== "1/1000" ||
-    first?.best_effort_timestamp === undefined
-  )
-    return;
-  const opus = stream.codec_name === "opus";
-  const samples = opus ? OPUS_FRAME_SAMPLES : first.nb_samples;
+  if (timeBase !== "1/1000" || !first) return;
+  const opus = codec === "opus";
+  const samples = opus ? OPUS_FRAME_SAMPLES : first.samples;
   if (
     !samples ||
     (!opus &&
-      (frames.length < 2 ||
-        frames.some((frame) => frame.nb_samples !== samples)))
+      !discardSamples &&
+      (frames.length < 2 || frames.some((frame) => frame.samples !== samples)))
   )
     return;
-  const clock = { samples, start: Number(first.best_effort_timestamp) / 1000 };
+  const clock = { samples, start: Number(first.pts) / 1000, discardSamples };
   if (job) clocks.set(job, clock);
   return clock;
 }
@@ -96,10 +94,17 @@ export async function decodeSoundPart(
   // These containers keep their lead before the first stream, as in mediaClockOrigin.
   const fromZero = matroska || /\.(mp4|m4a|m4v|mov)$/i.test(path);
   const clock =
-    matroska && seek ? await packetClock(path, signal, job) : undefined;
+    matroska && (seek || (!wav && isMkvRecording(path)))
+      ? await packetClock(path, signal, job)
+      : undefined;
   const filters: string[] = [];
-  if (clock) {
+  if (clock && seek) {
     filters.push(alignSoundPackets(clock.start, clock.samples, seek));
+  } else if (clock?.discardSamples) {
+    filters.push(
+      `atrim=start_sample=${clock.discardSamples}`,
+      `asetpts=PTS-STARTPTS+round(SR*${Math.max(0, clock.start)})`,
+    );
   } else if (seek && fromZero) {
     // FFmpeg's accurate seek would trim on the first stream's clock, even with -seek_timestamp.
     filters.push(`asetpts=PTS-SR*${seek}`, "atrim=start=0");

@@ -146,7 +146,7 @@ export async function checkExport(
       sound && audioStart
         ? {
             codec: sound.codec_name!,
-            start: secondsOf(audioStart),
+            start: secondsOf(audioStart.time),
             streamStart: Number.isFinite(Number(sound.start_time))
               ? Number(sound.start_time)
               : null,
