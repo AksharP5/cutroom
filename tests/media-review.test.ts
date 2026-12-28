@@ -197,7 +197,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "a BT.709 video keeps its red when Media converts it to JPEG",
+  "Media preserves BT.709 reds and midtones in JPEGs",
   async () => {
     const f = await fixture();
     try {
@@ -207,7 +207,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
         "-i",
         "color=red:size=640x360:rate=5:duration=1",
         "-vf",
-        "scale=in_color_matrix=bt601:out_color_matrix=bt709,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+        "drawbox=x=320:w=320:h=ih:c=0xb07850:t=fill,scale=in_color_matrix=bt601:out_color_matrix=bt709,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
         "-c:v",
         "libx264",
         "-threads",
@@ -220,9 +220,12 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(response.status).toBe(200);
       const path = join(f.directory, "thumb.jpg");
       await Bun.write(path, response);
-      const [red, green, blue] = await rgbAt(path, 80, 44);
+      const [red, green, blue] = await rgbAt(path, 40, 44);
       expect(red).toBeGreaterThan(245);
       expect(Math.max(green, blue)).toBeLessThan(10);
+      const midtone = await rgbAt(path, 120, 44);
+      for (const [channel, expected] of [176, 120, 80].entries())
+        expect(Math.abs(midtone[channel]! - expected)).toBeLessThanOrEqual(5);
     } finally {
       await f.close();
     }

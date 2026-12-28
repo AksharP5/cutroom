@@ -93,6 +93,9 @@ export function chromeSdrColourFilters(
       ? "space=smpte170m:primaries=bt709:trc=srgb:range=pc"
       : "space=bt709:primaries=bt709:trc=srgb:range=tv";
   return [
+    // FFmpeg 7 can negotiate full-range JPEG pixels at the preceding scale.
+    // Keep limited-range input limited until colorspace expands it.
+    ...(output === "jpeg" && range === "tv" ? ["format=yuv420p"] : []),
     `colorspace=ispace=${matrix}:iprimaries=${primary}:itrc=${sourceTransfer}:irange=${range}:${destination}`,
   ];
 }
