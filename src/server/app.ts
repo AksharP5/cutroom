@@ -274,6 +274,7 @@ export async function createApp(
       },
       subscribePreview: editor.subscribe,
       subscribeAnimationFeedback: timeline.subscribeAnimationFeedback,
+      subscribeHomeExports: editor.subscribeHomeExports,
       subscribeExports: editor.subscribeExports,
       subscribeVariables: variables.subscribe,
       subscribeMattes: mattes.mattes.subscribe,

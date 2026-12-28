@@ -395,8 +395,17 @@ test("a reload in another project prefers its queued export and keeps cancellati
     await page.locator(".export-indicator").click();
     await expect(dialog).toContainText(next.outputPath);
     await expect(dialog).not.toContainText(started.outputPath);
+
+    const home = await page.context().newPage();
+    await home.goto("/");
+    const running = home.locator(`.home-project[data-project="${alpha.id}"]`);
+    const queued = home.locator(`.home-project[data-project="${beta.id}"]`);
+    await expect(running).toHaveAccessibleDescription(/^Exporting/);
+    await expect(queued).toHaveAccessibleDescription("Export queued");
     await dialog.getByRole("button", { name: "Remove from queue" }).click();
     await expect(dialog).toContainText("Export removed from the queue.");
+    await expect(queued.locator("time")).toBeVisible();
+    await expect(running).toHaveAccessibleDescription(/^Exporting/);
     expect(
       result(
         ExportJobSchema,
@@ -416,6 +425,8 @@ test("a reload in another project prefers its queued export and keeps cancellati
       .getByRole("dialog")
       .getByRole("button", { name: "Stop", exact: true })
       .click();
+    await expect(running.locator("time")).toBeVisible();
+    await home.close();
     await expect(page.getByRole("dialog")).toContainText(
       "Export cancelled. Partial output removed.",
     );

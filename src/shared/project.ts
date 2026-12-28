@@ -252,6 +252,12 @@ export const ProjectSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
 });
+/** Active exports by project. A running export reports its whole percent. */
+export const HomeExportsSchema = z.record(
+  z.string(),
+  z.union([z.literal("queued"), z.number().int().min(0).max(100)]),
+);
+export type HomeExports = z.infer<typeof HomeExportsSchema>;
 /** What home shows beside the registry entry, read from the project's root composition. */
 export const ProjectSummarySchema = z.object({
   width: z.number().positive(),

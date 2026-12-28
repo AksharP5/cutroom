@@ -6,15 +6,22 @@ import {
   useRef,
   useState,
 } from "react";
-import { FilmStrip, FolderOpen, Plus } from "@phosphor-icons/react";
+import { Clock, FilmStrip, FolderOpen, Plus } from "@phosphor-icons/react";
+import { create } from "zustand";
 import { z } from "zod";
-import { DuplicateJobSchema, ProjectSummarySchema } from "../../shared/project";
+import {
+  DuplicateJobSchema,
+  HomeExportsSchema,
+  ProjectSummarySchema,
+} from "../../shared/project";
 import type {
   DuplicateJob,
+  HomeExports,
   Project,
   ProjectSummary,
 } from "../../shared/project";
 import { api, json } from "../api";
+import type { EventStream } from "../eventStream";
 import {
   durationLabel,
   editedLabel,
@@ -25,6 +32,18 @@ import {
 import { showToast } from "../workspace";
 import { openContextMenu, revealRows } from "./ContextMenu";
 import "./home.css";
+
+// Only the tiles whose progress changed need to render again.
+const useHomeExports = create<HomeExports>(() => ({}));
+
+export function followHomeExports(home: EventStream) {
+  const clear = () => useHomeExports.setState({}, true);
+  home.listen("exports", ({ data }) => {
+    useHomeExports.setState(HomeExportsSchema.parse(JSON.parse(data)), true);
+  });
+  home.listen("dropped", clear);
+  return clear;
+}
 
 /** A capture still rendering must not hold a connection the editor needs once its tile is gone. */
 const cancelWhenRemoved = (image: HTMLImageElement) => () =>
@@ -133,6 +152,45 @@ function DuplicateTile({
         </span>
       </span>
     </div>
+  );
+}
+
+function ProjectActivity({
+  id,
+  project,
+  now,
+}: {
+  id: string;
+  project: Project;
+  now: number;
+}) {
+  const progress = useHomeExports((jobs) => jobs[project.id]);
+  if (progress === undefined) {
+    return (
+      <time className="home-edited" id={id} dateTime={project.updatedAt}>
+        {editedLabel(project.updatedAt, now)}
+      </time>
+    );
+  }
+  if (progress === "queued") {
+    return (
+      <span className="home-export" id={id}>
+        <Clock size={14} aria-hidden />
+        Export queued
+      </span>
+    );
+  }
+  return (
+    <span className="home-export home-export-active" id={id}>
+      <span
+        aria-hidden
+        className="home-export-meter"
+        style={{
+          backgroundImage: `conic-gradient(currentColor ${progress}%, transparent 0)`,
+        }}
+      />
+      {progress ? `Exporting ${progress}%` : "Exporting"}
+    </span>
   );
 }
 
@@ -275,13 +333,7 @@ function ProjectTile({
               <span className="home-length mono">
                 {!!summary?.duration && durationLabel(summary.duration)}
               </span>
-              <time
-                className="home-edited"
-                id={meta}
-                dateTime={project.updatedAt}
-              >
-                {editedLabel(project.updatedAt, now)}
-              </time>
+              <ProjectActivity id={meta} project={project} now={now} />
             </span>
             {showPath && (
               <span className="home-path">{homePath(project.path)}</span>

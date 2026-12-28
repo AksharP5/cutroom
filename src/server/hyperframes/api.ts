@@ -179,7 +179,7 @@ import type {
   PreviewTiming,
   TrackGainPreview,
 } from "../../shared/preview";
-import type { Project } from "../../shared/project";
+import type { HomeExports, Project } from "../../shared/project";
 import {
   livePictureTable,
   liveUpdatePlan,
@@ -3968,6 +3968,35 @@ export function createHyperframesApi(
     /** A queued export also keeps its project and server alive. */
     runningExport(projectId?: string) {
       return resolveJobs.active(projectId) ?? renders.active(projectId);
+    },
+    /** Home follows the whole queue over its existing connection. Sample progress
+     * only while jobs are live. A Resolve package owns its layer renders. */
+    subscribeHomeExports(listener: (progress: HomeExports) => void) {
+      let last: HomeExports = {};
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const refresh = () => {
+        clearTimeout(timer);
+        const jobs = [...renders.running(), ...resolveJobs.running()];
+        const progress: HomeExports = Object.fromEntries(
+          jobs.map(({ projectId, stage, progress }) => [
+            projectId,
+            stage === "Queued" ? "queued" : Math.floor(progress),
+          ]),
+        );
+        if (!Bun.deepEquals(last, progress)) {
+          last = progress;
+          listener(progress);
+        }
+        if (jobs.length) timer = setTimeout(refresh, 500);
+      };
+      const stopRenders = renders.subscribe(refresh);
+      const stopPackages = resolveJobs.subscribe(refresh);
+      refresh();
+      return () => {
+        clearTimeout(timer);
+        stopPackages();
+        stopRenders();
+      };
     },
     subscribeExports(
       projectId: string,
