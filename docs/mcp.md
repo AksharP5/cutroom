@@ -220,6 +220,12 @@ Gap, slip, slide and link edits, each one undo step:
   { "type": "removeRange", "from": 300, "to": 342, "ripple": true },
   { "type": "join", "from": "talk", "to": "talk-k7q2xa" },
   { "type": "slip", "clipId": "talk", "by": 12 },
+  {
+    "type": "slipClips",
+    "clipIds": ["mic-a", "mic-b"],
+    "by": -1,
+    "linked": false
+  },
   { "type": "slide", "clipIds": ["broll"], "by": -8 },
   { "type": "unlink", "clipIds": ["talk"] },
   { "type": "link", "clipIds": ["talk", "talk-sound"] }
@@ -236,7 +242,7 @@ A ripple refuses with `unsupported` if it would remove a whole clip outside its 
 
 A [Script cut](editing.md#script) with `transcript_edit` ripples the same tracks as a range delete, but it can shorten a spanning shot or music bed at the tail instead of splicing it. Link separate audio to the take if it must cut in sync. Restore can extend a neighbouring piece, insert a separate piece, or put back a take that Script cut whole. The reply ends with the Changes row's sentence, such as "Cut script words, also cut A2 in 1 place".
 
-`closeGap` closes the gap around a frame on a track and refuses if a participating clip is in the gap. `closeGaps` closes every gap at once and leaves those that a title, B-roll or sound plays across; `notices` gives how many and on which tracks. Generated captions follow their words through both. `removeRange` cuts the marked time on unlocked auto-select tracks and, with `ripple`, closes it on sync-locked tracks too. `removeRanges` takes several ranges in one command, each in the frames before the edit; with `ripple`, pass clip IDs in `shortenThrough` to trim their tails instead of splitting them where they span a whole range. `join` puts a razored clip and its linked partners back together when the second piece continues the first's source unchanged. `slip` shows later source with a positive `by`, with linked partners unless `linked: false`. `slide` moves clips between their neighbours, which trim to follow. Both refuse with how far the clip can go, and keyframes and volume points follow slipped content. A slide never passes a neighbour, even when the clips would land in empty space; `move` with `mode: "place"` changes their order.
+`closeGap` closes the gap around a frame on a track and refuses if a participating clip is in the gap. `closeGaps` closes every gap at once and leaves those that a title, B-roll or sound plays across; `notices` gives how many and on which tracks. Generated captions follow their words through both. `removeRange` cuts the marked time on unlocked auto-select tracks and, with `ripple`, closes it on sync-locked tracks too. `removeRanges` takes several ranges in one command, each in the frames before the edit; with `ripple`, pass clip IDs in `shortenThrough` to trim their tails instead of splitting them where they span a whole range. `join` puts a razored clip and its linked partners back together when the second piece continues the first's source unchanged. `slip` shows later source with a positive `by`, with linked partners unless `linked: false`. Use `slipClips` for a selection. All sources shift by the same number of frames, once per clip even if both partners are named. A locked track or too little source on one clip stops the entire edit. `slide` moves clips between their neighbours, which trim to follow. Both refuse with how far the clip can go, and keyframes and volume points follow slipped content. A slide never passes a neighbour, even when the clips would land in empty space; `move` with `mode: "place"` changes their order.
 
 A clip that plays out of sync carries `syncOffset` in frames. Positive means late and negative means early. Linked picture and sound compare to each other. In a [synced take](#sync-by-sound), other files compare to the linked camera, even when its sound is part of the video clip. To realign one clip, set `linked: false` and move it by `-syncOffset` or slip it by `syncOffset`.
 

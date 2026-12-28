@@ -956,6 +956,20 @@ export const InsertAdjustmentSchema = z.object({
 });
 
 const clipIds = z.array(clipId).min(1).max(10_000);
+const slipOptions = {
+  by: z
+    .number()
+    .int()
+    .describe(
+      "Frames to shift the source window. Positive shows later material.",
+    ),
+  linked: z
+    .boolean()
+    .default(true)
+    .describe(
+      "Set false to slip only the named clips, leaving linked partners in place.",
+    ),
+};
 const soloRule =
   "While anything is soloed, a clip sounds when its track or its bus is soloed; mute wins";
 /** A speed multiplier, 10% to 1000%, to six decimals. */
@@ -1214,24 +1228,14 @@ export const CommandSchema = z.discriminatedUnion("type", [
       "Close every gap on the timeline at once: each stretch where nothing plays on the lowest video track or on any unlocked track with sync lock on. Everything after a gap moves earlier together, markers and review notes too, and generated captions are laid out again. Nothing is cut. A gap that a title, B-roll or sound plays across stays open, as does one that would put linked clips out of sync; notices says how many and on which tracks. Refused when there is no gap to close.",
     ),
   z
-    .object({
-      type: z.literal("slip"),
-      clipId,
-      by: z
-        .number()
-        .int()
-        .describe(
-          "Frames to move the clip's source in and out points; positive shows later source material",
-        ),
-      linked: z
-        .boolean()
-        .default(true)
-        .describe(
-          "False slips only this clip, leaving its linked partners' sources where they are, which puts them out of sync",
-        ),
-    })
+    .object({ type: z.literal("slip"), clipId, ...slipOptions })
     .describe(
       "Slip a video, audio or composition clip: it shows an earlier or later part of its source in the same place and length. Linked partners slip with it. Keyframes and volume points move with the content they animate, as in a trim. Refused past either end of the source or past a transition's media, saying how far it can go.",
+    ),
+  z
+    .object({ type: z.literal("slipClips"), clipIds, ...slipOptions })
+    .describe(
+      "Slip several clips by the same frame count. Each clip shifts once, even when you name both linked partners. If one clip lacks enough source, none move.",
     ),
   z
     .object({

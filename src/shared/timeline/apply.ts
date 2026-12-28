@@ -1852,19 +1852,26 @@ function run(
         batch.ripples.push({ at: from, change: from - to });
       return { ...timeline, clips: next };
     }
-    case "slip": {
-      const target = find(command.clipId);
-      const edit = slipEdit(timeline, target, command.linked);
-      if (!edit)
+    case "slip":
+    case "slipClips": {
+      const named =
+        command.type === "slip"
+          ? [find(command.clipId)]
+          : [...new Set(command.clipIds)].map(find);
+      const missing = named.find((clip) => clip.mediaStart === null);
+      if (missing)
         throw new TimelineError(
           "unsupported",
-          `${clipName(target)} has no source to slip.`,
+          `${clipName(missing)} has no source to slip.`,
         );
       if (command.by === 0) return timeline;
+      const edit = slipEdit(timeline, named, command.linked);
+      const name =
+        named.length === 1 ? clipName(named[0]!) : "The selected clips";
       return within(timeline, edit, command, (frames, later) =>
         frames
-          ? `${clipName(target)} can slip at most ${frameCount(frames)} ${later ? "later" : "earlier"} in its source`
-          : `${clipName(target)} cannot slip ${later ? "later" : "earlier"}`,
+          ? `${name} can slip at most ${frameCount(frames)} ${later ? "later" : "earlier"} in ${named.length === 1 ? "its source" : "their sources"}`
+          : `${name} cannot slip ${later ? "later" : "earlier"}`,
       );
     }
     case "slide": {
@@ -5216,18 +5223,16 @@ function makeScopedProbe(
 }
 
 /**
- * A slip as a function of its frames: the clip, and with `linked` its partners that play a source,
- * show other source in the same place. Both edges of each window move together, so keyframes and
- * volume points follow their content as a trim's do. Null when the clip has no source to slip.
+ * Slip each selected clip and any linked partners with a source just once.
+ * Both edges move together, so keyframes and volume points follow their content as in a trim.
  */
 function slipEdit(
   timeline: Timeline,
-  clip: Clip,
+  named: Clip[],
   linked: boolean,
-): OneParamEdit | null {
-  if (clip.mediaStart === null) return null;
+): OneParamEdit {
   const members = new Set(
-    (linked ? withPartners(timeline.clips, [clip]) : [clip]).filter(
+    (linked ? withPartners(timeline.clips, named) : named).filter(
       (member) => member.mediaStart !== null,
     ),
   );
@@ -5613,7 +5618,7 @@ function reachSide(plan: OneParamEdit, sign: 1 | -1) {
 function within(
   before: Timeline,
   plan: OneParamEdit,
-  { type, by }: Extract<Command, { type: "slip" | "slide" }>,
+  { type, by }: Extract<Command, { type: "slip" | "slipClips" | "slide" }>,
   describe: (frames: number, later: boolean) => string,
 ) {
   const after = plan.edit(by);
@@ -5621,7 +5626,7 @@ function within(
   if (refusal && !outOfRoom(refusal)) throw refusal;
   const sign: 1 | -1 = by > 0 ? 1 : -1;
   // A legal slip result is always reachable, but a slide can land clear past a neighbour.
-  if (!refusal && (type === "slip" || Math.abs(by) <= plan.estimate(sign)))
+  if (!refusal && (type !== "slide" || Math.abs(by) <= plan.estimate(sign)))
     return after;
   const side = reachSide(plan, sign);
   const error = side.error ?? refusal;
@@ -5652,8 +5657,8 @@ const range = (plan: OneParamEdit) => {
  * play a source slip too and limit it. Null when the clip has no source to slip.
  */
 export function slipRange(timeline: Timeline, clip: Clip, linked = true) {
-  const plan = slipEdit(timeline, clip, linked);
-  return plan && range(plan);
+  if (clip.mediaStart === null) return null;
+  return range(slipEdit(timeline, [clip], linked));
 }
 
 /** How far clips can slide as one block, in frames; none when they cannot form one. */
