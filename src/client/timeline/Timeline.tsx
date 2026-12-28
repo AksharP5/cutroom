@@ -366,15 +366,18 @@ const ClipOutline = memo(function ClipOutline({
   clip,
   row,
   gap,
+  multiple,
 }: {
   clip: Clip;
   row: Row;
   gap: number;
+  multiple: boolean;
 }) {
   return (
     <i
       className={`tl-selected on-${row.track.kind}`}
       data-media={clip.src !== null || undefined}
+      data-compact={(multiple && !gap && clip.src !== null) || undefined}
       data-clip-outline={clip.id}
       style={{ ...spanBox(clip.start, clip.duration, gap), top: 0 }}
     />
@@ -683,7 +686,7 @@ const RunLabel = memo(function RunLabel({
 }) {
   return (
     <div
-      className={`tl-label run on-${row.track.kind}${row.track.locked ? " locked" : ""}${run.clips.some((clip) => clip.enabled) ? "" : " disabled"}${offline ? " offline" : ""}`}
+      className={`tl-label run on-${row.track.kind}${selected ? " selected" : ""}${row.track.locked ? " locked" : ""}${run.clips.some((clip) => clip.enabled) ? "" : " disabled"}${offline ? " offline" : ""}`}
       data-run={run.first.id}
       data-clip-label={selected ? run.first.id : undefined}
       data-kind={run.first.kind}
@@ -2850,6 +2853,7 @@ export function Timeline({
                               clip={clip}
                               row={row}
                               gap={clipGap(clip.duration, zoom)}
+                              multiple={soleOnTrack.get(clip.track) === null}
                             />
                           ),
                       )}

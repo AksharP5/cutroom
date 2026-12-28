@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
@@ -18,6 +19,26 @@ import {
   timelineFrames,
   timelineWorkload,
 } from "../scripts/timeline-performance";
+
+async function screenRow(page: Page, x: number, y: number, width: number) {
+  const strip = await page.screenshot({
+    clip: { x: Math.round(x), y: Math.round(y), width, height: 1 },
+  });
+  return page.evaluate(async (png) => {
+    const picture = new Image();
+    picture.src = `data:image/png;base64,${png}`;
+    await picture.decode();
+    const canvas = new OffscreenCanvas(picture.width, picture.height);
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(picture, 0, 0);
+    const pixels = ctx.getImageData(0, 0, picture.width, 1).data;
+    return Array.from(
+      { length: picture.width },
+      (_, i) =>
+        [pixels[4 * i]!, pixels[4 * i + 1]!, pixels[4 * i + 2]!] as const,
+    );
+  }, strip.toString("base64"));
+}
 
 test("cuts between narrow and wide clips always break the rail", async ({
   page,
@@ -73,31 +94,14 @@ test("cuts between narrow and wide clips always break the rail", async ({
     );
   expect(boxes).toHaveLength(durations.length);
   const x = Math.round(boxes[0]!.x);
-  const row = await page.screenshot({
-    clip: { x, y: Math.round(boxes[0]!.y) + 1, width: start, height: 1 },
-  });
+  const row = await screenRow(page, x, boxes[0]!.y + 1, start);
   const cuts = boxes.slice(1).map((box) => Math.round(box.x - x));
-  const contrasts = await page.evaluate(
-    async ({ png, cuts }) => {
-      const picture = new Image();
-      picture.src = `data:image/png;base64,${png}`;
-      await picture.decode();
-      const canvas = new OffscreenCanvas(picture.width, picture.height);
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(picture, 0, 0);
-      const pixels = ctx.getImageData(0, 0, picture.width, 1).data;
-      return cuts.map((cut) =>
-        Math.max(
-          ...[0, 1, 2].map((channel) =>
-            Math.abs(
-              pixels[(cut - 1) * 4 + channel]! -
-                pixels[(cut - 6) * 4 + channel]!,
-            ),
-          ),
-        ),
-      );
-    },
-    { png: row.toString("base64"), cuts },
+  const contrasts = cuts.map((cut) =>
+    Math.max(
+      ...row[cut - 1]!.map((value, channel) =>
+        Math.abs(value - row[cut - 6]![channel]!),
+      ),
+    ),
   );
   for (const [index, difference] of contrasts.entries())
     expect(difference, `rail at cut ${index + 1}`).toBeGreaterThan(20);
@@ -266,6 +270,16 @@ test(
     await waitForTimelineBodies(page);
     await page.keyboard.press("Escape");
 
+    // A two-pixel outline on both sides of each tiny clip used to turn the
+    // entire green waveform white. Sample the screen, including the selection.
+    await page.keyboard.press("Control+a");
+    await expect(outline("voice-5")).toHaveCount(1);
+    const selected = await screenRow(page, wave.left, wave.bottom - 24, 72);
+    expect(
+      selected.filter(([r, g, b]) => g > r + 30 && g > b).length,
+    ).toBeGreaterThan(64);
+    await page.keyboard.press("Escape");
+
     const railPoint = await point("talk-4");
     // At Fit the midpoint can round onto the trailing notch. Read the rail one pixel before it.
     const railX = railPoint.end - 2;
@@ -345,22 +359,8 @@ test(
     await expect(lanes.locator(".tl-scaled")).toHaveAttribute("style", "");
     const zoomed = await point("talk-145");
     const from = Math.round(zoomed.left);
-    const strip = await page.screenshot({
-      clip: { x: from, y: Math.round(zoomed.top), width: 24, height: 1 },
-    });
-    const dark = await page.evaluate(async (png) => {
-      const picture = new Image();
-      picture.src = `data:image/png;base64,${png}`;
-      await picture.decode();
-      const canvas = new OffscreenCanvas(picture.width, picture.height);
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(picture, 0, 0);
-      const pixels = ctx.getImageData(0, 0, picture.width, 1).data;
-      return Array.from(
-        { length: picture.width },
-        (_, x) => Math.max(...pixels.slice(x * 4, x * 4 + 3)) < 100,
-      );
-    }, strip.toString("base64"));
+    const strip = await screenRow(page, from, zoomed.top, 24);
+    const dark = strip.map((rgb) => Math.max(...rgb) < 100);
     const drawn: [number, string][] = [];
     owner = 145;
     for (let x = 0; owner < 150 && x < dark.length; x++) {
