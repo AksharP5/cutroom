@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUp, File, Folder, FolderOpen } from "@phosphor-icons/react";
 import { z } from "zod";
 import { api } from "../api";
@@ -16,14 +16,11 @@ const directorySchema = z.object({
     }),
   ),
 });
-type DirectoryState =
-  | { status: "loading"; path: string }
-  | {
-      status: "ready";
-      path: string;
-      directory: z.infer<typeof directorySchema>;
-    }
-  | { status: "failed"; path: string; message: string };
+type FolderRequest = { path: string };
+type FolderResult = { request: FolderRequest } & (
+  | { status: "ready"; directory: z.infer<typeof directorySchema> }
+  | { status: "failed"; message: string }
+);
 
 const titles = {
   file: "Attach a file",
@@ -47,51 +44,63 @@ export function FileDialog({
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
-  /** A new object each time, so Go reads the same folder again. */
-  const [request, setRequest] = useState({ path: initialPath });
-  const { path } = request;
-  const [input, setInput] = useState(initialPath);
-  const [directoryState, setDirectoryState] = useState<DirectoryState>({
-    status: "loading",
-    path: initialPath,
-  });
-  const current = directoryState.path === path ? directoryState : null;
-  const directory = current?.status === "ready" ? current.directory : null;
-  const loading = current === null || current.status === "loading";
-  const error = current?.status === "failed" ? current.message : "";
+  const pathField = useRef<HTMLInputElement>(null);
+  const [request, setRequest] = useState<FolderRequest>({ path: initialPath });
+  const [result, setResult] = useState<FolderResult | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const { path } = request;
-    setDirectoryState({ status: "loading", path });
+
+  // Each Go starts a fresh read, even when retrying the same path.
+  const current = result?.request === request ? result : null;
+  const directory = current?.status === "ready" ? current.directory : null;
+  const path = directory?.path ?? request.path;
+  const input = draft ?? path;
+  const editing = input !== path;
+  const entries = editing
+    ? []
+    : directory?.entries.filter((entry) => kind === "file" || entry.directory);
+  const choice =
+    directory && !editing
+      ? kind === "directory"
+        ? directory.path
+        : selected
+      : null;
+
+  function browse(path: string) {
+    setDraft(null);
     setSelected(null);
-    void api(`/browse?path=${encodeURIComponent(path)}`, directorySchema)
-      .then((result) => {
-        if (!cancelled) {
-          setDirectoryState({ status: "ready", path, directory: result });
-          setInput(result.path);
-        }
+    setRequest({ path });
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api(
+      `/browse?path=${encodeURIComponent(request.path)}`,
+      directorySchema,
+      { signal },
+    )
+      .then((directory) => {
+        if (!signal.aborted) setResult({ status: "ready", request, directory });
       })
       .catch((error: unknown) => {
-        if (!cancelled)
-          setDirectoryState({
+        if (!signal.aborted)
+          setResult({
             status: "failed",
-            path,
+            request,
             message: error instanceof Error ? error.message : String(error),
           });
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [request]);
 
   return (
-    <Modal title={title} onClose={onClose} wide>
+    <Modal title={title} onClose={onClose} wide initialFocus={pathField}>
       <form
         className="file-location"
         onSubmit={(event) => {
           event.preventDefault();
-          setRequest({ path: input });
+          browse(input);
         }}
       >
         <button
@@ -100,63 +109,65 @@ export function FileDialog({
           aria-label="Parent folder"
           data-tip="Parent folder"
           disabled={
-            !directory || directory.path === directory.parent || loading
+            editing || !directory || directory.path === directory.parent
           }
-          onClick={() => directory && setRequest({ path: directory.parent })}
+          onClick={() => directory && browse(directory.parent)}
         >
           <ArrowUp />
         </button>
         <input
+          ref={pathField}
           aria-label="Folder path"
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setSelected(null);
+          }}
         />
-        <button className="secondary-button">Go</button>
+        <button className={editing ? "primary-button" : "secondary-button"}>
+          Go
+        </button>
       </form>
-      {error && (
-        <p className="inline-error" role="alert">
-          {error}
-        </p>
-      )}
       <div
         className="file-list"
         aria-label="Files and folders"
-        aria-busy={loading}
+        aria-busy={!current}
       >
-        {loading && !directory && (
+        {editing ? (
+          <p className="quiet-message">Press Enter to browse this folder.</p>
+        ) : !current ? (
           <p className="quiet-message">Reading folder…</p>
-        )}
-        {directory?.entries
-          .filter((entry) => kind !== "directory" || entry.directory)
-          .map((entry) => (
-            <button
-              key={entry.path}
-              disabled={loading}
-              aria-pressed={
-                entry.directory ? undefined : selected === entry.path
-              }
-              className={`file-row ${selected === entry.path ? "selected" : ""}`}
-              onClick={() =>
-                entry.directory
-                  ? setRequest({ path: entry.path })
-                  : setSelected(entry.path)
-              }
-              onDoubleClick={() => !entry.directory && onSelect(entry.path)}
-            >
-              {entry.directory ? <Folder size={18} /> : <File size={18} />}
-              <span>{entry.name}</span>
-              {!entry.directory && (
-                <small>
-                  {entry.size < 1_000_000
-                    ? `${Math.round(entry.size / 1000)} KB`
-                    : `${(entry.size / 1_000_000).toFixed(1)} MB`}
-                </small>
-              )}
-            </button>
-          ))}
-        {directory?.entries.length === 0 && !loading && (
-          <p className="quiet-message">This folder is empty.</p>
-        )}
+        ) : current.status === "failed" ? (
+          <p className="inline-error" role="alert">
+            {current.message}
+          </p>
+        ) : entries?.length === 0 ? (
+          <p className="quiet-message">
+            {kind === "directory" ? "No subfolders." : "This folder is empty."}
+          </p>
+        ) : null}
+        {entries?.map((entry) => (
+          <button
+            key={entry.path}
+            aria-pressed={entry.directory ? undefined : selected === entry.path}
+            className={`file-row ${selected === entry.path ? "selected" : ""}`}
+            onClick={() =>
+              entry.directory ? browse(entry.path) : setSelected(entry.path)
+            }
+            onDoubleClick={() => !entry.directory && onSelect(entry.path)}
+          >
+            {entry.directory ? <Folder size={18} /> : <File size={18} />}
+            <span>{entry.name}</span>
+            {!entry.directory && (
+              <small>
+                {entry.size < 1_000_000
+                  ? `${Math.round(entry.size / 1000)} KB`
+                  : `${(entry.size / 1_000_000).toFixed(1)} MB`}
+              </small>
+            )}
+          </button>
+        ))}
       </div>
       <footer className="modal-actions">
         <button className="secondary-button" onClick={closeModal}>
@@ -164,13 +175,8 @@ export function FileDialog({
         </button>
         <button
           className="primary-button"
-          disabled={
-            loading || !directory || (kind !== "directory" && !selected)
-          }
-          onClick={() => {
-            const value = kind === "directory" ? directory?.path : selected;
-            if (value) onSelect(value);
-          }}
+          disabled={!choice}
+          onClick={() => choice && onSelect(choice)}
         >
           <FolderOpen />
           {actions[kind]}

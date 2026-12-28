@@ -20,7 +20,8 @@ import {
 } from "@phosphor-icons/react";
 import { flushSync } from "react-dom";
 import { z } from "zod";
-import { ProjectSchema, type Project } from "../shared/project";
+import { ListedProjectSchema, ProjectSchema } from "../shared/project";
+import type { ListedProject, Project } from "../shared/project";
 import {
   NotebookSchema,
   REVIEW_LEDGER_PATH,
@@ -80,7 +81,7 @@ import "./edit/shell.css";
 const EditPage = lazy(() =>
   import("./edit/EditPage").then((module) => ({ default: module.EditPage })),
 );
-const projectsSchema = z.object({ projects: z.array(ProjectSchema) });
+const projectsSchema = z.object({ projects: z.array(ListedProjectSchema) });
 const statusSchema = z.object({
   version: z.string(),
   projectsDir: z.string(),
@@ -151,7 +152,7 @@ function ProjectSwitcher({
   project,
   items,
 }: {
-  project: Project;
+  project: ListedProject;
   items(): MenuItem[];
 }) {
   const { errors, summary } = useProblems(project.id);
@@ -161,11 +162,16 @@ function ProjectSwitcher({
       <MenuButton
         className="project-switcher"
         label="Project"
-        title={project.name}
-        description={summary || undefined}
+        title={project.folderHint ? project.path : project.name}
+        description={
+          [project.folderHint, summary].filter(Boolean).join(", ") || undefined
+        }
         items={items}
       >
         <span>{project.name}</span>
+        {project.folderHint && (
+          <span className="project-folder">{project.folderHint}</span>
+        )}
         <CaretDown size={10} weight="bold" />
       </MenuButton>
       {errors > 0 && (
@@ -194,9 +200,12 @@ function measureProjectCell(cell: HTMLElement) {
   return () => resized.disconnect();
 }
 
+const readProject = (projectId: string) =>
+  api(`/projects/${encodeURIComponent(projectId)}`, ListedProjectSchema);
+
 /** Whether the server lists a project it can no longer find on disk. */
 const folderGone = (projectId: string) =>
-  api(`/projects/${encodeURIComponent(projectId)}`, ProjectSchema).then(
+  readProject(projectId).then(
     () => false,
     (error: unknown) => error instanceof ApiError && error.status === 404,
   );
@@ -276,7 +285,7 @@ function updateStatus({
 
 export function App() {
   // Null until the first list arrives, so home never shows the first-run hero to someone with projects.
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [projects, setProjects] = useState<ListedProject[] | null>(null);
   // Home waits for the list it opens with: tiles sorted a moment later would move under the pointer.
   const [homeListed, setHomeListed] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(projectFromHash);
@@ -478,16 +487,27 @@ export function App() {
     };
   }, [projectId]);
   const project = projects?.find((item) => item.id === projectId);
-  const title = project ? `${project.name} · Cutroom` : "Cutroom";
+  const title = [project?.name, project?.folderHint, "Cutroom"]
+    .filter(Boolean)
+    .join(" · ");
   useEffect(() => {
     document.title = title;
   }, [title]);
 
-  const loadProjects = useCallback(async () => {
+  const loadProjects = useCallback(async (openId?: string | null) => {
     const request = ++projectListRequest.current;
-    const result = await api("/projects", projectsSchema);
-    if (request === projectListRequest.current) setProjects(result.projects);
-    return result.projects;
+    // Sorting Home reads each project's authoring files. A direct link only needs its own folder.
+    const opened = openId
+      ? await readProject(openId).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) return null;
+          throw error;
+        })
+      : null;
+    const list = opened
+      ? [opened]
+      : (await api("/projects", projectsSchema)).projects;
+    if (request === projectListRequest.current) setProjects(list);
+    return list;
   }, []);
   const refreshDocument = useCallback(async () => {
     if (!projectId || activeProjectId.current !== projectId) return;
@@ -523,7 +543,7 @@ export function App() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
       clearTimeout(timer);
-      void loadProjects()
+      void loadProjects(projectId)
         .catch((error: unknown) => {
           setProjects((current) => current ?? []);
           showToast(error instanceof Error ? error.message : String(error));
@@ -558,7 +578,9 @@ export function App() {
   useEffect(() => {
     if (!projectId) return;
     const updateProject = (event: MessageEvent<string>) => {
-      const { data: changed } = ProjectSchema.safeParse(JSON.parse(event.data));
+      const { data: changed } = ListedProjectSchema.safeParse(
+        JSON.parse(event.data),
+      );
       if (changed?.id !== projectId || activeProjectId.current !== projectId)
         return;
       // An earlier Home refresh can still be on its way when the editor opens.

@@ -164,6 +164,18 @@ const boxListeners = new Set<() => void>();
  */
 export const pictureBox = {
   current: () => shownBox,
+  /** Preview documents draw drafts before the timeline accepts or discards them. */
+  drafting(clipId: string) {
+    return (
+      positionDraft?.some((draft) => draft.clipId === clipId) ||
+      transformDraft?.clipId === clipId ||
+      keyframeDraft?.some(
+        (draft) => draft.clipId === clipId && draft.style !== null,
+      ) ||
+      textDraft?.clipId === clipId ||
+      lookDraft?.clipId === clipId
+    );
+  },
   /** Where one of the followed clips is, or null while it is not drawn. */
   followed: (clipId: string) => followedBoxes.get(clipId) ?? null,
   publish(next: ShownBox | null) {

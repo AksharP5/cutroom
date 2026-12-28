@@ -7753,6 +7753,12 @@ function installPreviewBridge(
                 if (!running.has(animation)) animation.cancel();
               throw new Error("This edit needs animation discovery.");
             }
+            // Undo can replace the element without changing the selected clip ID.
+            if (replaced.size || removed.size) {
+              const watched = [...boxClips.keys()];
+              if (watched.some((id) => replaced.has(id) || removed.has(id)))
+                observeBoxes(watched);
+            }
             // Resolve new font metrics before recreating animation effects.
             for (const element of reanimated) element.getBoundingClientRect();
             // With no title to recreate, nothing has run since that read.

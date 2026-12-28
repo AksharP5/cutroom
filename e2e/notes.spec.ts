@@ -638,7 +638,9 @@ test("a project switch aborts its pending capture refresh without a toast", asyn
     await page.evaluate((id) => {
       location.hash = `project/${id}`;
     }, second.id);
-    await expect(page.locator(".project-switcher")).toHaveText("Other project");
+    await expect(
+      page.locator(".project-switcher").getByText(second.name, { exact: true }),
+    ).toBeVisible();
     refresh.resolve();
     expect((await cancelled).failure()?.errorText).toContain("ERR_ABORTED");
     await page.evaluate(

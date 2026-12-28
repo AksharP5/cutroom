@@ -171,9 +171,10 @@ export function createProjectRoutes(
     void sweepLeftovers(project);
     return c.json(project);
   });
-  api.get("/projects/:id", async (c) =>
-    c.json(await store.get(c.req.param("id"))),
-  );
+  api.get("/projects/:id", async (c) => {
+    const project = await store.get(c.req.param("id"));
+    return c.json({ ...project, folderHint: store.folderHint(project.id) });
+  });
   api.patch("/projects/:id", async (c) => {
     const { name } = parseInput(RenameProjectSchema, await c.req.json());
     return c.json(await store.rename(c.req.param("id"), name));

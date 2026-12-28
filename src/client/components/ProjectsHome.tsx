@@ -17,18 +17,13 @@ import {
 import type {
   DuplicateJob,
   HomeExports,
+  ListedProject,
   Project,
   ProjectSummary,
 } from "../../shared/project";
 import { api, json } from "../api";
 import type { EventStream } from "../eventStream";
-import {
-  durationLabel,
-  editedLabel,
-  gridStep,
-  homePath,
-  posterUrl,
-} from "../home";
+import { durationLabel, editedLabel, gridStep, posterUrl } from "../home";
 import { showToast } from "../workspace";
 import { openContextMenu, revealRows } from "./ContextMenu";
 import "./home.css";
@@ -199,7 +194,6 @@ function ProjectTile({
   project,
   now,
   tabbable,
-  showPath,
   onFocus,
   onOpen,
   onReopen,
@@ -207,11 +201,9 @@ function ProjectTile({
   onDuplicate,
   onRemove,
 }: {
-  project: Project;
+  project: ListedProject;
   now: number;
   tabbable: boolean;
-  /** Shown only when another project in the list shares the exact same name. */
-  showPath: boolean;
   onFocus: () => void;
   onOpen: () => void;
   onReopen: () => void;
@@ -221,6 +213,7 @@ function ProjectTile({
 }) {
   const name = useId();
   const meta = useId();
+  const folder = useId();
   const [renaming, setRenaming] = useState(false);
   const tile = useRef<HTMLElement>(null);
   // Focus returns to the tile once it is a button again; the field it replaces took focus with it.
@@ -309,36 +302,38 @@ function ProjectTile({
         {empty && <FilmStrip className="home-blank" aria-hidden />}
       </span>
       <span className="home-title">
-        {renaming ? (
-          <RenameField
-            project={project}
-            onRename={onRename}
-            onDone={() => {
-              refocus.current = true;
-              setRenaming(false);
-            }}
-          />
-        ) : (
-          <span className="home-name" id={name}>
-            {project.name}
-          </span>
-        )}
+        <span className="home-heading">
+          {renaming ? (
+            <RenameField
+              project={project}
+              onRename={onRename}
+              onDone={() => {
+                refocus.current = true;
+                setRenaming(false);
+              }}
+            />
+          ) : (
+            <span className="home-name" id={name}>
+              {project.name}
+            </span>
+          )}
+          {project.folderHint && (
+            <span id={folder} className="home-path">
+              {project.folderHint}
+            </span>
+          )}
+        </span>
         {unreadable ? (
           <span className="home-unreadable" title={unreadable}>
             {unreadable}
           </span>
         ) : (
-          <>
-            <span className="home-meta">
-              <span className="home-length mono">
-                {!!summary?.duration && durationLabel(summary.duration)}
-              </span>
-              <ProjectActivity id={meta} project={project} now={now} />
+          <span className="home-meta">
+            <span className="home-length mono">
+              {!!summary?.duration && durationLabel(summary.duration)}
             </span>
-            {showPath && (
-              <span className="home-path">{homePath(project.path)}</span>
-            )}
-          </>
+            <ProjectActivity id={meta} project={project} now={now} />
+          </span>
         )}
       </span>
     </>
@@ -367,7 +362,7 @@ function ProjectTile({
       data-project={project.id}
       title={project.path}
       aria-labelledby={name}
-      aria-describedby={meta}
+      aria-describedby={project.folderHint ? `${folder} ${meta}` : meta}
       tabIndex={tabbable ? 0 : -1}
       data-selected={tabbable || undefined}
       data-poster={poster}
@@ -412,7 +407,7 @@ export function ProjectsHome({
   onDuplicated,
   onRemove,
 }: {
-  projects: Project[];
+  projects: ListedProject[];
   /** The project just left, selected again so Enter returns to it. */
   initialProjectId: string | null;
   onOpen: (project: Project) => void;
@@ -434,7 +429,7 @@ export function ProjectsHome({
 
   // Clicking back into the window reads the list again. The tile pressed stays put until the click
   // ends, so it opens that project.
-  const [pressed, setPressed] = useState<Project[] | null>(null);
+  const [pressed, setPressed] = useState<ListedProject[] | null>(null);
   const projects = pressed ?? latest;
   useEffect(() => {
     if (!pressed) return;
@@ -536,10 +531,6 @@ export function ProjectsHome({
       )
       .catch(failed);
 
-  const nameCounts = new Map<string, number>();
-  for (const project of projects)
-    nameCounts.set(project.name, (nameCounts.get(project.name) ?? 0) + 1);
-
   return (
     <main className="home">
       <header className="home-head">
@@ -589,7 +580,6 @@ export function ProjectsHome({
               project={project}
               now={now}
               tabbable={project.id === tabbable}
-              showPath={(nameCounts.get(project.name) ?? 0) > 1}
               onFocus={() => setActive(project.id)}
               onOpen={() => onOpen(project)}
               onReopen={() => onReopen(project)}

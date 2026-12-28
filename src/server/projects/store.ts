@@ -214,6 +214,46 @@ export const projectSlug = (name: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "") || "project";
 
+/** Start at the folder names. When they match, use the nearest parents that tell them apart. */
+function projectFolders(projects: readonly Project[]) {
+  const groups = new Map<string, Project[]>();
+  for (const project of projects) {
+    const group = groups.get(project.name);
+    if (group) group.push(project);
+    else groups.set(project.name, [project]);
+  }
+  const folders = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const paths = group.map(({ path, name, id }) => {
+      const parts = path.split(sep);
+      const suffix = id.slice(0, 8);
+      if (parts.at(-1) === `${projectSlug(name)}-${suffix}`)
+        parts[parts.length - 1] = suffix;
+      return parts;
+    });
+    while (
+      paths.every(
+        (parts) => parts.length > 1 && parts.at(-1) === paths[0]!.at(-1),
+      )
+    )
+      for (const parts of paths) parts.pop();
+    let depth = 1;
+    let labels = paths.map((parts) => parts.at(-1)!);
+    while (
+      new Set(labels).size < group.length &&
+      paths.some((parts) => parts.length > depth)
+    ) {
+      depth++;
+      labels = paths.map((parts) => parts.slice(-depth).join(sep));
+    }
+    group.forEach((project, index) =>
+      folders.set(project.id, labels[index] || project.path),
+    );
+  }
+  return folders;
+}
+
 type EditReceipt = { id?: string; warnings: string[] };
 const editReceipt = new AsyncLocalStorage<EditReceipt>();
 
@@ -308,6 +348,11 @@ export async function createProjectStore(options: {
     projects = next;
   };
   const registryListeners = new Set<(project: Project | null) => void>();
+  let folders = projectFolders(projects);
+  const notifyRegistry = (changed: Project | null) => {
+    folders = projectFolders(projects);
+    for (const listener of registryListeners) listener(changed);
+  };
   const saveProject = async (project: Project) => {
     const index = projects.findIndex((item) => item.id === project.id);
     const previous = projects[index];
@@ -315,7 +360,7 @@ export async function createProjectStore(options: {
       index < 0 ? [...projects, project] : projects.with(index, project),
     );
     if (previous?.name !== project.name || previous.path !== project.path)
-      for (const listener of registryListeners) listener(project);
+      notifyRegistry(project);
     return project;
   };
   const find = (id: string) => {
@@ -780,6 +825,7 @@ export async function createProjectStore(options: {
     projectsDir,
     /** Registry snapshot without reading project files for Home's edit dates. */
     registered: () => projects.map((project) => ({ ...project })),
+    folderHint: (id: string) => folders.get(id),
     /** A project joined or changed on Home, or one left the list. */
     subscribeRegistry(listener: (project: Project | null) => void) {
       registryListeners.add(listener);
@@ -789,6 +835,7 @@ export async function createProjectStore(options: {
       const current = await Promise.all(
         projects.map(async (project) => ({
           ...project,
+          folderHint: folders.get(project.id),
           // One folder that cannot be read leaves the rest of the list whole.
           updatedAt: await projectEditedAt(project).catch((error: unknown) => {
             console.warn(
@@ -944,7 +991,7 @@ export async function createProjectStore(options: {
             const reason = busy(current);
             if (reason) throw new HttpError(409, reason);
             await saveRegistry(projects.filter((item) => item.id !== id));
-            for (const listener of registryListeners) listener(null);
+            notifyRegistry(null);
             const opened = histories.peek(current.path);
             histories.forget(current.path);
             documents.delete(current.path);

@@ -255,6 +255,9 @@ test("folder navigation cannot attach a file from the previous listing", async (
     await page
       .getByLabel("Folder path", { exact: true })
       .fill("/fixture/missing");
+    await expect(
+      page.getByRole("button", { name: "Attach file", exact: true }),
+    ).toBeDisabled();
     await page.getByLabel("Folder path", { exact: true }).press("Enter");
     await expect(
       page.getByText("Missing test folder", { exact: true }),
