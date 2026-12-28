@@ -48,6 +48,25 @@ export function localServerUrl(rawPort = "4317") {
   return `http://127.0.0.1:${port}`;
 }
 
+export function localApiBase(raw = "http://127.0.0.1:4317"): string {
+  const url = new URL(raw);
+  if (
+    url.protocol !== "http:" ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
+    url.username ||
+    url.password
+  ) {
+    throw new Error("Cutroom MCP connects only to its local HTTP server.");
+  }
+  return url.origin;
+}
+
+/** Where this user's server is, whether or not it runs. */
+export const agentServerUrl = () =>
+  process.env.CUTROOM_URL
+    ? localApiBase(process.env.CUTROOM_URL)
+    : localServerUrl(process.env.CUTROOM_PORT);
+
 type HealthResult =
   | { status: "free" }
   | { status: "unresponsive" }

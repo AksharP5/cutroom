@@ -2,16 +2,20 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
-import { connectLocalServer, NO_ENV_FILE } from "../../local/server";
+import {
+  connectLocalServer,
+  NO_ENV_FILE,
+  agentServerUrl,
+} from "../../local/server";
 import type { LocalServer } from "../../local/server";
 import { externalHistoryCredential } from "../projects/historyActor";
-import { appAt, installedApp, serverUrl } from "./local";
+import { appAt, installedApp } from "./installed";
 
 /*
  * What an outside agent runs. It keeps the agent's connection and hands each message to a bridge of
  * the version that is serving, so an update replaces the bridge and not the connection.
  */
-const baseUrl = serverUrl();
+const baseUrl = agentServerUrl();
 // One credential for the whole connection keeps the agent's undo history from bridge to bridge.
 const agentToken =
   process.env.CUTROOM_AGENT_TOKEN ?? externalHistoryCredential();

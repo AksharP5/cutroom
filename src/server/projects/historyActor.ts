@@ -5,7 +5,7 @@ import {
   AGENT_HEADER,
   AGENT_NAME_HEADER,
   AgentNameSchema,
-} from "../../shared/review";
+} from "../../shared/agent";
 import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
 import type { ReviewService } from "./review";

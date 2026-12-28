@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { isConnectionRefused } from "../../local/server";
+import { isConnectionRefused, localApiBase } from "../../local/server";
 import { version } from "../../shared/version";
 import {
   AGENT_HEADER,
@@ -115,19 +115,6 @@ const project = {
 };
 const annotation = { ...project, annotationId: z.string() };
 const transcript = { ...project, transcriptId: z.string() };
-
-export function localApiBase(raw = "http://127.0.0.1:4317"): string {
-  const url = new URL(raw);
-  if (
-    url.protocol !== "http:" ||
-    !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
-    url.username ||
-    url.password
-  ) {
-    throw new Error("Cutroom MCP connects only to its local HTTP server.");
-  }
-  return url.origin;
-}
 
 /**
  * Answers a call whose input has a mistake before the library handles it, since the library drops

@@ -1,45 +1,10 @@
-import { readFile, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { z } from "zod";
-import { managedInstall } from "../../../scripts/install";
 import { importSocketPath, requestMediaImport } from "../../local/mediaImport";
-import { isConnectionRefused, localServerUrl } from "../../local/server";
-import { AGENT_HEADER, AGENT_NAME_HEADER } from "../../shared/review";
+import { isConnectionRefused } from "../../local/server";
+import { AGENT_HEADER, AGENT_NAME_HEADER } from "../../shared/agent";
 import { UNAVAILABLE_HEADER } from "../lifetime";
-import { createMcpServer, localApiBase } from "./server";
+import { createMcpServer } from "./server";
 
 const RESTART_MS = 20_000;
-const PackageSchema = z.object({ version: z.string() });
-const ownRoot = resolve(import.meta.dir, "../../..");
-// Read once: a later update removes the version this process came from.
-const install = managedInstall(ownRoot);
-
-/** Where this user's server is, whether or not it runs. */
-export const serverUrl = () =>
-  process.env.CUTROOM_URL
-    ? localApiBase(process.env.CUTROOM_URL)
-    : localServerUrl(process.env.CUTROOM_PORT);
-
-/** The installed version by its own folder, since `current` can move on while this process runs. */
-export const installedApp = async () =>
-  appAt(await realpath(install?.root ?? ownRoot));
-
-/** What runs the version in `root`. */
-export async function appAt(root: string) {
-  const { version } = PackageSchema.parse(
-    JSON.parse(await readFile(join(root, "package.json"), "utf8")),
-  );
-  const runtimeBin = managedInstall(root) && resolve(root, "../runtime/bin");
-  return {
-    root,
-    version,
-    runtimeBin,
-    env: runtimeBin
-      ? process.env
-      : { ...process.env, CUTROOM_BUN_PATH: process.execPath },
-  };
-}
-
 /** Every tool, for an agent outside Cutroom on this computer. */
 export const createLocalMcpServer = (baseUrl: string, agentToken: string) =>
   createMcpServer({
