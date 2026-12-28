@@ -34,7 +34,7 @@ The [project store](../src/server/projects/store.ts) serializes writes and owns 
 
 HyperFrames plays compositions inside a sandboxed iframe. The server's [preview bridge](../src/server/hyperframes/previewBridge.ts) connects it to the editor's controls. The [GPU footage pipeline](../src/client/pipeline) draws eligible video on the same playback clock; HyperFrames draws graphics and handles footage the pipeline cannot play. The two reach the screen separately, so when a full-frame video HyperFrames plays is about to end during Play, the pipeline draws the next picture beneath it two frames early.
 
-The viewer draws footage below the page and uses a second canvas for cutouts above titles and graphics. If either canvas needed for the current frame loses its WebGL context, HyperFrames takes over the whole picture. When the context returns, the viewer redraws at the current playhead.
+The viewer waits for a plan with footage it can draw before it opens a WebGL context or compiles shaders. It draws footage below the page and uses a second canvas for cutouts above titles and graphics. If either canvas needed for the current frame loses its WebGL context, HyperFrames takes over the whole picture. When the context returns, the viewer redraws at the current playhead.
 
 For video drawn by the page, the bridge holds the paused frame on a canvas. A transparent mask keeps the video layer ready behind that still, so Play can uncover it without flashing the page background. Before seeking, the bridge hides the video again so HyperFrames does not make a second copy of the same frame. During Play, HyperFrames does the same for the next video in the last half second before its cut, so a busy computer has its picture ready to show.
 

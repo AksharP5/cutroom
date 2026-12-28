@@ -640,6 +640,15 @@ test("the default viewer shows footage when WebGL2 is unavailable", async ({
   const shot = await settledShot(page);
   const [picture] = await compare(page, [shot], [shot]);
   expect(picture?.numbers[0]).toBe(48);
+  const written = page.waitForResponse("/api/cutroom/playback-log");
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  const sample = PlaybackSampleSchema.parse(
+    (await written).request().postDataJSON(),
+  );
+  expect(sample).toMatchObject({
+    path: "html",
+    reason: "WebGL2 is unavailable.",
+  });
   expect(errors).toEqual([]);
 });
 

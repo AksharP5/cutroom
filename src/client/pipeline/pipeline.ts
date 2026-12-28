@@ -239,7 +239,7 @@ export function attachPipeline(
   directCanvas: HTMLCanvasElement,
 ) {
   const closing = new AbortController();
-  let compositor = createCompositor(canvas);
+  let compositor: ReturnType<typeof createCompositor> | undefined;
   let aboveCompositor: ReturnType<typeof createCompositor> | null = null;
   /** Whether the canvas over the preview holds a picture to clear. */
   let aboveDrawn = false;
@@ -255,7 +255,7 @@ export function attachPipeline(
     "webglcontextlost",
     (event) => {
       event.preventDefault();
-      compositor.dispose();
+      compositor?.dispose();
       stop(contextLost);
     },
     { signal: closing.signal },
@@ -1376,6 +1376,7 @@ export function attachPipeline(
       }[],
     ) => {
       const target = compositor;
+      if (!target) return;
       const canPaint = () =>
         !interrupted && isCurrent() && target.isAvailable();
       if (!canPaint()) return;
@@ -1880,6 +1881,15 @@ export function attachPipeline(
         console.info(`[pipeline] HyperFrames draws a clip: ${reason}`);
       }
     if ("reason" in next) return giveBack(next.reason);
+    // Only a plan that draws footage needs a WebGL context and compiled shaders.
+    if (!compositor) {
+      try {
+        compositor = createCompositor(canvas);
+      } catch (error) {
+        console.warn("GPU footage playback is unavailable:", error);
+        return giveBack(error instanceof Error ? error.message : String(error));
+      }
+    }
     if (
       loaded &&
       planned &&
@@ -2026,7 +2036,7 @@ export function attachPipeline(
       const dragging = [...position, transform].some(
         (item) => item && !item.settled,
       );
-      if (dragging && compositor.software)
+      if (dragging && compositor?.software)
         resting = window.setTimeout(() => void draw(), REST_MS);
       else void draw();
     }),
@@ -2283,7 +2293,7 @@ export function attachPipeline(
       closing.abort();
       clearTimeout(drawTimeout);
       disposeAudition();
-      compositor.dispose();
+      compositor?.dispose();
       aboveCompositor?.dispose();
       aboveCanvas.hidden = true;
       directCanvas.hidden = true;
