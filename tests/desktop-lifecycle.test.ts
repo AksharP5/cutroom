@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ElectronApplication } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -6,6 +7,30 @@ import { connectLocalServer } from "../src/local/server";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { captureFixture } from "./capture-fixture";
 import { reservePort } from "./reserve-port";
+import { version } from "../src/shared/version";
+
+async function launchDesktop(environment: NodeJS.ProcessEnv) {
+  const { _electron } = await import("@playwright/test");
+  return _electron.launch({
+    executablePath: join(
+      import.meta.dir,
+      "../node_modules/electron/dist/electron",
+    ),
+    args: [
+      "--ozone-platform=headless",
+      join(import.meta.dir, "../dist-desktop/main.cjs"),
+    ],
+    env: {
+      ...Object.fromEntries(
+        Object.entries(environment).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      ),
+      ELECTRON_RUN_AS_NODE: "",
+      CUTROOM_MUTE_AUDIO: "1",
+    },
+  });
+}
 
 async function waitForPid(path: string) {
   const deadline = Date.now() + 5000;
@@ -20,6 +45,7 @@ async function waitForPid(path: string) {
 async function startupFixture() {
   const root = await mkdtemp(join(tmpdir(), "cutroom-desktop-start-"));
   await mkdir(join(root, "src/server"), { recursive: true });
+  await writeFile(join(root, "package.json"), JSON.stringify({ version }));
   const pidFile = join(root, "backend.pid");
   await writeFile(
     join(root, "src/server/index.ts"),
@@ -71,35 +97,22 @@ test.skipIf(process.env.CUTROOM_TEST_DESKTOP !== "1")(
   "quitting the native app during startup leaves no backend process",
   async () => {
     const fixture = await startupFixture();
-    const { _electron } = await import("@playwright/test");
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
-      ),
-    );
-    const application = await _electron.launch({
-      executablePath: join(
-        import.meta.dir,
-        "../node_modules/electron/dist/electron",
-      ),
-      args: [join(import.meta.dir, "../dist-desktop/main.cjs")],
-      env: {
-        ...env,
-        ELECTRON_RUN_AS_NODE: "",
+    let application: ElectronApplication | undefined;
+    try {
+      application = await launchDesktop({
+        ...process.env,
         CUTROOM_ROOT: fixture.root,
         CUTROOM_BUN_PATH: process.execPath,
         CUTROOM_PORT: new URL(fixture.baseUrl).port,
         CUTROOM_DATA_DIR: join(fixture.root, "data"),
-      },
-    });
-    try {
+      });
       const pid = await waitForPid(fixture.pidFile);
       const closed = application.waitForEvent("close");
       await application.evaluate(({ app }) => app.quit());
       await closed;
       expect(processExists(pid)).toBe(false);
     } finally {
-      await application.close().catch(() => {});
+      await application?.close().catch(() => {});
       await rm(fixture.root, { recursive: true, force: true });
     }
   },
@@ -115,28 +128,14 @@ for (const quit of ["normal", "SIGKILL"] as const) {
     `${quit} quit of the native app after a capture leaves no backend, Chromium, or profile`,
     async () => {
       const fixture = await captureFixture();
-      const { _electron } = await import("@playwright/test");
-      const application = await _electron.launch({
-        executablePath: join(
-          import.meta.dir,
-          "../node_modules/electron/dist/electron",
-        ),
-        args: [join(import.meta.dir, "../dist-desktop/main.cjs")],
-        env: {
-          ...Object.fromEntries(
-            Object.entries(fixture.env).filter(
-              (entry): entry is [string, string] =>
-                typeof entry[1] === "string",
-            ),
-          ),
-          ELECTRON_RUN_AS_NODE: "",
-          CUTROOM_ROOT: join(import.meta.dir, ".."),
-          CUTROOM_MUTE_AUDIO: "1",
-        },
-      });
-      const child = application.process();
+      let application: ElectronApplication | undefined;
       let backend: number | undefined;
       try {
+        application = await launchDesktop({
+          ...fixture.env,
+          CUTROOM_ROOT: join(import.meta.dir, ".."),
+        });
+        const child = application.process();
         await fixture.capture();
         const children = await readFile(
           `/proc/${child.pid}/task/${child.pid}/children`,
@@ -158,7 +157,7 @@ for (const quit of ["normal", "SIGKILL"] as const) {
         await fixture.expectStopped();
         expect(processExists(backend)).toBe(false);
       } finally {
-        await application.close().catch(() => {});
+        await application?.close().catch(() => {});
         if (backend && processExists(backend)) process.kill(backend, "SIGKILL");
         await fixture.close();
       }
