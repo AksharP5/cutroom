@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,10 +85,12 @@ export async function captureFixture({ longTemp = false } = {}) {
       expect((await processes()).length).toBeGreaterThan(0);
       return project.id;
     },
-    async expectStopped() {
+    async expectStopped(backendPid?: number) {
       await waitForCaptureState(
         async () =>
-          (await processes()).length === 0 && (await profiles()).length === 0,
+          (backendPid === undefined || !existsSync(`/proc/${backendPid}`)) &&
+          (await processes()).length === 0 &&
+          (await profiles()).length === 0,
       );
       expect(await processes()).toEqual([]);
       expect(await profiles()).toEqual([]);
