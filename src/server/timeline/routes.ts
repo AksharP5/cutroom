@@ -2066,8 +2066,11 @@ export function createTimelineRoutes(
   });
   api.get("/projects/:id/summary", async (c) => {
     const project = await store.get(c.req.param("id"));
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
     try {
-      const { timeline, root } = (await read(project, "index.html")).parsed;
+      const { timeline, root } = (await read(project, composition)).parsed;
       // The preview and frame capture render a composition without a size at 1920 x 1080.
       const size = (name: string, fallback: number) => {
         const value = Number(root.attrs[name]);

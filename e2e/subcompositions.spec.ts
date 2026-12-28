@@ -586,6 +586,53 @@ test("a duplicated timeline, and a scene opened on its own, play a scene's own m
   }
 });
 
+test("a slow scene leaves its neighbours usable and scrolling loads later lengths", async ({
+  page,
+  request,
+}) => {
+  const { project } = await scenes(request);
+  const names = Array.from(
+    { length: 24 },
+    (_, i) => "take-" + String(i + 1).padStart(2, "0"),
+  );
+  await Promise.all(
+    names.map((name) =>
+      writeFile(
+        join(project.path, "compositions", name + ".html"),
+        scene.replaceAll("intro", name),
+      ),
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  const reads = new Set<string>();
+  await page.route("**/summary?composition=*", async (route) => {
+    const path = new URL(route.request().url()).searchParams.get(
+      "composition",
+    )!;
+    reads.add(path);
+    if (path === "compositions/intro.html") await release.promise;
+    await route.continue();
+  });
+  const media = page.getByRole("region", { name: "Media", exact: true });
+  const row = (name: string) =>
+    media.locator(`[data-path="compositions/${name}.html"]`);
+  try {
+    await media.getByRole("button", { name: /^Compositions/ }).click();
+    await expect(row("take-01")).toHaveAttribute("draggable", "true");
+    expect(reads.has("compositions/intro.html")).toBe(true);
+    expect(reads.has("compositions/take-24.html")).toBe(false);
+    await expect(row("intro").locator(".media-duration")).toBeEmpty();
+    await row("take-24").scrollIntoViewIfNeeded();
+    await expect(row("take-24").locator(".media-duration")).toHaveText("0:06");
+  } finally {
+    release.resolve();
+  }
+  await row("intro").scrollIntoViewIfNeeded();
+  await expect(row("intro")).toHaveAttribute("draggable", "true");
+});
+
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({
   page,
   request,

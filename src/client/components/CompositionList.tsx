@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { WarningCircle } from "@phosphor-icons/react";
 import { z } from "zod";
 import { frameTime } from "../../shared/timeline/apply";
-import { TimelineViewSchema } from "../../shared/timeline/schema";
+import { ProjectSummarySchema } from "../../shared/project";
 import { api, subscribeProjectEvents } from "../api";
 import { isTimelinePath } from "../../shared/sourcePaths";
 import {
@@ -96,13 +97,12 @@ export function useCompositions(projectId: string) {
   return paths;
 }
 
-/**
- * Each listed composition's length in seconds and when it was read, which makes the browser ask
- * for its picture again. Read when the list
- * opens, then again only for compositions a source change affects, and for the one just left.
- * The open composition's length is the editor's own timeline, so editing it reads nothing more.
- */
-function useLengths(projectId: string, paths: readonly string[]) {
+/** Read lengths near the viewport. The current timeline already has its length. */
+function useLengths(
+  projectId: string,
+  paths: readonly string[],
+  list: RefObject<HTMLUListElement | null>,
+) {
   const [read, setRead] = useState<
     ReadonlyMap<string, { seconds: number | null; at: number }>
   >(new Map());
@@ -112,70 +112,92 @@ function useLengths(projectId: string, paths: readonly string[]) {
       ? frameTime(state.view.timeline.duration, state.view.timeline.fps)
       : null,
   );
-  const listed = paths.join("\n");
-  /** Reads lengths and redraws pictures for the given compositions. */
-  const remeasure = useRef<(targets: readonly string[]) => void>(() => {});
-  // Leaving a composition: what was edited there while it was open is read now.
+  const refresh = useRef<(path: string) => void>(() => {});
   const left = useRef(openPath);
   useEffect(() => {
     const previous = left.current;
     left.current = openPath;
-    if (previous && previous !== openPath) remeasure.current([previous]);
+    if (previous && previous !== openPath) refresh.current(previous);
   }, [openPath]);
   useEffect(() => {
-    const closing = new AbortController();
-    const stale = new Set<string>();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const measure = (targets: readonly string[]) =>
-      Promise.all(
-        targets.map(async (path) => {
-          // A composition the engine cannot read is still listed, without a length.
-          const view = await api(
-            `/projects/${encodeURIComponent(projectId)}/timeline?composition=${encodeURIComponent(path)}`,
-            TimelineViewSchema,
-            { signal: closing.signal },
-          ).catch(() => null);
-          return [
-            path,
-            view && frameTime(view.timeline.duration, view.timeline.fps),
-          ] as const;
-        }),
-      ).then((lengths) => {
-        if (closing.signal.aborted) return;
-        setRead((current) => {
-          const next = new Map(current);
-          for (const [path, seconds] of lengths)
-            next.set(path, { seconds, at: Date.now() });
-          return next;
+    const visible = new Set<string>();
+    const stale = new Set(paths);
+    const pending = new Map<string, AbortController>();
+    const measure = (path: string) => {
+      if (
+        !visible.has(path) ||
+        path === useTimeline.getState().view?.composition ||
+        !stale.has(path)
+      )
+        return;
+      stale.delete(path);
+      const request = new AbortController();
+      pending.set(path, request);
+      // A composition the engine cannot read is still listed, without a length.
+      void api(
+        `/projects/${encodeURIComponent(projectId)}/summary?composition=${encodeURIComponent(path)}`,
+        ProjectSummarySchema,
+        { signal: request.signal },
+      )
+        .catch(() => null)
+        .then((summary) => {
+          if (request.signal.aborted) return;
+          pending.delete(path);
+          const length = { seconds: summary?.duration ?? null, at: Date.now() };
+          setRead((current) => new Map(current).set(path, length));
         });
-      });
-    remeasure.current = (targets) => void measure(targets);
-    const all = listed ? listed.split("\n") : [];
-    void measure(all);
+    };
+    const invalidate = (path: string) => {
+      pending.get(path)?.abort();
+      pending.delete(path);
+      stale.add(path);
+    };
+    refresh.current = (path) => {
+      invalidate(path);
+      measure(path);
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const path = entry.target.getAttribute("data-path");
+          if (!path) continue;
+          if (entry.isIntersecting) {
+            visible.add(path);
+            measure(path);
+          } else {
+            visible.delete(path);
+            if (pending.has(path)) invalidate(path);
+          }
+        }
+      },
+      { root: list.current, rootMargin: "80px 0px" },
+    );
+    for (const row of list.current?.querySelectorAll(".media-row") ?? [])
+      observer.observe(row);
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = subscribeProjectEvents(
       projectId,
       "file-change",
       (event) => {
         const change = FileChangeSchema.safeParse(JSON.parse(event.data));
         if (!change.success || !isHtml(change.data.path)) return;
-        for (const path of change.data.affectedCompositions ?? all)
-          if (all.includes(path)) stale.add(path);
+        for (const path of change.data.affectedCompositions ?? paths)
+          invalidate(path);
         clearTimeout(timer);
         timer = setTimeout(() => {
-          const targets = [...stale];
-          stale.clear();
-          // The open composition is read when it is left.
-          const shown = useTimeline.getState().composition;
-          void measure(targets.filter((path) => path !== shown));
+          for (const path of visible) measure(path);
         }, SETTLE_MS);
       },
     );
     return () => {
-      closing.abort();
+      observer.disconnect();
+      for (const entry of pending.values()) entry.abort();
       unsubscribe();
       clearTimeout(timer);
     };
-  }, [projectId, listed]);
+  }, [projectId, paths, list]);
   return (path: string) => {
     const known = read.get(path);
     return {
@@ -197,12 +219,12 @@ export function CompositionList({
   projectId: string;
   paths: readonly string[];
 }) {
-  const length = useLengths(projectId, paths);
+  const list = useRef<HTMLUListElement>(null);
+  const length = useLengths(projectId, paths, list);
   const open = useTimeline((state) => state.composition);
   const { lint } = useLint(projectId);
   const [focused, setFocused] = useState<string>();
   const [renaming, setRenaming] = useState<string>();
-  const list = useRef<HTMLUListElement>(null);
   /** A timeline renamed by keyboard, focused once the list shows its new name. */
   const focusNext = useRef<string>(undefined);
   const tabbable = paths.includes(focused ?? "") ? focused : paths[0];
