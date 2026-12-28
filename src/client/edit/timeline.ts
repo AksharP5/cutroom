@@ -19,6 +19,7 @@ import {
   TAB_ORIGIN_HEADER,
   TIMELINE_SAVE_ECHO_HEADER,
   CommandSchema,
+  CLIPBOARD_PROJECTS,
   ClipboardSchema,
   TimelineViewSchema,
 } from "../../shared/timeline/schema";
@@ -114,13 +115,15 @@ export const compositionName = (path: string) =>
     ? path
     : (path.split("/").at(-1) ?? path).replace(/\.html?$/i, "");
 
-const clipboards = new Map<string, readonly Clip[]>();
-type Clipboard = string | ReturnType<typeof pickKeyframes>;
+type Clipboard =
+  | (z.infer<typeof ClipboardSchema> & {
+      sourceId: string;
+      fps: Timeline["fps"];
+    })
+  | ReturnType<typeof pickKeyframes>;
 const clipboardByProject = new Map<string, Clipboard>();
-const clipboardSources = new Map<
-  string,
-  { id: string; fps: Timeline["fps"] }
->();
+// The edit queue only needs a snapshot while it is applying or replaying a paste.
+const clipboards = new Map<string, readonly Clip[]>();
 let clipboardTask = Promise.resolve();
 
 const HistoryTargetSchema = z.object({ id: z.string(), label: z.string() });
@@ -2721,9 +2724,16 @@ export function stepHistory(
   return run;
 }
 
+function keepClipboard(projectId: string, item: Clipboard) {
+  clipboardByProject.delete(projectId);
+  clipboardByProject.set(projectId, item);
+  if (clipboardByProject.size > CLIPBOARD_PROJECTS)
+    clipboardByProject.delete(clipboardByProject.keys().next().value!);
+}
+
 export function clipboardKind(projectId: string) {
   const item = clipboardByProject.get(projectId);
-  return typeof item === "string" ? "clips" : item ? "keyframes" : false;
+  return !item ? false : Array.isArray(item) ? "keyframes" : "clips";
 }
 
 /** Copy in press order, even if an earlier clip copy is still waiting on the server. */
@@ -2736,7 +2746,7 @@ export function copyKeyframes(
   const first = Math.min(...picked.map(({ frame }) => frame));
   const copied = picked.map((key) => ({ ...key, frame: key.frame - first }));
   clipboardTask = clipboardTask.then(() => {
-    clipboardByProject.set(projectId, copied);
+    keepClipboard(projectId, copied);
   });
 }
 
@@ -2833,10 +2843,9 @@ export function clipboardEdit(
           );
         });
         const keep = () => {
-          clipboards.set(copied.id, copied.clips);
-          clipboardByProject.set(projectId, copied.id);
-          clipboardSources.set(copied.id, {
-            id:
+          keepClipboard(projectId, {
+            ...copied,
+            sourceId:
               selection.anchor && selection.ids.has(selection.anchor)
                 ? selection.anchor
                 : clipIds[0]!,
@@ -2864,7 +2873,7 @@ export function clipboardEdit(
         return;
       }
       if (!stillOpen(composition)) return;
-      if (typeof item !== "string") {
+      if (Array.isArray(item)) {
         if (action !== "overwrite") {
           showKeyRefusal(
             projectId,
@@ -2930,21 +2939,14 @@ export function clipboardEdit(
         );
         return;
       }
-      const clipboardId = item;
       if (action === "attributes") {
-        const copied = clipboards.get(clipboardId);
-        const source = clipboardSources.get(clipboardId);
-        if (!copied || !source) return;
         let skippedSpeed = 0;
         let noChanges = false;
         const accepted = await edit(
           projectId,
           "Paste attributes",
           (timeline) => {
-            if (
-              timeline.fps.num * source.fps.den !==
-              source.fps.num * timeline.fps.den
-            )
+            if (!sameRate(timeline.fps, item.fps))
               throw new TimelineError(
                 "unsupported",
                 "Paste requires timelines with the same frame rate.",
@@ -2955,8 +2957,8 @@ export function clipboardEdit(
               );
             const result = pasteAttributes(
               timeline,
-              copied,
-              source.id,
+              item.clips,
+              item.sourceId,
               selection.ids,
             );
             skippedSpeed = result.skippedSpeed;
@@ -2977,10 +2979,11 @@ export function clipboardEdit(
         return;
       }
       let saved = () => {};
+      clipboards.set(item.id, item.clips);
       await edit(
         projectId,
         "Pasted clips",
-        () => [{ type: "paste", clipboardId, at, mode: action }],
+        () => [{ type: "paste", clipboardId: item.id, at, mode: action }],
         undefined,
         (timeline, _commands, origins) => {
           // The playhead stays at the end, so another paste goes after this one.
@@ -2997,7 +3000,10 @@ export function clipboardEdit(
         },
         undefined,
         { epoch, target: { frame: at } },
-      ).finally(() => saved());
+      ).finally(() => {
+        clipboards.delete(item.id);
+        saved();
+      });
     })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);

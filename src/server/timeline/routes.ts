@@ -88,6 +88,8 @@ import {
   TIMELINE_SAVE_ECHO_HEADER,
   TabOriginSchema,
   CommandBatchSchema,
+  CLIPBOARD_HISTORY,
+  CLIPBOARD_PROJECTS,
   CopyClipsSchema,
   emptyTimelineSettings,
   isAudioKind,
@@ -314,8 +316,6 @@ function moveNotes(
   return notesMoved;
 }
 
-/** Copies that can still be pasted. */
-const CLIPBOARDS_KEPT = 32;
 /** The fields a split or trim rewrites on the piece it leaves; the rest stay the clip's own. */
 const CUT_FIELDS = [
   "start",
@@ -2098,15 +2098,27 @@ export function createTimelineRoutes(
         throw new HttpError(409, "The timeline changed. Copy the clips again.");
       const clips = copyClips(current.parsed.timeline, input.clipIds);
       const id = crypto.randomUUID();
-      // Each copy holds its whole timeline, so old ones go.
-      for (const old of [...clipboards.keys()].slice(0, 1 - CLIPBOARDS_KEPT))
-        clipboards.delete(old);
       clipboards.set(id, {
         projectId: project.id,
         composition: canonicalProjectPath(input.composition),
         clipIds: clips.map((clip) => clip.id),
         parsed: current.parsed,
       });
+      // Each copy retains a whole composition. Keep recent IDs agents may still
+      // paste and the latest copy in each active project, even after a burst elsewhere.
+      if (clipboards.size > CLIPBOARD_HISTORY) {
+        const projects = new Set<string>();
+        let newer = 0;
+        for (const [key, { projectId }] of [...clipboards].reverse()) {
+          if (
+            newer >= CLIPBOARD_HISTORY &&
+            (projects.has(projectId) || projects.size >= CLIPBOARD_PROJECTS)
+          )
+            clipboards.delete(key);
+          projects.add(projectId);
+          newer++;
+        }
+      }
       return c.json({ id, clips });
     } catch (error) {
       return refused(c, error);

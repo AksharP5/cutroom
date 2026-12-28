@@ -19,6 +19,7 @@ import {
 import { applyAll } from "../src/shared/timeline/apply";
 import type { CommandInput, Timeline } from "../src/shared/timeline/schema";
 import {
+  CLIPBOARD_HISTORY,
   ClipboardSchema,
   CommandSchema,
   EDIT_HISTORY_HEADER,
@@ -2187,7 +2188,7 @@ for (const destination of ["new", "free", "partner"] as const) {
   });
 }
 
-test("MCP clipboard snapshots survive cuts and timeline switches, paste once, and refuse other projects", async () => {
+test("a cut survives a flurry of copies in another project and only pastes in its own timelines", async () => {
   const fixture = await timelineFixture();
   const { project } = fixture;
   const server = Bun.serve({
@@ -2282,6 +2283,20 @@ test("MCP clipboard snapshots survive cuts and timeline switches, paste once, an
       clipboardId: copy.id,
       at: 120,
     };
+    const another = await fixture.store.create({ name: "Other project" });
+    await addStarterClips(another);
+    const anotherView = TimelineViewSchema.parse(
+      await (await fixture.request(`/projects/${another.id}/timeline`)).json(),
+    );
+    const ids = [];
+    for (let i = 0; i <= CLIPBOARD_HISTORY; i++) {
+      const response = await fixture.request(
+        `/projects/${another.id}/timeline/copy`,
+        "POST",
+        { expectedRevision: anotherView.revision, clipIds: ["headline"] },
+      );
+      ids.push(ClipboardSchema.parse(await response.json()).id);
+    }
     const otherBefore = await read("scenes/other.html");
     const other = await edit("scenes/other.html", [paste]);
     expect(
@@ -2318,11 +2333,6 @@ test("MCP clipboard snapshots survive cuts and timeline switches, paste once, an
     ).toBe(true);
     const restored = await edit("index.html", [paste]);
     expect(restored.timeline.clips).toHaveLength(2);
-    const another = await fixture.store.create({ name: "Other project" });
-    await addStarterClips(another);
-    const anotherView = TimelineViewSchema.parse(
-      await (await fixture.request(`/projects/${another.id}/timeline`)).json(),
-    );
     const refused = await client.callTool({
       name: "timeline_edit",
       arguments: {
@@ -2336,6 +2346,13 @@ test("MCP clipboard snapshots survive cuts and timeline switches, paste once, an
     expect(JSON.stringify(refused)).toContain(
       "clipboard is unavailable in this project",
     );
+    const pasteThere = (clipboardId: string) =>
+      fixture.request(`/projects/${another.id}/commands`, "POST", {
+        expectedRevision: anotherView.revision,
+        commands: [{ type: "paste", clipboardId, at: 360 }],
+      });
+    expect((await pasteThere(ids[0]!)).status).toBe(422);
+    expect((await pasteThere(ids[1]!)).status).toBe(200);
   } finally {
     await client.close();
     await server.stop(true);
