@@ -206,6 +206,7 @@ type ScheduledSourceBase = {
   /** A routed element's first stage: unity except while `seekUnderDip` hides a seek. */
   dipNode?: GainNode;
   dipping?: boolean;
+  mutedUntilRescheduled?: boolean;
   /** Opens and closes a routed element's sound at its clip's edges, in context time. */
   gate?: {
     node: GainNode;
@@ -1570,6 +1571,17 @@ export class WebAudioTransport {
     );
   }
 
+  /** Keep pulling a muted clip. Disconnecting it or zeroing the element's own volume
+   * makes Chromium skip or repeat samples when the track comes back. */
+  mutePlaying(el: HTMLMediaElement): boolean {
+    if (el.paused || !this._ctx) return false;
+    const source = this._activeSources.find((s) => s.el === el);
+    if (!source || isBufferSource(source)) return false;
+    source.mutedUntilRescheduled = true;
+    this.silenceSource(source, this._ctx.currentTime);
+    return true;
+  }
+
   /** Drops what was scheduled for clips that do not sound yet, so they can be scheduled again. */
   releaseScheduled(els: ReadonlySet<HTMLMediaElement>): void {
     this._activeSources = this._activeSources.filter((source) => {
@@ -1605,7 +1617,8 @@ export class WebAudioTransport {
       const ctx = this._ctx;
       const pageGain = this._pageGain;
       // A mixer restart must not bypass a cut by routing the old element directly to the output.
-      if (!ctx || !pageGain || !keepsSounding || this._silenced.has(source.el)) return;
+      if (!ctx || !pageGain || !keepsSounding || source.mutedUntilRescheduled) return;
+      if (this._silenced.has(source.el)) return;
       const connect = () => {
         output.connect(pageGain);
         this._captureOut.set(source.el, "direct");
@@ -1630,23 +1643,28 @@ export class WebAudioTransport {
     this._silenced = els;
     if (!this._ctx || !els.size) return;
     const now = this._ctx.currentTime;
-    for (const { el, gainNode, gate, sourceKind, scheduledAt } of this._activeSources) {
-      if (!els.has(el) || before.has(el)) continue;
-      const { gain } = gainNode;
-      const level = gain.value;
-      // Cancel any queued fade-in. A future clip must never open on an obsolete edit.
-      gain.cancelScheduledValues(0);
-      if (
-        scheduledAt > now ||
-        (gate?.opensAt ?? 0) > now ||
-        (sourceKind === "media-element" && el.paused)
-      ) {
-        gain.setValueAtTime(0, now);
-        continue;
-      }
-      gain.setValueAtTime(level, now);
-      gain.linearRampToValueAtTime(0, now + EDIT_RELEASE_SECONDS);
+    for (const source of this._activeSources) {
+      if (!els.has(source.el) || before.has(source.el)) continue;
+      this.silenceSource(source, now);
     }
+  }
+
+  private silenceSource(source: ScheduledSource, now: number): void {
+    const { el, gainNode, gate, sourceKind, scheduledAt } = source;
+    const { gain } = gainNode;
+    const level = gain.value;
+    // Cancel any queued fade-in. A future clip must never open on an obsolete edit.
+    gain.cancelScheduledValues(0);
+    if (
+      scheduledAt > now ||
+      (gate?.opensAt ?? 0) > now ||
+      (sourceKind === "media-element" && el.paused)
+    ) {
+      gain.setValueAtTime(0, now);
+      return;
+    }
+    gain.setValueAtTime(level, now);
+    gain.linearRampToValueAtTime(0, now + EDIT_RELEASE_SECONDS);
   }
 
   /** Cutroom: a sound that starts anywhere in its file clicks unless it rises to its level. */
@@ -1684,7 +1702,7 @@ export class WebAudioTransport {
       try {
         if (source.sourceKind === "media-element" && Math.abs(source.el.volume - 1) > 1e-6)
           setRuntimeVolume(source.el, 1);
-        if (!this._silenced.has(el))
+        if (!source.mutedUntilRescheduled && !this._silenced.has(el))
           source.gainNode.gain.value = clampAudioGain(source.fades ? unfadedVolume : volume);
         source.clipGainNode.gain.value = clampAudioGain(clipGain);
       } catch (err) {

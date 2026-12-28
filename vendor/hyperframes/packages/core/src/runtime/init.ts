@@ -8096,8 +8096,10 @@ export function initSandboxRuntimeModular(): void {
         (el) => toggled.has(el) || (!followed(el) && !sounding.has(el)),
       ),
     );
+    for (const el of toggled)
+      if (isSilencedByHidden(el) && webAudio.mutePlaying(el)) due.delete(el);
     webAudio.releaseScheduled(due);
-    for (const el of toggled) if (isSilencedByHidden(el)) silenceRuntimeMedia(el);
+    for (const el of toggled) if (due.has(el) && isSilencedByHidden(el)) silenceRuntimeMedia(el);
     laterWebAudio.clips = laterWebAudio.clips.filter(({ el }) => !due.has(el) && el.isConnected);
     if (openWebAudio() && !state.nativeMediaSyncDisabled && !state.webAudioMediaDisabled)
       scheduleWebAudioFor([...due].filter(joinsWebAudio), webAudio.currentGeneration());
