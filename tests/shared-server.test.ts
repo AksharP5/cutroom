@@ -466,6 +466,43 @@ test("reopening the window replaces Codex once no turn uses it, so one process i
   expect(await processes()).toEqual({ started: 3, running: 1 });
 }, 30_000);
 
+test.each(["local agent", "HTTP client"])(
+  "a new %s arriving during the idle check can use the shared server",
+  async (client) => {
+    const checking = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    let connected = false;
+    const lifetime = createLifetime({
+      work: async () => {
+        checking.resolve();
+        await resume.promise;
+        return idle;
+      },
+      connected: () => connected,
+      quietMs: () => 0,
+      close: () => {},
+    });
+    const hold = () =>
+      lifetime.control(new Request("http://local/connect", { method: "POST" }));
+    try {
+      const previous = await hold();
+      await previous?.body?.cancel();
+      await checking.promise;
+      if (client === "local agent") expect((await hold())?.status).toBe(200);
+      else connected = true;
+      const incoming = lifetime.admit(
+        new Request("http://local/edit", { method: "POST" }),
+        () => new Response("saved"),
+      );
+      resume.resolve();
+      expect(await (await incoming).text()).toBe("saved");
+    } finally {
+      resume.resolve();
+      lifetime.close();
+    }
+  },
+);
+
 test("work keeps the server up and is named to whoever asks it to stop", async () => {
   let work = { ...idle, exporting: true, transcribing: true };
   let closed = 0;

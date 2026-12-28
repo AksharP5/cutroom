@@ -2,7 +2,9 @@ import { z } from "zod";
 import { describeWork } from "../shared/activeWork";
 import type { ActiveWork } from "../shared/activeWork";
 import { ROOT_HEADER } from "../local/server";
-import type { StopRefusal } from "../local/server";
+import type { LocalClient, StopRefusal } from "../local/server";
+
+type StopSource = LocalClient | "idle";
 
 /** Marks an answer from a server that is starting or closing, so nothing the request asked for ran. */
 export const UNAVAILABLE_HEADER = "x-cutroom-unavailable";
@@ -51,21 +53,28 @@ export function createLifetime(options: {
     options.close();
   }
 
-  async function decide(fromWindow: boolean): Promise<StopRefusal | undefined> {
+  const connected = () => clients.size > 0 || options.connected();
+
+  async function decide(source: StopSource): Promise<StopRefusal | undefined> {
     const work = { ...(await options.work()), changing: changing > 0 };
+    // A new client can arrive while we check for unfinished work.
+    if (source === "idle" && connected()) {
+      quietSince = Date.now();
+      return;
+    }
     const windowOpen =
-      !fromWindow && [...clients.values()].some(({ window }) => window);
+      source !== "window" && [...clients.values()].some(({ window }) => window);
     if (describeWork(work) || windowOpen) return { work, windowOpen };
     close();
   }
 
   /** Answers why the server stays up, or undefined once it is stopping. */
-  async function stop(fromWindow: boolean) {
+  async function stop(source: StopSource) {
     const deadline = Date.now() + DRAIN_MS;
     while (changing && Date.now() < deadline) await Bun.sleep(20);
     // Requests wait for the answer, so nothing can start between the check and the stop.
     while (deciding) await deciding;
-    deciding = decide(fromWindow).finally(() => (deciding = undefined));
+    deciding = decide(source).finally(() => (deciding = undefined));
     return deciding;
   }
 
@@ -73,7 +82,7 @@ export function createLifetime(options: {
   async function check() {
     const quiet = options.quietMs();
     if (quiet === undefined || checking || closing) return;
-    if (clients.size || options.connected()) {
+    if (connected()) {
       quietSince = Date.now();
       return;
     }
@@ -81,7 +90,7 @@ export function createLifetime(options: {
       return;
     checking = true;
     try {
-      if (await stop(false)) quietSince = Date.now();
+      if (await stop("idle")) quietSince = Date.now();
     } finally {
       checking = false;
     }
@@ -145,7 +154,9 @@ export function createLifetime(options: {
         return connect(window);
       }
       if (pathname !== "/stop") return undefined;
-      const refusal = closing ? undefined : await stop(window);
+      const refusal = closing
+        ? undefined
+        : await stop(window ? "window" : "agent");
       return refusal
         ? Response.json(refusal, { status: 409 })
         : new Response(null, { status: 202 });
