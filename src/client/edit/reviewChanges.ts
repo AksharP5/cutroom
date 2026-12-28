@@ -112,7 +112,9 @@ export function useInspectorChanges(
   return useDetails(
     projectId,
     visible && !failed,
-    JSON.stringify({ view: "inspector", clipIds }),
+    JSON.stringify(
+      clipIds ? { view: "inspector", clipIds } : { view: "overview" },
+    ),
     InspectorChangesSchema,
   );
 }

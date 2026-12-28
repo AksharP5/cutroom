@@ -294,6 +294,27 @@ test("an unlabelled agent edit is named from its commands, and unaccepted agent 
         (edit) => edit.clipId === "title" && edit.by === "agent",
       ),
     ).toBe(true);
+    // The overview keeps the owner's entire batch together without sending
+    // either of the agent's changes. Selecting the title still shows both.
+    const overview = await request(`${path}/timeline/changes`, "POST", {
+      view: "overview",
+    });
+    expect(await overview.json()).toEqual({
+      rows: [expect.objectContaining({ by: "human" })],
+    });
+    const selected = await request(`${path}/timeline/changes`, "POST", {
+      view: "inspector",
+      clipIds: ["title"],
+    });
+    expect(await selected.json()).toEqual({
+      rows: [
+        expect.objectContaining({ by: "agent", label: "Set opacity to 50%" }),
+        expect.objectContaining({
+          by: "agent",
+          label: "Trimmed end to 00:00:02:00",
+        }),
+      ],
+    });
   } finally {
     await fixture.close();
   }
