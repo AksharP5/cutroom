@@ -21,6 +21,8 @@ import { previewTransitionCss } from "../timeline/transitions";
 import { TimelineError } from "../../shared/timeline/apply";
 import { gradeDefaults, mergeGrade } from "../../shared/timeline/grade";
 import { canonicalText } from "../../shared/timeline/schema";
+import { SOFTWARE_RENDERER, smpte170mFilter } from "../../shared/videoColour";
+import { useFreezeExportSources } from "./freezeSources";
 import { servedTiming, snappedPreviewWindow } from "./previewTiming";
 import { PREVIEW_FRAME_TIMEOUT } from "../../shared/preview";
 import type {
@@ -294,6 +296,8 @@ function installPreviewBridge(
    * gain stage's ceiling, which a fader set in place must stay under.
    */
   [minRate, maxRate, maxGain]: [number, number, number],
+  softwareRenderer: RegExp,
+  canvasColourFilter: string,
   texts: [string, string[]][],
   initialTiming:
     | (Pick<
@@ -393,7 +397,9 @@ function installPreviewBridge(
           (name === "data-hf-preview-seek-hold" ||
             name === "data-cutroom-media-corrections")) ||
         (element.tagName === "VIDEO" &&
-          (name === "data-cutroom-held" || name === "data-cutroom-flow")) ||
+          (name === "data-cutroom-held" ||
+            name === "data-cutroom-flow" ||
+            name === "data-cutroom-sd")) ||
         name === "data-cutroom-offline" ||
         name === "data-hf-upcoming" ||
         (element instanceof HTMLMediaElement && name === "preload") ||
@@ -3953,6 +3959,7 @@ function installPreviewBridge(
   };
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
+    `:where(video[data-cutroom-sd]) { filter: ${canvasColourFilter}; }` +
     // Keep Chromium painting the video beneath the still. A hidden video can report
     // a decoded frame before its layer is ready to take over on Play. One pixel is enough, and
     // blending the whole masked video on a computer without a GPU would delay that frame.
@@ -4053,6 +4060,52 @@ function installPreviewBridge(
       throw error;
     }
   };
+  // Chromium converts the primaries of a native video layer only with hardware compositing.
+  const compositing = new URL(location.href).searchParams.get("cutroom-gpu");
+  let managedPlayback = compositing === null ? undefined : compositing === "1";
+  const managedNativeVideo = () => {
+    if (managedPlayback !== undefined) return managedPlayback;
+    // Outside the desktop app only check when a native video needs a colour conversion.
+    const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    managedPlayback =
+      !!gl &&
+      !!info &&
+      !softwareRenderer.test(
+        String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)),
+      );
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return managedPlayback;
+  };
+  // A software video layer does not perform the primaries conversion of a
+  // hardware one. Keep the colour of its live picture in step with its hold.
+  const nativeColour = (event: Event) => {
+    const video = event.target;
+    if (!(video instanceof HTMLVideoElement)) return;
+    if (video.readyState < 2) {
+      video.removeAttribute("data-cutroom-sd");
+      return;
+    }
+    if (managedPlayback || !video.videoWidth) return;
+    let frame: VideoFrame;
+    try {
+      frame = new VideoFrame(video);
+    } catch (error) {
+      if (
+        error instanceof DOMException &&
+        (error.name === "InvalidStateError" || error.name === "SecurityError")
+      )
+        return;
+      throw error;
+    }
+    const sd = frame.colorSpace.primaries === "smpte170m";
+    frame.close();
+    video.toggleAttribute("data-cutroom-sd", sd && !managedNativeVideo());
+  };
+  if (!capturePage && !managedPlayback) {
+    for (const type of ["loadeddata", "emptied"])
+      document.addEventListener(type, nativeColour, true);
+  }
   /** Draws `frame` in place of `video`; the hold then owns the frame. */
   const showHold = (
     video: HTMLVideoElement,
@@ -4076,6 +4129,9 @@ function installPreviewBridge(
       const fixed: Record<string, string> = {
         "pointer-events": "none",
         ...(positioned ? { right: "auto", bottom: "auto" } : {}),
+        // The hold converts its decoded frame before it is scaled. Copying
+        // the live video's fallback filter would convert it again after scaling.
+        ...(style.filter === canvasColourFilter ? { filter: "none" } : {}),
       };
       // Writing only what changed keeps a scrub's redraws free of style invalidation.
       for (const name of style) {
@@ -4141,6 +4197,10 @@ function installPreviewBridge(
         throw new Error("The preview could not hold the video frame.");
       if (!drawn) {
         if (!proxy) context.clearRect(0, 0, canvas.width, canvas.height);
+        context.filter =
+          frame.colorSpace.primaries === "smpte170m"
+            ? canvasColourFilter
+            : "none";
         context.drawImage(frame, 0, 0, canvas.width, canvas.height);
       }
       if (video.nextElementSibling !== canvas) video.after(canvas);
@@ -8634,6 +8694,7 @@ export function previewDocument(
   /** Whether the page's scenes were inlined, or are left for the runtime to fetch. */
   bundled = true,
 ) {
+  html = useFreezeExportSources(html);
   if (!html.includes("data-hf-cutroom-clip-id="))
     html = withPreviewClipIdentities(html);
   const document = parse(html, { sourceCodeLocationInfo: true });
@@ -8758,6 +8819,7 @@ export function previewDocument(
       : null;
   // Escape '<' so authored words cannot terminate the bridge's script element.
   const args = JSON.stringify([
+    smpte170mFilter,
     sourceTexts,
     timing && {
       ...timing,
@@ -8789,7 +8851,7 @@ export function previewDocument(
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
   const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
-  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${mergeGrade.toString()}, ${JSON.stringify(gradeDefaults)}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ...${args});</script>`;
+  const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${mergeGrade.toString()}, ${JSON.stringify(gradeDefaults)}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ${SOFTWARE_RENDERER}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
   return {

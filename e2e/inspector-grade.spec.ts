@@ -12,7 +12,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { GradeSchema } from "../src/shared/timeline/grade";
 import type { GradeEdit } from "../src/shared/timeline/grade";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
-import { expect, test } from "./fixtures";
+import { expect, sdColourFilter, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
 import { waitForPreview } from "./preview-ready";
 import { historyStep, openMenuGroup } from "./menus";
@@ -2183,6 +2183,7 @@ test("hue curves change the selected hue in the viewer and save by channel", asy
 }, info) => {
   const { project, steps, grade } = await gradeProject(request, [
     "drawbox=x=0:y=0:w=iw:h=ih:color=lime:t=fill",
+    sdColourFilter,
   ]);
   await page.goto(`/#project/${project.id}`);
   await waitForPreview(page, { timing: true });

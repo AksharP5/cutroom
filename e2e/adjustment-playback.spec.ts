@@ -105,7 +105,7 @@ test("a look that starts during playback grades the footage and the photo under 
     `<div id="look" class="clip" data-cutroom-adjustment data-start="1" data-duration="2" data-track-index="2" data-color-grading='{"adjust":{"exposure":-1}}'></div>`,
   );
   const greens = await record(page, () => playThrough(page));
-  // The look halves the footage's green from 75 to 38, and the photo's from 207 to 104.
+  // Both the footage and the photo should darken under the look.
   const graded = greens.filter(({ footage }) => footage < 55);
   expect(graded.length).toBeGreaterThan(20);
   expect(graded.filter(({ photo }) => Math.abs(photo - 104) > 4)).toEqual([]);
@@ -129,11 +129,14 @@ test("the picture never goes blank as looks start, overlap and end, or during an
   const played = await record(page, () => playThrough(page));
   expect(played.length).toBeGreaterThan(40);
   expect(played.filter(blank)).toEqual([]);
-  // One look halves the footage's green from 75 to 38, and two make it 19.
+  // Untagged SD red has 80 green after conversion. A missing conversion adds a
+  // flash of 75 at the handoff. The grade rounds by one level across GPUs.
   const greens = played
     .map(({ footage }) => footage)
     .filter((green, index, all) => index === 0 || green !== all[index - 1]);
-  expect(greens).toEqual([75, 38, 19, 38, 75]);
+  expect(greens).toHaveLength(5);
+  for (const [index, value] of [80, 38, 19, 38, 80].entries())
+    expect(Math.abs(greens[index]! - value)).toBeLessThanOrEqual(1);
 
   const stepped = await record(page, async () => {
     for (const key of ["ArrowLeft", "ArrowLeft", "ArrowRight"]) {

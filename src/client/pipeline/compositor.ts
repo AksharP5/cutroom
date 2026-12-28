@@ -1,7 +1,12 @@
 import { GRADE_CACHE_SIZE } from "./grades";
 import type { GradeTexture } from "./grades";
 import type { vignetteParameters } from "../../shared/timeline/grade";
-import { usesPreviewColourMatrix } from "../../shared/videoColour";
+import {
+  SOFTWARE_RENDERER,
+  smpte170mFilter,
+  smpte170mToSrgb,
+  usesPreviewColourMatrix,
+} from "../../shared/videoColour";
 import { BLEND_NAMES } from "../../shared/timeline/elementStyle";
 import type { BlendMode } from "../../shared/timeline/elementStyle";
 import { maskPixels } from "../../shared/timeline/mask";
@@ -399,6 +404,7 @@ uniform sampler2D luma;
 uniform sampler2D cb;
 uniform sampler2D cr;
 uniform bool planes;
+uniform bool smpte170m;
 uniform mat3 toRgb;
 uniform vec3 offset;
 uniform vec4 content;
@@ -413,6 +419,13 @@ uniform sampler2D matte;
 uniform sampler2D backdrop;
 out vec4 colour;
 ${BLEND}
+// Canvas and exported video use sRGB's transfer curve. Convert primaries in linear light.
+vec3 toSrgb(vec3 rgb) {
+  vec3 linear = mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, rgb));
+  // The matrix rows are GLSL columns, so multiply from the left.
+  linear = clamp(linear * mat3(${smpte170mToSrgb.flat().join(", ")}), 0.0, 1.0);
+  return mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, linear));
+}
 vec3 rgbAt(ivec2 texel) {
   texel = clamp(texel, ivec2(0), textureSize(luma, 0) - 1);
   vec3 ycbcr = vec3(
@@ -499,6 +512,7 @@ void main() {
       f.y
     );
   }
+  if (smpte170m) rgb = toSrgb(rgb);
   if (gradeGrid.x > 0.0) rgb = texture(grade, rgb * gradeGrid.x + gradeGrid.y).rgb;
   rgb = darkenEdges(rgb, at, view);
   if (showMatte) {
@@ -695,6 +709,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       opacity: uniform("opacity"),
       brightness: uniform("brightness"),
       planes: uniform("planes"),
+      smpte170m: uniform("smpte170m"),
       toRgb: uniform("toRgb"),
       offset: uniform("offset"),
       gradeGrid: uniform("gradeGrid"),
@@ -1188,6 +1203,11 @@ export function createCompositor(canvas: HTMLCanvasElement) {
     }
     gl.uniform1f(pass.opacity, layer.opacity);
     gl.uniform1f(pass.brightness, layer.brightness);
+    // ProRes cutouts retain their source primaries through the alpha merge.
+    gl.uniform1i(
+      pass.smpte170m,
+      !matte && layer.frame.colorSpace.primaries === "smpte170m" ? 1 : 0,
+    );
     if (copied) {
       gl.uniform1i(pass.planes, 1);
       gl.uniformMatrix3fv(pass.toRgb, false, copied.convert.matrix);
@@ -1284,6 +1304,11 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       if (target.width !== columns || target.height !== rows)
         [target.width, target.height] = [columns, rows];
       context.putImageData(pixels, 0, 0);
+      // Apply this to the pixels so the scopes read the colours on screen.
+      if (layer.frame.colorSpace.primaries === "smpte170m") {
+        context.filter = smpte170mFilter;
+        context.drawImage(target, 0, 0);
+      }
       return true;
     },
     /**
@@ -1394,7 +1419,7 @@ export function createCompositor(canvas: HTMLCanvasElement) {
       if (software !== undefined) return software;
       if (compiling()) return false;
       const named = gl.getExtension("WEBGL_debug_renderer_info");
-      software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(
+      software = SOFTWARE_RENDERER.test(
         String(gl.getParameter(named?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)),
       );
       return software;

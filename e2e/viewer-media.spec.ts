@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { hurryDeadlines } from "./deadlines";
-import { expect, test } from "./fixtures";
+import { expect, sdColourTags, test } from "./fixtures";
 import { waitForPreview } from "./preview-ready";
 
 declare global {
@@ -56,6 +56,7 @@ async function openMedia(
     "lavfi",
     "-i",
     "sine=frequency=440:duration=12",
+    ...sdColourTags,
     "-c:v",
     "libx264",
     "-preset",

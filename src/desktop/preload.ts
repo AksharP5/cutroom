@@ -5,6 +5,9 @@ import type { MediaImportResult } from "../shared/media";
 import type { DesktopUpdateState, RestartResult } from "./updater";
 
 contextBridge.exposeInMainWorld("cutroomDesktop", {
+  gpuCompositing: (["0", "1"] as const).find((flag) =>
+    process.argv.includes(`--cutroom-gpu=${flag}`),
+  ),
   async importMedia(
     id: string,
     projectId: string,

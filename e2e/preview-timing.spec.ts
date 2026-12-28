@@ -428,6 +428,7 @@ function copiedStructure(
   for (const video of copy.querySelectorAll("video")) {
     video.removeAttribute("data-cutroom-held");
     video.removeAttribute("data-cutroom-flow");
+    video.removeAttribute("data-cutroom-sd");
   }
   for (const media of copy.querySelectorAll("video, audio"))
     media.setAttribute("preload", "none");
@@ -453,7 +454,7 @@ function copiedStructure(
 }
 
 /** Markup each of the structure string's rules and escapes meets. */
-const structureEdges = `<div id="edges" data-z="2" data-a='a & "b" <c> \u00a0d'>text & <b>bold</b> < > \u00a0 end<!-- note --><br><img alt="x"><input value="v"><svg viewBox="0 0 10 10" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#lg"></use><linearGradient id="lg"></linearGradient></svg><template><span data-z="1" data-a="2">in &amp; out</span><video data-cutroom-held=""></video><template><i data-b="1" data-a="2"></i></template></template><style>a > b & c {}</style><script type="text/plain">if (a < b && c > d) {}</script><textarea>x < y</textarea><noscript><b>no & script</b></noscript><hf-audio-group id="fader" data-volume="0.5"></hf-audio-group><hf-audio-group id="automated" data-automation="[]" data-volume="0.5"></hf-audio-group><hf-audio-group id="loud" data-volume="40"></hf-audio-group><hf-audio-group id="track" data-cutroom-track="1" data-volume="9"></hf-audio-group><video id="held" data-cutroom-held="" data-cutroom-flow="" preload="auto"></video><audio id="quiet"></audio><div data-cutroom-edit-frame=""><span>gone</span></div><canvas data-hf-color-grading-canvas="true" id="__hf_color_grading_held"></canvas><div id="omitted"><span>gone too</span></div></div>`;
+const structureEdges = `<div id="edges" data-z="2" data-a='a & "b" <c> \u00a0d'>text & <b>bold</b> < > \u00a0 end<!-- note --><br><img alt="x"><input value="v"><svg viewBox="0 0 10 10" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#lg"></use><linearGradient id="lg"></linearGradient></svg><template><span data-z="1" data-a="2">in &amp; out</span><video data-cutroom-held=""></video><template><i data-b="1" data-a="2"></i></template></template><style>a > b & c {}</style><script type="text/plain">if (a < b && c > d) {}</script><textarea>x < y</textarea><noscript><b>no & script</b></noscript><hf-audio-group id="fader" data-volume="0.5"></hf-audio-group><hf-audio-group id="automated" data-automation="[]" data-volume="0.5"></hf-audio-group><hf-audio-group id="loud" data-volume="40"></hf-audio-group><hf-audio-group id="track" data-cutroom-track="1" data-volume="9"></hf-audio-group><video id="held" data-cutroom-held="" data-cutroom-flow="" data-cutroom-sd="" preload="auto"></video><audio id="quiet"></audio><div data-cutroom-edit-frame=""><span>gone</span></div><canvas data-hf-color-grading-canvas="true" id="__hf_color_grading_held"></canvas><div id="omitted"><span>gone too</span></div></div>`;
 
 async function seek(page: Page, frame: number) {
   await page.getByRole("button", { name: /^Current time/ }).click();

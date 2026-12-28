@@ -24,7 +24,7 @@ import type { CommandInput } from "../src/shared/timeline/schema";
 import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import { defaultTitle } from "../src/shared/timeline/title";
 import { capture } from "./capture";
-import { expect, test } from "./fixtures";
+import { expect, sdColourTags, test } from "./fixtures";
 import { readTimeline, timelinePick } from "./timeline-picks";
 
 test.use({ trace: "off" });
@@ -402,6 +402,7 @@ test("replacing open footage updates the paused picture and subsequent seeks", a
     await promisify(execFile)("ffmpeg", [
       ...["-v", "error", "-f", "lavfi", "-i"],
       source,
+      ...sdColourTags,
       ...["-c:v", "libx264", "-movflags", "+faststart"],
       path,
     ]);

@@ -17,30 +17,26 @@ const colours: Rgb[] = [
   [192, 128, 96],
 ];
 // Chromium's colour-managed drawing of each source, as in tests/export-colour.test.ts.
-// BT.709 draws the bars unchanged. SMPTE 170M also converts the narrower gamut to sRGB, which
-// the playing video does; the paused picture is a canvas copy that Chromium leaves unconverted.
+// Pausing copies a VideoFrame to a canvas. Its colours should still match native playback.
 const sources = [
   {
     name: "BT.709 1280x720",
     size: [1280, 720],
     encode:
       "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
-    expected: { paused: colours, playing: colours },
+    expected: colours,
   },
   {
     name: "SMPTE 170M 640x360",
     size: [640, 360],
     encode:
       "scale=out_color_matrix=bt601:out_range=tv,format=yuv420p,setparams=colorspace=smpte170m:color_primaries=smpte170m:color_trc=smpte170m:range=tv",
-    expected: {
-      paused: colours,
-      playing: [
-        [248, 36, 0],
-        [63, 251, 0],
-        [26, 34, 254],
-        [187, 128, 93],
-      ] satisfies Rgb[],
-    },
+    expected: [
+      [248, 36, 0],
+      [63, 251, 0],
+      [26, 34, 254],
+      [187, 128, 93],
+    ] satisfies Rgb[],
   },
 ] as const;
 // 4:2:0 encoding and Chromium's rounding move flat bars by up to 3. The fault this guards
@@ -220,7 +216,7 @@ try {
       ["paused", paused],
       ["playing", playing],
     ] as const) {
-      const expected = source.expected[state];
+      const expected = source.expected;
       const worst = Math.max(
         ...drawn.flatMap((rgb, at) =>
           rgb.map((v, c) => Math.abs(v - expected[at][c])),

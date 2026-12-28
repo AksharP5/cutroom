@@ -267,7 +267,7 @@ async function renderMp4(
   const render = await request.post(`/api/projects/${id}/export`, {
     data: {
       filename: basename(path),
-      quality: "draft",
+      quality: "high",
       range: "timeline",
       gpu: false,
       ...(fps ? { fps } : {}),
@@ -524,6 +524,15 @@ test("original and reused frozen swatches match video in preview and both export
     await renderMp4(request, project.id, path, fps);
     for (const [i, [source]] of sources.entries()) {
       const expected = await exportedSwatches(reference, i + 0.5);
+      const shown = previewReference[i]!.swatches;
+      expect(
+        Math.max(
+          ...shown.map((value, channel) =>
+            Math.abs(value - expected[channel]!),
+          ),
+        ),
+        `${mode} ${source}: viewer ${shown}, MP4 ${expected}`,
+      ).toBeLessThanOrEqual(8);
       const samples = [];
       for (const offset of [0.25, 1, 1.5, 2.75]) {
         const pixels = await exportedSwatches(path, i * 3 + offset);
