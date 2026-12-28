@@ -5207,8 +5207,8 @@ test("Paste Attributes replaces the animation tracks and skips speed ramps on ei
   }
 });
 
-test("Paste Attributes fits a long linked interview in one edit and replaces old corrections", () => {
-  const shots = Array.from({ length: 550 }, (_, i) => {
+test("Paste Attributes retimes a long linked interview and replaces its corrections in one edit", () => {
+  const shots = Array.from({ length: 1_002 }, (_, i) => {
     const link = String(i);
     return [
       clip(`v${i}`, 0, i * 90, 90, {
@@ -5218,15 +5218,20 @@ test("Paste Attributes fits a long linked interview in one edit and replaces old
       clip(`a${i}`, 1, i * 90, 90, { link, kind: "audio", hasAudio: true }),
     ];
   }).flat();
-  const state = timeline(shots);
+  const state = run(
+    { ...timeline(shots), duration: 90_180 },
+    { type: "setMarker", id: "last", frame: 90_090, duration: 90 },
+  );
   const source = clip("camera", 0, 0, 90, {
     link: "source",
+    playbackRate: 2,
     scaleX: 1.25,
     scaleY: 1.25,
     grade: { adjust: { saturation: 0.5 } },
   });
   const voice = clip("mic", 1, 0, 90, {
     link: "source",
+    playbackRate: 2,
     kind: "audio",
     hasAudio: true,
     volume: 0.5,
@@ -5245,6 +5250,12 @@ test("Paste Attributes fits a long linked interview in one edit and replaces old
     commands,
   });
   const pasted = applyAll(state, batch.commands);
+  expect(pasted.duration).toBe(45_135);
+  expect(pasted.markers).toMatchObject([{ frame: 45_090, duration: 45 }]);
+  expect(pasted.clips.filter((c) => c.link === "1001")).toMatchObject([
+    { id: "v1001", start: 45_090, duration: 45, playbackRate: 2 },
+    { id: "a1001", start: 45_090, duration: 45, playbackRate: 2 },
+  ]);
   expect(
     pasted.clips.filter(
       (c) =>
@@ -5252,16 +5263,43 @@ test("Paste Attributes fits a long linked interview in one edit and replaces old
         c.scaleX === 1.25 &&
         c.grade?.adjust?.saturation === 0.5,
     ),
-  ).toHaveLength(549);
+  ).toHaveLength(1_001);
   expect(
     pasted.clips.filter((c) => c.kind === "audio" && c.volume === 0.5),
-  ).toHaveLength(549);
+  ).toHaveLength(1_001);
   expect(
     pasted.clips.some((c) => c.grade?.adjust?.contrast !== undefined),
   ).toBe(false);
   expect(pasted.clips.filter((c) => !selected.has(c.id))).toEqual(
     shots.slice(0, 2),
   );
+});
+
+test("setting several speeds keeps ripple warnings when a shot has no linked sound", () => {
+  const state = timeline([
+    clip("first", 0, 0, 30, { link: "first" }),
+    clip("quiet", 0, 30, 30),
+    clip("last", 0, 60, 30, { link: "last" }),
+    clip("intro", 1, 0, 30, { kind: "audio", link: "first" }),
+    clip("outro", 1, 60, 30, { kind: "audio", link: "last" }),
+  ]);
+  const command = CommandSchema.parse({
+    type: "setPlaybackRate",
+    clipIds: ["first", "intro", "quiet"],
+    playbackRate: 0.5,
+  });
+  const gaps: [number, number][] = [];
+  const after = applyAll(state, [command], {
+    onRippleGap: (track, _name, frames) => gaps.push([track, frames]),
+  });
+  expect(gaps).toEqual([[1, 30]]);
+  expect(positions(after)).toEqual({
+    first: [0, 0, 60],
+    intro: [1, 0, 60],
+    quiet: [0, 60, 60],
+    last: [0, 120, 30],
+    outro: [1, 120, 30],
+  });
 });
 
 test("Paste Attributes copies masks to footage and only the blend mode to titles", () => {

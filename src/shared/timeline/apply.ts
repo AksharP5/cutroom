@@ -691,7 +691,29 @@ function applyIn(timeline: Timeline, command: Command, batch: Batch) {
   batch.before ??= timeline;
   const state = syncBatchState(timeline, batch);
   const offset = batch.ripples.length;
-  let next = run(timeline, command, batch, state);
+  let next: Timeline;
+  if (command.type === "setPlaybackRate") {
+    const selected = new Map<string | Clip, Clip>();
+    for (const id of command.clipIds) {
+      const clip = state.byId.get(id);
+      if (!clip) throw new TimelineError("not_found", `No clip has id ${id}.`);
+      const key = clip.link ?? clip;
+      if (!selected.has(key)) selected.set(key, clip);
+    }
+    const { playbackRate } = command;
+    const retimed = retimeSequence(timeline, selected, playbackRate, batch);
+    if (!retimed) {
+      let current = timeline;
+      for (const { id } of selected.values())
+        current = applyIn(
+          current,
+          { type: "setTiming", clipId: id, playbackRate },
+          batch,
+        );
+      return current;
+    }
+    next = retimed;
+  } else next = run(timeline, command, batch, state);
   if (next === timeline) return timeline;
   if (offset !== batch.ripples.length) {
     batch.allRipples.push(...batch.ripples.slice(offset));
@@ -1281,9 +1303,289 @@ function editClip(clip: Clip, command: ClipChanges, fps: Fps): Clip {
     : replaceKeyframes(edited, command.keyframes);
 }
 
+function retimeGroup(
+  target: Clip,
+  targets: readonly Clip[],
+  command: Pick<
+    Extract<Command, { type: "setTiming" }>,
+    "playbackRate" | "mediaStart"
+  >,
+  fps: Fps,
+) {
+  for (const clip of targets) {
+    if (clip.mediaStart === null)
+      throw new TimelineError(
+        "unsupported",
+        `Clip ${clip.id} has no source timing.`,
+      );
+    if (command.playbackRate !== undefined && readClipSource(clip).lane)
+      throw new TimelineError(
+        "unsupported",
+        `Clip ${clip.id} has a speed ramp. Change it with setSpeed.`,
+      );
+    if (
+      takesSpeed(clip) ||
+      command.playbackRate === undefined ||
+      command.playbackRate === clip.playbackRate
+    )
+      continue;
+    if (command.playbackRate !== 1) throw compositionSpeed(clip);
+    // A reset that shortens the clip would ripple-cut what plays beside it.
+    if (clip.playbackRate < 1)
+      throw new TimelineError(
+        "unsupported",
+        `Resetting composition ${clip.id} to 100% would shorten it and cut the clips beside it. Trim it to the length you want instead.`,
+      );
+  }
+  const groupStart = Math.min(...targets.map(({ start }) => start));
+  const rate = command.playbackRate ?? target.playbackRate;
+  const startFor = (clip: Clip) =>
+    targets.length === 1 ||
+    command.playbackRate === undefined ||
+    command.playbackRate === clip.playbackRate
+      ? clip.start
+      : groupStart +
+        Math.max(
+          0,
+          retimedFrames(
+            clip.start - groupStart,
+            clip.playbackRate,
+            command.playbackRate,
+            clip.speedSpan?.phase ?? 0,
+          ),
+        );
+  const selected = readClipSource(target);
+  const selectedStart = frames(target.start, fps);
+  const previousMap = selected.lane
+    ? null
+    : decode(selected.stored, target.playbackRate, selectedStart, fps);
+  const anchor = frames(
+    command.playbackRate !== undefined && command.mediaStart === undefined
+      ? groupStart
+      : startFor(target),
+    fps,
+  );
+  const editedMap =
+    previousMap &&
+    decode(
+      command.mediaStart === undefined
+        ? encode(previousMap, target.playbackRate, anchor, fps)
+        : { mediaStart: Number(attrMicros(command.mediaStart)) },
+      rate,
+      anchor,
+      fps,
+    );
+  const sourceShift =
+    command.mediaStart === undefined
+      ? 0
+      : command.mediaStart - target.mediaStart!;
+  return new Map(
+    targets.map((clip) => {
+      const playbackRate = command.playbackRate ?? clip.playbackRate;
+      const speedChanged = playbackRate !== clip.playbackRate;
+      const head = clip.start - groupStart;
+      const span = clip.speedSpan ?? {
+        frames: clip.duration,
+        rate: clip.playbackRate,
+        phase: 0,
+      };
+      const phase = targets.length === 1 ? 0 : span.phase;
+      const source = readClipSource(clip);
+      const current =
+        previousMap && !source.lane && clip.playbackRate === target.playbackRate
+          ? clip === target
+            ? previousMap
+            : decode(
+                source.stored,
+                clip.playbackRate,
+                frames(clip.start, fps),
+                fps,
+              )
+          : null;
+      const sharesMap =
+        current &&
+        previousMap &&
+        current.c === previousMap.c &&
+        current.zero === previousMap.zero;
+      // Independently aligned partners keep their phase when their head rounds to a frame.
+      const oldOffset = frameTime(head, fps) * clip.playbackRate;
+      const mediaStart = clip.mediaStart! + sourceShift;
+      let start = startFor(clip);
+      let rounding =
+        frameTime(start - groupStart, fps) * playbackRate - oldOffset;
+      if (
+        speedChanged &&
+        !sharesMap &&
+        mediaStart >= 0 &&
+        round6(mediaStart + rounding) < 0
+      ) {
+        // Use the first feasible frame when rounding down would need media before source zero.
+        start += Math.ceil(
+          -(mediaStart + rounding) / frameTime(1, fps) / playbackRate,
+        );
+        rounding =
+          frameTime(start - groupStart, fps) * playbackRate - oldOffset;
+      }
+      const duration = speedChanged
+        ? Math.max(
+            1,
+            groupStart +
+              retimedFrames(
+                head,
+                clip.playbackRate,
+                playbackRate,
+                phase,
+                span,
+              ) -
+              start,
+          )
+        : clip.duration;
+      const timing =
+        sharesMap && editedMap
+          ? writeClipSource(
+              source,
+              encode(editedMap, rate, frames(start, fps), fps),
+            )
+          : retimeClipSource(
+              {
+                ...clip,
+                mediaStart: mediaStart + rounding,
+                playbackRate,
+              },
+              start,
+              fps,
+            );
+      const resized = {
+        ...clip,
+        start,
+        duration,
+        playbackRate,
+        ...timing,
+        ...(clip.versions && {
+          versions: shownVersionAt(clip, timing.mediaStart, fps),
+        }),
+        ...(speedChanged && {
+          speedSpan: {
+            ...span,
+            phase: round6(
+              phase +
+                head * clip.playbackRate -
+                (start - groupStart) * playbackRate,
+            ),
+          },
+        }),
+      };
+      // A rounded duration can overrun the source by one frame.
+      if (speedChanged && duration > 1 && framesAfterOut(resized, fps) === -1)
+        resized.duration -= 1;
+      if (speedChanged && takesSpeed(clip)) {
+        const scale = clip.playbackRate / playbackRate;
+        // A partner's start rounds to a frame, which moves its in-point under the points.
+        const by = (mediaStart - resized.mediaStart!) / playbackRate;
+        resized.automation = retimeAutomation(
+          clip.automation,
+          (seconds) => seconds * scale + by,
+        );
+        resized.keyframes = retimeKeyframes(
+          clip.keyframes,
+          (frame) => frame * scale + (by * fps.num) / fps.den,
+        );
+      }
+      return [
+        clip.id,
+        speedChanged ? scenesOnSource(clip, resized, fps) : resized,
+      ] as const;
+    }),
+  );
+}
+
+// On an interview cut as consecutive shots, a speed change moves every later shot
+// by the same amount. Carry the offset forward once. Overlays and offset partners
+// still need the individual ripple edits to decide what gets split.
+function retimeSequence(
+  timeline: Timeline,
+  selected: ReadonlyMap<string | Clip, Clip>,
+  playbackRate: number,
+  batch: Batch,
+): Timeline | undefined {
+  if (
+    timeline.tracks.some(
+      (track) => track.locked || !track.syncLock || !track.enabled,
+    )
+  )
+    return;
+  const groups = new Map<string | Clip, Clip[]>();
+  const occupied = new Set<number>();
+  for (const clip of timeline.clips) {
+    if (clip.startRef) return;
+    occupied.add(clip.track);
+    const key = clip.link ?? clip;
+    const group = groups.get(key);
+    if (group) group.push(clip);
+    else groups.set(key, [clip]);
+  }
+  const sequence = [...groups.values()].sort(
+    (a, b) => a[0]!.start - b[0]!.start,
+  );
+  const order = selected.values();
+  let end = 0;
+  for (const group of sequence) {
+    const first = group[0]!;
+    if (
+      first.start < end ||
+      group.some(
+        (clip) =>
+          clip.start !== first.start ||
+          clip.duration !== first.duration ||
+          clip.playbackRate !== first.playbackRate ||
+          clip.scene ||
+          clip.sceneSteps,
+      )
+    )
+      return;
+    const target = selected.get(first.link ?? first);
+    if (
+      target &&
+      (group.length !== occupied.size ||
+        order.next().value !== target ||
+        !group.some((clip) => clip.kind === "video" && clip.enabled))
+    )
+      return;
+    end = clipEnd(first);
+  }
+  if (timeline.duration < end) return;
+  let shift = 0;
+  const result = new Map<string, Clip>();
+  for (const group of sequence) {
+    const first = group[0]!;
+    const target = selected.get(first.link ?? first);
+    const placed = shift
+      ? group.map((c) => ({ ...c, start: c.start + shift }))
+      : group;
+    if (!target) {
+      for (const clip of placed) result.set(clip.id, clip);
+      continue;
+    }
+    const at = placed[group.indexOf(target)]!;
+    const retimed = retimeGroup(at, placed, { playbackRate }, timeline.fps);
+    const change = Math.max(
+      ...placed.map((clip) => retimed.get(clip.id)!.duration - clip.duration),
+    );
+    for (const clip of retimed.values()) result.set(clip.id, clip);
+    if (change) {
+      batch.ripples.push({ at: clipEnd(at) + Math.min(0, change), change });
+      shift += change;
+    }
+  }
+  return {
+    ...timeline,
+    clips: timeline.clips.map((clip) => result.get(clip.id)!),
+  };
+}
+
 function run(
   timeline: Timeline,
-  command: Command,
+  command: Exclude<Command, { type: "setPlaybackRate" }>,
   batch: Batch,
   state?: BatchState,
 ): Timeline {
@@ -2743,198 +3045,8 @@ function run(
       const target = find(command.clipId);
       const group = withPartners(clips, [target]);
       const targets = command.linked === false ? [target] : group;
-      for (const clip of targets) {
-        if (clip.mediaStart === null)
-          throw new TimelineError(
-            "unsupported",
-            `Clip ${clip.id} has no source timing.`,
-          );
-        if (command.playbackRate !== undefined && readClipSource(clip).lane)
-          throw new TimelineError(
-            "unsupported",
-            `Clip ${clip.id} has a speed ramp. Change it with setSpeed.`,
-          );
-        if (
-          takesSpeed(clip) ||
-          command.playbackRate === undefined ||
-          command.playbackRate === clip.playbackRate
-        )
-          continue;
-        if (command.playbackRate !== 1) throw compositionSpeed(clip);
-        // A reset that shortens the clip would ripple-cut what plays beside it.
-        if (clip.playbackRate < 1)
-          throw new TimelineError(
-            "unsupported",
-            `Resetting composition ${clip.id} to 100% would shorten it and cut the clips beside it. Trim it to the length you want instead.`,
-          );
-      }
       const fixed = new Set(group.map(({ id }) => id));
-      const groupStart = Math.min(...targets.map(({ start }) => start));
-      const rate = command.playbackRate ?? target.playbackRate;
-      const startFor = (clip: Clip) =>
-        targets.length === 1 ||
-        command.playbackRate === undefined ||
-        command.playbackRate === clip.playbackRate
-          ? clip.start
-          : groupStart +
-            Math.max(
-              0,
-              retimedFrames(
-                clip.start - groupStart,
-                clip.playbackRate,
-                command.playbackRate,
-                clip.speedSpan?.phase ?? 0,
-              ),
-            );
-      const selected = readClipSource(target);
-      const selectedStart = frames(target.start, fps);
-      const previousMap = selected.lane
-        ? null
-        : decode(selected.stored, target.playbackRate, selectedStart, fps);
-      const anchor = frames(
-        command.playbackRate !== undefined && command.mediaStart === undefined
-          ? groupStart
-          : startFor(target),
-        fps,
-      );
-      const editedMap =
-        previousMap &&
-        decode(
-          command.mediaStart === undefined
-            ? encode(previousMap, target.playbackRate, anchor, fps)
-            : { mediaStart: Number(attrMicros(command.mediaStart)) },
-          rate,
-          anchor,
-          fps,
-        );
-      const sourceShift =
-        command.mediaStart === undefined
-          ? 0
-          : command.mediaStart - target.mediaStart!;
-      const changed = new Map(
-        targets.map((clip) => {
-          const playbackRate = command.playbackRate ?? clip.playbackRate;
-          const speedChanged = playbackRate !== clip.playbackRate;
-          const head = clip.start - groupStart;
-          const span = clip.speedSpan ?? {
-            frames: clip.duration,
-            rate: clip.playbackRate,
-            phase: 0,
-          };
-          const phase = targets.length === 1 ? 0 : span.phase;
-          const source = readClipSource(clip);
-          const current =
-            previousMap &&
-            !source.lane &&
-            clip.playbackRate === target.playbackRate
-              ? clip === target
-                ? previousMap
-                : decode(
-                    source.stored,
-                    clip.playbackRate,
-                    frames(clip.start, fps),
-                    fps,
-                  )
-              : null;
-          const sharesMap =
-            current &&
-            previousMap &&
-            current.c === previousMap.c &&
-            current.zero === previousMap.zero;
-          // Independently aligned partners keep their phase when their head rounds to a frame.
-          const oldOffset = frameTime(head, fps) * clip.playbackRate;
-          const mediaStart = clip.mediaStart! + sourceShift;
-          let start = startFor(clip);
-          let rounding =
-            frameTime(start - groupStart, fps) * playbackRate - oldOffset;
-          if (
-            speedChanged &&
-            !sharesMap &&
-            mediaStart >= 0 &&
-            round6(mediaStart + rounding) < 0
-          ) {
-            // Use the first feasible frame when rounding down would need media before source zero.
-            start += Math.ceil(
-              -(mediaStart + rounding) / frameTime(1, fps) / playbackRate,
-            );
-            rounding =
-              frameTime(start - groupStart, fps) * playbackRate - oldOffset;
-          }
-          const duration = speedChanged
-            ? Math.max(
-                1,
-                groupStart +
-                  retimedFrames(
-                    head,
-                    clip.playbackRate,
-                    playbackRate,
-                    phase,
-                    span,
-                  ) -
-                  start,
-              )
-            : clip.duration;
-          const timing =
-            sharesMap && editedMap
-              ? writeClipSource(
-                  source,
-                  encode(editedMap, rate, frames(start, fps), fps),
-                )
-              : retimeClipSource(
-                  {
-                    ...clip,
-                    mediaStart: mediaStart + rounding,
-                    playbackRate,
-                  },
-                  start,
-                  fps,
-                );
-          const resized = {
-            ...clip,
-            start,
-            duration,
-            playbackRate,
-            ...timing,
-            ...(clip.versions && {
-              versions: shownVersionAt(clip, timing.mediaStart, fps),
-            }),
-            ...(speedChanged && {
-              speedSpan: {
-                ...span,
-                phase: round6(
-                  phase +
-                    head * clip.playbackRate -
-                    (start - groupStart) * playbackRate,
-                ),
-              },
-            }),
-          };
-          // A rounded duration can overrun the source by one frame.
-          if (
-            speedChanged &&
-            duration > 1 &&
-            framesAfterOut(resized, fps) === -1
-          )
-            resized.duration -= 1;
-          if (speedChanged && takesSpeed(clip)) {
-            const scale = clip.playbackRate / playbackRate;
-            // A partner's start rounds to a frame, which moves its in-point under the points.
-            const by = (mediaStart - resized.mediaStart!) / playbackRate;
-            resized.automation = retimeAutomation(
-              clip.automation,
-              (seconds) => seconds * scale + by,
-            );
-            resized.keyframes = retimeKeyframes(
-              clip.keyframes,
-              (frame) => frame * scale + (by * fps.num) / fps.den,
-            );
-          }
-          return [
-            clip.id,
-            speedChanged ? scenesOnSource(clip, resized, fps) : resized,
-          ] as const;
-        }),
-      );
+      const changed = retimeGroup(target, targets, command, fps);
       const retimed = clips.map((clip) => changed.get(clip.id) ?? clip);
       // Move following clips together by enough to clear every retimed partner's tail.
       const change = Math.max(

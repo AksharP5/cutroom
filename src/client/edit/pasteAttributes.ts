@@ -73,7 +73,7 @@ export function pasteAttributes(
   const sound = source.hasAudio ? source : group.find((clip) => clip.hasAudio);
   const timing = new Set<string>();
   const retimed = new Set<string>();
-  const commands: CommandInput[] = [];
+  const speeds: { playbackRate: number; clipIds: string[] }[] = [];
   const resets = new Map<string, Group>();
   const updates = new Map<string, Group>();
   const links = new Map<string, Clip[]>();
@@ -121,7 +121,9 @@ export function pasteAttributes(
       else if (linked.some(({ playbackRate }) => playbackRate !== speed)) {
         // A composition linked to the clip would take the speed too, and refuses it.
         if (linked.every(takesSpeed)) {
-          commands.push({ type: "setTiming", clipId, playbackRate: speed });
+          const last = speeds.at(-1);
+          if (last?.playbackRate === speed) last.clipIds.push(clipId);
+          else speeds.push({ playbackRate: speed, clipIds: [clipId] });
           retimed.add(key);
         } else skippedSpeed++;
       }
@@ -179,6 +181,11 @@ export function pasteAttributes(
     };
     if (Object.keys(changes).length) collect(updates, clipId, changes);
   }
+  const commands: CommandInput[] = speeds.map(({ playbackRate, clipIds }) =>
+    clipIds.length === 1
+      ? { type: "setTiming", clipId: clipIds[0]!, playbackRate }
+      : { type: "setPlaybackRate", clipIds, playbackRate },
+  );
   // A speed change retimes keyframes. Reset old effects and grades before applying their replacements.
   for (const groups of [resets, updates])
     for (const { attributes, clipIds } of groups.values())

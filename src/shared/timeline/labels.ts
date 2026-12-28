@@ -728,6 +728,8 @@ export function editLabel(
             ? `${pending ? "Change" : "Changed"} the transition${cut} to ${what}`
             : `${pending ? "Add" : "Added"} ${what}${cut}`;
         }
+        case "setPlaybackRate":
+          return `Set speed to ${formatPercent(command.playbackRate)} for ${target(command.clipIds)}`;
         case "setTiming": {
           const parts: string[] = [];
           if (command.playbackRate !== undefined)
