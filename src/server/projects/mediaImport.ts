@@ -3,6 +3,7 @@ import type { HistoryWho } from "../history/historyLog";
 import { randomUUID } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
 import {
+  copyFile,
   link,
   lstat,
   mkdir,
@@ -14,7 +15,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { extname, join, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { z } from "zod";
 import {
@@ -50,6 +51,31 @@ const cannotLink = (error: unknown) =>
     "ENOTSUP",
     "ENOSYS",
   );
+
+export async function tryCloneFile(from: string, to: string) {
+  try {
+    await copyFile(
+      from,
+      to,
+      constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE,
+    );
+    return true;
+  } catch (error) {
+    if (
+      hasCode(
+        error,
+        "EXDEV",
+        "EOPNOTSUPP",
+        "ENOTSUP",
+        "ENOSYS",
+        "EINVAL",
+        "ENOTTY",
+      )
+    )
+      return false;
+    throw error;
+  }
+}
 
 const discard = (path: string) =>
   unlink(path).catch((error: unknown) => {
@@ -168,6 +194,7 @@ export async function importMedia(
     if ((await realpath(pinned)) !== assets)
       throw new HttpError(403, "The project's assets folder changed.");
     const { dev } = await directory.stat({ bigint: true });
+    const roots = store.registered().map(({ path }) => path + sep);
     for (const { source } of readable) {
       signal.throwIfAborted();
       const original = await openImportSource(
@@ -198,8 +225,12 @@ export async function importMedia(
           });
           continue;
         }
+        // An extra hard link changes ctime, invalidating another cut's previews and queued exports.
+        const local = dev === original.info.dev;
         const linked =
-          dev === original.info.dev &&
+          local &&
+          original.info.nlink === 1n &&
+          !roots.some((root) => original.canonical.startsWith(root)) &&
           (await link(original.canonical, temp).then(
             () => true,
             (error: unknown) => {
@@ -207,13 +238,15 @@ export async function importMedia(
               throw error;
             },
           ));
-        staged.push({
+        const entry = {
           source,
           name: original.name,
           temp,
-          copyBytes: linked ? 0n : original.info.size,
+          copyBytes: original.info.size,
           ready: linked,
-        });
+        };
+        staged.push(entry);
+        if (!local) continue;
         if (linked) {
           const info = await lstat(temp, { bigint: true });
           if (!info.isFile() || sourceIdentity(info) !== original.identity)
@@ -221,7 +254,23 @@ export async function importMedia(
               409,
               `${original.name} changed before it could be linked.`,
             );
+          if (info.nlink === 2n) continue;
+          // Another import linked the same take between open and link.
+          await discard(temp);
         }
+        entry.ready = await tryCloneFile(
+          pinnedDirectory(original.canonical, original.file.fd),
+          temp,
+        );
+        if (
+          entry.ready &&
+          sourceIdentity(await original.file.stat({ bigint: true })) !==
+            original.identity
+        )
+          throw new HttpError(
+            409,
+            `${original.name} changed while it was being copied.`,
+          );
       } finally {
         await original.file.close();
       }

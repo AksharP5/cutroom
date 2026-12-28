@@ -42,7 +42,7 @@ import {
 } from "../media/cacheKeys";
 import { projectMutationGuard } from "./authorization";
 import { projectStatePath, unavailableProjectFile } from "./path";
-import { onCopyQueue, stagedName } from "./mediaImport";
+import { onCopyQueue, stagedName, tryCloneFile } from "./mediaImport";
 import { reviewNotesOnly } from "./review";
 import { RENDER_STAGING_PREFIX, bootId } from "../hyperframes/ownedDirectories";
 import { projectOutputs } from "../hyperframes/renders";
@@ -90,16 +90,6 @@ const directoryFlags =
   constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const fileFlags =
   constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-const cannotClone = (error: unknown) =>
-  hasCode(
-    error,
-    "EXDEV",
-    "EOPNOTSUPP",
-    "ENOTSUP",
-    "ENOSYS",
-    "EINVAL",
-    "ENOTTY",
-  );
 
 type FileEntry = {
   kind: "file";
@@ -436,17 +426,7 @@ async function cloneFile(
       });
       return false;
     }
-    const cloned = await copyFile(
-      from,
-      to,
-      constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE,
-    ).then(
-      () => true,
-      (error: unknown) => {
-        if (cannotClone(error)) return false;
-        throw error;
-      },
-    );
+    const cloned = await tryCloneFile(from, to);
     if (!cloned && fallback === "none") return false;
     if (!cloned) await copyFile(from, to, constants.COPYFILE_EXCL);
     await unchanged();
