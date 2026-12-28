@@ -15,6 +15,7 @@ interface Heard {
   at: number;
   time: number;
   source: number;
+  maxStep: number;
   leak: boolean;
   afterStall: boolean;
   /** Where in the footage the one video HyperFrames shows is, or null without exactly one. */
@@ -68,6 +69,7 @@ async function open(
             at: performance.now(),
             time: data.time,
             source: data.heardSource,
+            maxStep: data.maxStep,
             leak: data.leak,
             afterStall: data.afterStall,
             picture: data.picture,
@@ -104,6 +106,7 @@ async function open(
       return connect.call(this, ...args);
     } as typeof AudioNode.prototype.connect;
     const levels = new Float32Array(2048);
+    const waveform = new Float32Array(4096);
     setInterval(() => {
       const player = (
         window as unknown as {
@@ -136,9 +139,17 @@ async function open(
         const peak = levels.indexOf(Math.max(...levels));
         if (levels[peak]! < -60) continue;
         const hertz = (peak * tap.context.sampleRate) / tap.fftSize;
+        tap.getFloatTimeDomainData(waveform);
+        let maxStep = 0;
+        for (let i = 1; i < waveform.length; i++)
+          maxStep = Math.max(
+            maxStep,
+            Math.abs(waveform[i]! - waveform[i - 1]!),
+          );
         parent.postMessage(
           {
             heardSource: (hertz - 400) / 100,
+            maxStep,
             picture,
             time: player.getTime(),
             afterStall,
@@ -855,11 +866,18 @@ test("Mute and Unmute are heard during Play without a new preview", async ({
     )
     .toBeGreaterThan(1_000);
 
+  const unmuted = await page.evaluate(() => performance.now());
   await mute.click();
+  const resumed = await next(0);
   expect(
-    misplaced(await next(0), () => 0),
+    misplaced(resumed, () => 0),
     "the track comes back in time with the picture",
   ).toEqual([]);
+  // A skipped block clicks even if the dominant pitch still matches. Before 14 s this
+  // 0.4-amplitude tone is below 1,800 Hz, so at 48 kHz adjacent samples differ by < 0.095.
+  const first = (await heard()).find(({ at }) => at >= unmuted)!;
+  expect(first.time).toBeLessThan(14);
+  expect(first.maxStep, "the tone resumes without a click").toBeLessThan(0.12);
   expect(new Set((await heard()).map((sample) => sample.page))).toEqual(
     new Set(["1"]),
   );
