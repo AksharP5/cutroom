@@ -28,7 +28,7 @@ import {
 import type { RenderProgress } from "@hyperframes/engine/render-host";
 import { ExportStageError } from "./renderFailure.ts";
 import { pooled } from "../pooled.ts";
-import { projectPath } from "../projects/path.ts";
+import { projectSourcePath } from "../projects/path.ts";
 import {
   bakeGrade,
   composeCubes,
@@ -277,10 +277,9 @@ export async function prepareDirectExport(
     cutout,
     shape,
   }: SourceSegment): Promise<MediaInput | { reason: string }> => {
-    // The browser asks the capture server for the decoded path, which this same boundary checks.
-    const path = await Promise.resolve()
-      .then(() => projectPath({ path: projectDir }, decodeURIComponent(src)))
-      .catch(() => undefined);
+    const path = await projectSourcePath(projectDir, src).catch(
+      () => undefined,
+    );
     if (!path) return { reason: `${src} is not a file in the project` };
     // The server read the still's header when it planned the export.
     if (still) return { path: still.painted ?? path };
