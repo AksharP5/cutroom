@@ -70,8 +70,12 @@ export function structureMarkup(
     "\u00a0": "&nbsp;",
   };
   const escape = (value: string, pattern: RegExp) =>
-    value.replace(pattern, (character) => entities[character]!);
+    pattern.test(value)
+      ? value.replace(pattern, (character) => entities[character]!)
+      : value;
   const out: string[] = [];
+  // Linked clips repeat the same names. Reuse their order for this walk only.
+  const orders = new Map<string, string[]>();
   // The copy's attribute changes, in the order it made them, then its sort.
   const attributesOf = (element: Element): [string, string][] | null => {
     if (element === omit) return null;
@@ -125,7 +129,14 @@ export function structureMarkup(
           )))
     )
       attributes.delete("data-volume");
-    return [...attributes].sort(([a], [b]) => a.localeCompare(b));
+    const names = [...attributes.keys()];
+    const key = names.join("\0");
+    let sorted = orders.get(key);
+    if (!sorted) {
+      sorted = names.sort((a, b) => a.localeCompare(b));
+      orders.set(key, sorted);
+    }
+    return sorted.map((name) => [name, attributes.get(name)!]);
   };
   const write = (node: Node, live: boolean) => {
     if (
@@ -173,7 +184,8 @@ export function structureMarkup(
     out.push(">");
     if (node.namespaceURI === HTML && empty.has(node.localName)) return;
     const template = node instanceof HTMLTemplateElement;
-    for (const child of (template ? node.content : node).childNodes)
+    const parent = template ? node.content : node;
+    for (let child = parent.firstChild; child; child = child.nextSibling)
       write(child, live && !template);
     out.push("</", tag, ">");
   };
