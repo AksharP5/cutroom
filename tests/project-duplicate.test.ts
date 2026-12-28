@@ -765,6 +765,7 @@ describe.each(disks)("on $base", ({ base, clones }) => {
   test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     "a project cannot be duplicated while it exports",
     async () => {
+      expect((await runtime.activeWork()).exporting).toBe(false);
       const project = await runtime.projects.create({ name: "Exporting" });
       await addStarterClips(project);
       const started = await runtime.app.request(
@@ -785,6 +786,7 @@ describe.each(disks)("on $base", ({ base, clones }) => {
         },
       );
       expect(started.status).toBe(200);
+      expect((await runtime.activeWork()).exporting).toBe(true);
       const { jobId } = z
         .object({ jobId: z.string() })
         .parse(await started.json());

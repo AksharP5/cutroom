@@ -654,7 +654,7 @@ export function createDuplicateRoutes(
   async function start(project: Project, native: boolean) {
     const id = randomUUID();
     const taken = [
-      ...(await store.list()).map(({ name }) => name),
+      ...store.registered().map(({ name }) => name),
       ...[...jobs.values()]
         .filter(({ machine }) =>
           ["queued", "running"].includes(machine.state.status),
