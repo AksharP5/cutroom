@@ -229,18 +229,18 @@ export function createReviewService(store: ProjectStore) {
     how: "outside Cutroom",
   };
 
-  const serialize = <T>(project: Project, work: () => Promise<T>) => {
-    const pending = (queues.get(project.id) ?? Promise.resolve())
-      .catch(() => undefined)
-      .then(work);
-    queues.set(project.id, pending);
-    void pending
-      .catch(() => undefined)
-      .then(() => {
+  const serialize = <T>(project: Project, work: () => Promise<T>) =>
+    store.track(async () => {
+      const pending = (queues.get(project.id) ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(work);
+      queues.set(project.id, pending);
+      try {
+        return await pending;
+      } finally {
         if (queues.get(project.id) === pending) queues.delete(project.id);
-      });
-    return pending;
-  };
+      }
+    });
 
   // Leave the disk files authoritative. Reuse parsing only while their actual bytes match.
   const snapshots = new Map<
