@@ -1,5 +1,6 @@
 import type { EditorContext, SelectedClip } from "../../shared/editor";
 import { NO_CLIP } from "../../shared/preview";
+import type { PictureBox } from "../../shared/preview";
 import { clipEnd, frameTime } from "../../shared/timeline/apply";
 import { clipName } from "../../shared/timeline/labels";
 import type { Clip, Fps, TimelineView } from "../../shared/timeline/schema";
@@ -8,11 +9,6 @@ import { frameCaptureUrl } from "../review";
 import { pictureBox } from "./preview";
 import { useTimeline } from "./timeline";
 import { useTransport } from "./transport";
-
-const selectedClips = (view: TimelineView) => {
-  const { ids } = useTimeline.getState().selection;
-  return view.timeline.clips.filter((clip) => ids.has(clip.id));
-};
 
 const describe = (
   clip: Clip,
@@ -35,7 +31,9 @@ export function editorContext(): EditorContext {
   const { frame, fps, duration, state, range } = useTransport.getState();
   const { view, composition, selection } = useTimeline.getState();
   const clips = view
-    ? selectedClips(view).map((clip) => describe(clip, view, selection.part))
+    ? view.timeline.clips
+        .filter((clip) => selection.ids.has(clip.id))
+        .map((clip) => describe(clip, view, selection.part))
     : [];
   return {
     currentTime: frameTime(frame, fps),
@@ -66,14 +64,14 @@ const tagNames: Record<Clip["kind"], string> = {
  * HyperFrames' selection snapshot for the first selected clip, the shape `hyperframes preview
  * --context` reads from `/api/projects/:id/selection`. Only the clip's own project data goes in.
  */
-function selectionSnapshot(projectId: string) {
-  const { view } = useTimeline.getState();
-  const clip = view && selectedClips(view)[0];
-  if (!view || !clip) return null;
+function selectionSnapshot(
+  projectId: string,
+  view: TimelineView,
+  clip: Clip,
+  box: PictureBox | null,
+) {
   const { frame, fps } = useTransport.getState();
   const currentTime = frameTime(frame, fps);
-  const shown = pictureBox.current();
-  const box = shown?.clipId === clip.id && !shown.part ? shown.box : null;
   return {
     schemaVersion: 1,
     projectId,
@@ -109,54 +107,73 @@ function selectionSnapshot(projectId: string) {
 export function publishSelection(projectId: string) {
   const url = `/api/projects/${encodeURIComponent(projectId)}/selection`;
   let last: string | undefined;
-  let request = new AbortController();
-  // Each message carries the selection already; this copy is best effort, so a failed or
-  // superseded write is dropped.
-  const put = (selection: ReturnType<typeof selectionSnapshot>) =>
-    fetch(url, {
+  let request: AbortController | undefined;
+  const put = (selection: ReturnType<typeof selectionSnapshot> | null) => {
+    const body = JSON.stringify({ selection });
+    if (body === last) return;
+    last = body;
+    request?.abort();
+    request = new AbortController();
+    // The copy is best effort. The next message carries the editor's own selection too.
+    void fetch(url, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ selection }),
+      body,
       signal: request.signal,
       keepalive: selection === null,
     }).catch(() => {});
-  // The viewer reports a clip's box just after it is selected, then on every frame it moves.
-  // Only the first report matters, so the box is listened to only while one is missing.
-  let awaitingBox = false;
+  };
+  let awaitingBox: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let immediate = false;
   const publish = () => {
+    immediate = false;
     const { view, selection, projectId: shown } = useTimeline.getState();
     if (shown !== projectId) return;
-    const primary = view && selectedClips(view)[0];
-    const shownBox = pictureBox.current();
-    const boxed =
-      shownBox?.box != null &&
-      !shownBox.part &&
-      shownBox.clipId === primary?.id;
-    awaitingBox = primary != null && !boxed;
-    const key = `${view?.composition}\n${boxed}\n${[...selection.ids].join("\n")}`;
-    if (key === last) return;
-    last = key;
-    request.abort();
-    request = new AbortController();
-    void put(selectionSnapshot(projectId));
+    const clip = selection.ids.size
+      ? view?.timeline.clips.find((item) => selection.ids.has(item.id))
+      : null;
+    const current = pictureBox.current();
+    const box =
+      current && current.clipId === clip?.id && !current.part
+        ? current.box
+        : null;
+    awaitingBox = box ? undefined : clip?.id;
+    put(view && clip ? selectionSnapshot(projectId, view, clip, box) : null);
   };
-  // Off the input path: a selection paints first, then the copy is sent.
-  const schedule = () => {
+  // Keep the selection itself off the input path. Movement can produce a box every frame:
+  // send the first one, then the final position once the playhead or drag has settled.
+  const schedule = (when: "now" | "settled") => {
+    if (immediate) return;
+    immediate = when === "now";
     clearTimeout(timer);
-    timer = setTimeout(publish, 0);
+    timer = setTimeout(publish, immediate ? 0 : 80);
   };
   publish();
-  const timelineChanged = useTimeline.subscribe(schedule);
+  const timelineChanged = useTimeline.subscribe((current, before) => {
+    if (current.selection !== before.selection || current.view !== before.view)
+      schedule("now");
+  });
   const boxChanged = pictureBox.subscribe(() => {
-    if (awaitingBox) schedule();
+    const current = pictureBox.current();
+    if (current?.box && !current.part && current.clipId === awaitingBox)
+      schedule("now");
+    else if (useTransport.getState().state.kind === "stopped")
+      schedule("settled");
+  });
+  const stopped = useTransport.subscribe(({ state, frame }, before) => {
+    if (
+      state.kind === "stopped" &&
+      (before.state.kind !== "stopped" || frame !== before.frame) &&
+      useTimeline.getState().selection.ids.size
+    )
+      schedule("settled");
   });
   return () => {
     timelineChanged();
     boxChanged();
+    stopped();
     clearTimeout(timer);
-    request.abort();
-    request = new AbortController();
-    void put(null);
+    put(null);
   };
 }

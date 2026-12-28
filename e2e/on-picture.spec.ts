@@ -1651,6 +1651,38 @@ for (const release of ["before", "after"] as const)
     }
   });
 
+test("agents see edits and Undo while the same title stays selected", async ({
+  page,
+  request,
+}) => {
+  const { project, at } = await open(page, request);
+  const published = async () => {
+    const reply = await request.get(`/api/projects/${project.id}/selection`);
+    return (await reply.json()).selection;
+  };
+  await page.mouse.click(...at(100, 125));
+  await expect.poll(published).toMatchObject({
+    textContent: "Launch day",
+    boundingBox: { x: 60 },
+  });
+  const words = page
+    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("textbox", { name: "Text", exact: true });
+  await words.fill("Tomorrow");
+  await words.press("Enter");
+  await expect.poll(published).toMatchObject({ textContent: "Tomorrow" });
+
+  const x = positionField(page);
+  await x.fill("40");
+  await x.press("Enter");
+  await expect.poll(published).toMatchObject({ boundingBox: { x: 100 } });
+  await historyStep(page, "Undo");
+  await expect.poll(published).toMatchObject({
+    textContent: "Tomorrow",
+    boundingBox: { x: 60 },
+  });
+});
+
 test("the inspector edits a title's words in one undo step and refuses text with markup", async ({
   page,
   request,
