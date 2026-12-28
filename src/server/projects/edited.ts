@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { parse } from "parse5";
@@ -14,15 +15,23 @@ import {
   unavailableProjectFile,
 } from "./path.ts";
 
-export function sourceReferences(source: string, path: string): string[] {
-  const quoted = (text: string) =>
-    [...text.matchAll(/(["'`])([^"'`\r\n]+)\1/g)].map((match) => match[2]!);
-  const css = (text: string) =>
-    [...text.matchAll(CSS_URL_RE)].map((match) => decodeCssEscapes(match[2]!));
-  if (!/\.(?:html?|svg)$/i.test(path))
-    return [...quoted(source), ...css(source)];
-  const references: string[] = [];
-  const visit = (nodes: DefaultTreeAdapterTypes.ChildNode[]) => {
+export function* sourceReferences(source: string, path: string) {
+  function* quoted(text: string) {
+    for (const match of text.matchAll(/(["'`])([^"'`\r\n]+)\1/g))
+      yield match[2]!;
+  }
+  function* css(text: string) {
+    for (const match of text.matchAll(CSS_URL_RE))
+      yield decodeCssEscapes(match[2]!);
+  }
+  if (!/\.(?:html?|svg)$/i.test(path)) {
+    yield* quoted(source);
+    yield* css(source);
+    return;
+  }
+  function* visit(
+    nodes: DefaultTreeAdapterTypes.ChildNode[],
+  ): Iterable<string> {
     for (const node of nodes) {
       if (!("tagName" in node)) continue;
       for (const attr of node.attrs) {
@@ -36,39 +45,74 @@ export function sourceReferences(source: string, path: string): string[] {
             "data",
           ].includes(attr.name)
         )
-          references.push(attr.value);
-        if (attr.name === "style")
-          references.push(...css(attr.value), ...quoted(attr.value));
+          yield attr.value;
+        if (attr.name === "style") {
+          yield* css(attr.value);
+          yield* quoted(attr.value);
+        }
         if (attr.name === "srcset")
           for (const entry of attr.value.split(","))
-            references.push(entry.trim().split(/\s+/)[0]!);
+            yield entry.trim().split(/\s+/)[0]!;
         if (
           ["data-variable-values", "data-composition-variables"].includes(
             attr.name,
           )
         )
-          references.push(...quoted(attr.value));
+          yield* quoted(attr.value);
       }
       if (node.tagName === "script" || node.tagName === "style") {
         const text = node.childNodes
           .filter((child) => child.nodeName === "#text")
           .map((child) => ("value" in child ? child.value : ""))
           .join("");
-        references.push(...quoted(text), ...css(text));
+        yield* quoted(text);
+        yield* css(text);
       }
-      visit(node.childNodes);
-      if ("content" in node) visit(node.content.childNodes);
+      yield* visit(node.childNodes);
+      if ("content" in node) yield* visit(node.content.childNodes);
     }
-  };
-  visit(parse(source).childNodes);
-  return references;
+  }
+  yield* visit(parse(source).childNodes);
 }
 
-// Home lists every project; an unchanged file's references are not parsed again.
+/** Only authoring files affect Home. A transcript can contain hundreds of thousands
+ * of quoted strings, almost all of them words, word IDs and property names. */
+function authoringLinks(source: string, path: string) {
+  const links: { linked: string; rooted: string | null }[] = [];
+  const seen = new Set<string>();
+  for (const url of sourceReferences(source, path)) {
+    if (!url.includes(".") && !url.includes("%")) continue;
+    const src = url.trim();
+    if (seen.has(src)) continue;
+    seen.add(src);
+    const linked = localMediaPath(path, src);
+    if (!linked || !projectSourceTypes.has(extname(linked).toLowerCase()))
+      continue;
+    links.push({ linked, rooted: localMediaPath("index.html", src) });
+  }
+  return { links, composition: /data-composition-id\s*=/.test(source) };
+}
+
 const parsed = new Map<
   string,
-  { mtimeMs: number; size: number; references: string[]; composition: boolean }
+  { version: string; read: Promise<ReturnType<typeof authoringLinks>> }
 >();
+
+/** Concurrent windows and agents share the read, but each checks the current file. */
+function readLinks(absolute: string, path: string, info: Stats) {
+  const version = `${info.dev}:${info.ino}:${info.ctimeMs}:${info.mtimeMs}:${info.size}:${path}`;
+  const cached = parsed.get(absolute);
+  if (cached?.version === version) return cached.read;
+  const read = readFile(absolute, "utf8").then((source) =>
+    authoringLinks(source, path),
+  );
+  parsed.set(absolute, { version, read });
+  if (parsed.size > 4096) parsed.delete(parsed.keys().next().value!);
+  void read.catch(() => {
+    if (parsed.get(absolute)?.read === read) parsed.delete(absolute);
+  });
+  return read;
+}
 
 /** Follow authoring dependencies, never directory listings or media bytes. */
 export async function projectEditedAt(project: Project) {
@@ -93,17 +137,7 @@ export async function projectEditedAt(project: Project) {
           if (!timelines) newest = Math.max(newest ?? -Infinity, info.mtimeMs);
           continue;
         }
-        const cached = parsed.get(absolute);
-        const read =
-          cached?.mtimeMs === info.mtimeMs && cached.size === info.size
-            ? cached
-            : await readFile(absolute, "utf8").then((source) => ({
-                mtimeMs: info.mtimeMs,
-                size: info.size,
-                references: sourceReferences(source, path),
-                composition: /data-composition-id\s*=/.test(source),
-              }));
-        parsed.set(absolute, read);
+        const read = await readLinks(absolute, path, info);
         if (timelines && starts.has(path) && !read.composition) {
           // A timeline read later can still link it.
           visited.delete(absolute);
@@ -111,12 +145,8 @@ export async function projectEditedAt(project: Project) {
           continue;
         }
         newest = Math.max(newest ?? -Infinity, info.mtimeMs);
-        for (const url of read.references) {
-          const linked = localMediaPath(path, url.trim());
-          if (!linked || !projectSourceTypes.has(extname(linked).toLowerCase()))
-            continue;
+        for (const { linked, rooted } of read.links) {
           // HyperFrames uses an existing sibling first, then a project-root asset.
-          const rooted = localMediaPath("index.html", url.trim());
           if (rooted && linked !== rooted) {
             try {
               await projectWritePath(project, linked);
