@@ -40,7 +40,8 @@ button {
   padding: 0;
   touch-action: manipulation;
 }
-button:disabled {
+button:disabled,
+.settings-row button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.4;
 }

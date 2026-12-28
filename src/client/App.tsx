@@ -200,6 +200,29 @@ const folderGone = (projectId: string) =>
     (error: unknown) => error instanceof ApiError && error.status === 404,
   );
 
+function updateStatus({
+  status,
+  availableVersion,
+  checked,
+}: DesktopUpdateState) {
+  switch (status) {
+    case "checking":
+      return "Checking…";
+    case "downloading":
+      return availableVersion
+        ? `Downloading ${availableVersion}…`
+        : "Downloading…";
+    case "ready":
+      return availableVersion && `${availableVersion} ready`;
+    case "error":
+      return availableVersion
+        ? `Couldn't download ${availableVersion}`
+        : "Couldn't check for updates";
+    case "idle":
+      return checked ? "Up to date" : null;
+  }
+}
+
 export function App() {
   // Null until the first list arrives, so home never shows the first-run hero to someone with projects.
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -300,6 +323,14 @@ export function App() {
     null,
   );
   const [restartingUpdate, setRestartingUpdate] = useState(false);
+  const [updateIssue, setUpdateIssue] = useState<string | null>(null);
+  useEffect(() => {
+    if (!restartingUpdate) return;
+    // The desktop accepts the restart before an unsaved edit can veto closing.
+    const allowRetry = () => setRestartingUpdate(false);
+    window.addEventListener("beforeunload", allowRetry);
+    return () => window.removeEventListener("beforeunload", allowRetry);
+  }, [restartingUpdate]);
   useEffect(() => {
     const updates = window.cutroomDesktop?.updates;
     if (!updates) return;
@@ -779,6 +810,41 @@ export function App() {
     );
   }
 
+  const readyVersion =
+    desktopUpdate?.status === "ready" ? desktopUpdate.availableVersion : null;
+  const checkingUpdate =
+    desktopUpdate?.status === "checking" ||
+    desktopUpdate?.status === "downloading";
+  const reportUpdateIssue = (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (dialog === "settings") setUpdateIssue(message);
+    else showToast(message);
+  };
+  const restartToUpdate = async () => {
+    const updates = window.cutroomDesktop?.updates;
+    if (!updates || restartingUpdate) return;
+    setRestartingUpdate(true);
+    setUpdateIssue(null);
+    try {
+      const result = await updates.restartToUpdate();
+      if (result.ok) return;
+      reportUpdateIssue(result.reason);
+    } catch (error) {
+      reportUpdateIssue(error);
+    }
+    setRestartingUpdate(false);
+  };
+  const restartButton = (className: string) => (
+    <button
+      type="button"
+      className={className}
+      title={`Cutroom ${readyVersion} is ready`}
+      disabled={restartingUpdate}
+      onClick={restartToUpdate}
+    >
+      {restartingUpdate ? "Restarting…" : "Restart to update"}
+    </button>
+  );
   const settingsButton = (
     <button
       className="icon-button"
@@ -869,36 +935,7 @@ export function App() {
             <Toast />
           </div>
           <div className="header-end">
-            {desktopUpdate?.status === "ready" &&
-              desktopUpdate.availableVersion && (
-                <button
-                  type="button"
-                  className="text-button quiet"
-                  title={`Cutroom ${desktopUpdate.availableVersion} is ready`}
-                  disabled={restartingUpdate}
-                  onClick={() => {
-                    setRestartingUpdate(true);
-                    void window.cutroomDesktop?.updates
-                      ?.restartToUpdate()
-                      .then((result) => {
-                        if (result && !result.ok) {
-                          setRestartingUpdate(false);
-                          showToast(result.reason);
-                        }
-                      })
-                      .catch((error: unknown) => {
-                        setRestartingUpdate(false);
-                        showToast(
-                          error instanceof Error
-                            ? error.message
-                            : String(error),
-                        );
-                      });
-                  }}
-                >
-                  {restartingUpdate ? "Restarting…" : "Restart to update"}
-                </button>
-              )}
+            {readyVersion && restartButton("text-button quiet")}
             {settingsButton}
           </div>
         </header>
@@ -1300,7 +1337,10 @@ export function App() {
         <Modal
           title="Settings"
           className="modal-settings"
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setUpdateIssue(null);
+            setDialog(null);
+          }}
         >
           <div className="settings-content">
             <section className="settings-group">
@@ -1418,6 +1458,7 @@ export function App() {
                     type="checkbox"
                     checked={desktopUpdate.enabled}
                     onChange={(event) => {
+                      setUpdateIssue(null);
                       const nextEnabled = event.target.checked;
                       const previous = desktopUpdate;
                       setDesktopUpdate((current) =>
@@ -1430,11 +1471,7 @@ export function App() {
                         .then(setDesktopUpdate)
                         .catch((error: unknown) => {
                           setDesktopUpdate(previous);
-                          showToast(
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                          );
+                          reportUpdateIssue(error);
                         });
                     }}
                   />
@@ -1442,53 +1479,35 @@ export function App() {
                 <div className="settings-row">
                   <span className="settings-agent-info">
                     <span>Version {desktopUpdate.currentVersion}</span>
-                    {(() => {
-                      const label =
-                        desktopUpdate.status === "checking"
-                          ? "Checking…"
-                          : desktopUpdate.status === "downloading" &&
-                              desktopUpdate.availableVersion
-                            ? `Downloading ${desktopUpdate.availableVersion}…`
-                            : desktopUpdate.status === "ready" &&
-                                desktopUpdate.availableVersion
-                              ? `${desktopUpdate.availableVersion} ready`
-                              : desktopUpdate.status === "error"
-                                ? desktopUpdate.availableVersion
-                                  ? `Couldn't download ${desktopUpdate.availableVersion}`
-                                  : "Couldn't check for updates"
-                                : desktopUpdate.checked
-                                  ? "Up to date"
-                                  : null;
-                      return (
-                        label && (
-                          <span className="settings-agent-status">{label}</span>
-                        )
-                      );
-                    })()}
+                    <span className="settings-agent-status" role="status">
+                      {updateStatus(desktopUpdate)}
+                    </span>
                   </span>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={
-                      desktopUpdate.status === "checking" ||
-                      desktopUpdate.status === "downloading"
-                    }
-                    onClick={() => {
-                      void window.cutroomDesktop?.updates
-                        ?.checkNow()
-                        .then(setDesktopUpdate)
-                        .catch((error: unknown) =>
-                          showToast(
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                          ),
-                        );
-                    }}
-                  >
-                    Check now
-                  </button>
+                  {readyVersion ? (
+                    restartButton("primary-button")
+                  ) : (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      aria-disabled={checkingUpdate}
+                      onClick={() => {
+                        if (checkingUpdate) return;
+                        setUpdateIssue(null);
+                        void window.cutroomDesktop?.updates
+                          ?.checkNow()
+                          .then(setDesktopUpdate)
+                          .catch(reportUpdateIssue);
+                      }}
+                    >
+                      Check now
+                    </button>
+                  )}
                 </div>
+                {updateIssue && (
+                  <p className="field-help" role="alert">
+                    {updateIssue}
+                  </p>
+                )}
                 {desktopUpdate.lastRolledBackVersion && (
                   <p className="field-help">
                     Cutroom {desktopUpdate.lastRolledBackVersion} failed to open
