@@ -86,11 +86,11 @@ const PARSERS: {
     value: unknown,
   ) => z.ZodSafeParseResult<KeyframeValues[P]>;
 } = {
-  position: (value) => KeyframeValueSchemas.position.safeParse(value),
-  scale: (value) => KeyframeValueSchemas.scale.safeParse(value),
-  rotation: (value) => KeyframeValueSchemas.rotation.safeParse(value),
-  crop: (value) => KeyframeValueSchemas.crop.safeParse(value),
-  opacity: (value) => KeyframeValueSchemas.opacity.safeParse(value),
+  position: KeyframeValueSchemas.position.strict().safeParse,
+  scale: KeyframeValueSchemas.scale.strict().safeParse,
+  rotation: KeyframeValueSchemas.rotation.safeParse,
+  crop: KeyframeValueSchemas.crop.strict().safeParse,
+  opacity: KeyframeValueSchemas.opacity.safeParse,
 };
 export const parseKeyframeValue = <P extends KeyframeProperty>(
   property: P,
@@ -177,15 +177,27 @@ export function valueAt<P extends KeyframeProperty>(
     : PROPERTIES[property].read(clip);
 }
 
+/** Index after the key at this frame, or the slot a new key would take. */
+function afterFrame(track: readonly { frame: number }[], frame: number) {
+  let low = 0;
+  let high = track.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (track[mid]!.frame <= frame) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 /** What a property's keyframes show at a frame. */
 export function trackValueAt<P extends KeyframeProperty>(
   property: P,
   track: Keyframe<P>[],
   frame: number,
 ): KeyframeValues[P] {
-  const next = track.findIndex((keyframe) => keyframe.frame > frame);
+  const next = afterFrame(track, frame);
   if (next === 0) return track[0]!.value;
-  if (next === -1) return track.at(-1)!.value;
+  if (next === track.length) return track.at(-1)!.value;
   const from = track[next - 1]!;
   const to = track[next]!;
   return PROPERTIES[property].mix(
@@ -430,23 +442,39 @@ export function setKeyframe<P extends KeyframeProperty>(
   value: KeyframeValues[P],
   ease?: KeyframeEase,
 ): Clip {
-  const track = tracksOf(clip)[property] ?? [];
-  const existing = track.find((keyframe) => keyframe.frame === frame);
-  const keyframe: Keyframe<P> = {
-    frame,
-    value,
-    ease: ease ?? existing?.ease ?? "linear",
-  };
-  return settle(
-    withTrack(
-      clip,
-      property,
-      [...track.filter((item) => item.frame !== frame), keyframe].sort(
-        (a, b) => a.frame - b.frame,
-      ),
-    ),
-    frame,
-  );
+  return setKeyframes(clip, property, [{ frame, ease }], () => value);
+}
+
+/** Work on one copy of the row. Each partial edit sees what earlier edits now show at its frame. */
+export function setKeyframes<
+  P extends KeyframeProperty,
+  Point extends { frame: number; ease?: KeyframeEase },
+>(
+  clip: Clip,
+  property: P,
+  points: readonly Point[],
+  resolve: (point: Point, current: KeyframeValues[P]) => KeyframeValues[P],
+): Clip {
+  const track = (tracksOf(clip)[property] ?? []).slice();
+  for (const point of points) {
+    const { frame } = point;
+    const next = afterFrame(track, frame);
+    const before = track[next - 1];
+    const existing = before?.frame === frame ? before : undefined;
+    const current =
+      existing?.value ??
+      (track.length
+        ? trackValueAt(property, track, frame)
+        : PROPERTIES[property].read(clip));
+    const key = {
+      frame,
+      value: resolve(point, current),
+      ease: point.ease ?? existing?.ease ?? "linear",
+    };
+    if (existing) track[next - 1] = key;
+    else track.splice(next, 0, key);
+  }
+  return settle(withTrack(clip, property, track), points[0]!.frame);
 }
 
 export type PathPoint = Point & { frame: number };
@@ -508,20 +536,20 @@ export function recordMove(
   );
 }
 
-/** Removes the keyframe at `frame`; the last one leaves its value as the static value. */
-export function removeKeyframe<P extends KeyframeProperty>(
+/** The last key removed leaves its value as the static value, in the order requested. */
+export function removeKeyframes<P extends KeyframeProperty>(
   clip: Clip,
   property: P,
-  frame: number,
+  frames: readonly number[],
 ): Clip {
-  const track = tracksOf(clip)[property] ?? [];
-  const removed = track.find((keyframe) => keyframe.frame === frame);
-  if (!removed) return clip;
-  const rest = track.filter((keyframe) => keyframe !== removed);
+  const track = tracksOf(clip)[property]!;
+  const removing = new Set(frames);
+  const rest = track.filter(({ frame }) => !removing.has(frame));
   if (rest.length) return withTrack(clip, property, rest);
+  const last = track.find(({ frame }) => frame === frames.at(-1))!;
   return {
     ...withTrack(clip, property, undefined),
-    ...PROPERTIES[property].write(removed.value),
+    ...PROPERTIES[property].write(last.value),
   };
 }
 

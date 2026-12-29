@@ -41,7 +41,11 @@ import {
 import type { ReadCache } from "../api";
 import { agentSpans, clipName, trackRows } from "../timeline/math";
 import type { FrameRange } from "../timeline/math";
-import { keyframeTarget, pickKeyframes } from "../timeline/keyframeGroup";
+import {
+  keyframeTarget,
+  pickKeyframes,
+  setKeyframes,
+} from "../timeline/keyframeGroup";
 import {
   emptySelection,
   hasEditTarget,
@@ -2975,12 +2979,7 @@ export function clipboardEdit(
                 ? "Paste keyframe"
                 : `Paste ${keys.size} keyframes`,
           },
-          () =>
-            pasted.map((key) => ({
-              type: "setKeyframe",
-              clipId: clip.id,
-              ...key,
-            })),
+          () => setKeyframes(clip.id, pasted),
           seen,
           () =>
             useTimeline.setState({

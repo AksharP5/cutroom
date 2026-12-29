@@ -40,7 +40,12 @@ import {
   versionStart,
   versionsAtEdge,
 } from "./versions";
-import { firstTextLine, isAudioKind, MAX_VERSIONS } from "./schema";
+import {
+  firstTextLine,
+  isAudioKind,
+  MAX_KEYFRAMES,
+  MAX_VERSIONS,
+} from "./schema";
 import { clipName } from "./labels";
 import type {
   Clip,
@@ -153,13 +158,12 @@ import {
   joinKeyframes,
   openKeyframes,
   parseKeyframeValue,
-  removeKeyframe,
+  removeKeyframes,
   replaceKeyframes,
-  setKeyframe,
+  setKeyframes,
   retimeKeyframes,
   shiftKeyframes,
   tracksOf,
-  valueAt,
 } from "./keyframes";
 import type { KeyframeValues } from "./keyframes";
 import {
@@ -611,7 +615,9 @@ const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
   "setTransition",
   "setTransitions",
   "setKeyframe",
+  "setKeyframes",
   "removeKeyframe",
+  "removeKeyframes",
   "moveKeyframe",
   "moveKeyframes",
   "renameVersion",
@@ -3201,7 +3207,9 @@ function run(
       };
     }
     case "setKeyframe":
+    case "setKeyframes":
     case "removeKeyframe":
+    case "removeKeyframes":
     case "moveKeyframe":
     case "moveKeyframes":
     case "recordMove": {
@@ -3221,7 +3229,7 @@ function run(
       if (property !== "opacity") assertManualPlacement(target);
       const keyframes = tracksOf(target)[property] ?? [];
       const occupied =
-        command.type === "moveKeyframes"
+        "frames" in command || command.type === "setKeyframes"
           ? new Set(keyframes.map(({ frame }) => frame))
           : undefined;
       const at = (frame: number) =>
@@ -3240,32 +3248,41 @@ function run(
           inside(command.points.at(-1)!.frame);
           return recordMove(target, command.points, command.tolerance);
         }
-        if (command.type === "setKeyframe") {
-          if (!at(command.frame)) inside(command.frame);
-          return setKeyframe(
-            target,
-            property,
-            command.frame,
-            keyframeValue(target, property, command.frame, command.value),
-            command.ease,
+        if (command.type === "setKeyframe" || command.type === "setKeyframes") {
+          const points =
+            command.type === "setKeyframe" ? [command] : command.points;
+          let count = keyframes.length;
+          for (const { frame } of points) {
+            if (at(frame)) continue;
+            inside(frame);
+            if (++count > MAX_KEYFRAMES)
+              throw new TimelineError(
+                "unsupported",
+                `${clipName(target)} holds at most ${MAX_KEYFRAMES.toLocaleString("en-US")} ${property} keyframes.`,
+              );
+          }
+          return setKeyframes(target, property, points, (point, current) =>
+            keyframeValue(property, current, point.value),
           );
         }
-        const moving = new Set(
-          command.type === "moveKeyframes" ? command.frames : [command.frame],
-        );
-        for (const frame of moving)
+        const frames = "frames" in command ? command.frames : [command.frame];
+        for (const frame of frames)
           if (!at(frame))
             throw new TimelineError(
               "not_found",
               `${clipName(target)} has no ${property} keyframe at frame ${frame}.`,
             );
-        if (command.type === "removeKeyframe")
-          return removeKeyframe(target, property, command.frame);
+        if (
+          command.type === "removeKeyframe" ||
+          command.type === "removeKeyframes"
+        )
+          return removeKeyframes(target, property, frames);
         const by =
           command.type === "moveKeyframes"
             ? command.by
             : command.to - command.frame;
         if (!by) return target;
+        const moving = new Set(frames);
         for (const frame of moving) {
           const to = frame + by;
           inside(to);
@@ -7183,12 +7200,10 @@ function assertRippleSync(
 
 /** A keyframe's value from a command: its fields over what the clip shows at that frame. */
 function keyframeValue<P extends KeyframeProperty>(
-  clip: Clip,
   property: P,
-  frame: number,
+  current: KeyframeValues[P],
   value: Extract<Command, { type: "setKeyframe" }>["value"],
 ): KeyframeValues[P] {
-  const current = valueAt(clip, property, frame);
   const parsed = parseKeyframeValue(
     property,
     value === undefined

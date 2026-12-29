@@ -15,7 +15,7 @@ import { moveRadio } from "../components/radioKeys";
 import { EASE_ICONS, EASE_NAMES } from "../edit/inspector/SpeedRows";
 import { commitKeyframePreview, previewKeyframe } from "../edit/preview";
 import { editTimeline } from "../edit/timeline";
-import { pickKeyframes } from "./keyframeGroup";
+import { pickKeyframes, setKeyframeEase } from "./keyframeGroup";
 import { keyframeKey } from "./selection";
 import type { KeyframeKey } from "./selection";
 import "./curve.css";
@@ -112,13 +112,7 @@ export function KeyframeCurve({
 
   const save = (label: string, next: KeyframeEase) =>
     editTimeline(projectId, { name: label }, () =>
-      pickKeyframes(clip, keys).map(({ property, frame }) => ({
-        type: "setKeyframe",
-        clipId: clip.id,
-        property,
-        frame,
-        ease: next,
-      })),
+      setKeyframeEase(clip.id, pickKeyframes(clip, keys), next),
     );
   const draft = (next: Curve) => {
     setDrafted(next);

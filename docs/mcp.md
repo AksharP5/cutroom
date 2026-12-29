@@ -765,16 +765,20 @@ Position, Scale, Rotation, Crop and Opacity can be keyframed on a visual clip. `
 
 A property holds its first value before its first keyframe and its last value after its last. `ease` shapes the motion to the next keyframe: `linear`, `ease-in`, `ease-out`, `ease-in-out`, or `hold`, which keeps the value until the next one. For any other curve, give the four numbers of a CSS `cubic-bezier`: `[0.2, 0, 0, 1]` starts fast and lands softly, and `[0.34, 1.56, 0.64, 1]` passes the next value and settles back. The first and third numbers run from 0 to 1, the second and fourth from -1 to 2. `position` and `scale` values are `{ x, y }`, `crop` is `{ top, right, bottom, left }`, and `rotation` and `opacity` are numbers.
 
-Three commands edit single keyframes, each one undo step:
+Use the singular commands for one keyframe and the plural commands for 2 to 1,000 distinct frames on the same property. Send several properties together in one `timeline_edit` for one undo step.
 
 ```json
 { "type": "setKeyframe", "clipId": "logo", "property": "scale", "frame": 0, "value": { "x": 0.8, "y": 0.8 }, "ease": "ease-out" }
 { "type": "removeKeyframe", "clipId": "logo", "property": "scale", "frame": 0 }
 { "type": "moveKeyframe", "clipId": "logo", "property": "scale", "frame": 0, "to": 12 }
+{ "type": "setKeyframes", "clipId": "logo", "property": "scale", "points": [{ "frame": 0, "value": { "x": 0.8, "y": 0.8 }, "ease": "ease-out" }, { "frame": 12, "value": { "x": 1, "y": 1 } }] }
+{ "type": "removeKeyframes", "clipId": "logo", "property": "scale", "frames": [0, 12] }
 { "type": "moveKeyframes", "clipId": "logo", "property": "scale", "frames": [0, 12, 24], "by": 12 }
 ```
 
-`setKeyframe` adds a keyframe or changes the one at that frame. What it leaves out of `value` keeps what the clip shows there, so `{ "property": "position", "frame": 30, "value": { "x": 80 } }` moves only X. The first keyframe replaces the static value, and `setClip` refuses a keyframed property. Removing the last keyframe leaves its value as the static value. `moveKeyframe` keeps the value and ease. Use `moveKeyframes` to shift several keys of one property together. A positive `by` moves them later, a negative one earlier. A key can land on a frame another selected key leaves. Keyframes must lie inside the clip, one per frame per property. `setClip.keyframes` replaces all of a clip's tracks at once, and `null` clears them. Keyframing Scale or Rotation on a clip with a static Position keyframes Position too, at the same frame.
+`setKeyframe` adds a keyframe or changes the one at that frame. What it leaves out of `value` keeps what the clip shows there, so `{ "property": "position", "frame": 30, "value": { "x": 80 } }` moves only X. The first keyframe replaces the static value, and `setClip` refuses a keyframed property. Removing the last keyframe leaves its value as the static value. `moveKeyframe` keeps the value and ease. Use `moveKeyframes` to shift several keys of one property together. A positive `by` moves them later, a negative one earlier. A key can land on a frame another selected key leaves. New keyframes must lie inside the clip, one per frame per property. `setClip.keyframes` replaces all of a clip's tracks at once, and `null` clears them. Keyframing Scale or Rotation on a clip with a static Position keyframes Position too, at the same frame.
+
+`setKeyframes` applies points in the order listed. Each point sees earlier changes, so you can give only the axes you want to change or only `ease`. Existing keys keep their easing when you omit it. New keys default to linear. `removeKeyframes` requires every listed key to exist. If you clear a property, the last frame listed supplies the static value. Keys outside a trim still count toward the property's 1,000-key limit and stay in place unless you edit them.
 
 `recordMove` moves a clip along a path, as recording a drag on the picture does:
 
@@ -792,7 +796,7 @@ Three commands edit single keyframes, each one undo step:
 
 `points` holds 2 to 100,000 Position offsets in frame order, at clip-local frames inside the clip. It saves only the Position keyframes needed to stay within `tolerance` of every point, 2 composition pixels unless you set it, and moves straight between them. `tolerance: 0` keeps every bend. The keyframes replace the clip's Position keyframes from the first point's frame to the last's. A property holds at most 1,000 keyframes, so a longer path is thinned further.
 
-To move, copy or delete several keyframes as one undo step, send their commands in one batch. Commands apply in order, so when a group moves later send its last keyframe first, and when it moves earlier its first.
+To edit a selection in one undo step, send one grouped command per property in the same batch. Use `moveKeyframes` to shift the selection, `setKeyframes` to paste or change easing, and `removeKeyframes` to delete. A move can land on another selected key but cannot replace a key outside the selection.
 
 Keyframes stay on the content they animate: moves and ripples carry them, a head trim shifts them so each stays on its frame of footage, and a razor gives both pieces the keyframes. A clip whose own stylesheet animates it keeps that animation instead.
 

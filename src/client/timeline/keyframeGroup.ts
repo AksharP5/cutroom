@@ -2,6 +2,7 @@ import { isAudioKind, KEYFRAME_PROPERTIES } from "../../shared/timeline/schema";
 import type {
   Clip,
   CommandInput,
+  KeyframeEase,
   KeyframeProperty,
 } from "../../shared/timeline/schema";
 import { tracksOf, valueAt } from "../../shared/timeline/keyframes";
@@ -30,17 +31,6 @@ export const pickKeyframes = (clip: Clip, keys: ReadonlySet<KeyframeKey>) =>
       .filter(({ frame }) => keys.has(keyframeKey(property, frame)))
       .map(({ frame, value, ease }) => ({ property, frame, value, ease })),
   );
-
-export const removeKeyframes = (
-  clipId: string,
-  keys: ReturnType<typeof pickKeyframes>,
-): CommandInput[] =>
-  keys.map(({ property, frame }) => ({
-    type: "removeKeyframe",
-    clipId,
-    property,
-    frame,
-  }));
 
 /** The keys of a property's keyframes inside the clip. */
 export const keysOf = (clip: Clip, property: KeyframeProperty) =>
@@ -113,18 +103,74 @@ export function isWholePath(clip: Clip, keys: ReadonlySet<KeyframeKey>) {
   return path.length > 1 && path.every((key) => keys.has(key));
 }
 
+type Point = Omit<
+  Extract<CommandInput, { type: "setKeyframe" }>,
+  "type" | "clipId"
+>;
+type Place = Pick<Point, "property" | "frame">;
+
+/** One command per row keeps a selection of up to 1,000 keys per property in one edit. */
+function rowsOf<T extends Place>(keys: readonly T[]) {
+  const rows = new Map<KeyframeProperty, T[]>();
+  for (const key of keys) {
+    const row = rows.get(key.property);
+    if (row) row.push(key);
+    else rows.set(key.property, [key]);
+  }
+  return rows;
+}
+
+export function setKeyframes(
+  clipId: string,
+  keys: readonly Point[],
+): CommandInput[] {
+  return Array.from(rowsOf(keys), ([property, row]): CommandInput => {
+    const points = row.map(({ property: _property, ...point }) => point);
+    return points.length === 1
+      ? { type: "setKeyframe", clipId, property, ...points[0]! }
+      : { type: "setKeyframes", clipId, property, points };
+  });
+}
+
+export const setKeyframeEase = (
+  clipId: string,
+  keys: readonly Place[],
+  ease: KeyframeEase,
+) =>
+  setKeyframes(
+    clipId,
+    keys.map(({ property, frame }) => ({ property, frame, ease })),
+  );
+
+export function removeKeyframes(
+  clipId: string,
+  keys: readonly Place[],
+): CommandInput[] {
+  return Array.from(rowsOf(keys), ([property, row]): CommandInput =>
+    row.length === 1
+      ? { type: "removeKeyframe", clipId, property, frame: row[0]!.frame }
+      : {
+          type: "removeKeyframes",
+          clipId,
+          property,
+          frames: row.map(({ frame }) => frame),
+        },
+  );
+}
+
 /** Every Position keyframe moved across the picture by one step, those a trim left outside the clip too. */
 export const movePath = (
   clip: Clip,
   by: { x: number; y: number },
 ): CommandInput[] =>
-  (tracksOf(clip).position ?? []).map(({ frame, value }) => ({
-    type: "setKeyframe",
-    clipId: clip.id,
-    property: "position",
-    frame,
-    value: { x: value.x + by.x, y: value.y + by.y },
-  }));
+  setKeyframes(
+    clip.id,
+    (tracksOf(clip).position ?? []).map(({ frame, value }) => ({
+      property: "position",
+      frame,
+      value: { x: value.x + by.x, y: value.y + by.y },
+    })),
+  );
 
 /** Move each row in one operation, so a key can land on a frame another one is leaving. */
 export function moveKeyframes(
@@ -132,21 +178,21 @@ export function moveKeyframes(
   keys: ReadonlySet<KeyframeKey>,
   by: number,
 ): CommandInput[] {
-  const rows = new Map<KeyframeProperty, number[]>();
   const picked = pickKeyframes(clip, keys).sort((a, b) =>
     by > 0 ? b.frame - a.frame : a.frame - b.frame,
   );
-  for (const { property, frame } of picked) {
-    const frames = rows.get(property);
-    if (frames) frames.push(frame);
-    else rows.set(property, [frame]);
-  }
-  return Array.from(rows, ([property, frames]): CommandInput => {
+  return Array.from(rowsOf(picked), ([property, row]): CommandInput => {
     const clipId = clip.id;
-    if (frames.length === 1) {
-      const frame = frames[0]!;
+    if (row.length === 1) {
+      const frame = row[0]!.frame;
       return { type: "moveKeyframe", clipId, property, frame, to: frame + by };
     }
-    return { type: "moveKeyframes", clipId, property, frames, by };
+    return {
+      type: "moveKeyframes",
+      clipId,
+      property,
+      frames: row.map(({ frame }) => frame),
+      by,
+    };
   });
 }

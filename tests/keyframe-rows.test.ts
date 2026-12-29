@@ -3,7 +3,12 @@ import {
   keyframeShift,
   keysOf,
   moveKeyframes,
+  movePath,
+  pickKeyframes,
   positionPath,
+  removeKeyframes,
+  setKeyframeEase,
+  setKeyframes,
 } from "../src/client/timeline/keyframeGroup";
 import { trackRows } from "../src/client/timeline/math";
 import type { KeyframeKey } from "../src/client/timeline/selection";
@@ -13,6 +18,7 @@ import {
   CommandSchema,
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
+import type { Clip, CommandInput } from "../src/shared/timeline/schema";
 import { parseComposition } from "../src/server/timeline/composition";
 import { countingIds } from "./clip-ids";
 
@@ -83,6 +89,121 @@ test("a long move across rows fits in one edit and preserves trimmed keys and cu
     ease: "ease-out",
   });
   expect(moved.opacity?.at(-1)).toEqual(opacity.at(-1));
+});
+
+function editKeys(clip: Clip, commands: CommandInput[]) {
+  const batch = CommandBatchSchema.parse({
+    expectedRevision: "before",
+    commands,
+  });
+  return applyAll(
+    { ...timeline, duration: clip.duration, clips: [clip] },
+    batch.commands,
+  ).clips[0]!;
+}
+
+test("paste, ease and delete across long rows each fit in one edit and leave trimmed keys alone", () => {
+  const hidden = { frame: -1, value: { x: -10, y: 3 }, ease: "hold" as const };
+  const shot = { ...logo, duration: 510, keyframes: { position: [hidden] } };
+  const points = Array.from({ length: 501 }, (_, frame) => [
+    {
+      property: "position" as const,
+      frame,
+      value: { x: frame, y: 4 },
+      ease: "ease-out" as const,
+    },
+    { property: "opacity" as const, frame, value: frame / 1000 },
+  ]).flat();
+  const pasted = editKeys(shot, setKeyframes(shot.id, points));
+  const selected = pickKeyframes(
+    pasted,
+    new Set([...keysOf(pasted, "position"), ...keysOf(pasted, "opacity")]),
+  );
+  expect(selected).toHaveLength(1002);
+  expect(pasted.keyframes?.position?.at(-1)?.ease).toBe("ease-out");
+  const eased = editKeys(
+    pasted,
+    setKeyframeEase(shot.id, selected, [0.2, 0, 0, 1]),
+  );
+  expect(eased.keyframes?.position?.at(-1)).toEqual({
+    frame: 500,
+    value: { x: 500, y: 4 },
+    ease: [0.2, 0, 0, 1],
+  });
+  expect(eased.keyframes?.opacity?.[0]?.ease).toEqual([0.2, 0, 0, 1]);
+  const removed = editKeys(eased, removeKeyframes(shot.id, selected));
+  expect(removed.keyframes).toEqual({ position: [hidden] });
+  expect(removed.opacity).toBe(0.5);
+});
+
+test("partial keys see earlier edits in the order given and seed position at the first scale key", () => {
+  const shot = { ...logo, keyframes: null, x: 37, y: 47, scaleY: 1.4 };
+  const keyed = editKeys(shot, [
+    {
+      type: "setKeyframes",
+      clipId: shot.id,
+      property: "scale",
+      points: [
+        { frame: 20, value: { x: 2 }, ease: "ease-out" },
+        { frame: 0, value: { y: 2.4 } },
+        { frame: 10, value: { x: 3 } },
+      ],
+    },
+  ]);
+  expect(keyed.keyframes?.position).toEqual([
+    { frame: 20, value: { x: 37, y: 47 }, ease: "linear" },
+  ]);
+  expect(keyed.keyframes?.scale).toEqual([
+    { frame: 0, value: { x: 2, y: 2.4 }, ease: "linear" },
+    { frame: 10, value: { x: 3, y: 1.9 }, ease: "linear" },
+    { frame: 20, value: { x: 2, y: 1.4 }, ease: "ease-out" },
+  ]);
+  const removed = editKeys(keyed, [
+    {
+      type: "removeKeyframes",
+      clipId: shot.id,
+      property: "scale",
+      frames: [20, 10, 0],
+    },
+  ]);
+  expect([removed.scaleX, removed.scaleY]).toEqual([2, 2.4]);
+});
+
+test("shifting a full path keeps its curves and trimmed keys without allowing extra keys", () => {
+  const position = Array.from({ length: 1000 }, (_, i) => ({
+    frame: i - 1,
+    value: { x: i, y: 2 },
+    ease: "ease-in" as const,
+  }));
+  const shot = { ...logo, duration: 1000, keyframes: { position } };
+  const moved = editKeys(shot, movePath(shot, { x: 12, y: -6 }));
+  expect(moved.keyframes?.position?.[0]).toEqual({
+    frame: -1,
+    value: { x: 12, y: -4 },
+    ease: "ease-in",
+  });
+  const add = (frame: number) => () =>
+    editKeys(shot, [
+      {
+        type: "setKeyframes",
+        clipId: shot.id,
+        property: "position",
+        points: [{ frame: -1 }, { frame }],
+      },
+    ]);
+  expect(add(-1)).toThrow("Give each keyframe once");
+  expect(add(-2)).toThrow("Frame -2 is outside");
+  expect(add(999)).toThrow("at most 1,000 position keyframes");
+  expect(() =>
+    editKeys(shot, [
+      {
+        type: "removeKeyframes",
+        clipId: shot.id,
+        property: "position",
+        frames: [-1, 999],
+      },
+    ]),
+  ).toThrow("no position keyframe at frame 999");
 });
 
 test("a group move refuses missing keys, stationary keys and destinations beyond the clip", () => {
