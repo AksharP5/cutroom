@@ -178,6 +178,13 @@ export function placedMedia(
                 }),
             },
             loop: element.hasAttribute("loop"),
+            ...(rate !== 1 && {
+              track: Number(element.getAttribute("data-track-index")),
+              audioGroup: element.getAttribute("data-audio-group"),
+              zeroGain:
+                Number.parseFloat(element.getAttribute("data-volume") ?? "") ===
+                0,
+            }),
             // Hidden clips, or clips in a hidden scene, play nothing in the viewer or export.
             silent:
               element.closest("[data-hidden]") !== null ||

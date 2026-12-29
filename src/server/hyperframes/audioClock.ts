@@ -7,6 +7,7 @@ import {
   sampleOf,
   secondsOf,
   sourceSampleOffset,
+  stretchGroup,
   subtract,
 } from "../../shared/timeline/piece.ts";
 import { mixFromHead } from "../../shared/timeline/mix.ts";
@@ -39,7 +40,10 @@ const CUT_ROUNDING = 1e-4;
  * A slowed piece uses the ramp stretcher even on its own: FFmpeg's tempo filter plays slowed
  * sound ahead of its picture, by an amount that depends on the sound.
  */
-function shareStretches(audios: AudioElement[]): AudioElement[] {
+function shareStretches(
+  audios: AudioElement[],
+  placed: ReturnType<typeof placedMedia>["placed"],
+): AudioElement[] {
   type Sped = AudioElement & {
     playbackRate: number;
     samples: { start: number; end: number };
@@ -54,12 +58,16 @@ function shareStretches(audios: AudioElement[]): AudioElement[] {
         audio.samples !== undefined,
     )
     .sort((a, b) => a.samples.start - b.samples.start);
-  const groups: { first: Sped; end: number; members: Sped[] }[] = [];
+  const groups: { first: Sped; lane: string; end: number; members: Sped[] }[] =
+    [];
   for (const piece of pieces) {
     const { start, end } = piece.samples;
+    const item = placed.get(audioKey(piece));
+    const lane = item?.kind === "media" ? stretchGroup(item) : audioKey(piece);
     const group = groups.find(
-      ({ first, end: joint }) =>
+      ({ first, end: joint, lane: other }) =>
         joint === start &&
+        lane === other &&
         first.src === piece.src &&
         first.playbackRate === piece.playbackRate &&
         end - first.samples.start <= MAX_WAV_FRAMES &&
@@ -73,7 +81,7 @@ function shareStretches(audios: AudioElement[]): AudioElement[] {
     if (group) {
       group.members.push(piece);
       group.end = end;
-    } else groups.push({ first: piece, end, members: [piece] });
+    } else groups.push({ first: piece, end, lane, members: [piece] });
   }
   const shared = new Map<AudioElement, AudioElement["rampRun"]>();
   for (const { first, end, members } of groups) {
@@ -124,6 +132,7 @@ export function sampleGridAudio(
     if (staticAudio && !original) return [audio];
     const item = placed.get(key);
     if (item?.kind !== "media") return knownWindows.has(key) ? [] : [audio];
+    if (item.silent) return [];
     const piece = resolvePiece({ ...item, loop: audio.loop }, fps);
     const start = Number(piece.samples.start);
     const measuredEnd = original && Math.abs(audio.end - original.end) > 1e-6;
@@ -175,5 +184,5 @@ export function sampleGridAudio(
       },
     ];
   });
-  return shareStretches(placedAudios);
+  return shareStretches(placedAudios, placed);
 }
