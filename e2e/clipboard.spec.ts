@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
@@ -172,10 +173,11 @@ test("clipboard keys overwrite, lift and insert linked clips, each edit undoing 
   expect(await read()).toEqual(before);
 });
 
-test("after End, each paste goes after the last clip and cuts nothing", async ({
-  page,
-  request,
-}) => {
+async function delayedPaste(
+  page: Page,
+  request: APIRequestContext,
+  whileWaiting: (timeline: Locator) => Promise<void>,
+) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -210,10 +212,20 @@ test("after End, each paste goes after the last clip and cuts nothing", async ({
     await page.keyboard.press("Control+c");
     await page.keyboard.press("End");
     await page.keyboard.press("Control+v");
-    await page.keyboard.press("Control+v");
+    await whileWaiting(timeline);
   } finally {
     copy.resolve();
   }
+  return { spans, timeline };
+}
+
+test("after End, each paste goes after the last clip and cuts nothing", async ({
+  page,
+  request,
+}) => {
+  const { spans, timeline } = await delayedPaste(page, request, () =>
+    page.keyboard.press("Control+v"),
+  );
   const twice = [
     [0, 30],
     [30, 90],
@@ -226,6 +238,30 @@ test("after End, each paste goes after the last clip and cuts nothing", async ({
   await expect.poll(spans).toEqual([...twice, [180, 30]]);
   await page.keyboard.press("Control+z");
   await expect.poll(spans).toEqual(twice);
+});
+
+test("a paste waiting for its copy leaves a later seek and selection in place", async ({
+  page,
+  request,
+}) => {
+  const { spans, timeline } = await delayedPaste(
+    page,
+    request,
+    async (lane) => {
+      await lane.locator('[data-clip="last"]').click();
+      await page.keyboard.press("Home");
+    },
+  );
+  const last = timeline.locator('[data-clip="last"]');
+  await expect.poll(spans).toEqual([
+    [0, 30],
+    [30, 90],
+    [120, 30],
+  ]);
+  await expect(last).toHaveClass(/selected/);
+  await expect(
+    page.getByRole("button", { name: /^Current time/ }),
+  ).toContainText("00:00:00:00");
 });
 
 test("Paste Insert explains how to leave a restricted clip out of the ripple", async ({
