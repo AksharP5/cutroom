@@ -212,34 +212,53 @@ test("a refused held roll restores the original playhead", async ({
   await expect(time).toContainText("00:00:02:00");
 });
 
-test("a held one-sided trim records the full ripple in history", async ({
-  page,
-  request,
-}) => {
-  const { project, path, read } = await linkedShots(request);
-  await page.goto(`/#project/${project.id}`);
-  await seekFrame(page, 60);
-  await page.keyboard.press("v");
-  await page.keyboard.press("u");
-  await page.keyboard.press("t");
-  for (let n = 0; n < 3; n++) await page.keyboard.down("Period");
-  await page.keyboard.up("Period");
-  await expect
-    .poll(
-      async () =>
-        (await read()).timeline.clips.find(({ id }) => id === "v0")?.duration,
-    )
-    .toBe(63);
-  await expect
-    .poll(
-      async () => (await (await request.get(`${path}/history`)).json()).entries,
-    )
-    .toEqual([
+for (const edge of ["end", "start"] as const) {
+  test(`a held trim saves the full ripple at the ${edge} of a shot`, async ({
+    page,
+    request,
+  }) => {
+    const { project, path, read } = await linkedShots(request);
+    await page.goto(`/#project/${project.id}`);
+    await seekFrame(page, 60);
+    await page.keyboard.press("v");
+    await page.keyboard.press("u");
+    if (edge === "start") await page.keyboard.press("u");
+    await page.keyboard.press("t");
+    const posted = page.waitForRequest(
+      (event) =>
+        event.method() === "POST" &&
+        new URL(event.url()).pathname === `${path}/commands`,
+    );
+    for (let n = 0; n < 3; n++) await page.keyboard.down("Period");
+    await page.keyboard.up("Period");
+    const clipId = edge === "start" ? "v1" : "v0";
+    expect((await posted).postDataJSON().commands).toEqual([
       expect.objectContaining({
-        label: "Ripple trimmed end to 00:00:02:03",
+        type: "trim",
+        clipId,
+        edge,
+        to: 63,
+        ripple: true,
       }),
     ]);
-});
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get(`${path}/history`)).json()).entries,
+      )
+      .toEqual([
+        expect.objectContaining({
+          label: `Ripple trimmed ${edge} to 00:00:02:03`,
+        }),
+      ]);
+    const saved = await read();
+    const duration = edge === "start" ? 57 : 63;
+    for (const id of [clipId, edge === "start" ? "a1" : "a0"])
+      expect(saved.timeline.clips.find((clip) => clip.id === id)).toMatchObject(
+        { duration },
+      );
+  });
+}
 
 test("Alt+V applies the copied attributes and Shift+R holds the whole picture clip", async ({
   page,
