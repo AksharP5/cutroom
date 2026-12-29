@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readLevels } from "../src/server/media/levels";
+import { encodePeaks, peakSampleRate } from "../src/server/media/peaks";
 import { scriptLines, wordRuns } from "../src/client/components/scriptLines";
 import { CutWordsSchema } from "../src/shared/project";
 import { apply } from "../src/shared/timeline/apply";
@@ -125,6 +129,158 @@ test("Script only waits for a waveform when a gap could be shortened", () => {
   });
   expect(heard.words[1]?.soundBefore).toBe(true);
   expect(heard.checkingPauses).toBeUndefined();
+});
+
+test("Script edits leave later repeats of a loop intact", () => {
+  const mic = makeClip({
+    id: "mic",
+    kind: "audio",
+    track: 1,
+    src: "mic.wav",
+    start: 0,
+    duration: 150,
+    mediaStart: 1,
+    sourceDuration: 3,
+    loop: true,
+  });
+  const script: PlayedTranscript = {
+    id: "voice",
+    mediaPath: "mic.wav",
+    sourceFile: "index.html",
+    files: new Map(),
+    language: "en",
+    createdAt: "",
+    words: [
+      { id: "lead", text: "Earlier", start: 0.4, end: 0.8 },
+      { id: "a", text: "I", start: 1.1, end: 1.3 },
+      { id: "b", text: "have", start: 1.62, end: 1.84 },
+    ],
+  };
+  const loop = makeTimeline(150, [mic]);
+  const view = transcriptView(script, loop);
+  expect(
+    scriptLines(view, "Cuts", false).words.map(({ id, timelineStart }) => [
+      id,
+      timelineStart,
+    ]),
+  ).toEqual([
+    ["a", 0.1],
+    ["b", 0.62],
+    ["a", 2.1],
+    ["b", 2.62],
+    ["a", 4.1],
+    ["b", 4.62],
+  ]);
+  const partial = makeTimeline(36, [{ ...mic, duration: 36, playbackRate: 2 }]);
+  const replay = scriptLines(
+    transcriptView(script, partial),
+    "Cuts",
+    false,
+  ).words;
+  expect(replay.map(({ id }) => id)).toEqual(["a", "b", "a"]);
+  expect(replay[2]).toMatchObject({
+    replay: true,
+    timelineStart: 1.05,
+    timelineEnd: 1.15,
+  });
+  const tighten = (timeline: Timeline) =>
+    tightenCommands(script, timeline, 0.25, undefined, undefined, ["ending"]);
+  // Two later passes play both words inside what looks like 4.16 s of trailing silence.
+  expect(() => tighten(loop)).toThrow("separate timeline clip for each repeat");
+  expect(() =>
+    restoreCommands(script, loop, new Set(["lead"]), () => "copy"),
+  ).toThrow("loop");
+
+  // The 0.36 s after "have" includes a second "I".
+  const short = makeTimeline(69, [{ ...mic, duration: 69 }]);
+  const late = {
+    ...script,
+    words: [
+      script.words[1]!,
+      { id: "b", text: "have", start: 2.75, end: 2.94 },
+    ],
+  };
+  expect(() => cutCommands(late, short, new Set(["b"]))).toThrow("loop");
+
+  const long = makeTimeline(1_800_000, [
+    { ...mic, duration: 1_800_000, mediaStart: 2.75 },
+  ]);
+  const limited = transcriptView(late, long);
+  expect(limited.firstPassOnly).toBe(true);
+  expect(limited.clips[0]?.words).toEqual([1]);
+
+  // The loop flag alone is harmless. At half speed these four seconds play one pass.
+  const once = makeTimeline(120, [
+    { ...mic, duration: 120, playbackRate: 0.5 },
+  ]);
+  expect(tighten(once).removed.at(-1)?.to).toBe(120);
+  const intro = makeTimeline(174, [
+    { ...mic, id: "intro", mediaStart: 0, duration: 24 },
+    { ...mic, start: 24 },
+  ]);
+  const earlier = cutCommands(script, intro, new Set(["lead"]));
+  expect(earlier.removed.at(-1)?.to).toBe(24);
+  expect(() => cutCommands(script, intro, new Set(["lead", "b"]))).toThrow(
+    "loop",
+  );
+});
+
+test("a pause checks only the parts of a loop heard between the words", async () => {
+  const pcm = new Int16Array(3 * peakSampleRate);
+  pcm.fill(10_000, 2.85 * peakSampleRate, 2.87 * peakSampleRate);
+  const path = join(tmpdir(), `gap-${crypto.randomUUID()}.peaks`);
+  await Bun.write(path, await encodePeaks(new Response(pcm).body!));
+  try {
+    const levels = await readLevels(path);
+    const script: PlayedTranscript = {
+      id: "voice",
+      mediaPath: "voice.wav",
+      sourceFile: "index.html",
+      files: new Map(),
+      language: "en",
+      createdAt: "",
+      words: [
+        { id: "a", text: "I", start: 0.1, end: 0.3 },
+        { id: "b", text: "have", start: 0.62, end: 0.84 },
+      ],
+    };
+    const mic = makeClip({
+      id: "voice",
+      kind: "audio",
+      track: 0,
+      src: script.mediaPath,
+      start: 0,
+      duration: 30,
+      mediaStart: 0,
+      sourceDuration: 3,
+    });
+    const under = (mediaStart: number, playbackRate = 1) =>
+      makeTimeline(30, [
+        mic,
+        {
+          ...mic,
+          id: "repeat",
+          track: 1,
+          start: 9,
+          duration: 10,
+          loop: true,
+          mediaStart,
+          playbackRate,
+        },
+      ]);
+    const gap = (start: number) =>
+      transcriptView(script, under(start), { levels }).words[1]!;
+    // The checked middle of the 0.32 s gap wraps. The burst 10 ms into
+    // the next pass is audible. Move the In point and it falls outside.
+    expect(gap(2.84).soundBefore).toBe(true);
+    expect(gap(2.8).soundBefore).toBeUndefined();
+    // At double speed the checked window includes a complete pass.
+    expect(
+      tightenCommands(script, under(2.84, 2), 0.25, undefined, levels).removed,
+    ).toEqual([]);
+  } finally {
+    await Bun.file(path).delete();
+  }
 });
 
 test("omitted words seek to clip edges even when the edit skips minutes of source", () => {

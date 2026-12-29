@@ -1,5 +1,6 @@
 import { fileContentVersion } from "@hyperframes/studio-server";
 import {
+  MAX_TRANSCRIPT_WORDS,
   roundTranscriptTime,
   TIGHTEN_LEAVE,
   tightenFrames,
@@ -34,6 +35,7 @@ import {
   sourceAt,
   sourceSeconds,
   subtract,
+  wrapSource,
 } from "../../shared/timeline/piece";
 import type { ExactTime, SourceTime } from "../../shared/timeline/piece";
 import { CommandSchema, isAudioKind } from "../../shared/timeline/schema";
@@ -294,6 +296,19 @@ function collectPieces(transcript: PlayedTranscript, timeline: Timeline) {
 
 type Placed = ReturnType<typeof collectPieces>["pieces"][number];
 
+/** Trimming the In point of a loop changes which audio plays on every subsequent pass. */
+const repeats = ({ clip, source }: Pick<Placed, "clip" | "source">) =>
+  clip.loop &&
+  (clip.sourceDuration === null ||
+    sourceVs(source.to, clip.sourceDuration) > 0);
+
+function refuseLoop(clip: Clip): never {
+  throw new HttpError(
+    422,
+    `Script can't edit the loop in "${clipName(clip)}". Use a separate timeline clip for each repeat.`,
+  );
+}
+
 /** Places every word of `transcript` across `pieces`, computing all playing pieces and the shown piece. */
 function placeWords(
   transcript: Transcript,
@@ -335,7 +350,12 @@ function placeWords(
       spanning.push(pieces[next++]!);
     for (let item = spanning.length - 1; item >= 0; item--) {
       const piece = spanning[item]!;
-      if (sourceVs(piece.source.to, at) <= 0) {
+      if (
+        sourceVs(piece.source.to, at) <= 0 ||
+        (piece.clip.loop &&
+          piece.clip.sourceDuration !== null &&
+          at >= piece.clip.sourceDuration)
+      ) {
         if (!preceding || piece.to > preceding.to) preceding = piece;
         spanning.splice(item, 1);
         continue;
@@ -571,6 +591,7 @@ export function cutMarks(
 
 /** Check only the audio still on the timeline. A gap can span several cuts or playback rates. */
 function pauseSound(pieces: readonly Placed[], levels: Levels) {
+  const audible = (from: number, to: number) => levels.peak(from, to) > -40;
   const spans = createIntervalIndex(
     pieces
       .map((piece) => ({ from: piece.start, to: piece.end, piece }))
@@ -584,14 +605,31 @@ function pauseSound(pieces: readonly Placed[], levels: Levels) {
     let sound = false;
     spans.forEachOverlap(left, right, ({ piece, from, to }) => {
       if (sound) return;
-      const { line, loop } = piece.line;
+      const { line } = piece.line;
       const source = (time: number) =>
-        line.kind === "exact" && !loop
+        line.kind === "exact"
           ? piece.from + (time - from) * secondsOf(line.rate)
           : sourceSeconds(sourceAt(piece.line, decimalFraction(time)));
+      const a = source(Math.max(left, from));
+      const b = source(Math.min(right, to));
+      const out = piece.clip.loop ? piece.clip.sourceDuration : null;
+      if (out === null || out <= piece.from || b <= out) {
+        sound = audible(a, b);
+        return;
+      }
+      // A window shorter than one pass can cross the wrap only once.
+      const period = out - piece.from;
+      const span = b - a;
+      if (span >= period) {
+        sound = audible(piece.from, out);
+        return;
+      }
+      const wrapped = wrapSource(a, piece.from, period);
+      const first = out - wrapped < NEAR ? piece.from : wrapped;
+      const last = first + span;
       sound =
-        levels.peak(source(Math.max(left, from)), source(Math.min(right, to))) >
-        -40;
+        audible(first, Math.min(last, out)) ||
+        (last > out + NEAR && audible(piece.from, last - period));
     });
     return sound;
   };
@@ -634,13 +672,20 @@ export function transcriptView(
   let hasGap = false;
   let previous: Placed | undefined;
   let previousEnd = Infinity;
-  const placed = (piece: Placed, word: TranscriptWord) => {
+  const placed = (piece: Placed, word: TranscriptWord, offset = 0) => {
     const whole = reach(piece);
-    const heard =
-      Math.min(word.end, whole.to) - Math.max(word.start, whole.from);
+    const stop =
+      piece.clip.loop && piece.clip.sourceDuration !== null
+        ? Math.min(word.end, piece.clip.sourceDuration)
+        : word.end;
+    const start = offset
+      ? Math.max(word.start, piece.from) + offset
+      : word.start;
+    const end = offset ? Math.min(stop + offset, piece.to) : stop;
+    const heard = Math.min(end, whole.to) - Math.max(start, whole.from);
     return {
-      timelineStart: at(piece, word.start),
-      timelineEnd: at(piece, word.end),
+      timelineStart: at(piece, start),
+      timelineEnd: at(piece, end),
       ...(heard < (word.end - word.start) / 4 && { scrap: true }),
     };
   };
@@ -688,12 +733,39 @@ export function transcriptView(
       };
     },
   );
-  // Pieces stacked at one place, such as a picture and its sound, play that stretch once.
   let duration = 0;
   let reached = -Infinity;
+  let remaining = MAX_TRANSCRIPT_WORDS;
+  let firstPassOnly = false;
   for (const piece of ordered) {
+    // A picture and its sound play a stretch once.
     duration += Math.max(0, piece.end - Math.max(piece.start, reached));
     reached = Math.max(reached, piece.end);
+    if (!repeats(piece)) continue;
+    // Each pass advances by the tail of the recording in source seconds,
+    // so the same line places repeated words through a speed change.
+    const plays = byId.get(piece.clip.id)!.words;
+    const count = plays.length;
+    if (!count) continue;
+    const period = (piece.clip.sourceDuration ?? 0) - piece.from;
+    const passes =
+      period > 0 ? Math.ceil((piece.to - piece.from) / period) - 1 : Infinity;
+    // An unmeasured file or a tiny sample loop must not expand without bound.
+    if (passes * count > remaining) {
+      firstPassOnly = true;
+      continue;
+    }
+    for (let pass = 1; pass <= passes; pass++) {
+      const offset = pass * period;
+      for (let i = 0; i < count; i++) {
+        const play = plays[i]!;
+        const index = typeof play === "number" ? play : play.index;
+        const word = transcript.words[index]!;
+        if (sourceVs(piece.source.to, middle(word) + offset) <= 0) continue;
+        plays.push({ index, ...placed(piece, word, offset) });
+      }
+    }
+    remaining -= plays.length - count;
   }
   // The last word before each break in the file's play, and the first clip heard there.
   if (take.length > 1) {
@@ -732,6 +804,7 @@ export function transcriptView(
   return {
     ...stored,
     wordsVersion: wordsVersion(transcript.words),
+    ...(firstPassOnly && { firstPassOnly: true as const }),
     clips,
     start: clips[0]?.start ?? null,
     end: ordered.length ? reached : null,
@@ -989,9 +1062,16 @@ const SCRAP = 0.5;
 function scriptRanges(
   transcript: PlayedTranscript,
   timeline: Timeline,
+  pieces: readonly Placed[],
   ranges: { from: number; to: number }[],
 ): CommandInput[] {
   if (!ranges.length) return [];
+  const loops = pieces.filter(repeats);
+  if (loops.length) {
+    const changes = createIntervalIndex(ranges);
+    for (const { clip } of loops)
+      changes.forEachOverlap(clip.start, clipEnd(clip), () => refuseLoop(clip));
+  }
   const shortenThrough = shortenedMedia(transcript, timeline);
   return [
     {
@@ -1376,7 +1456,7 @@ export function cutCommands(
         ]
       : []),
   ]);
-  const commands = scriptRanges(transcript, timeline, removed);
+  const commands = scriptRanges(transcript, timeline, pieces, removed);
   return { commands, removed, silences };
 }
 
@@ -1620,7 +1700,7 @@ export function tightenCommands(
     }
     removed.push({ from, to, also: false });
   }
-  const commands = scriptRanges(transcript, timeline, removed);
+  const commands = scriptRanges(transcript, timeline, pieces, removed);
   return { commands, removed, left };
 }
 
@@ -2517,6 +2597,7 @@ export function restoreCommands(
     const own = boundsOf(clip);
     const off = own.from - from - Math.round((own.from - from) / frame) * frame;
     if (Math.abs(off) <= 2 * NEAR || hasRamp(clip)) return;
+    if (repeats({ clip, source: own.source })) refuseLoop(clip);
     const next = state.clips.find(
       (other) =>
         other.track === clip.track &&
@@ -2567,6 +2648,7 @@ export function restoreCommands(
         422,
         "None of this take's file is on the timeline, so its words have nowhere to come back to. Place the file again to restore them.",
       );
+    if (repeats(neighbourLight)) refuseLoop(neighbourLight.clip);
     const neighbour = materializePiece(neighbourLight);
     // Lengthening the neighbour lengthens its linked picture or sound too.
     const ramped = state.clips.find(

@@ -105,6 +105,7 @@ export const TranscriptViewSchema = TranscriptSchema.extend({
   end: z.number().nullable(),
   audible: z.boolean(),
   checkingPauses: z.boolean().optional(),
+  firstPassOnly: z.literal(true).optional(),
   clips: z.array(
     z.object({
       id: z.string(),
@@ -419,6 +420,7 @@ export const DuplicateJobSchema = z.object({
   projectId: z.string().optional(),
 });
 export type DuplicateJob = z.infer<typeof DuplicateJobSchema>;
+export const MAX_TRANSCRIPT_WORDS = 200_000;
 export const TranscriptImportSchema = z.object({
   mediaPath: z
     .string()
@@ -428,7 +430,7 @@ export const TranscriptImportSchema = z.object({
     ),
   sourceFile: z.string().default("index.html"),
   language: z.string().default("en"),
-  words: z.array(WordSchema).min(1).max(200_000),
+  words: z.array(WordSchema).min(1).max(MAX_TRANSCRIPT_WORDS),
 });
 /** The script edits a word selection takes: cut, restore, or tighten the pauses between its words. */
 /** The seconds a tighten may leave of each pause. */
