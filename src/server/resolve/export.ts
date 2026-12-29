@@ -552,6 +552,7 @@ async function rampSound(
           track: clip.track,
           audioGroup: clip.authoredAudioGroupId,
           zeroGain: clip.volume === 0,
+          automation: clip.automation,
         },
       ]),
     ),
