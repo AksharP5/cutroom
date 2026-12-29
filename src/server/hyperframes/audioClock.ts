@@ -31,8 +31,9 @@ const audioKey = (audio: AudioElement) =>
     ? `video:${audio.id.replace(/-audio$/, "")}`
     : `audio:${audio.id}`;
 
-/** How far a cut may move the source, in seconds: stored times are whole microseconds. */
-const CUT_ROUNDING = 1e-4;
+// Compare before sample rounding. The source map can move an imported In by a microsecond,
+// and the two stored In points can each round by half a microsecond.
+const CUT_ROUNDING = 2e-6;
 
 /**
  * Pieces of one recording that a razor cut at a constant speed share one stretch. Stretched
@@ -78,8 +79,7 @@ function shareStretches(
           end - first.samples.start <= MAX_WAV_FRAMES &&
           Math.abs(
             first.mediaStart +
-              ((start - first.samples.start) / AUDIO_SAMPLE_RATE) *
-                first.playbackRate -
+              (piece.start - first.start) * first.playbackRate -
               piece.mediaStart,
           ) <= CUT_ROUNDING,
       );

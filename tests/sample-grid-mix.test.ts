@@ -433,7 +433,7 @@ for (const [codec, scale] of [
           join(dir, "source.wav"),
         ]);
         // Each speed has three seconds: two of the razored or uncut clip, half a second of
-        // another clip, then half a second of that clip slipped by 0.1 s.
+        // another clip, then half a second of that clip slipped by one source sample.
         const speeds = [0.3, 0.75, 2];
         const clip = (
           speedIndex: number,
@@ -448,7 +448,7 @@ for (const [codec, scale] of [
             source.toFixed(6),
           );
         const slipped = (speed: number, index: number) =>
-          clip(index, 75, 90, 1.1 + speed / 2);
+          clip(index, 75, 90, 1 + speed / 2 + 1 / 48_000);
         const mix = (
           name: string,
           section: (speed: number, index: number) => string,
