@@ -912,6 +912,15 @@ test("a timing edit after the playhead first reaches a graded clip keeps the doc
   await expect(hidden).toHaveCount(0);
   await seek(page, 100);
   await expect(hidden).toHaveCount(1);
+  await waitForPreview(page);
+  // A slow grade can finish drawing after the seek settles.
+  await hidden.evaluate((video) => {
+    const canvas = document.querySelector<HTMLCanvasElement>(
+      `#${video.id} ~ [data-hf-color-grading-canvas]`,
+    );
+    if (!canvas) throw new Error("Missing grading canvas");
+    canvas.style.setProperty("outline-offset", "1px");
+  });
   const previous = await token(page);
   await edit([{ type: "move", clipIds: ["title"], by: 1, mode: "overwrite" }]);
   await waitForPreview(page, { after: previous });
