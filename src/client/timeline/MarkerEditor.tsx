@@ -13,6 +13,11 @@ const colors = [
   ["yellow", "Teal", "--marker-teal"],
 ] as const satisfies readonly (readonly [Marker["color"], string, string])[];
 
+export function markerColor(color: Marker["color"]) {
+  const key = color === "cyan" ? "blue" : color === "red" ? "pink" : color;
+  return colors.find(([value]) => value === key)!;
+}
+
 export function MarkerEditor({
   marker,
   latestName,
@@ -141,11 +146,7 @@ export function MarkerEditor({
                 aria-label={label}
                 disabled={saving}
                 data-tip={label}
-                aria-pressed={
-                  color === value ||
-                  (value === "blue" && color === "cyan") ||
-                  (value === "pink" && color === "red")
-                }
+                aria-pressed={markerColor(color)[0] === value}
                 style={{ "--marker": `var(${token})` }}
                 onClick={() => setColor(value)}
               />

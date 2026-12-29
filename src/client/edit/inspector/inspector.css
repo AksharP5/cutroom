@@ -904,6 +904,26 @@ details.inspector-section:not([open]) {
   font-family: var(--font-sans);
   font-weight: var(--weight-regular);
 }
+.inspector-section > .media-search {
+  margin-inline: 0;
+}
+.inspector-cues {
+  height: calc(var(--marker-rows) * var(--size-ledger-row));
+  overflow-y: auto;
+  overflow-anchor: none;
+}
+.inspector-cue-note {
+  color: var(--text-tertiary);
+}
+.inspector-cues::before,
+.inspector-cues::after {
+  display: block;
+  content: "";
+  height: calc(var(--marker-before) * var(--size-ledger-row));
+}
+.inspector-cues::after {
+  height: calc(var(--marker-after) * var(--size-ledger-row));
+}
 /* The flag the ruler draws, in the marker's own colour (see .tl-marker). */
 .inspector-markers li > button::before {
   content: "";
