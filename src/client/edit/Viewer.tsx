@@ -2481,6 +2481,7 @@ export function Viewer({
             missedLead = lead - early;
             continue;
           }
+          missedLead = 0;
           if (!canPromote(gen)) return;
           const attempt = new AbortController();
           const signal = AbortSignal.any([

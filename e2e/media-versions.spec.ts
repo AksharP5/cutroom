@@ -864,13 +864,14 @@ for (const mode of playbackModes)
     }
   });
 
-for (const { frames, playing } of [
+for (const { frames, playing, slowDraw = false } of [
   { frames: 2, playing: false },
   { frames: 2, playing: true },
   { frames: 18, playing: false },
   { frames: 18, playing: true },
+  { frames: 18, playing: true, slowDraw: true },
 ])
-  test(`a cold native hover shows an alternate on a ${frames === 2 ? "two-frame" : "long"} clip (${playing ? "playing" : "paused"})`, async ({
+  test(`a cold native hover shows an alternate on a ${frames === 2 ? "two-frame" : "long"} clip (${playing ? "playing" : "paused"}${slowDraw ? ", after one slow draw" : ""})`, async ({
     page,
     request,
   }) => {
@@ -915,6 +916,32 @@ for (const { frames, playing } of [
       if (window === window.top)
         localStorage.setItem("cutroom.footagePipeline", "false");
     });
+    if (slowDraw)
+      await page.addInitScript(() => {
+        if (window === parent) return;
+        let draws = 0;
+        const slow = (message: MessageEvent) => {
+          if (
+            message.source !== parent ||
+            message.data?.action !== "seek" ||
+            !message.data.handoff ||
+            !document.querySelector("[data-cutroom-version]") ||
+            ++draws !== 2
+          )
+            return;
+          message.stopImmediatePropagation();
+          removeEventListener("message", slow, true);
+          const { data } = message;
+          setTimeout(
+            () =>
+              dispatchEvent(
+                new MessageEvent("message", { data, source: parent }),
+              ),
+            450,
+          );
+        };
+        addEventListener("message", slow, true);
+      });
     const cold = Promise.withResolvers<void>();
     const pending = Promise.withResolvers<void>();
     const alternateSource = Promise.withResolvers<void>();
