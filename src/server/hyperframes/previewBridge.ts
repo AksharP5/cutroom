@@ -5758,15 +5758,18 @@ function installPreviewBridge(
         });
       }
     };
-    // An ended source can still supply the clip's tail, but will never present
-    // another frame. Retire its hold on the composition clock at the out-point.
-    const checkOutPoint = () => {
+    // An ended source can still supply its clip's tail. A restart can also
+    // leave the clip backwards, without the video ever presenting again.
+    const checkWindow = () => {
       const player = win.__player;
-      if (player?.isPlaying() && clip && player.getTime() >= clip.end) finish();
-      else clipFrame = requestAnimationFrame(checkOutPoint);
+      if (player?.isPlaying() && clip && !runtimeHold()) {
+        const time = player.getTime();
+        if (time < clip.start || time >= clip.end) return finish();
+      }
+      clipFrame = requestAnimationFrame(checkWindow);
     };
-    if (clip && Number.isFinite(clip.end))
-      clipFrame = requestAnimationFrame(checkOutPoint);
+    if (clip && (clip.start > 0 || Number.isFinite(clip.end)))
+      clipFrame = requestAnimationFrame(checkWindow);
     const presented: VideoFrameRequestCallback = (_now, frame) => {
       if (retired || holds.get(video) !== hold) return;
       if (!video.isConnected) {
