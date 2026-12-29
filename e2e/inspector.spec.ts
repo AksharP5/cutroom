@@ -653,6 +653,66 @@ test("Changes stays bounded and fields, sections, selection and the drawer behav
   await expect(toggle).toBeFocused();
 });
 
+test("find a marker by note, visible colour or timecode without losing your place", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Interview cues", duration: 12 },
+      })
+    ).json(),
+  );
+  const path = `/api/cutroom/projects/${project.id}`;
+  const { revision } = TimelineViewSchema.parse(
+    await (await request.get(`${path}/timeline`)).json(),
+  );
+  const response = await request.post(`${path}/commands`, {
+    data: {
+      expectedRevision: revision,
+      commands: Array.from({ length: 100 }, (_, i) => ({
+        type: "setMarker",
+        frame: i * 3,
+        name: `Cue ${i}`,
+        note: i === 70 ? "Keep the breath" : "",
+        color: i === 70 ? "red" : i === 71 ? "pink" : "cyan",
+      })),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  const panel = page.getByRole("complementary", { name: "Inspector" });
+  const find = panel.getByRole("searchbox", { name: "Search markers" });
+  const cues = panel.getByRole("list", { name: "Markers" });
+  const clock = page.getByRole("button", { name: /^Current time/ });
+  await cues.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await cues.getByRole("button", { name: /Cue 99/ }).click();
+  await expect(clock).toHaveText("00:00:09:27");
+
+  await find.fill("BREATH");
+  await expect(cues.getByRole("button")).toContainText("Cue 70");
+  await find.press("Enter");
+  await expect(clock).toHaveText("00:00:07:00");
+
+  await find.fill("rose");
+  await expect(cues.getByRole("button")).toHaveCount(2);
+  await find.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(clock).toHaveText("00:00:07:03");
+
+  await find.fill("00:00:02:00");
+  await expect(cues.getByRole("button")).toContainText("Cue 20");
+  const toggle = page.getByRole("button", { name: "Inspector", exact: true });
+  await toggle.click();
+  await toggle.click();
+  await expect(find).toHaveValue("00:00:02:00");
+  await find.press("Escape");
+  await expect(find).toHaveValue("");
+  await expect(cues.getByRole("button", { name: /^Cue 0\b/ })).toBeInViewport();
+});
+
 test("with nothing selected the inspector shows the timeline, its markers and its changes, and rows seek", async ({
   page,
   request,

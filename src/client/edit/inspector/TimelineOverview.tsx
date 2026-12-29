@@ -4,11 +4,10 @@ import { TimecodeText } from "../../components/TimecodeText";
 import { useMemo, useState } from "react";
 import { defaultFormat, rateLabel } from "../../../shared/projectFormat";
 import { FormatDialog } from "./FormatDialog";
-import { showSource } from "../source";
+import { MarkerList } from "./MarkerList";
 import { isTimelinePath } from "../../../shared/sourcePaths";
 import { editTimeline, ROOT_COMPOSITION } from "../timeline";
 import { Segments } from "./RegionSection";
-import { transport } from "../transport";
 import { ChangeList } from "./ChangeList";
 import type { InspectorChange } from "../../../shared/timeline/reviewChanges";
 import { VariablesSection } from "./VariablesSection";
@@ -69,10 +68,6 @@ export function TimelineOverview({
   const time = (frame: number) => (
     <TimecodeText timecode={formatTimecode(frame, fps)} />
   );
-  const seek = (frame: number) => {
-    showSource(false);
-    transport.seek(frame);
-  };
   return (
     <div className="inspector-content">
       {heading}
@@ -173,28 +168,12 @@ export function TimelineOverview({
       )}
       <VariablesSection projectId={projectId} projectPath={projectPath} />
       {markers.length > 0 && (
-        <section className="inspector-section">
-          <h3>
-            Markers <span className="inspector-count">{markers.length}</span>
-          </h3>
-          <ol className="inspector-markers">
-            {markers
-              .toSorted((a, b) => a.frame - b.frame)
-              .map((marker) => (
-                <li key={marker.id}>
-                  <button
-                    type="button"
-                    data-color={marker.color}
-                    title={marker.note || undefined}
-                    onClick={() => seek(marker.frame)}
-                  >
-                    <span>{marker.name || "Marker"}</span>
-                    <time>{time(marker.frame)}</time>
-                  </button>
-                </li>
-              ))}
-          </ol>
-        </section>
+        <MarkerList
+          key={JSON.stringify([projectId, view.composition])}
+          markers={markers}
+          fps={fps}
+          visible={visible}
+        />
       )}
       <ChangeList
         projectId={projectId}
