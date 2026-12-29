@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -307,9 +308,10 @@ export function ChatPanel({
     chat.phase === "loading" ? chat.selected.t3Thread : session?.t3Thread;
   const unavailable = !linkedThread && capabilities?.available === false;
   const opening = chat.phase === "restoring" || chat.phase === "loading";
-  const [draft, setDraft] = useState(() => readDraft(projectId)?.text ?? "");
+  const [restoredDraft] = useState(() => readDraft(projectId));
+  const [draft, setDraft] = useState(restoredDraft?.text ?? "");
   const [attachments, setAttachments] = useState<string[]>(
-    () => readDraft(projectId)?.attachments ?? [],
+    () => restoredDraft?.attachments ?? [],
   );
   const draftFiles = useMemo(
     () => attachments.map((path) => ({ path })),
@@ -320,7 +322,7 @@ export function ChatPanel({
     textarea.current?.focus({ preventScroll: true });
   }, []);
   const [skillChoices, setSkillChoices] = useState(
-    () => readDraft(projectId)?.skillChoices ?? {},
+    () => restoredDraft?.skillChoices ?? {},
   );
   const [notice, setNotice] = useState<{
     message: string;
@@ -349,13 +351,7 @@ export function ChatPanel({
         setRenderer(error instanceof Error ? error : new Error(String(error))),
       );
   }, [sessionId, renderer]);
-  const pendingDraft = useRef({
-    version: 1 as const,
-    text: draft,
-    attachments,
-    skillChoices,
-  });
-  pendingDraft.current = { version: 1, text: draft, attachments, skillChoices };
+  const savedDraft = useRef(restoredDraft);
 
   useEffect(() => {
     const named = Object.entries(skillChoices);
@@ -367,22 +363,28 @@ export function ChatPanel({
       setSkillChoices(Object.fromEntries(remaining));
   }, [draft, skillChoices]);
 
-  const saveDraft = useCallback(() => {
+  const saveDraft = useEffectEvent(() => {
+    const value =
+      draft || attachments.length
+        ? { version: 1 as const, text: draft, attachments, skillChoices }
+        : undefined;
+    // A second window may have saved a newer draft while this one was open.
+    if (sameValue(savedDraft.current, value)) return;
     try {
-      const value = pendingDraft.current;
       const key = `cutroom:draft:${projectId}`;
-      if (!value.text && !value.attachments.length)
+      if (value) localStorage.setItem(key, JSON.stringify(value));
+      else if (sameValue(readDraft(projectId), savedDraft.current))
         localStorage.removeItem(key);
-      else localStorage.setItem(key, JSON.stringify(value));
+      savedDraft.current = value;
     } catch {
       /* Browser storage can be disabled; the open composer still works. */
     }
-  }, [projectId]);
+  });
 
   useEffect(() => {
     const timer = setTimeout(saveDraft, 250);
     return () => clearTimeout(timer);
-  }, [draft, attachments, skillChoices, saveDraft]);
+  }, [draft, attachments, skillChoices]);
 
   useEffect(() => {
     window.addEventListener("pagehide", saveDraft);
@@ -390,7 +392,7 @@ export function ChatPanel({
       saveDraft();
       window.removeEventListener("pagehide", saveDraft);
     };
-  }, [saveDraft]);
+  }, []);
 
   const loadSessions = useCallback(async () => {
     const request = ++listRequest.current;
