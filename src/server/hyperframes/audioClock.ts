@@ -14,11 +14,13 @@ import { mixFromHead } from "../../shared/timeline/mix.ts";
 import type { AudioElement } from "@hyperframes/engine";
 import { placedMedia } from "../../shared/timeline/placedMedia.ts";
 import {
+  constantRuns,
   documentRampRuns,
-  MAX_WAV_FRAMES,
+  isSlowed,
   runId,
+  slowMediaStart,
 } from "../../shared/timeline/rampRuns.ts";
-import type { RampRun } from "../../shared/timeline/rampRuns.ts";
+import type { ConstantPiece } from "../../shared/timeline/rampRuns.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import type { LocalRun } from "./rampSource.ts";
 
@@ -31,95 +33,25 @@ const audioKey = (audio: AudioElement) =>
     ? `video:${audio.id.replace(/-audio$/, "")}`
     : `audio:${audio.id}`;
 
-// Compare before sample rounding. The source map can move an imported In by a microsecond,
-// and the two stored In points can each round by half a microsecond.
-const CUT_ROUNDING = 2e-6;
-
-/**
- * Pieces of one recording that a razor cut at a constant speed share one stretch. Stretched
- * apart, they click or drop out where they meet. A piece joins the one before it when it starts
- * on the sample that one ended on and its source carries straight on.
- *
- * A slowed piece uses the ramp stretcher even on its own: FFmpeg's tempo filter plays slowed
- * sound ahead of its picture, by an amount that depends on the sound.
- */
 function shareStretches(
   audios: AudioElement[],
   placed: ReturnType<typeof placedMedia>["placed"],
 ): AudioElement[] {
-  type Sped = AudioElement & {
-    playbackRate: number;
-    samples: { start: number; end: number };
-  };
-  const pieces = audios
-    .filter(
-      (audio): audio is Sped =>
-        typeof audio.playbackRate === "number" &&
-        audio.playbackRate !== 1 &&
-        (!audio.loop || audio.playbackRate < 1) &&
-        !audio.rampRun &&
-        audio.samples !== undefined,
-    )
-    .sort((a, b) => a.samples.start - b.samples.start);
-  const groups: { first: Sped; lane: string; end: number; members: Sped[] }[] =
-    [];
-  for (const piece of pieces) {
-    const { start, end } = piece.samples;
-    const item = placed.get(audioKey(piece));
-    const lane = item?.kind === "media" ? stretchGroup(item) : audioKey(piece);
-    const group =
-      !piece.loop &&
-      groups.find(
-        ({ first, end: joint, lane: other }) =>
-          !first.loop &&
-          joint === start &&
-          lane === other &&
-          first.src === piece.src &&
-          first.playbackRate === piece.playbackRate &&
-          end - first.samples.start <= MAX_WAV_FRAMES &&
-          Math.abs(
-            first.mediaStart +
-              (piece.start - first.start) * first.playbackRate -
-              piece.mediaStart,
-          ) <= CUT_ROUNDING,
-      );
-    if (group) {
-      group.members.push(piece);
-      group.end = end;
-    } else groups.push({ first: piece, end, lane, members: [piece] });
-  }
-  const shared = new Map<AudioElement, LocalRun>();
-  for (const { first, end, members } of groups) {
-    // Apply the speed before rounding. A fractional frame can add several discarded
-    // samples to a fast clip when the mixer derives its read from the output length.
-    const frames = end - first.samples.start;
-    const duration = members.at(-1)!.end - first.start;
-    const sourceStart = first.mediaStart * AUDIO_SAMPLE_RATE;
-    const sourceEnd = Math.round(
-      sourceStart + duration * first.playbackRate * AUDIO_SAMPLE_RATE,
-    );
-    if (
-      first.playbackRate >= 1 &&
-      members.length === 1 &&
-      Math.round(sourceStart + frames * first.playbackRate) <= sourceEnd
-    )
-      continue;
-    const run: RampRun = {
-      points: [],
-      zero: Math.round(first.mediaStart * 1e6),
-      phase: ["0", "1"],
-      first: 0,
-      sourceBounds: [Math.round(sourceStart), sourceEnd],
-    };
-    for (const member of members)
-      shared.set(member, {
-        run,
-        ...(first.loop && { loop: true }),
-        from: member.samples.start - first.samples.start,
-        to: member.samples.end - first.samples.start,
-        frames,
-      });
-  }
+  const pieces = audios.filter(
+    (audio): audio is AudioElement & ConstantPiece =>
+      typeof audio.playbackRate === "number" &&
+      audio.playbackRate !== 1 &&
+      (!audio.loop || audio.playbackRate < 1) &&
+      !audio.rampRun &&
+      audio.samples !== undefined,
+  );
+  const shared: ReadonlyMap<AudioElement, LocalRun> = constantRuns(
+    pieces,
+    (piece) => {
+      const item = placed.get(audioKey(piece));
+      return item?.kind === "media" ? stretchGroup(item) : audioKey(piece);
+    },
+  );
   return audios.map((audio) => {
     const rampRun = shared.get(audio);
     return rampRun ? { ...audio, rampRun } : audio;
@@ -167,10 +99,16 @@ export function sampleGridAudio(
       authored && !measuredEnd && !!item.loop === !!audio.loop
         ? runs.get(key)
         : undefined;
-    const mediaStart =
-      offset !== null && audio.playbackRate === 1 && authored
-        ? Number(piece.samples.start + offset) / AUDIO_SAMPLE_RATE
-        : audio.mediaStart;
+    let mediaStart = audio.mediaStart;
+    if (authored && audio.playbackRate === 1 && offset !== null)
+      mediaStart = Number(piece.samples.start + offset) / AUDIO_SAMPLE_RATE;
+    if (
+      authored &&
+      !audio.loop &&
+      typeof audio.playbackRate === "number" &&
+      isSlowed(audio.playbackRate)
+    )
+      mediaStart = slowMediaStart(item, audio.playbackRate);
     // The producer starts the track where a trimmed mount opens; its fades and lanes stay clip-local.
     const mix = mixFromHead(
       {

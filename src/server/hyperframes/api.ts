@@ -3066,7 +3066,14 @@ export function createHyperframesApi(
       !url.searchParams.has("cutroom-native-ramp") &&
       !url.searchParams.has("hf-capture") &&
       page
-        ? await prepareRampPreview(html, url, prefix, project, media)
+        ? await prepareRampPreview(
+            html,
+            url,
+            prefix,
+            project,
+            media,
+            navigation || timingOnly ? media.planRamps(project) : undefined,
+          )
         : null;
     // The page keeps the sounds it opened with. A piece they don't cover needs a fresh page.
     if (ramp && timingOnly) {

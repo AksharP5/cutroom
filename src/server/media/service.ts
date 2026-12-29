@@ -47,7 +47,7 @@ import type {
   RampTask,
 } from "./protocol";
 import { rampWavBytes, runKey } from "../../shared/timeline/rampRuns";
-import type { RampRun } from "../../shared/timeline/rampRuns";
+import type { RampRun, RunSlice } from "../../shared/timeline/rampRuns";
 import {
   fragmentsStart,
   pieceAt,
@@ -1426,6 +1426,20 @@ export function createMediaService(
       return probeFormat(await request(project, path, "probe"));
     },
     rampRun,
+    /** Resolve each recording once. A preview's distant clips don't need a worker until the browser asks for sound. */
+    planRamps(project: Project) {
+      const recordings = new Map<string, Promise<string>>();
+      return async (source: string, slice: RunSlice, pins: RampPins) => {
+        let identity = recordings.get(source);
+        if (!identity) {
+          identity = fingerprint(source);
+          recordings.set(source, identity);
+        }
+        const key = mediaCacheKey("ramp", await identity, runKey(slice));
+        pins.hold(join(project.path, rampPath(key)));
+        return key;
+      };
+    },
     yieldToViewer,
     viewerActive() {
       if (closing || process.platform === "win32") return;

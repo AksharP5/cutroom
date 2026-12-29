@@ -21,7 +21,11 @@ import {
   placedMedia,
   startAtPlayed,
 } from "../../shared/timeline/placedMedia";
-import { documentRampRuns, rampWavBytes } from "../../shared/timeline/rampRuns";
+import {
+  documentRampRuns,
+  isSlowed,
+  rampWavBytes,
+} from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import { projectPath } from "../projects/store";
 import type { GrowingRamp, MediaService } from "../media/service";
@@ -138,6 +142,8 @@ export function safeMediaStyles(styles: string[], external: boolean) {
 export const isRampSlice = (src: string | undefined) =>
   !!src && /\/ramp-audio\/[a-f0-9]{64}-\d+-\d+\.wav$/.test(src);
 
+export type RampWindow = [src: string, seconds: number, onDemand?: boolean];
+
 /** Project files and compiled Studio cache retain the authored source. */
 export async function prepareRampPreview(
   html: string,
@@ -145,8 +151,13 @@ export async function prepareRampPreview(
   prefix: string,
   project: Project,
   media: Pick<MediaService, "rampRun" | "rampPins">,
+  plan?: ReturnType<MediaService["planRamps"]>,
 ) {
-  if (!html.includes("data-automation") || !html.includes("rate")) return null;
+  if (
+    !html.includes("rate") ||
+    !(html.includes("data-automation") || html.includes("data-playback-rate"))
+  )
+    return null;
   const document = parse(html, { sourceCodeLocationInfo: true });
   type Node = DefaultTreeAdapterTypes.Element;
   const entries: Node[] = [];
@@ -183,8 +194,7 @@ export async function prepareRampPreview(
   };
   visit(document, false);
   const safe = safeMediaStyles(styles, externalStyle);
-  // Export places the same pieces from the same document and derives the same runs. Only a
-  // rate lane needs them.
+  // Group continuous source audio before stretching so a razor doesn't interrupt the sound.
   let placement:
     | (ReturnType<typeof placedMedia> & {
         runs: ReturnType<typeof documentRampRuns>;
@@ -195,7 +205,7 @@ export async function prepareRampPreview(
   const edits: Edit[] = [];
   const pending: Promise<boolean>[] = [];
   const assets = new Map<string, RampAsset>();
-  const pieces: [src: string, seconds: number][] = [];
+  const pieces: RampWindow[] = [];
   const pins = media.rampPins();
   let ramp = false;
   const visited = Promise.all(
@@ -203,10 +213,11 @@ export async function prepareRampPreview(
       if (node.tagName === "audio" ? !safe.audio : !safe.video) return;
       const attrs = new Map(node.attrs.map(({ name, value }) => [name, value]));
       const raw = attrs.get("data-automation");
+      const slow = isSlowed(attrs.get("data-playback-rate"));
       const location = node.sourceCodeLocation;
       const src = attrs.get("src");
       if (
-        !raw ||
+        (!raw && !slow) ||
         !src ||
         !location?.startTag ||
         attrs.has("loop") ||
@@ -219,17 +230,20 @@ export async function prepareRampPreview(
         return;
       let envelope: HfAutomation;
       try {
-        envelope = parseAutomation(raw);
+        envelope = raw ? parseAutomation(raw) : { version: 1, lanes: [] };
       } catch (error) {
         if (!(error instanceof AudioAutomationError)) throw error;
         // A source diagnostic shouldn't make the whole viewer unavailable.
         return;
       }
       const lane = envelope.lanes.find((entry) => entry.target === RATE_TARGET);
-      if (!lane?.points.length) return;
+      if (!lane?.points.length && !slow) return;
       if (!placement) {
         const placed = placedMedia(html);
-        placement = { ...placed, runs: documentRampRuns(placed) };
+        placement = {
+          ...placed,
+          runs: documentRampRuns({ ...placed, includeSlow: true }),
+        };
       }
       const { fps, placed, runs } = placement;
       const key = placedKey(node.tagName, {
@@ -271,20 +285,32 @@ export async function prepareRampPreview(
       const timing = new Map(
         startAtPlayed(piece, (name) => attrs.get(name) ?? null),
       );
-      const result = await media
-        .rampRun(project, path, slice.run, slice.frames, pins)
-        .catch((error: unknown) => {
-          console.warn("Could not prepare preview ramp audio:", error);
-          return null;
-        });
-      if (!result) return;
-      if (result.pending) pending.push(result.pending);
-      if (!result.available) return;
+      const prepare = async () => {
+        if (plan) return plan(canonical, slice, pins);
+        // A standalone page has no live document to rebuild from. Warm its cache first.
+        const result = await media.rampRun(
+          project,
+          path,
+          slice.run,
+          slice.frames,
+          pins,
+        );
+        if (result.pending) pending.push(result.pending);
+        return result.available ? result.key : undefined;
+      };
+      const id = await prepare().catch((error: unknown) => {
+        console.warn("Could not prepare preview ramp audio:", error);
+        return null;
+      });
+      if (!id) return;
       // Every piece of a run asks for the same extent, so any one of them can rebuild it.
-      assets.set(result.key, { path, run: slice.run, frames: slice.frames });
-      // The piece's own samples of the run, served as a WAV of their own.
-      const prepared = `${prefix}ramp-audio/${result.key}-${slice.from}-${slice.to}.wav`;
-      pieces.push([prepared, (slice.to - slice.from) / AUDIO_SAMPLE_RATE]);
+      assets.set(id, { path, run: slice.run, frames: slice.frames });
+      const prepared = `${prefix}ramp-audio/${id}-${slice.from}-${slice.to}.wav`;
+      pieces.push([
+        prepared,
+        (slice.to - slice.from) / AUDIO_SAMPLE_RATE,
+        !!plan,
+      ]);
       // A trimmed mount re-times the clip-local lanes; the rate lane goes into the prepared sound.
       const mixed = timing.get("data-automation");
       timing.delete("data-automation");

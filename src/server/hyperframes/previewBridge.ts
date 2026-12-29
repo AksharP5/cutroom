@@ -4,6 +4,7 @@ import {
   compositionScriptSources,
 } from "./diagnostics";
 import type { DiagnosticWindow } from "./diagnostics";
+import type { RampWindow } from "./rampPreview";
 import { parse } from "parse5";
 import { parseHTML } from "linkedom";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
@@ -320,7 +321,7 @@ function installPreviewBridge(
       })
     | null,
   audioPending: boolean,
-  rampWindows: [src: string, seconds: number][],
+  rampWindows: RampWindow[],
   /** Every placed video of this document, to select its resting picture as export does. */
   initialPictures: PictureTable | null,
   frameTimeoutMessage: string,
@@ -342,7 +343,12 @@ function installPreviewBridge(
   }
   const adjustment = createAdjustmentCapture?.();
   const adjustmentState = adjustment && { adjustment: true };
-  const rampFiles = new Map(rampWindows);
+  const rampFiles = new Map(
+    rampWindows.map(([src, duration, onDemand]) => [
+      src,
+      { duration, onDemand },
+    ]),
+  );
   const animatedTitles = new Set<string>();
   const titleAnimations = new Map<string, Set<Animation>>();
   let timingRevision = initialTiming?.revision;
@@ -2590,7 +2596,7 @@ function installPreviewBridge(
       parked.has(audio)
     )
       return;
-    const duration = rampFiles.get(audio.getAttribute("src") ?? "");
+    const duration = rampFiles.get(audio.getAttribute("src") ?? "")?.duration;
     if (duration !== undefined && invalidRamp(audio, duration))
       useAuthoredAudio();
   };
@@ -2635,6 +2641,11 @@ function installPreviewBridge(
       for (const name of events) audio.addEventListener(name, inspect);
       signal.addEventListener("abort", timeout, { once: true });
       audio.preload = "auto";
+      if (
+        audio.networkState === HTMLMediaElement.NETWORK_IDLE &&
+        !audio.buffered.length
+      )
+        audio.load();
       inspect();
     });
   /** How long after a hand-back a clip still to come loads with the one on screen. */
@@ -8368,13 +8379,24 @@ function installPreviewBridge(
           break;
         case "check-ramp": {
           const deadline = AbortSignal.timeout(4000);
+          const time = win.__player?.getTime() ?? 0;
           const loaded = new Set<string>();
           for (const audio of document.querySelectorAll<HTMLAudioElement>(
             "audio[src]",
           )) {
             const src = audio.getAttribute("src") ?? "";
-            const duration = rampFiles.get(src);
-            if (duration === undefined) continue;
+            const file = rampFiles.get(src);
+            if (!file) continue;
+            const { duration, onDemand } = file;
+            if (onDemand) {
+              // Only wait for the playhead's preload window. watchRamp checks distant files
+              // as they come into range.
+              const clip = win.__hf?.clipWindow?.(audio);
+              if (clip && !nearPlayhead(clip.start, clip.end, time)) {
+                loaded.add(src);
+                continue;
+              }
+            }
             if (parked.has(audio)) {
               // Keep distant clips parked. Validate their WAV with one temporary
               // decoder at a time instead of trusting the parked ready-state shim.
@@ -8705,7 +8727,7 @@ export function previewDocument(
   dependencies: string | null = null,
   mixSignature?: string,
   audioPending = false,
-  rampWindows: [src: string, seconds: number][] = [],
+  rampWindows: RampWindow[] = [],
   capture = false,
   /** The source's zoom stylesheet text, so its timing can change in place. */
   regionCss: string | null = null,
