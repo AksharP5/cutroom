@@ -205,6 +205,8 @@ export const PREPARING_MIN_WIDTH = 140;
 export const NAME_MIN_WIDTH = 48;
 /** A run or standalone clip shows a name from this width. */
 export const CLIP_LABEL_MIN_WIDTH = 60;
+/** The minimum width of a clip box in CSS pixels. */
+const CLIP_MIN_WIDTH = 1;
 /** Each edge and the body between them need at least one pixel to grab. */
 export const CLIP_EDGE_MIN_WIDTH = 3;
 /** Below this width the cut is a notch in the rail, with the body drawn to the cut. */
@@ -585,12 +587,43 @@ export const clipNamed = (duration: number, ppf: number) =>
 export const clipGap = (duration: number, ppf: number) =>
   ppf >= CLIP_GAP_MIN_WIDTH / duration ? CLIP_GAP : 0;
 
+/**
+ * At Fit and during its handoff, the canvas can draw joined clips too narrow to trim.
+ * Afterward keep just the clips that were subpixel at Fit until their edges are usable.
+ */
+export function clipFitsCanvas(
+  duration: number,
+  ppf: number,
+  settledFit?: number,
+) {
+  return (
+    ppf < CLIP_EDGE_MIN_WIDTH / duration &&
+    (settledFit === undefined || settledFit < CLIP_MIN_WIDTH / duration)
+  );
+}
+
 export function clipBox(clip: Pick<Clip, "start" | "duration">, ppf: number) {
-  const span = clip.duration * ppf;
+  const left = clip.start * ppf;
+  const gap = clipGap(clip.duration, ppf);
   return {
-    left: clip.start * ppf,
-    width: Math.max(1, span - clipGap(clip.duration, ppf)),
+    left,
+    width: Math.max(CLIP_MIN_WIDTH, clip.duration * ppf - gap),
+    // Use the same frame as the next clip's left edge. Adding the width can lose a pixel at a tie.
+    right: Math.max(
+      left + CLIP_MIN_WIDTH,
+      (clip.start + clip.duration) * ppf - gap,
+    ),
   };
+}
+
+/** Snap the lane's origin before mapping a screen coordinate into the stretched canvas. */
+export function canvasPixel(
+  client: number,
+  origin: number,
+  dpr: number,
+  toLayer = 1,
+) {
+  return Math.floor((client * dpr - Math.round(origin * dpr)) * toLayer);
 }
 
 export interface ClipRun {

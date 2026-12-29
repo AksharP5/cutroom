@@ -7,6 +7,7 @@ import { ProjectSchema } from "../src/shared/project";
 import type { Project } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
+import { waitFrames } from "./position-helpers";
 import { keymap } from "../src/client/keymap";
 import { installWorkCounters, measureWork, settle } from "./work-counts";
 import { createEmptyProject } from "./empty-project";
@@ -41,10 +42,11 @@ async function screenRow(page: Page, x: number, y: number, width: number) {
   }, strip.toString("base64"));
 }
 
-async function openAtOnePixelPerFrame(
+async function openAtFit(
   page: Page,
   project: Project,
   clips: string[],
+  framesPerPixel = 1,
 ) {
   const file = join(project.path, "index.html");
   const save = (frames: number) =>
@@ -62,8 +64,7 @@ async function openAtOnePixelPerFrame(
     );
   await expect.poll(viewWidth).toBeGreaterThan(32);
   const width = await viewWidth();
-  // At one px per frame each cut lands on a whole pixel at Fit.
-  await save(width - 32);
+  await save((width - 32) * framesPerPixel);
   await page.reload();
   await expect
     .poll(() =>
@@ -71,8 +72,57 @@ async function openAtOnePixelPerFrame(
         Number(element.style.getPropertyValue("--ppf")),
       ),
     )
-    .toBe(1);
+    .toBe(1 / framesPerPixel);
 }
+
+test("a click and the Clip menu agree on the same narrow cut after zooming", async ({
+  page,
+  baseURL,
+}) => {
+  const project = await createEmptyProject(page, baseURL, {
+    name: "Narrow cuts",
+  });
+  await writeFile(
+    join(project.path, "still.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="45"><rect width="80" height="45" fill="orange"/></svg>',
+  );
+  const clips = Array.from(
+    { length: 128 },
+    (_, i) =>
+      `<img id="shot-${i}" class="clip" data-track-index="0" data-start="${i / 30}" data-duration="${1 / 30}" src="still.svg">`,
+  );
+  await openAtFit(page, project, clips, 4);
+  await page.keyboard.press("Control+4");
+  await page.keyboard.press("Control+Equal");
+  await expect
+    .poll(() =>
+      page
+        .locator(".tl-grid")
+        .evaluate((grid: HTMLElement) =>
+          Number(grid.style.getPropertyValue("--ppf")),
+        ),
+    )
+    .toBe(0.375);
+  await waitFrames(page, 3);
+
+  // Shots 64 and 65 both start in column 24. Shot 66 begins in the next column.
+  const { left, y } = await timelinePick(page, {
+    track: 0,
+    start: 0,
+    duration: 1,
+  });
+  const x = Math.round(left) + 24;
+  const selected = page.locator(".tl-clip.selected");
+  await page.mouse.click(x, y);
+  await expect(selected).toHaveAttribute("data-clip", "shot-65");
+  await page.mouse.click(x, y);
+  await expect(selected).toHaveCount(0);
+  await page.mouse.click(x, y, { button: "right" });
+  await expect(
+    page.getByRole("menu", { name: "Clip", exact: true }),
+  ).toBeVisible();
+  await expect(selected).toHaveAttribute("data-clip", "shot-65");
+});
 
 test("a waveform repeats from the trim and draws each cut from the incoming sound", async ({
   page,
@@ -104,7 +154,7 @@ test("a waveform repeats from the trim and draws each cut from the incoming soun
     add(18, 0);
     for (let i = 0; i < 8; i++) add(2, start);
   }
-  await openAtOnePixelPerFrame(page, project, clips);
+  await openAtFit(page, project, clips);
   const {
     clips: [bed],
   } = await readTimeline(page.request, project.id);
@@ -144,7 +194,7 @@ test("cuts between narrow and wide clips always break the rail", async ({
     start += duration;
     return `<div id="cut-${index}" class="clip" data-track-index="0" data-start="${at / 30}" data-duration="${duration / 30}">Picture</div>`;
   });
-  await openAtOnePixelPerFrame(page, project, clips);
+  await openAtFit(page, project, clips);
   const boxes = await page
     .locator('[data-clip^="cut-"]')
     .evaluateAll((elements) =>

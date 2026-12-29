@@ -68,6 +68,7 @@ import {
   PREPARING_MIN_WIDTH,
   MAX_PPF,
   clipName,
+  clipFitsCanvas,
   clipWidthZoom,
   clipWidthZooms,
   agentSpans,
@@ -1684,17 +1685,24 @@ export function Timeline({
       ),
     [runs],
   );
-  const widthZooms = useMemo(() => {
+  const { widthZooms, shortest } = useMemo(() => {
     const stops = new Set(clipWidthZooms(timeline.clips, CLIP_GAP_MIN_WIDTH));
-    for (const clip of timeline.clips)
+    let shortest = Infinity;
+    for (const clip of timeline.clips) {
+      shortest = Math.min(shortest, clip.duration);
+      stops.add(CLIP_EDGE_MIN_WIDTH / clip.duration);
       stops.add(CLIP_LABEL_MIN_WIDTH / clip.duration);
+    }
     for (const trackRuns of runs.values())
       for (const run of trackRuns) {
         const frames = run.end - run.start;
         stops.add(CLIP_LABEL_MIN_WIDTH / frames);
         stops.add((NAME_MIN_WIDTH * run.clips.length) / frames);
       }
-    return [...stops].sort((left, right) => left - right);
+    return {
+      widthZooms: [...stops].sort((left, right) => left - right),
+      shortest,
+    };
   }, [timeline.clips, runs]);
   const latestWidthZooms = useRef(widthZooms);
   latestWidthZooms.current = widthZooms;
@@ -1776,18 +1784,21 @@ export function Timeline({
     () => pictureSound(timeline.clips),
     [timeline.clips],
   );
-  const fitPpf = mounted?.fitPpf ?? 0;
+  const viewState = viewport.current?.state();
+  const bodyScale = mounted?.fitPpf || viewport.current?.clipsPpf() || 0;
+  const settledFit = mounted?.fitPpf ? undefined : viewState?.fit;
   const eligibleCanvasClips = useMemo(() => {
-    if (!fitPpf) return NO_CANVAS_CLIPS;
+    if (!bodyScale || !clipFitsCanvas(shortest, bodyScale, settledFit))
+      return NO_CANVAS_CLIPS;
     const ids = new Set<string>();
     for (const row of layout.rows) {
       const track = tracks.get(row.track.index);
       if (!track || row.track.locked) continue;
-      for (const run of clipRuns(track.clips, { bodyScale: fitPpf })) {
-        if (!joinsClipBodies(run, fitPpf, row.track.kind, offline)) continue;
+      for (const run of clipRuns(track.clips, { bodyScale })) {
+        if (!joinsClipBodies(run, bodyScale, row.track.kind, offline)) continue;
         for (const clip of run.clips) {
           if (
-            clip.duration * fitPpf < CLIP_EDGE_MIN_WIDTH &&
+            clipFitsCanvas(clip.duration, bodyScale, settledFit) &&
             clipVisible(clip, mix) &&
             !clip.title &&
             !clip.transitionIn &&
@@ -1802,7 +1813,16 @@ export function Timeline({
       }
     }
     return ids.size ? ids : NO_CANVAS_CLIPS;
-  }, [fitPpf, layout.rows, tracks, offline, mix, speedShown]);
+  }, [
+    bodyScale,
+    settledFit,
+    shortest,
+    layout.rows,
+    tracks,
+    offline,
+    mix,
+    speedShown,
+  ]);
   // The anchor and its linked partners need their live boxes if caught mid-return.
   // Promoting neighbours too can give the next clip the same pixel at Fit.
   const canvasClips = useMemo(() => {
@@ -2265,7 +2285,7 @@ export function Timeline({
     return drag.press;
   }
 
-  const zoom = clipWidthZoom(widthZooms, viewport.current?.state().ppf ?? 0);
+  const zoom = clipWidthZoom(widthZooms, viewState?.ppf ?? 0);
   const namedByPicture = (run: ClipRun) => {
     const picture = synced.get(run.first.id);
     if (!picture || picture.src !== run.first.src) return false;

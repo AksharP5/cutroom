@@ -488,7 +488,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
   const scrolled = () => {
     const state = view();
     return {
-      x: state ? state.frames.from * state.ppf : 0,
+      x: state?.scrollLeft ?? 0,
       y: state?.rows.from ?? 0,
     };
   };
@@ -1521,7 +1521,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
     const toLayer = (viewport.current?.clipsPpf() ?? ppf) / ppf;
     const pickCanvas = (at: number, native: Hit | null) => {
       const box = bodies.current?.pick({
-        clientX: laneOrigin.left + (at - laneOrigin.left) * toLayer,
+        clientX: at,
+        toLayer,
         clientY,
         left: laneOrigin.left,
         top: laneOrigin.top,
@@ -1648,7 +1649,8 @@ export function useLaneGestures(options: LaneGestureOptions) {
       if (!lane || (element && !plain(element))) return native;
       const toLayer = ppf ? (viewport.current?.clipsPpf() ?? ppf) / ppf : 1;
       const box = bodies.current?.pick({
-        clientX: lane.left + (at - lane.left) * toLayer,
+        clientX: at,
+        toLayer,
         clientY,
         left: lane.left,
         top: lane.top,

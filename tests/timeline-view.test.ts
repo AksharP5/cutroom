@@ -11,6 +11,9 @@ import type { Clip, Timeline, Track } from "../src/shared/timeline/schema";
 import {
   MAX_PPF,
   changedFrames,
+  canvasPixel,
+  clipBox,
+  clipFitsCanvas,
   clipWidthZoom,
   clipWidthZooms,
   clipNamed,
@@ -141,6 +144,30 @@ test("clip names and grouping switch at the exact projected widths", () => {
     [clips],
   );
   expect(clipRuns(clips, { bodyScale: 0.5 })).toEqual([]);
+});
+
+test("after Fit only subpixel cuts stay on the canvas until both edges are usable", () => {
+  const fit = 1 / 120;
+  // A cut that filled a pixel at Fit gets its box as soon as the handoff ends.
+  expect(clipFitsCanvas(120, fit)).toBe(true);
+  expect(clipFitsCanvas(120, 1.5 * fit, fit)).toBe(false);
+  // A half-pixel cut survives successive zoom steps, then gets a box at exactly 3 px.
+  expect(clipFitsCanvas(60, 1.5 * fit, fit)).toBe(true);
+  expect(clipFitsCanvas(60, 0.049, fit)).toBe(true);
+  expect(clipFitsCanvas(60, 0.05, fit)).toBe(false);
+});
+
+test("a fractional display scale leaves no unpickable pixel between adjacent clips", () => {
+  const ppf = 0.0219375;
+  const before = clipBox({ start: 95_940, duration: 60 }, ppf);
+  const after = clipBox({ start: 96_000, duration: 60 }, ppf);
+  expect(Math.round(before.right * 1.25)).toBe(2633);
+  expect(Math.round(after.left * 1.25)).toBe(2633);
+  // A 92.8 CSS pixel pan at 125% moves the content by exactly 116 device pixels.
+  const origin = 632 - 92.8;
+  expect(canvasPixel(644, origin, 1.25)).toBe(131);
+  expect(canvasPixel(643.9, origin, 1.25)).toBe(130);
+  expect(canvasPixel(644, origin, 1.25, 0.8)).toBe(104);
 });
 
 test("a drag redraws the frames its clips held and hold, and whole joined bodies", () => {

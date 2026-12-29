@@ -9,6 +9,7 @@ import {
   CLIP_GAP_MIN_WIDTH,
   CAPTION_NAME_MIN_HEIGHT,
   NAME_STRIP_MIN_HEIGHT,
+  canvasPixel,
   clipBox,
   clipNamed,
   changedFrames,
@@ -58,6 +59,7 @@ export interface CanvasClipBox {
   clip: Clip;
   row: Row;
   left: number;
+  right: number;
   width: number;
   top: number;
   height: number;
@@ -69,12 +71,13 @@ function canvasClipBox(
   ppf: number,
   shift?: { x: number; y: number },
 ): CanvasClipBox {
-  const { left, width } = clipBox(clip, ppf);
-  const x = left + (shift?.x ?? 0);
+  const { left, right, width } = clipBox(clip, ppf);
+  const dx = shift?.x ?? 0;
   return {
     clip,
     row,
-    left: x,
+    left: left + dx,
+    right: right + dx,
     width,
     top: row.top + 1 + (shift?.y ?? 0),
     height: row.height - 2,
@@ -904,11 +907,11 @@ export function createBodies(
       };
       /** The clip's box as the browser snaps it, including any gap to the next clip. */
       const box = (clip: Clip) => {
-        const { left, width } = clipBox(clip, ppf);
+        const { left, right } = clipBox(clip, ppf);
         const x0 = Math.round(left * dpr) - originX;
         return {
           x0,
-          x1: Math.max(x0 + hair, Math.round((left + width) * dpr) - originX),
+          x1: Math.max(x0 + hair, Math.round(right * dpr) - originX),
         };
       };
       const placedClips = clipsInRange(track, frames);
@@ -925,7 +928,7 @@ export function createBodies(
           const y = Math.round(placed.top * dpr) - originY;
           const w = Math.max(
             hair,
-            Math.round((placed.left + placed.width) * dpr) - originX - x,
+            Math.round(placed.right * dpr) - originX - x,
           );
           const h =
             Math.round((placed.top + placed.height) * dpr) - originY - y;
@@ -1175,16 +1178,18 @@ export function createBodies(
   function pick({
     clientX,
     clientY,
+    toLayer,
     left,
     top,
   }: {
     clientX: number;
     clientY: number;
+    toLayer: number;
     left: number;
     top: number;
   }): CanvasClipBox | null {
     if (!scene?.canvasClips.size || !view || !area) return null;
-    const x = clientX - left;
+    const x = (clientX - left) * toLayer;
     const y = clientY - top;
     if (
       x < area.x.from - 1 ||
@@ -1196,12 +1201,12 @@ export function createBodies(
     const { ppf } = view;
     const dpr = devicePixelRatio;
     const hair = Math.max(1, Math.round(dpr));
-    const pixelX = Math.floor(x * dpr);
-    const pixelY = Math.floor(y * dpr);
+    const pixelX = canvasPixel(clientX, left, dpr, toLayer);
+    const pixelY = canvasPixel(clientY, top, dpr);
     // A clip owns the device pixels paint() fills for it, so the pointer picks the clip it is over.
     function hitBox(box: CanvasClipBox) {
       const x0 = Math.round(box.left * dpr);
-      const x1 = Math.max(x0 + hair, Math.round((box.left + box.width) * dpr));
+      const x1 = Math.max(x0 + hair, Math.round(box.right * dpr));
       if (
         pixelX < x0 ||
         pixelX >= x1 ||

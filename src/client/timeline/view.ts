@@ -27,6 +27,8 @@ export interface ViewState {
   ppf: number;
   fit: number;
   fps: Fps;
+  /** The browser's scroll offset. Converting frames back to pixels can shift a hit by one column. */
+  scrollLeft: number;
   /** Fractional frames at the left and right edges of the visible lanes. */
   frames: FrameRange;
   /** Pixels of the track stack at the top and bottom edges. */
@@ -528,6 +530,7 @@ export function createViewport(
       ppf,
       fit,
       fps: extent.fps,
+      scrollLeft: scroll,
       frames: { from: scroll / ppf, to: (scroll + width) / ppf },
       rows: {
         from: top,
