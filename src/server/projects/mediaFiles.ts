@@ -1,4 +1,5 @@
-import { renameSync } from "node:fs";
+import { lstatSync, renameSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -7,7 +8,15 @@ import {
   realpath,
   rm,
 } from "node:fs/promises";
-import { dirname, extname, join, posix, relative, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  extname,
+  join,
+  posix,
+  relative,
+  sep,
+} from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { isProjectIgnoredDir } from "@hyperframes/core/project-folders";
 import {
@@ -17,6 +26,7 @@ import {
 import type { FileMutationInput } from "@hyperframes/studio-server";
 import type { HistoryWho } from "../history/historyLog";
 import type { z } from "zod";
+import { sourceIdentity } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
 import {
   FREEZE_DIR,
@@ -92,28 +102,30 @@ async function mediaFile(project: Project, raw: string) {
   if (canonical !== path && (inFreezeAssets(path) || inFreezeAssets(canonical)))
     throw new HttpError(403, "Use the freeze frame's Media path.");
   // The file itself moves, never the target of a link.
-  if (!(await lstat(join(project.path, path))).isFile())
+  const info = await lstat(join(project.path, path), { bigint: true });
+  if (!info.isFile())
     throw new HttpError(400, "Choose a video, audio, or image file.");
-  return { path, absolute, canonical, name: posix.basename(path), companion };
+  return {
+    path,
+    absolute,
+    canonical,
+    name: posix.basename(path),
+    info,
+    companion,
+  };
 }
 
 const isSameFile = async (a: string, b: string) => {
-  const [first, second] = await Promise.all(
-    [a, b].map((path) => lstat(path).catch(() => null)),
-  );
+  const [first, second] = await Promise.all([entryAt(a), entryAt(b)]);
   return (
     !!first && !!second && first.dev === second.dev && first.ino === second.ino
   );
 };
 
-const exists = (path: string) =>
-  lstat(path).then(
-    () => true,
-    (error: unknown) => {
-      if (isMissing(error)) return false;
-      throw error;
-    },
-  );
+const entryAt = (path: string) =>
+  lstat(path, { bigint: true }).catch((error: unknown) => {
+    if (!isMissing(error)) throw error;
+  });
 
 /** Count linked clips once, and retain a conservative use for shared CSS/script references. */
 export async function mediaUses(project: Project, raw: string) {
@@ -301,14 +313,31 @@ export async function referenceEdits(
   return edits;
 }
 
+type Move = { absolute: string; destination: string; info: BigIntStats };
+
 /** Renames files, then runs `writeSources`; a failure puts every file back. */
-export function moveFiles(
-  moves: { absolute: string; destination: string }[],
-  writeSources?: () => void,
-) {
-  const moved: typeof moves = [];
+export function moveFiles(moves: Move[], writeSources?: () => void) {
+  // A nested project has its own write queue. Check the whole group again
+  // after scanning references, with no await between the checks and moves.
+  const options = { bigint: true, throwIfNoEntry: false } as const;
+  for (const { absolute, destination, info } of moves) {
+    const current = lstatSync(absolute, options);
+    if (!current || sourceIdentity(current) !== sourceIdentity(info))
+      throw new HttpError(
+        409,
+        `${basename(absolute)} changed. Choose the file again.`,
+      );
+    const taken = lstatSync(destination, options);
+    if (taken && (taken.dev !== info.dev || taken.ino !== info.ino))
+      throw new HttpError(
+        409,
+        `${basename(destination)} already exists in this folder. Choose another name.`,
+      );
+  }
+  const moved: Move[] = [];
   try {
     for (const move of moves) {
+      if (move.absolute === move.destination) continue;
       renameSync(move.absolute, move.destination);
       moved.push(move);
     }
@@ -363,14 +392,14 @@ export async function renameMedia(
       : await projectStatePath(project, exportPath, true);
   if (
     !recased &&
-    ((await exists(absolute)) ||
-      (exportAbsolute && (await exists(exportAbsolute))))
+    ((await entryAt(absolute)) ||
+      (exportAbsolute && (await entryAt(exportAbsolute))))
   )
     throw new HttpError(
       409,
       `${input.name} already exists in this folder. Choose another name.`,
     );
-  const historyPaths = new Set([file.canonical, path]);
+  const historyPaths = new Set<string>();
   const { value, entry } = await store.mutateWithEntry(
     project,
     `Rename ${file.name} to ${input.name}`,
@@ -378,15 +407,10 @@ export async function renameMedia(
       const names = new Map([
         [file.canonical, posix.join(posix.dirname(file.canonical), input.name)],
       ]);
-      const moves = [{ absolute: file.absolute, destination: absolute }];
+      const moves: Move[] = [{ ...file, destination: absolute }];
       if (file.companion && exportPath && exportAbsolute) {
         names.set(file.companion.path, exportPath);
-        historyPaths.add(file.companion.path);
-        historyPaths.add(exportPath);
-        moves.push({
-          absolute: file.companion.absolute,
-          destination: exportAbsolute,
-        });
+        moves.push({ ...file.companion, destination: exportAbsolute });
       }
       const beats = beatFilePath(file.canonical);
       const beatsAbsolute = await projectWritePath(project, beats, {
@@ -403,15 +427,12 @@ export async function renameMedia(
       const renamedBeatsAbsolute = beatsRecased
         ? join(dirname(beatsAbsolute), posix.basename(renamedBeats))
         : beatsFound;
-      if (
-        (await exists(beatsAbsolute)) &&
-        (beatsRecased || !(await exists(renamedBeatsAbsolute)))
-      ) {
+      const info = await entryAt(beatsAbsolute);
+      if (info && (beatsRecased || !(await entryAt(renamedBeatsAbsolute)))) {
         names.set(beats, renamedBeats);
-        historyPaths.add(beats);
-        historyPaths.add(renamedBeats);
         moves.push({
           absolute: beatsAbsolute,
+          info,
           destination: renamedBeatsAbsolute,
         });
       }
@@ -421,6 +442,12 @@ export async function renameMedia(
         exportPath !== undefined,
       );
       moveFiles(moves, () => store.writeFiles(project, edits));
+      // Only successful moves belong to this edit. A competing file might
+      // appear during the scan and must stay in the other editor's history.
+      for (const [from, to] of names) {
+        historyPaths.add(from);
+        historyPaths.add(to);
+      }
       await moveSourceMarks(project, file.path, path);
       return { path, sources: edits.map((edit) => edit.sourceFile) };
     },
@@ -459,14 +486,11 @@ export async function relinkMedia(
       400,
       `${name} was ${kindName}. Choose ${kindName} to take its place.`,
     );
-  if (
-    await exists(
-      await projectWritePath(project, missing, {
-        allowMissing: true,
-        sourceOnly: false,
-      }),
-    )
-  )
+  const missingFile = await projectWritePath(project, missing, {
+    allowMissing: true,
+    sourceOnly: false,
+  });
+  if (await entryAt(missingFile))
     throw new HttpError(409, `${name} is not missing.`);
   const extension = extname(name);
   const path =
@@ -477,11 +501,12 @@ export async function relinkMedia(
     allowMissing: true,
     sourceOnly: false,
   });
-  if (path !== missing && path !== file.path && (await exists(absolute)))
+  if (path !== missing && path !== file.path && (await entryAt(absolute)))
     throw new HttpError(
       409,
       `${posix.basename(path)} already exists beside ${name}. Rename it first.`,
     );
+  const historyPaths = new Set<string>();
   const { value, entry } = await store.mutateWithEntry(
     project,
     `Relink ${name}`,
@@ -494,16 +519,17 @@ export async function relinkMedia(
       );
       const edits = await referenceEdits(project, names, false, missing);
       await mkdirWithinProjectAsync(project.path, dirname(absolute));
-      moveFiles(
-        path === file.path
-          ? []
-          : [{ absolute: file.absolute, destination: absolute }],
-        () => store.writeFiles(project, edits),
+      if (path !== missing && lstatSync(missingFile, { throwIfNoEntry: false }))
+        throw new HttpError(409, `${name} is not missing.`);
+      moveFiles([{ ...file, destination: absolute }], () =>
+        store.writeFiles(project, edits),
       );
+      historyPaths.add(file.canonical);
+      historyPaths.add(path);
       return { path, sources: edits.map((edit) => edit.sourceFile) };
     },
     who,
-    { moves: new Set([file.canonical, path]), category: "media" },
+    { moves: historyPaths, category: "media" },
   );
   return { ...value, ...(entry && { historyId: entry.id }) };
 }
@@ -518,7 +544,7 @@ export async function removeMedia(
   who?: HistoryWho,
 ) {
   const file = await mediaFile(project, input.path);
-  const historyPaths = new Set([file.canonical]);
+  const historyPaths = new Set<string>();
   const { value, entry } = await store.mutateWithEntry(
     project,
     mediaRemoveLabel(file.path),
@@ -529,8 +555,8 @@ export async function removeMedia(
           allowMissing: true,
           sourceOnly: false,
         });
-        if (await exists(absolute)) continue;
-        const moves = [{ absolute: file.absolute, destination: absolute }];
+        if (await entryAt(absolute)) continue;
+        const moves: Move[] = [{ ...file, destination: absolute }];
         if (file.companion) {
           const destination = await projectWritePath(
             project,
@@ -540,17 +566,18 @@ export async function removeMedia(
               sourceOnly: false,
             },
           );
-          if (await exists(destination)) continue;
-          moves.push({ absolute: file.companion.absolute, destination });
+          if (await entryAt(destination)) continue;
+          moves.push({ ...file.companion, destination });
         }
         for (const { destination } of moves)
           await mkdirWithinProjectAsync(project.path, dirname(destination));
+        moveFiles(moves);
+        historyPaths.add(file.canonical);
         historyPaths.add(trash);
         if (file.companion) {
           historyPaths.add(file.companion.path);
           historyPaths.add(mediaTrashPath(file.companion.path, copy));
         }
-        moveFiles(moves);
         return { path: file.path, trash };
       }
     },

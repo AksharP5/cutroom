@@ -11,11 +11,13 @@ export async function freezeCompanion(
   const path = freezeExportPath(preview);
   if (!path) return;
   const absolute = await projectStatePath(project, path, true);
-  const info = await lstat(absolute).catch((error: unknown) => {
-    if (!isMissing(error)) throw error;
-  });
+  const info = await lstat(absolute, { bigint: true }).catch(
+    (error: unknown) => {
+      if (!isMissing(error)) throw error;
+    },
+  );
   if (!info) return;
   if (!info.isFile())
     throw new HttpError(409, "The freeze frame's export path must be a file.");
-  return { path, absolute };
+  return { path, absolute, info };
 }
