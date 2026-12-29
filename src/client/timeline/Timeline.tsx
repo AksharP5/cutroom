@@ -6,6 +6,7 @@ import { MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
 import { showToast, useAgentEditsVisible, useWorkspace } from "../workspace";
 import { offlineMediaPath } from "../edit/offlineMedia";
+import { openMenu } from "../components/ContextMenu";
 import { isWebAddress } from "../../shared/media";
 import { clipVideoPath, usePreparation } from "../edit/preparation";
 import { previewImageSources, useVariables } from "../edit/variables";
@@ -72,6 +73,7 @@ import {
   clipWidthZooms,
   agentSpans,
   clusterMarks,
+  markerGroups,
   marksLabel,
   CLIP_GAP,
   CLIP_GAP_MIN_WIDTH,
@@ -297,6 +299,7 @@ function readSizes(): {
   tall: { video: number; audio: number };
   /** A ruler tick's width: ticks closer than this overlap. */
   tick: number;
+  marker: number;
 } {
   const style = getComputedStyle(document.documentElement);
   const px = (token: string) => parseFloat(style.getPropertyValue(token));
@@ -314,6 +317,7 @@ function readSizes(): {
       audio: px("--size-track-audio-tall"),
     },
     tick: px("--size-agent-tick"),
+    marker: px("--size-marker-w"),
   };
 }
 
@@ -736,6 +740,7 @@ const Ruler = memo(function Ruler({
   spans,
   ppf,
   tickWidth,
+  markerWidth,
   range,
   labels,
   onSeek,
@@ -756,6 +761,7 @@ const Ruler = memo(function Ruler({
   /** Pixels per frame of the mounted marks, which decides how a span draws. */
   ppf: number;
   tickWidth: number;
+  markerWidth: number;
   range: TimelineData["range"];
   onSeek(frame: number): void;
   onOpenPin(id: string): void;
@@ -840,19 +846,50 @@ const Ruler = memo(function Ruler({
   const shown = (frame: number) => frame >= frames.from && frame < frames.to;
   const marked = range.in !== null || range.out !== null;
   const from = range.in ?? 0;
-  const flags = new Map<number, Marker[]>();
-  for (const marker of markers) {
-    if (!shown(marker.frame)) continue;
-    const group = flags.get(marker.frame);
-    if (group) group.push(marker);
-    else flags.set(marker.frame, [marker]);
+  function pickMarker(
+    group: Marker[],
+    event: MouseEvent<HTMLButtonElement>,
+    edit: boolean,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const button = event.currentTarget;
+    const box = button.getBoundingClientRect();
+    const { projectId, composition } = useTimeline.getState();
+    openMenu(
+      button,
+      edit ? "Edit marker" : "Go to marker",
+      group.map((item) => ({
+        label: [item.name || "Marker", item.note].filter(Boolean).join(" · "),
+        passage: { timecode: formatTimecode(item.frame, fps) },
+        run() {
+          const current = useTimeline.getState();
+          if (
+            current.projectId !== projectId ||
+            current.composition !== composition
+          )
+            return;
+          const cue = current.view?.timeline.markers.find(
+            ({ id }) => id === item.id,
+          );
+          if (!cue) return;
+          onSeek(cue.frame);
+          if (edit) onOpenMarker?.(cue, { x: box.left, y: box.bottom });
+        },
+      })),
+      event.detail === 0,
+      false,
+      button,
+      group.length > 8
+        ? { search: edit ? "Find a marker to edit" : "Find a marker" }
+        : {},
+    );
   }
-  // A marker's name ends before the next thing on the ruler's bottom band.
-  const stops = [
-    ...markers.map((marker) => marker.frame),
-    ...(range.in === null ? [] : [range.in]),
-    ...(range.out === null ? [] : [range.out]),
-  ].sort((a, b) => a - b);
+
+  const flags = useMemo(
+    () => markerGroups(markers, (markerWidth * 1.5) / ppf),
+    [markers, markerWidth, ppf],
+  );
   return (
     <>
       <div className="tl-time">
@@ -911,43 +948,60 @@ const Ruler = memo(function Ruler({
           timecode={formatTimecode(range.out - range.in, fps)}
         />
       )}
-      {[...flags].map(([frame, group]) => (
-        <div
-          key={frame}
-          className="tl-marker-group"
-          data-unscaled
-          style={{
-            "--f": frame,
-            "--next": stops.find((stop) => stop > frame) ?? end * 2,
-            "--count": group.length,
-          }}
-        >
-          {group.map((marker) => (
-            <button
-              key={marker.id}
-              className={`tl-marker ${marker.color}`}
-              data-marker={marker.id}
-              title={[marker.name, marker.note, "Double-click to edit"]
-                .filter(Boolean)
-                .join("\n")}
-              aria-label={`Marker ${marker.name || formatTimecode(marker.frame, fps)}`}
-              onClick={() => onSeek(marker.frame)}
-              onDoubleClick={(event) => {
-                const box = event.currentTarget.getBoundingClientRect();
-                onOpenMarker?.(marker, { x: box.left, y: box.bottom });
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                event.preventDefault();
-                const box = event.currentTarget.getBoundingClientRect();
-                onOpenMarker?.(marker, { x: box.left, y: box.bottom });
-              }}
-            >
-              {marker.name && <span>{marker.name}</span>}
-            </button>
-          ))}
-        </div>
-      ))}
+      {flags.map((group, index) => {
+        const marker = group[0]!;
+        const { frame } = marker;
+        if (!shown(frame)) return null;
+        const next = Math.min(
+          flags[index + 1]?.[0]?.frame ?? end * 2,
+          range.in !== null && range.in > frame ? range.in : Infinity,
+          range.out !== null && range.out > frame ? range.out : Infinity,
+        );
+        const stack = group.length > 1;
+        return (
+          <div
+            key={frame}
+            className="tl-marker-group"
+            data-unscaled
+            style={{ "--f": frame, "--next": next }}
+          >
+            {stack ? (
+              <button
+                className={`tl-marker tl-marker-stack ${marker.color}`}
+                aria-haspopup="menu"
+                aria-label={`${group.length} markers from ${formatTimecode(frame, fps)}`}
+                title={`${group.length} markers. Click to jump, right-click to edit.`}
+                onClick={(event) => pickMarker(group, event, false)}
+                onContextMenu={(event) => pickMarker(group, event, true)}
+              >
+                <span>{group.length}</span>
+              </button>
+            ) : (
+              <button
+                className={`tl-marker ${marker.color}`}
+                data-marker={marker.id}
+                title={[marker.name, marker.note, "Double-click to edit"]
+                  .filter(Boolean)
+                  .join("\n")}
+                aria-label={`Marker ${marker.name || formatTimecode(marker.frame, fps)}`}
+                onClick={() => onSeek(marker.frame)}
+                onDoubleClick={(event) => {
+                  const box = event.currentTarget.getBoundingClientRect();
+                  onOpenMarker?.(marker, { x: box.left, y: box.bottom });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  const box = event.currentTarget.getBoundingClientRect();
+                  onOpenMarker?.(marker, { x: box.left, y: box.bottom });
+                }}
+              >
+                {marker.name && <span>{marker.name}</span>}
+              </button>
+            )}
+          </div>
+        );
+      })}
       {inView
         .filter((span) => !wide(span))
         .map((span) => spanButton(span, true))}
@@ -2531,6 +2585,7 @@ export function Timeline({
                 spans={spans}
                 ppf={(rulerMarks ?? mounted).marksPpf}
                 tickWidth={sizes.tick}
+                markerWidth={sizes.marker}
                 range={timeline.range}
                 labels={tickLabels}
                 onSeek={onSeek}

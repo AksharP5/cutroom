@@ -457,6 +457,8 @@ Undo and Redo follow your own edits across the project, including other composit
 
 Ripple deletes and inserts move markers, chapters and review notes with the picture, or with sound on an audio-only timeline. This includes edits made in Script or by an agent. Lifting or overwriting without shifting later footage leaves the times alone.
 
+When markers overlap, the flag shows how many share that part of the ruler. Click to jump to one or right-click to edit one. Long lists let you search by name, note or timecode. Shift+Up and Shift+Down still step through individual markers.
+
 A marker or note inside a cut stays at the join. Review shows **Footage removed** so you can still act on the request. Restore in Script moves the marker past the restored words. When Cutroom can match the original recording and track, the note returns to its spot in the recording. Undo restores both original positions.
 
 M adds a named marker at the playhead. Double-click a marker, or focus it and press Enter, to change its name and choose grey, green, violet, rose, or teal. Save commits one undo step. Escape cancels. The same popover can delete the marker. If another editor renames the marker, your draft stays visible. Choose **Load latest** to replace your draft and edit the new name.
