@@ -6,6 +6,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type ReactNode,
@@ -509,6 +510,16 @@ export function App() {
     if (request === projectListRequest.current) setProjects(list);
     return list;
   }, []);
+  const rememberProject = useCallback((next: ListedProject) => {
+    // An older Home scan may still be on its way when the editor opens.
+    projectListRequest.current++;
+    setProjects((current) => {
+      const list = current ?? [];
+      const index = list.findIndex((item) => item.id === next.id);
+      if (index < 0) return [next, ...list];
+      return list[index] === next ? list : list.with(index, next);
+    });
+  }, []);
   const refreshDocument = useCallback(async () => {
     if (!projectId || activeProjectId.current !== projectId) return;
     const { signal } = projectRequests.current;
@@ -532,6 +543,16 @@ export function App() {
       );
   }, [projectId]);
 
+  // Changes behind a dialog need one refresh on Cancel, none on entering the editor.
+  const deferredHome = useRef<(() => void) | null>(null);
+  const choosing = useEffectEvent(
+    () => dialog === "create" || picker === "directory",
+  );
+  useEffect(() => {
+    if (dialog || picker) projectOpening.current = null;
+    if (!choosing()) deferredHome.current?.();
+  }, [dialog, picker]);
+
   // Refresh Home on registry changes. A burst of projects needs only one read.
   const known = project !== undefined;
   useEffect(() => {
@@ -539,17 +560,27 @@ export function App() {
       setHomeListed(false);
       return;
     }
-    let showing = true;
+    let latest: ReturnType<typeof loadProjects> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
       clearTimeout(timer);
-      void loadProjects(projectId)
+      if (!projectId && choosing()) {
+        deferredHome.current = load;
+        return;
+      }
+      deferredHome.current = null;
+      const pending = loadProjects(projectId);
+      latest = pending;
+      void pending
         .catch((error: unknown) => {
+          if (latest !== pending) return;
           setProjects((current) => current ?? []);
           showToast(error instanceof Error ? error.message : String(error));
         })
         .finally(() => {
-          if (showing) setHomeListed(true);
+          if (latest !== pending) return;
+          latest = undefined;
+          setHomeListed(true);
         });
     };
     const home = projectId ? null : new EventStream("/api/cutroom/events");
@@ -567,7 +598,8 @@ export function App() {
     // Home also catches up on outside work when the window is looked at again.
     window.addEventListener("focus", load);
     return () => {
-      showing = false;
+      latest = undefined;
+      deferredHome.current = null;
       clearTimeout(timer);
       home?.close();
       clearExports?.();
@@ -583,13 +615,7 @@ export function App() {
       );
       if (changed?.id !== projectId || activeProjectId.current !== projectId)
         return;
-      // An earlier Home refresh can still be on its way when the editor opens.
-      projectListRequest.current++;
-      setProjects((current) => {
-        const list = current ?? [];
-        const index = list.findIndex((item) => item.id === projectId);
-        return index < 0 ? [changed, ...list] : list.with(index, changed);
-      });
+      rememberProject(changed);
     };
     const stopReady = subscribeProjectEvents(projectId, "ready", updateProject);
     const stopProject = subscribeProjectEvents(
@@ -601,7 +627,7 @@ export function App() {
       stopReady();
       stopProject();
     };
-  }, [projectId]);
+  }, [projectId, rememberProject]);
 
   useEffect(() => {
     void api("/status", statusSchema)
@@ -778,10 +804,11 @@ export function App() {
     setCreating(false);
     setDialog(null);
   }
-  function openProject(next: Project) {
+  function openProject(next: ListedProject) {
     if (next.id !== projectId && !leaveProject()) return;
     projectOpening.current = null;
     setCreating(false);
+    rememberProject(next);
     window.location.hash = `project/${encodeURIComponent(next.id)}`;
     setProjectId(next.id);
     setDialog(null);
@@ -1403,11 +1430,10 @@ export function App() {
               clearToasts();
               void api(
                 "/projects",
-                ProjectSchema,
+                ListedProjectSchema,
                 json("POST", { name, ...projectFormat }),
               )
-                .then(async (created) => {
-                  await loadProjects();
+                .then((created) => {
                   if (projectOpening.current !== operation) return;
                   localStorage.setItem(
                     "cutroom.projectFormat",
@@ -1755,10 +1781,9 @@ export function App() {
                 lost
                   ? `/projects/${encodeURIComponent(lost.id)}/relocate`
                   : "/projects/import",
-                ProjectSchema,
+                ListedProjectSchema,
                 json("POST", { path }),
               );
-              await loadProjects();
               if (projectOpening.current !== operation) return;
               setPicker(null);
               setLost(null);

@@ -133,13 +133,13 @@ test("a canceled project creation cannot reopen itself or erase a later dialog",
     await page
       .getByLabel("Project name", { exact: true })
       .fill("Keep this new draft");
-    const loaded = page.waitForResponse(
+    const created = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/cutroom/projects" &&
-        response.request().method() === "GET",
+        response.request().method() === "POST",
     );
     release();
-    await (await loaded).finished();
+    await (await created).finished();
     await page.evaluate(
       () =>
         new Promise<void>((done) =>

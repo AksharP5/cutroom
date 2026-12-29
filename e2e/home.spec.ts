@@ -342,6 +342,50 @@ test("a click opens the project pressed, though coming back to the window sorts 
   await expect(page).toHaveURL(new RegExp(wanted.id));
 });
 
+test("a new project opens while Home is still checking the other folders", async ({
+  page,
+  request,
+}) => {
+  const first = await create(request, { name: `Episode ${Date.now()}` });
+  await page.goto("/");
+  await expect(tile(page, first.name)).toBeVisible();
+
+  // This scan started before the new project existed.
+  const list = "**/api/cutroom/projects";
+  const release = Promise.withResolvers<void>();
+  await page.route(list, async (route) => {
+    if (route.request().method() === "POST") return route.continue();
+    await release.promise;
+    await route.fulfill({ json: { projects: [first] } });
+  });
+  try {
+    const scanning = page.waitForRequest(list);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await scanning;
+    await page
+      .getByRole("button", { name: "New project", exact: true })
+      .click();
+    await page.getByLabel("Project name").fill(first.name);
+    const created = page.waitForResponse(list);
+    await page.getByRole("button", { name: "Create project" }).click();
+    const second = ProjectSchema.parse(await (await created).json());
+    expect(second.id).not.toBe(first.id);
+    await expect(page.locator(".project-switcher")).toHaveAttribute(
+      "title",
+      second.path,
+    );
+    const scanned = page.waitForResponse(list);
+    release.resolve();
+    await (await scanned).finished();
+    await expect(page).toHaveURL(new RegExp(second.id));
+  } finally {
+    release.resolve();
+    await page.unroute(list);
+  }
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(tile(page, first.name)).toHaveCount(2);
+});
+
 test("Home opens with the project just edited already first", async ({
   page,
   request,
@@ -366,14 +410,27 @@ test("Home opens with the project just edited already first", async ({
   await page.unroute("**/api/cutroom/projects");
   await touch(request, edited.id);
 
+  const first = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  await page.route("**/api/cutroom/projects", async (route) => {
-    await release.promise;
+  const path = "**/api/cutroom/projects";
+  let reads = 0;
+  await page.route(path, async (route) => {
+    reads++;
+    await (reads === 1 ? first.promise : release.promise);
     await route.continue();
   });
+  const initial = page.waitForRequest(path);
   await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await initial;
   await expect(page.locator(".edit-stage")).toHaveCount(0);
-  // The order from before the edit never shows, so no tile moves as it is pressed.
+  // Focus starts a second scan. Finishing the first one cannot reveal the old order.
+  const next = page.waitForRequest(path);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await next;
+  const stale = page.waitForResponse(path);
+  first.resolve();
+  await (await stale).finished();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(tile(page, other.name)).toHaveCount(0);
   release.resolve();
   const names = page.locator(".home-name");
@@ -524,6 +581,49 @@ test("a project whose folder could not be read recovers when Home is looked at a
   await page.unroute("**/summary");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(card).toHaveAttribute("data-poster", "ready");
+});
+
+test("opening a dialog cancels a slow check of a project on Home", async ({
+  page,
+  request,
+}) => {
+  const project = await create(request, { name: `Drive ${Date.now()}` });
+  const path = `**/api/cutroom/projects/${project.id}`;
+  await page.route(`${path}/summary`, (route) =>
+    route.fulfill({ status: 500, json: { error: "Drive busy" } }),
+  );
+  await page.goto("/");
+  const card = tile(page, project.name);
+  await expect(card).toHaveAttribute("data-poster", "missing");
+
+  const release = Promise.withResolvers<void>();
+  await page.route(path, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    const checking = page.waitForRequest(path);
+    await card.click();
+    await checking;
+    await page
+      .getByRole("button", { name: "New project", exact: true })
+      .click();
+    const name = page.getByLabel("Project name");
+    await name.fill("Next edit");
+    const checked = page.waitForResponse(path);
+    release.resolve();
+    await (await checked).finished();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await expect(name).toHaveValue("Next edit");
+    await expect(page).toHaveURL(/\/$/);
+
+    const added = await create(request, { name: `Next ${Date.now()}` });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(tile(page, added.name)).toBeVisible();
+  } finally {
+    release.resolve();
+  }
 });
 
 test("Go reads a folder again once its drive is connected", async ({
