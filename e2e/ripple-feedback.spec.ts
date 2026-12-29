@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema, SourceSchema } from "../src/shared/project";
-import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import {
+  EDIT_HISTORY_HEADER,
+  TimelineViewSchema,
+} from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
 import { startMediaDrag } from "./media-drag";
 import { menuRow, readRow } from "./menus";
@@ -688,6 +691,39 @@ test("owner imports, media drops, view preferences and source saves stay silent"
     await page.evaluate(() => Reflect.get(window, "ownerNotices")),
   ).toEqual([]);
   await expect(page.locator(".toast")).toHaveCount(0);
+});
+
+test("an outside Undo retires the action for the edit it reversed", async ({
+  page,
+  request,
+}) => {
+  const { base, read } = await open(page, request, otherTracks);
+  const title = page.locator('[data-clip="other-0"]');
+  const left = () => title.evaluate((clip) => clip.getBoundingClientRect().x);
+  const start = await left();
+  const move = await request.post(`${base}/commands`, {
+    headers: {
+      "x-cutroom-agent": "external",
+      "x-cutroom-agent-name": "Checkpoint",
+    },
+    data: {
+      expectedRevision: (await read()).revision,
+      label: "Moved title",
+      commands: [{ type: "move", clipIds: ["other-0"], by: 15 }],
+    },
+  });
+  expect(move.ok()).toBe(true);
+  const undo = page.getByRole("button", { name: "Undo Checkpoint's edit" });
+  await expect(undo).toBeVisible();
+  expect(await left()).toBeGreaterThan(start);
+  const entryId = move.headers()[EDIT_HISTORY_HEADER];
+  expect(entryId).toBeTruthy();
+  const reversed = await request.post(`${base}/history/undo`, {
+    data: { entryId },
+  });
+  expect(reversed.ok()).toBe(true);
+  await expect.poll(left).toBeCloseTo(start);
+  await expect(undo).toHaveCount(0, { timeout: 1000 });
 });
 
 test("outside agent moves coalesce by clip, preserve focus, and expire", async ({

@@ -668,7 +668,7 @@ let queuedNotice: {
   /** Each history entry that made part of the notice, with the revision it saved. */
   edits: Map<string, string | undefined>;
 } | null = null;
-let dismissOutside = () => {};
+let shownOutside: { target?: string; dismiss: () => void } | undefined;
 let rippleRevision: string | null = null;
 let historyHead: string | undefined;
 let rippleHistory: string | undefined;
@@ -679,6 +679,11 @@ let outsideFrames = new Set<number>();
 let outsideActors = new Set<string>();
 let outsideTarget: string | null | undefined;
 let outsideTargetAuthor: string | undefined;
+
+function dismissOutside() {
+  shownOutside?.dismiss();
+  shownOutside = undefined;
+}
 
 function clearOutsideNotice() {
   clearTimeout(outsideTimer);
@@ -866,7 +871,7 @@ async function noticeOutside(
           all.find(({ clips, from }) => clips.length === 0 && frames.has(from))
         );
       };
-      dismissOutside = showToast(
+      const dismiss = showToast(
         outsideMessage(outsideClips, outsideActors),
         [
           ...(span()
@@ -899,6 +904,7 @@ async function noticeOutside(
         ],
         { tone: "info", transient: true, priority: "background" },
       );
+      shownOutside = { target: id ?? undefined, dismiss };
       clearOutsideNotice();
     },
     Math.max(0, Math.min(700, 2000 - (Date.now() - outsideStarted))),
@@ -1388,6 +1394,11 @@ function settle(
   history: z.infer<typeof HistorySchema>,
 ) {
   historyHead = history.entries.findLast((entry) => !entry.undone)?.id;
+  // Another editor can undo the change while its notice is waiting or on screen.
+  const undone = (id: string) =>
+    history.entries.findLast((entry) => entry.id === id)?.undone;
+  if (outsideTarget && undone(outsideTarget)) clearOutsideNotice();
+  if (shownOutside?.target && undone(shownOutside.target)) dismissOutside();
   if (
     rippleRevision &&
     (rippleRevision !== view.revision || rippleHistory !== historyHead)
