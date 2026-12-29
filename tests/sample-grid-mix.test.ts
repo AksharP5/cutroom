@@ -176,6 +176,37 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
       expect(trim[97_599]).toBe(0);
       expectSource(trim, 97_600, 100_800, -95_790);
 
+      // A held mute must stay silent until frame 30. The next Hold keeps
+      // half volume through frame 44, multiplied once by the clip's gain of 2.
+      const steps = JSON.stringify({
+        version: 1,
+        lanes: [
+          {
+            target: "volume",
+            points: [
+              { t: 0, v: 0, ease: "hold" },
+              { t: 1.001, v: 0.5, ease: "hold" },
+              { t: 1.5015, v: 0 },
+            ],
+          },
+        ],
+      });
+      const stepped = await mixed(
+        dir,
+        "stepped",
+        ntsc,
+        60,
+        audio(
+          "voice",
+          "0",
+          `data-duration="2.002" data-volume="2" data-automation='${steps}'`,
+          "0",
+        ),
+      );
+      expect(stepped.subarray(0, 48_048).every((v) => v === 0)).toBe(true);
+      expectSource(stepped, 48_048, 72_072, 0);
+      expect(stepped.subarray(72_072).every((v) => v === 0)).toBe(true);
+
       // 24 fps inside 25 fps: rounding the first absolute edge to whole µs
       // would start the first mount a sample late and the second a sample early.
       for (const [start, first] of [

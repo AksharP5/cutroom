@@ -1,4 +1,4 @@
-// Modified by Cutroom to refresh a static fader's gain when its data-volume changes.
+// Modified by Cutroom to refresh static faders and schedule held gain as audio-clock steps.
 /**
  * Live audio FX in preview.
  *
@@ -146,7 +146,7 @@ export function scheduleVolume(
 ): FxParamTarget[] {
   const lane = volumeLane(automation);
   if (!lane) return [];
-  const points = gainedVolumePoints(lane, target.gain?.() ?? 1, target.gainAhead);
+  const points = gainedVolumePoints(lane, target.gain?.() ?? 1, target.gainAhead, "step");
   scheduleParamLane([{ param: target.param }], { ...lane, points }, VOLUME_RANGE.scale, at);
   return [{ param: target.param }];
 }

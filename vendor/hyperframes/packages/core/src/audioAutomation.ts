@@ -1,4 +1,4 @@
-// Modified by Cutroom to give points named eases and rate lanes a clip-local offset.
+// Modified by Cutroom for named eases, held gain changes and clip-local rate offsets.
 /**
  * Automation envelopes for audio tracks.
  *
@@ -204,6 +204,7 @@ export function gainedVolumePoints(
   lane: HfAutomationLane,
   gain: number,
   gainAhead = false,
+  holds: "linear" | "step" = "linear",
 ): HfAutomationPoint[] {
   const out: HfAutomationPoint[] = [];
   const points = lane.points;
@@ -211,6 +212,21 @@ export function gainedVolumePoints(
   for (let i = 0; i < points.length; i += 1) {
     const a = points[i]!;
     const b = points[i + 1];
+    if (b && a.ease === "hold") {
+      const v = gainedVolume(a.v, gain, gainAhead);
+      // An AudioParam can jump directly. Even a short ramp can touch the previous sample.
+      if (holds === "step") {
+        out.push({ t: a.t, v, ease: "hold" });
+        continue;
+      }
+      // The mixer and scrubber join points with straight lines. Sampling a Hold as
+      // a curve would unmute up to a full step early. Stay above the mixer's 1 ns
+      // duplicate-time threshold while changing level in less than one sample.
+      out.push({ t: a.t, v });
+      const edge = b.t - 1e-8;
+      if (a.v !== b.v && edge > a.t) out.push({ t: edge, v });
+      continue;
+    }
     const crosses = b !== undefined && (g * a.v - MAX_AUDIO_GAIN) * (g * b.v - MAX_AUDIO_GAIN) < 0;
     if (!crosses) {
       out.push({ ...a, v: gainedVolume(a.v, gain, gainAhead) });

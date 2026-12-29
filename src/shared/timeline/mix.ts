@@ -24,8 +24,10 @@ export const trackGainWarning = (group: string) =>
 const microseconds = (seconds: number) => Math.round(seconds * 1e6) / 1e6;
 const frameSeconds = (frames: number, fps: Fps) =>
   microseconds((frames * fps.den) / fps.num);
+const AUTOMATION_TICKS = 1_000;
 const automationFrame = (seconds: number, fps: Fps) =>
-  Math.round(((seconds * fps.num) / fps.den) * 1e3) / 1e3;
+  Math.round(((seconds * fps.num) / fps.den) * AUTOMATION_TICKS) /
+  AUTOMATION_TICKS;
 
 /**
  * Straight runs from `start` to `end` that follow `value` within `tolerance`, ending on `end`.
@@ -489,19 +491,36 @@ export function windowMix(
       : startLaneAt(lane, offset),
   );
   if (partialIn || partialOut) {
-    const times = [
-      ...new Set([
+    // A shifted key and the fade knee can round to different microseconds
+    // on the same editor tick. Keep the authored key in that case.
+    const knees = new Map(
+      [
         0,
         length,
         seconds(fadeIn - from),
         seconds(clip.duration - fadeOut - from),
-        ...(volume?.points.map((point) => point.t - offset) ?? []),
-      ]),
-    ]
-      .filter((time) => time >= 0 && time <= length)
-      .sort((a, b) => a - b);
+      ]
+        .filter((time) => time >= 0 && time <= length)
+        .map((time) => [automationFrame(time, fps), time]),
+    );
+    const steps = new Map<number, number>();
+    const times: number[] = [];
+    const keys = volume?.points ?? [];
+    for (const [index, point] of keys.entries()) {
+      const time = point.t - offset;
+      if (time < 0 || time > length) continue;
+      knees.delete(automationFrame(time, fps));
+      times.push(time);
+      const prior = keys[index - 1];
+      if (prior?.ease === "hold" && prior.v !== point.v)
+        steps.set(time, point.v);
+    }
+    times.push(...knees.values());
+    times.sort((a, b) => a - b);
     const value = (time: number) => {
-      const lane = volume ? sampleAutomationLane(volume, time + offset) : 1;
+      const lane =
+        steps.get(time) ??
+        (volume ? sampleAutomationLane(volume, time + offset) : 1);
       const gain = clip.volume ?? 1;
       return (
         (gain > 0 ? gainedVolume(lane, gain) / gain : lane) * residual(time)
@@ -509,8 +528,24 @@ export function windowMix(
     };
     const points: HfAutomationLane["points"] = [{ t: 0, v: value(0) }];
     // Native fades alone are linear. Existing volume curves may need extra breakpoints after multiplication.
-    for (let index = 1; index < times.length; index++)
-      points.push(...linearRun(value, times[index - 1]!, times[index]!));
+    for (const end of times) {
+      if (end === 0) continue;
+      const start = points.at(-1)!;
+      if (!steps.has(end)) {
+        points.push(...linearRun(value, start.t, end));
+        continue;
+      }
+      // A Hold stays flat until the jump unless the native fade is still moving.
+      // Follow the fade to the last distinct position the volume editor can save.
+      const prior = automationFrame(end, fps) - 1 / AUTOMATION_TICKS;
+      const edge = Math.min(end - 1e-6, frameSeconds(prior, fps));
+      if (automationFrame(edge, fps) > automationFrame(start.t, fps)) {
+        const level = value(edge);
+        if (level !== start.v) points.push({ t: edge, v: level });
+      }
+      points.at(-1)!.ease = "hold";
+      points.push({ t: end, v: value(end) });
+    }
     if (points.length > MAX_AUTOMATION_POINTS)
       throw new TimelineError(
         "unsupported",
