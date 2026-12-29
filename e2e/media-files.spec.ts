@@ -20,6 +20,7 @@ import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { routeEvents } from "./event-stream";
 import { expect, test } from "./fixtures";
+import { seedLibrary } from "./library-fixture";
 import { openMedia } from "./media-drag";
 import { seekFrame } from "./position-helpers";
 
@@ -281,10 +282,7 @@ test("Media search finds an unused file and MCP places that same file", async ({
   await page.screenshot({ path: info.outputPath("media-inserted.png") });
 });
 
-test("Down Arrow brings the first search result into view in a scrolled Media list", async ({
-  page,
-  request,
-}) => {
+async function openSlates(page: Page, request: APIRequestContext) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -305,6 +303,43 @@ test("Down Arrow brings the first search result into view in a scrolled Media li
   await page.goto(`/#project/${project.id}`);
   await openMedia(page);
   const media = page.getByRole("region", { name: "Media", exact: true });
+  await expect(media.getByRole("listitem")).toHaveCount(60);
+  return { assets, media };
+}
+
+test("Media keeps the scrolled file across tabs and Ctrl+2 returns the keyboard to it", async ({
+  page,
+  request,
+}) => {
+  await seedLibrary();
+  const { media } = await openSlates(page, request);
+  const last = media.getByRole("listitem", { name: "assets/Slate 59.svg" });
+  await page.keyboard.press("Control+2");
+  await page.keyboard.press("End");
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: 1 });
+
+  await media.getByRole("button", { name: "Compositions" }).click();
+  await expect(media.getByRole("list", { name: "Compositions" })).toBeVisible();
+  await media.getByRole("button", { name: "Media", exact: true }).click();
+  await expect(last).toBeInViewport({ ratio: 1 });
+
+  await page.keyboard.press("Control+6");
+  const library = media.getByRole("list", { name: "Library" });
+  await expect(library.getByRole("listitem").first()).toBeFocused();
+  await page.keyboard.press("Control+2");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(
+    media.getByRole("listitem", { name: "assets/Slate 58.svg" }),
+  ).toBeFocused();
+});
+
+test("Down Arrow brings the first search result into view in a scrolled Media list", async ({
+  page,
+  request,
+}) => {
+  const { media, assets } = await openSlates(page, request);
   await media.getByRole("button", { name: "Search media" }).click();
   const search = media.getByRole("searchbox", { name: "Search media" });
   await search.fill("slate");
