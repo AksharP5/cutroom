@@ -192,11 +192,12 @@ interface PreviewWindow extends DiagnosticWindow {
   __cutroomSeekFrame?: (time: number) => Promise<void>;
   /** Replaced each time the runtime lays out the composition's clips again. */
   __clipManifest?: unknown;
-  /** Without `videoFrames`, it settles everything except native video decodes. */
+  __hfForceTimelineRebind?: () => void;
   __hfDiscoverAdapters?: () => void;
   __hfApplyPositionEdit?: (element: HTMLVideoElement) => void;
   /** Swaps changed scenes in from a document of their parts and its scene manifest. */
   __hfSwapScenes?: (html: string) => Promise<void>;
+  /** Without `videoFrames`, it settles everything except native video decodes. */
   __hfWaitForSeekCompletion?: (options?: {
     videoFrames?: boolean;
   }) => Promise<void>;
@@ -7676,7 +7677,7 @@ function installPreviewBridge(
               ]);
             }
             for (const element of placed) applyPosition!(element);
-            write(root, "data-duration", nextDuration);
+            const durationChanged = write(root, "data-duration", nextDuration);
             if (nextLookDuration !== null)
               write(look!, "data-duration", nextLookDuration);
             // The runtime positions clips it has not laid out yet on its next layout pass,
@@ -7898,6 +7899,9 @@ function installPreviewBridge(
               throw new Error("The title animations did not retire.");
             // Let the runtime invalidate its descriptor cache before seeking.
             await Promise.resolve();
+            // The player clamps seeks to its clock's duration. Waiting for Play to
+            // refresh that clock would land the first seek at the previous end.
+            if (durationChanged) win.__hfForceTimelineRebind?.();
             const accept = (structure: string) => {
               const ids = new Set(incoming.map(({ id }) => id));
               if (

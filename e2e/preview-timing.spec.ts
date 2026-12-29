@@ -426,6 +426,11 @@ function copiedStructure(
   ))
     hold.remove();
   for (const video of copy.querySelectorAll("video")) {
+    if (video.hasAttribute("data-hf-seek-video")) {
+      const still = video.previousElementSibling;
+      if (still?.matches('canvas[data-layout-ignore][aria-hidden="true"]'))
+        still.remove();
+    }
     video.removeAttribute("data-cutroom-held");
     video.removeAttribute("data-cutroom-flow");
     video.removeAttribute("data-cutroom-sd");
@@ -454,7 +459,7 @@ function copiedStructure(
 }
 
 /** Markup each of the structure string's rules and escapes meets. */
-const structureEdges = `<div id="edges" data-z="2" data-a='a & "b" <c> \u00a0d'>text & <b>bold</b> < > \u00a0 end<!-- note --><br><img alt="x"><input value="v"><svg viewBox="0 0 10 10" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#lg"></use><linearGradient id="lg"></linearGradient></svg><template><span data-z="1" data-a="2">in &amp; out</span><video data-cutroom-held=""></video><template><i data-b="1" data-a="2"></i></template></template><style>a > b & c {}</style><script type="text/plain">if (a < b && c > d) {}</script><textarea>x < y</textarea><noscript><b>no & script</b></noscript><hf-audio-group id="fader" data-volume="0.5"></hf-audio-group><hf-audio-group id="automated" data-automation="[]" data-volume="0.5"></hf-audio-group><hf-audio-group id="loud" data-volume="40"></hf-audio-group><hf-audio-group id="track" data-cutroom-track="1" data-volume="9"></hf-audio-group><video id="held" data-cutroom-held="" data-cutroom-flow="" data-cutroom-sd="" preload="auto"></video><audio id="quiet"></audio><div data-cutroom-edit-frame=""><span>gone</span></div><canvas data-hf-color-grading-canvas="true" id="__hf_color_grading_held"></canvas><div id="omitted"><span>gone too</span></div></div>`;
+const structureEdges = `<div id="edges" data-z="2" data-a='a & "b" <c> \u00a0d'>text & <b>bold</b> < > \u00a0 end<!-- note --><br><img alt="x"><input value="v"><svg viewBox="0 0 10 10" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#lg"></use><linearGradient id="lg"></linearGradient></svg><template><span data-z="1" data-a="2">in &amp; out</span><video data-cutroom-held=""></video><template><i data-b="1" data-a="2"></i></template></template><style>a > b & c {}</style><script type="text/plain">if (a < b && c > d) {}</script><textarea>x < y</textarea><canvas data-layout-ignore aria-hidden="true">Keep</canvas><canvas data-layout-ignore aria-hidden="true">Transient</canvas><video data-hf-seek-video></video><noscript><b>no & script</b></noscript><hf-audio-group id="fader" data-volume="0.5"></hf-audio-group><hf-audio-group id="automated" data-automation="[]" data-volume="0.5"></hf-audio-group><hf-audio-group id="loud" data-volume="40"></hf-audio-group><hf-audio-group id="track" data-cutroom-track="1" data-volume="9"></hf-audio-group><video id="held" data-cutroom-held="" data-cutroom-flow="" data-cutroom-sd="" preload="auto"></video><audio id="quiet"></audio><div data-cutroom-edit-frame=""><span>gone</span></div><canvas data-hf-color-grading-canvas="true" id="__hf_color_grading_held"></canvas><div id="omitted"><span>gone too</span></div></div>`;
 
 async function seek(page: Page, frame: number) {
   await page.getByRole("button", { name: /^Current time/ }).click();
@@ -554,6 +559,47 @@ test("the first razor on footage in a new project and its undo keep the preview 
   await waitForPreview(page, { after: previous });
   await expect(take).toHaveCSS("z-index", "auto");
   await expect(picture.locator("#card")).toHaveCSS("z-index", "auto");
+});
+
+test("the first seek after Undo reaches footage beyond the previous end", async ({
+  page,
+  request,
+}) => {
+  const { edit } = await fixture(request, page);
+  const original = await live(page);
+  const before = await token(page);
+  await edit(
+    [{ type: "removeRange", from: 120, to: 300, ripple: true }],
+    "Shorten",
+  );
+  await waitForPreview(page, { after: before, timing: true });
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({
+      label: "Undo Shorten",
+    });
+  const picture = page.locator("iframe[data-live]").contentFrame();
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() =>
+      picture
+        .locator("#v1")
+        .evaluate((video: HTMLVideoElement) => video.currentTime),
+    )
+    .toBeGreaterThan(0.1);
+  await page.keyboard.press("k");
+  await waitForPreview(page);
+
+  const short = await token(page);
+  await page.keyboard.press("Control+z");
+  await waitForPreview(page, { after: short, timing: true });
+  await seek(page, 230);
+  const target = (230 * 1001) / 30000;
+  const time = await picture
+    .locator("#v2")
+    .evaluate((video: HTMLVideoElement) => video.currentTime);
+  expect(Math.abs(time - target)).toBeLessThan(1001 / 30000);
+  expect(await live(page)).toBe(original);
 });
 
 test("paused timing keeps the document and matches fresh pictures at NTSC cuts, linked source-in/rate, titles, undo and redo", async ({
