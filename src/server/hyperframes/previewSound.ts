@@ -3,6 +3,7 @@ import { parse, parseFragment, serialize, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { parseFpsWithDefault } from "@hyperframes/core";
 import { RATE_TARGET } from "@hyperframes/core/audio-automation";
+import { isSlowed } from "../../shared/timeline/rampRuns";
 import { SOUND_ATTRIBUTES } from "../../shared/preview";
 import type { PreviewSound, PreviewTiming } from "../../shared/preview";
 import type { Project } from "../../shared/project";
@@ -234,8 +235,9 @@ function timedSound(
   return node;
 }
 
-/** Whether a sound changes speed along the way, which the page plays from prepared sound. */
+/** A prepared stretch keeps its own source boundaries through live edits. */
 const rampedSound = (node: Node) =>
+  isSlowed(attribute(node, "data-playback-rate")) ||
   !!attribute(node, "data-automation")?.includes(`"${RATE_TARGET}"`);
 /** What the page's prepared sound for a speed change replaces on its element. */
 const PREPARED = [

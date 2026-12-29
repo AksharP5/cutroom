@@ -4,9 +4,11 @@ import {
   AUDIO_SAMPLE_RATE,
   fraction,
   resolvePiece,
+  secondsOf,
   sourceAt,
   sourceSeconds,
   stretchGroup,
+  subtract,
 } from "./piece.ts";
 import type { PlacedMedia } from "./piece.ts";
 import type { Fps } from "./schema.ts";
@@ -63,6 +65,121 @@ export const runId = (slice: RunSlice & { src: string }) =>
 const floorDiv = (n: bigint, d: bigint) =>
   n / d - (n < 0n && n % d !== 0n ? 1n : 0n);
 
+export function isSlowed(rate: string | number | undefined) {
+  const speed = Number(rate);
+  return speed > 0 && speed < 1;
+}
+
+/** Apply the mount trim on its own frame grid before rounding the source In. */
+export function slowMediaStart(item: PlacedMedia, rate: number) {
+  const played = item.played ?? item.edge;
+  const head = secondsOf(subtract(played.start, item.edge.start));
+  return item.stored.mediaStart / 1e6 + head * rate;
+}
+
+export type ConstantPiece = {
+  src: string;
+  start: number;
+  end: number;
+  mediaStart: number;
+  playbackRate: number;
+  samples: { start: number; end: number };
+  loop?: boolean;
+};
+
+/** An overlapping layer can sit between the two sides of a razor in document order. */
+function touchingRuns<
+  T extends { start: number | bigint; end: number | bigint },
+>(pieces: T[], continues?: (first: T, next: T) => boolean) {
+  const runs: T[][] = [];
+  const ending = new Map<number | bigint, T[][]>();
+  pieces.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  for (const piece of pieces) {
+    const run =
+      ending
+        .get(piece.start)
+        ?.find(
+          (parts) =>
+            parts.at(-1)!.end === piece.start &&
+            (!continues || continues(parts[0]!, piece)),
+        ) ?? [];
+    if (!run.length) runs.push(run);
+    run.push(piece);
+    const matches = ending.get(piece.end);
+    if (matches) matches.push(run);
+    else ending.set(piece.end, [run]);
+  }
+  return runs;
+}
+
+// Compare before sample rounding. The source map can move an imported In by a microsecond,
+// and the two stored In points can each round by half a microsecond.
+const CUT_ROUNDING = 2e-6;
+
+/**
+ * Pieces of one recording that a razor cut at a constant speed share one stretch. Stretched
+ * apart, they click or drop out where they meet. A piece joins the one before it when it starts
+ * on the sample that one ended on and its source carries straight on.
+ *
+ * A slowed piece uses the ramp stretcher even on its own: FFmpeg's tempo filter plays slowed
+ * sound ahead of its picture, by an amount that depends on the sound.
+ */
+export function constantRuns<T extends ConstantPiece>(
+  pieces: T[],
+  laneFor: (piece: T) => string,
+) {
+  const groups = touchingRuns(
+    pieces.map((piece) => ({ ...piece.samples, piece, lane: laneFor(piece) })),
+    ({ piece: first, lane }, { piece, lane: other, end }) =>
+      !first.loop &&
+      !piece.loop &&
+      lane === other &&
+      first.src === piece.src &&
+      first.playbackRate === piece.playbackRate &&
+      end - first.samples.start <= MAX_WAV_FRAMES &&
+      Math.abs(
+        first.mediaStart +
+          (piece.start - first.start) * first.playbackRate -
+          piece.mediaStart,
+      ) <= CUT_ROUNDING,
+  );
+  const shared = new Map<T, RunSlice & { loop?: boolean }>();
+  for (const members of groups) {
+    const first = members[0]!.piece;
+    const last = members.at(-1)!.piece;
+    // Apply the speed before rounding. A fractional frame can add several discarded
+    // samples to a fast clip when the mixer derives its read from the output length.
+    const frames = last.samples.end - first.samples.start;
+    const duration = last.end - first.start;
+    const sourceStart = first.mediaStart * AUDIO_SAMPLE_RATE;
+    const sourceEnd = Math.round(
+      sourceStart + duration * first.playbackRate * AUDIO_SAMPLE_RATE,
+    );
+    if (
+      first.playbackRate >= 1 &&
+      members.length === 1 &&
+      Math.round(sourceStart + frames * first.playbackRate) <= sourceEnd
+    )
+      continue;
+    const run: RampRun = {
+      points: [{ t: 0, v: first.playbackRate }],
+      zero: Math.round(first.mediaStart * 1e6),
+      phase: ["0", "1"],
+      first: 0,
+      sourceBounds: [Math.round(sourceStart), sourceEnd],
+    };
+    for (const { piece, start, end } of members)
+      shared.set(piece, {
+        run,
+        ...(first.loop && { loop: true }),
+        from: start - first.samples.start,
+        to: end - first.samples.start,
+        frames,
+      });
+  }
+  return shared;
+}
+
 /**
  * Stretch touching pieces of one curve together so a razor stays seamless. A gap or an
  * independent overlapping clip needs its own source boundaries. A run too large for a WAV
@@ -71,10 +188,13 @@ const floorDiv = (n: bigint, d: bigint) =>
 export function documentRampRuns({
   fps,
   placed,
+  includeSlow = false,
   includeRampLoops = false,
 }: {
   fps: Fps;
-  /** The export mixer repeats the recording from its In point before stretching. */
+  /** The preview prepares slow clips here. Exports stretch them at the source bit depth. */
+  includeSlow?: boolean;
+  /** Only the export mixer reads and repeats the physical In-to-end cycle. */
   includeRampLoops?: boolean;
   placed: ReadonlyMap<
     string,
@@ -83,6 +203,7 @@ export function documentRampRuns({
   >;
 }) {
   const rate = BigInt(AUDIO_SAMPLE_RATE);
+  const slow: (ConstantPiece & { key: string; lane: string })[] = [];
   type Member = {
     key: string;
     start: bigint;
@@ -98,15 +219,28 @@ export function documentRampRuns({
   for (const [key, item] of placed) {
     if (
       item.kind !== "media" ||
-      (item.loop && !includeRampLoops) ||
+      (item.loop && (!includeRampLoops || typeof item.curve !== "object")) ||
       item.silent ||
-      typeof item.curve !== "object"
+      (typeof item.curve !== "object" && !(includeSlow && isSlowed(item.curve)))
     )
       continue;
     const piece = resolvePiece(item, fps);
-    if (piece.line.kind !== "ramp") continue;
     const { start, end } = piece.samples;
     if (end <= start) continue;
+    if (piece.line.kind === "exact") {
+      const playbackRate = Number(item.curve);
+      slow.push({
+        key,
+        lane: stretchGroup(item),
+        src: item.src,
+        start: secondsOf(piece.played.start),
+        end: secondsOf(piece.played.end),
+        mediaStart: slowMediaStart(item, playbackRate),
+        playbackRate,
+        samples: { start: Number(start), end: Number(end) },
+      });
+      continue;
+    }
     const zero = piece.line.curveZero;
     const base = floorDiv(zero.n * rate, zero.d);
     const phase = fraction(zero.n * rate - base * zero.d, zero.d);
@@ -139,16 +273,11 @@ export function documentRampRuns({
   }
   const runs = new Map<string, (RunSlice & { src: string }) | null>();
   for (const { src, run, members } of families.values()) {
-    members.sort((a, b) => Number(a.start - b.start));
-    for (let index = 0; index < members.length;) {
-      const first = members[index]!.start;
-      let end = members[index]!.end;
-      let next = index + 1;
-      while (members[next]?.start === end) end = members[next++]!.end;
+    for (const parts of touchingRuns(members)) {
+      const { start: first, sourceStart, loop } = parts[0]!;
+      const { end, sourceEnd } = parts.at(-1)!;
       const whole: RampRun = { ...run, first: Number(first) };
       const frames = Number(end - first);
-      const { sourceStart, loop } = members[index]!;
-      const { sourceEnd } = members[next - 1]!;
       const startSample = runSourceTime(whole, 0) * AUDIO_SAMPLE_RATE;
       const endSample = runSourceTime(whole, frames) * AUDIO_SAMPLE_RATE;
       if (
@@ -159,8 +288,7 @@ export function documentRampRuns({
         whole.sourceBounds = [sourceStart, sourceEnd];
       const fits =
         frames <= MAX_WAV_FRAMES && endSample - startSample <= MAX_WAV_FRAMES;
-      for (; index < next; index++) {
-        const member = members[index]!;
+      for (const member of parts) {
         runs.set(
           member.key,
           fits
@@ -176,5 +304,7 @@ export function documentRampRuns({
       }
     }
   }
+  for (const [{ key, src }, slice] of constantRuns(slow, (piece) => piece.lane))
+    runs.set(key, slice.frames <= MAX_WAV_FRAMES ? { src, ...slice } : null);
   return runs;
 }

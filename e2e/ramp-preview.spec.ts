@@ -53,6 +53,53 @@ const masterPeak = (audio: Locator) =>
     return levels[Math.floor(levels.length / 2)]!;
   });
 
+test("the first slow preview leaves sound past the cut out", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Slow trim", duration: 6 },
+      })
+    ).json(),
+  );
+  // The kept second of the recording is silent. A tone starts at the first discarded sample.
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc=0.2*sin(2*PI*440*t)*gte(n\\,48000):s=48000:d=2",
+    "-c:a",
+    "pcm_s16le",
+    join(project.path, "take.wav"),
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body>
+      <main data-composition-id="main" data-width="320" data-height="240" data-duration="6" data-fps="30">
+        <audio id="quiet" src="take.wav" data-playback-rate="0.25" data-start="0" data-duration="4" data-track-index="0"></audio>
+        <audio id="tone" src="take.wav" data-playback-rate="0.5" data-media-start="1" data-start="4" data-duration="2" data-track-index="0"></audio>
+      </main></body></html>`,
+  );
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page);
+  const frame = page.frameLocator("iframe[data-live]");
+  const quiet = frame.locator("#quiet");
+  await expect(quiet).toHaveAttribute("src", /ramp-audio\//);
+  const wav = await request.get(
+    await quiet.evaluate((el: HTMLAudioElement) => el.src),
+  );
+  const data = await wav.body();
+  expect(data.length).toBe(44 + 4 * 48000 * 4);
+  expect(data.subarray(44).every((byte) => byte === 0)).toBe(true);
+  await seekFrame(page, 120);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  expect(await masterPeak(frame.locator("#tone"))).toBeGreaterThan(0.1);
+});
+
 for (const mode of [
   "separate audio",
   "retained audio",
@@ -62,7 +109,6 @@ for (const mode of [
   "truncated WAV",
   "parked audio with blocked media",
   "parked audio with a truncated WAV",
-  "Play during the swap",
 ])
   test(`preview handles a ramp with ${mode} without interrupting playback`, async ({
     page,
@@ -83,7 +129,6 @@ for (const mode of [
     const unavailable =
       mode === "unavailable audio" || mode.endsWith("blocked media");
     const truncated = mode.endsWith("truncated WAV");
-    const playDuringSwap = mode === "Play during the swap";
     const folder = nested ? join(project.path, "scenes") : project.path;
     await mkdir(folder, { recursive: true });
     const name = parked ? "Tone.mp4" : "Tone # 1.mp4";
@@ -149,17 +194,23 @@ for (const mode of [
         join(project.path, "index.html"),
         `<main data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="6"><div id="mount" data-composition-id="${id}" data-composition-src="scenes/dialogue.html" data-start="1" data-duration="5" data-track-index="0"></div></main>`,
       );
-    const release = Promise.withResolvers<void>();
-    let prepared = false;
-    await page.route(
-      (url) => url.searchParams.get("cutroom-audio-ready") === "1",
-      async (route) => {
-        const response = await route.fetch({ timeout: 30_000 });
-        prepared = (await response.json()).ready === true;
-        await release.promise;
-        await route.fulfill({ response });
-      },
-    );
+    const mediaRequest = page.waitForRequest("**/ramp-audio/*.wav");
+    if (unavailable)
+      await page.route("**/ramp-audio/*.wav", (route) =>
+        route.request().headers()["range"] === "bytes=0-43"
+          ? route.continue()
+          : route.abort(),
+      );
+    if (truncated)
+      await page.route("**/ramp-audio/*.wav", async (route) => {
+        // Preserve a plausible header. Chromium can accept it even without the samples.
+        const response = await route.fetch({ headers: {} });
+        await route.fulfill({
+          status: 200,
+          contentType: "audio/wav",
+          body: (await response.body()).subarray(0, 44),
+        });
+      });
     if (parked)
       await page.addInitScript(() => {
         if (window === window.top)
@@ -203,10 +254,7 @@ for (const mode of [
               event.data?.source !== "cutroom-viewer"
             )
               return;
-            if (
-              event.data.action === "inspect" &&
-              !document.querySelector('audio[src*="/ramp-audio/"]')
-            ) {
+            if (event.data.action === "inspect") {
               event.stopImmediatePropagation();
               inspect = new MessageEvent("message", {
                 data: event.data,
@@ -226,33 +274,6 @@ for (const mode of [
         );
       });
     }
-    if (playDuringSwap)
-      await page.addInitScript(() => {
-        if (window === parent) {
-          addEventListener("message", (event) => {
-            if (event.data === "held-ramp-paint")
-              document.documentElement.dataset.heldRampPaint = "true";
-          });
-          return;
-        }
-        let paints = 0;
-        addEventListener(
-          "message",
-          (event) => {
-            if (
-              event.source === parent &&
-              event.data?.source === "cutroom-viewer" &&
-              event.data.action === "paint" &&
-              document.querySelector('audio[src*="/ramp-audio/"]') &&
-              ++paints === 2
-            ) {
-              event.stopImmediatePropagation();
-              parent.postMessage("held-ramp-paint", "*");
-            }
-          },
-          true,
-        );
-      });
     try {
       await page.goto(`/#project/${project.id}`);
       if (releasePipeline) {
@@ -274,69 +295,30 @@ for (const mode of [
       const old = await live.getAttribute("src");
       const frame = page.frameLocator("iframe[data-live]");
       const audio = frame.locator('audio[src*="/ramp-audio/"]');
-      await expect(audio).toHaveCount(0);
-      await expect.poll(() => prepared, { timeout: 30_000 }).toBe(true);
-      await page.getByRole("button", { name: "Play", exact: true }).click();
       const playback = page.getByRole("button", { name: "Play", exact: true });
-      await expect(playback).toBeVisible();
-      let navigations = 0;
-      page.on("request", (request) => {
-        if (
-          request.isNavigationRequest() &&
-          request.url().includes("/isolated-preview?")
-        )
-          navigations++;
-      });
       const time = page.getByRole("button", {
         name: "Current time. Click to type a time.",
       });
-      const beforeReady = (await time.textContent())?.trim();
-      const reply = page.waitForResponse((response) =>
-        response.request().url().includes("cutroom-audio-ready=1"),
-      );
-      release.resolve();
-      await reply;
-      await expect(time).not.toHaveText(beforeReady!);
-      await expect(live).toHaveAttribute("src", old!);
-      expect(navigations).toBe(0);
+      if (parked) {
+        // Leave a distant clip parked until the playhead gets close.
+        await expect(audio).toHaveCount(1);
+        await expect(live).not.toHaveAttribute("src", /cutroom-native-ramp=1/);
+        await seekFrame(page, 420);
+      }
+      const preparedMedia = await mediaRequest;
+      expect(preparedMedia.resourceType()).toBe("media");
       if (unavailable || truncated) {
-        if (unavailable)
-          await page.route("**/ramp-audio/*.wav", (route) =>
-            route.request().headers()["range"] === "bytes=0-43"
-              ? route.continue()
-              : route.abort(),
-          );
-        // The server makes a run cut short on disk again, so the viewer's own check of a
-        // short WAV is reached by cutting the response: its header, and nothing after it.
-        if (truncated)
-          await page.route("**/ramp-audio/*.wav", async (route) => {
-            const response = await route.fetch({ headers: {} });
-            await route.fulfill({
-              status: 200,
-              contentType: "audio/wav",
-              body: (await response.body()).subarray(0, 44),
-            });
-          });
-        const mediaRequest = page.waitForRequest("**/ramp-audio/*.wav");
-        await playback.click();
-        const preparedMedia = await mediaRequest;
-        expect(preparedMedia.resourceType()).toBe("media");
-        const preparedUrl = preparedMedia.url();
-        await expect(page.locator("iframe.edit-frame")).toHaveCount(1);
+        await expect(live).toHaveAttribute("src", /cutroom-native-ramp=1/);
         await expect(stage).toHaveAttribute("data-preview-ready");
-        await expect(live).toHaveAttribute("src", old!);
-        await expect(audio).toHaveCount(0);
-        const header = await request.get(preparedUrl, {
+        await expect(page.locator("iframe.edit-frame")).toHaveCount(1);
+        await expect(frame.locator("#sound")).toHaveAttribute("src", /Tone/);
+        const header = await request.get(preparedMedia.url(), {
           headers: { Range: "bytes=0-43" },
         });
         expect(header.status()).toBe(206);
         expect((await header.body()).subarray(0, 4).toString()).toBe("RIFF");
-        await page.reload();
-        await expect(live).toHaveAttribute("src", /cutroom-native-ramp=1/);
-        await expect(stage).toHaveAttribute("data-preview-ready");
-        await expect(frame.locator("#sound")).toHaveAttribute("src", /Tone/);
         await seekFrame(page, parked ? 420 : 60);
-        await page.getByRole("button", { name: "Play", exact: true }).click();
+        await playback.click();
         const peak = await masterPeak(frame.locator("#sound"));
         expect(peak).toBeGreaterThan(0.047);
         expect(peak).toBeLessThan(0.073);
@@ -347,22 +329,14 @@ for (const mode of [
         expect(await readFile(source, "utf8")).toBe(html);
         return;
       }
-      await playback.click();
-      if (playDuringSwap) {
-        await expect(page.locator("html")).toHaveAttribute(
-          "data-held-ramp-paint",
-          "true",
-        );
-        await expect(live).toHaveAttribute("src", old!);
-        const paused = (await time.textContent())?.trim();
-        await page.getByRole("button", { name: "Play", exact: true }).click();
-        await expect(time).not.toHaveText(paused!);
-        await expect(page.locator("iframe.edit-frame")).toHaveCount(1);
-        await expect(live).toHaveAttribute("src", old!);
-        return;
-      }
+      // The first preview already uses the bounded WAV, including on the first Play.
       await expect(audio).toHaveCount(1);
-      await expect(live).not.toHaveAttribute("src", old!);
+      const beforePlay = (await time.textContent())?.trim();
+      await playback.click();
+      await expect(time).not.toHaveText(beforePlay!);
+      await playback.click();
+      await expect(live).toHaveAttribute("src", old!);
+      await expect(page.locator("iframe.edit-frame")).toHaveCount(1);
       await expect(frame.locator("#picture")).toHaveJSProperty("muted", true);
       const wav = await audio.getAttribute("src");
       const media = await request.get(wav!, {
@@ -373,6 +347,10 @@ for (const mode of [
       expect((await media.body()).subarray(0, 4).toString()).toBe("RIFF");
       const key = /\/([a-f0-9]{64})-\d+-\d+\.wav$/.exec(wav!)?.[1];
       expect(key).toBeDefined();
+      // A range at the tail waits for the final samples before we simulate eviction.
+      expect(
+        (await request.get(wav!, { headers: { Range: "bytes=-4" } })).status(),
+      ).toBe(206);
       await rm(join(project.path, ".cutroom/cache/ramp-runs", `${key}.wav`));
       // An active document may only request a parked clip once playback reaches it.
       expect(
@@ -583,7 +561,6 @@ for (const mode of [
       }
     } finally {
       releasePipeline?.resolve();
-      release.resolve();
     }
   });
 

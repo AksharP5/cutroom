@@ -189,6 +189,18 @@ test("a ramp only shares sound with an audible neighbour inside the played windo
   ).toBe(168_000);
 });
 
+test("a longer copy can't interrupt a through-cut on the same track", () => {
+  const cut = edit(p6, [
+    { type: "split", at: 60, clipIds: ["snd"], ids: { snd: ["tail"] } },
+  ]);
+  const overlay = `<audio id="layer" src="index.wav" data-start="0" data-duration="6" data-track-index="0" data-automation='${RAMP}'></audio>`;
+  const layered = runsOf(cut.replace("</main>", overlay + "</main>"));
+  const alone = runsOf(cut);
+  expect(layered.get("snd")).toEqual(alone.get("snd"));
+  expect(layered.get("tail")).toEqual(alone.get("tail"));
+  expect(layered.get("layer")!.frames).toBe(288_000);
+});
+
 test("removing a short section leaves separate stretches on either side of the gap", () => {
   const cut = runsOf(
     edit(p6, [
@@ -328,6 +340,81 @@ async function indexWav(path: string, seconds = 20) {
   }
   await writeFile(path, wav);
 }
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a slow razor at 29.97 fps previews the uncut export's samples",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "slow-razor-"));
+    try {
+      const input = join(dir, "index.wav");
+      await indexWav(input, 1);
+      const original = composition(
+        '<audio id="snd" src="index.wav" data-start="0.033367" data-duration="1.067733" data-track-index="0" data-playback-rate="0.33"></audio>',
+        "30000/1001",
+      );
+      const split = edit(original, [
+        { type: "split", at: 18, clipIds: ["snd"], ids: { snd: ["tail"] } },
+      ]);
+      const runs = documentRampRuns({
+        ...placedMedia(split),
+        includeSlow: true,
+      });
+      const head = runs.get("audio:snd")!;
+      const tail = runs.get("audio:tail")!;
+      expect(runId(tail)).toBe(runId(head));
+      expect([head.from, head.to, tail.to]).toEqual([0, tail.from, 51_251]);
+      const preview = join(dir, "preview.wav");
+      await prepareLocalRun(input, preview, head.run, head.frames);
+      const [whole] = sampleGridAudio(
+        collectRenderMedia(original).audios,
+        original,
+      );
+      const output = join(dir, "export.wav");
+      await sliceLocalRun(input, output, whole!.rampRun!, whole!.playbackRate);
+      const served = await readFile(preview);
+      expect(served.equals(await readFile(output))).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test("a slow razor stays continuous when Cutroom rounds an imported In onto its source map", () => {
+  const html = composition(
+    '<audio id="snd" src="index.wav" data-start="0" data-duration="1.001" data-media-start="0.123456" data-playback-rate="0.2" data-track-index="0"></audio>',
+    "30000/1001",
+  );
+  const cut = edit(html, [
+    { type: "split", at: 25, clipIds: ["snd"], ids: { snd: ["tail"] } },
+  ]);
+  const runs = documentRampRuns({ ...placedMedia(cut), includeSlow: true });
+  expect(runs.get("audio:snd")!.frames).toBe(48_048);
+  expect(runId(runs.get("audio:tail")!)).toBe(runId(runs.get("audio:snd")!));
+});
+
+test("a trimmed scene starts slow audio on the same sample in preview and export", () => {
+  // Seven 29.97 fps frames of head trim. Rounding the trim before speed gives the next sample.
+  const html = composition(
+    `<div data-composition-id="scene" data-start="0" data-duration="1.067733" data-media-start="0.233567" data-fps="30000/1001" data-track-index="0">
+       <audio id="snd" src="index.wav" data-start="0" data-duration="1.334667" data-media-start="0.123456" data-playback-rate="0.5" data-track-index="0"></audio>
+     </div>`,
+    "30000/1001",
+  );
+  const runs = documentRampRuns({ ...placedMedia(html), includeSlow: true });
+  const [audio] = sampleGridAudio(collectRenderMedia(html).audios, html);
+  expect(audio!.rampRun!.run).toEqual(runs.get("audio:snd")!.run);
+});
+
+test("a one-point rate lane keeps its own sound beside a slow constant clip", () => {
+  const html = composition(
+    `<audio id="slow" src="index.wav" data-start="0" data-duration="1" data-playback-rate="0.5"></audio>
+    <audio id="ramp" src="index.wav" data-start="1" data-duration="1" data-media-start="0.5" data-automation='{"version":1,"lanes":[{"target":"rate","offset":1,"points":[{"t":0,"v":0.5}]}]}'></audio>`,
+  );
+  const runs = documentRampRuns({ ...placedMedia(html), includeSlow: true });
+  expect(runs.get("audio:slow")!.frames).toBe(48_000);
+  expect(runs.get("audio:ramp")).toEqual(runsOf(html).get("ramp")!);
+});
 
 async function run(args: string[]) {
   const child = Bun.spawn(args, {
