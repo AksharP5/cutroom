@@ -4,6 +4,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import { addStarterClips } from "./starter-clips";
 import { projectFixture } from "./project-fixture";
 
 /** A JPEG's pixel size, read from its start-of-frame marker. */
@@ -28,6 +30,7 @@ test("timeline_view renders several frames in one call at a chosen width", async
     createTimelineRoutes(fixture.store, fixture.review),
   );
   const project = await fixture.store.create({ name: "View" });
+  await addStarterClips(project);
   // Frame capture needs Chromium; a full-size frame stands in for its output.
   const frame = await new Response(
     Bun.spawn(
@@ -51,13 +54,15 @@ test("timeline_view renders several frames in one call at a chosen width", async
     ).stdout,
   ).bytes();
   const seeks: string[] = [];
+  let duringCapture: ((count: number) => Promise<void>) | undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: createMcpHttpHandler({
-      fetch: (url, init) => {
+      fetch: async (url, init) => {
         if (!url.includes("/thumbnail/")) return fixture.app.request(url, init);
         seeks.push(new URL(url).searchParams.get("t") ?? "");
+        await duringCapture?.(seeks.length);
         return new Response(frame);
       },
     }),
@@ -112,6 +117,39 @@ test("timeline_view renders several frames in one call at a chosen width", async
     expect(
       (await view({ frames: Array.from({ length: 9 }, (_, i) => i) })).isError,
     ).toBe(true);
+
+    // A second editor removes the caption while the second frame is rendering.
+    const path = `/projects/${project.id}`;
+    const read = async () =>
+      TimelineViewSchema.parse(
+        await (await fixture.request(`${path}/timeline`)).json(),
+      );
+    const before = await read();
+    const second = seeks.length + 2;
+    duringCapture = async (count) => {
+      if (count !== second) return;
+      const edited = await fixture.request(`${path}/commands`, "POST", {
+        expectedRevision: before.revision,
+        commands: [{ type: "remove", clipIds: ["caption"] }],
+      });
+      expect(edited.status).toBe(200);
+    };
+    const mixed = await view({ frames: [0, 15] });
+    expect(mixed.isError).toBe(true);
+    expect(JSON.stringify(mixed.content)).toContain("409");
+    expect(
+      Images.parse(mixed).content.some((block) => block.type === "image"),
+    ).toBe(false);
+    const stale = await view({ frame: 0, expectedRevision: before.revision });
+    expect(JSON.stringify(stale.content)).toContain("409");
+    expect(seeks).toHaveLength(second);
+    const fresh = await view({
+      frames: [0, 15],
+      expectedRevision: (await read()).revision,
+    });
+    expect(
+      Images.parse(fresh).content.filter((block) => block.type === "image"),
+    ).toHaveLength(2);
   } finally {
     await client.close();
     server.stop(true);

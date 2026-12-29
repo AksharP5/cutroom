@@ -1843,11 +1843,22 @@ export function createTimelineRoutes(
     const composition = canonicalProjectPath(
       c.req.query("composition") ?? "index.html",
     );
-    const { frame } = parseInput(
-      z.object({ frame: z.coerce.number().int().nonnegative() }),
+    const { frame, expectedRevision } = parseInput(
+      z.object({
+        frame: z.coerce.number().int().nonnegative(),
+        expectedRevision: CommandBatchSchema.shape.expectedRevision.optional(),
+      }),
       c.req.query(),
     );
-    const { source, scope, parsed } = await read(project, composition);
+    const { source, scope, parsed, revision } = await read(
+      project,
+      composition,
+    );
+    if (expectedRevision !== undefined && revision !== expectedRevision)
+      throw new HttpError(
+        409,
+        "The timeline changed during capture. Read it again before viewing these frames.",
+      );
     const { timeline } = parsed;
     const declarations = () =>
       sourceVariables(source.content, scope).declarations;
