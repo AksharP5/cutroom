@@ -7,7 +7,7 @@ type ClipEdits = NonNullable<TimelineView["clipEdits"]>;
 export const pendingEdit = (edit: ClipEdits[number]) =>
   edit.by === "agent" && !edit.accepted && !edit.resolution;
 
-/** An edit with every frame its cuts closed at now. */
+/** The first pending member of each grouped edit carries its current cut frames. */
 export type PlacedEdit = ClipEdits[number] & { frames?: number[] };
 
 /** A row spans one batch. Each affected clip keeps its own review record. */

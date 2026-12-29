@@ -881,7 +881,7 @@ export function createReviewService(store: ProjectStore) {
       ),
     );
 
-  type ChangeScope = "summary" | "all" | "human";
+  type ChangeScope = "summary" | "all" | "human" | "review";
   const clipChanges = async (
     project: Project,
     composition: string,
@@ -960,6 +960,10 @@ export function createReviewService(store: ProjectStore) {
         if (projectMarks) advance(entry.through ?? 0);
         const cutMarks =
           (projectMarks && projected?.get(entry)) || entryMarks(entry);
+        let frames =
+          scope === "review" && projectMarks
+            ? cutMarks.map(({ frame }) => frame)
+            : undefined;
         let marked = false;
         for (const member of members(ledger, entry)) {
           const { composition, clipId } = member.target;
@@ -1002,7 +1006,12 @@ export function createReviewService(store: ProjectStore) {
               const row: PlacedEdit = describeMember(member, resolved);
               if (projectMarks && row.frame !== undefined) {
                 row.frame = cutMarks[0]?.frame;
-                row.frames = cutMarks.map(({ frame }) => frame);
+                // Review groups a history entry into one row. Carry its cuts
+                // once, on the first member that still needs review.
+                if (frames && pendingEdit(row)) {
+                  row.frames = frames;
+                  if (entry.historyId) frames = undefined;
+                }
               }
               clipEdits.push(row);
             }
@@ -1309,7 +1318,7 @@ export function createReviewService(store: ProjectStore) {
       serialize(
         project,
         async () =>
-          (await clipChanges(project, composition, "all")).clipEdits ?? [],
+          (await clipChanges(project, composition, "review")).clipEdits ?? [],
       ),
     entryChanges: (
       project: Project,
