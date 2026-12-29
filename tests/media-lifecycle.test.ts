@@ -1,5 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { createMediaRoutes } from "../src/server/media/routes";
@@ -125,6 +132,41 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(await part.text()).toBe("2345");
       expect((await read("bytes=4-9")).status).toBe(202);
       expect((await routes.request(url)).status).toBe(202);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "making a filmstrip in a nested edit leaves the parent project's sheets ready",
+  async () => {
+    const f = await controlledFixture();
+    try {
+      const path = join(f.project.path, "Edit");
+      await mkdir(path);
+      await copyFile(
+        join(f.project.path, "index.html"),
+        join(path, "index.html"),
+      );
+      const edit = await f.store.importProject({ path });
+      const file = "short-take.mp4";
+      await writeFile(join(path, file), "source");
+      const release = `${f.release}-${file}`;
+      await writeFile(release, "");
+      const prepared = await until(
+        () => f.media.request(f.project, `Edit/${file}`, "filmstrip"),
+        (result) => !!result.artifact && !!result.metadata,
+      );
+      await rm(release);
+      const pending = await until(
+        () => f.media.request(edit, file, "filmstrip"),
+        (result) => !!result.metadata,
+      );
+      expect(await f.media.sprite(edit, pending.key)).toBeUndefined();
+      const cached = await f.media.sprite(f.project, prepared.key);
+      expect(cached).toBeDefined();
+      expect(await readFile(cached!, "utf8")).toBe("fixture");
     } finally {
       await f.close();
     }

@@ -251,7 +251,8 @@ export function createMediaService(
   let nvenc: Promise<boolean> | undefined;
   const jobs = new Map<string, MediaJob>();
   const checking = new Map<string, Promise<string | null>>();
-  /** Filmstrips being made, by cache key. */
+  // Nested projects can use the same recording, but each has its own sheets.
+  const filmKey = (project: Project, key: string) => `${project.id}\0${key}`;
   const films = new Map<string, FilmWork>();
   const cpus = availableParallelism();
   const thumbnailLimit = cpus >= 4 ? 2 : 1;
@@ -1149,7 +1150,7 @@ export function createMediaService(
             });
           else machine.transition({ status: "done", progress: 1 });
           job.ready?.resolve(machine.state.status === "done");
-          films.delete(key);
+          if (job.film) films.delete(filmKey(project, key));
           if (machine.state.status === "failed")
             job.retryAt = Date.now() + (options.failureTtlMs ?? 30_000);
           else jobs.delete(directory);
@@ -1188,7 +1189,7 @@ export function createMediaService(
         end: layout.count,
         asked: new Map(),
       };
-      films.set(key, job.film);
+      films.set(filmKey(project, key), job.film);
     }
     jobs.set(directory, job);
     queue.push(job);
@@ -1373,7 +1374,7 @@ export function createMediaService(
     },
     /** A sheet's file, or undefined while its strip is still being made: asking puts it first. */
     async sprite(project: Project, key: string, sheet = 0) {
-      const film = films.get(key);
+      const film = films.get(filmKey(project, key));
       if (film && sheet < film.layout.sheets.length && !film.done.has(sheet)) {
         const now = performance.now();
         const ask = film.asked.get(sheet);
