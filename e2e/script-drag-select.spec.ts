@@ -757,6 +757,14 @@ test("find a hidden passage by its last words or its source time without restori
   await expect(word(10)).toHaveClass(/word-cut/);
   await expect(word(12)).toHaveCount(0);
   await expect(action("7 hidden")).toBeVisible();
+  const background = await word(11).evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  await expect(word(10)).not.toHaveCSS("background-color", background);
+  expect(await selectedWords(page)).toEqual([]);
+  await word(11).click();
+  await expect(word(10)).toHaveCSS("background-color", background);
+  expect(await selectedWords(page)).toEqual(["word11"]);
 });
 
 test("hiding a passage that fills Script leaves the join in view", async ({

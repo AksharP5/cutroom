@@ -1234,11 +1234,17 @@ export const ScriptPanel = memo(function ScriptPanel({
     const passage = showPassage.current;
     showPassage.current = null;
     const list = wordList.current;
+    const shown: HTMLElement[] = [];
     if (passage && list && buttons.current) {
-      const first = byId.get(passage[0]!.id)?.[0];
-      const last = byId.get(passage.at(-1)!.id)?.[0];
-      const start = first && buttons.current[first.index];
-      const end = last && buttons.current[last.index];
+      for (const { id } of passage) {
+        const word = byId.get(id)?.[0];
+        const button = word && buttons.current[word.index];
+        if (!button) continue;
+        button.dataset.shown = "";
+        shown.push(button);
+      }
+      const start = shown[0];
+      const end = shown.at(-1);
       if (start && end) {
         const top = list.previousElementSibling!.getBoundingClientRect().bottom;
         const bottom = list.nextElementSibling!.getBoundingClientRect().top;
@@ -1285,6 +1291,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     }
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
+      for (const button of shown) delete button.dataset.shown;
     };
   }, [
     locate,

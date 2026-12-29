@@ -3429,7 +3429,8 @@ button.chat-steps[data-finished]:hover {
   border-radius: 0;
   box-shadow: inset 0 -2px var(--text-tertiary);
 }
-.transcript-words button[data-current][aria-pressed="false"] {
+.transcript-words
+  button:is([data-current], [data-shown])[aria-pressed="false"] {
   --word-background: var(--surface-active);
   background: var(--word-background);
   box-shadow:
@@ -3449,6 +3450,10 @@ button.chat-steps[data-finished]:hover {
   &[aria-pressed="false"] {
     color: var(--text-tertiary);
   }
+}
+.transcript-words button.word-cut[data-shown][aria-pressed="false"] {
+  border-radius: 0;
+  color: var(--text-primary);
 }
 .script-selection-bar {
   position: sticky;
