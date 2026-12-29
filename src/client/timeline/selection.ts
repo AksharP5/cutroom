@@ -33,7 +33,7 @@ export interface Selection {
   scene?: FrameRange & { clips: readonly Clip[] };
   /** Keyframes of one selected clip, which Delete, copy, paste and nudge act on instead of it. */
   keyframes?: { clip: string; keys: ReadonlySet<KeyframeKey> };
-  /** Delete must not fall through to these marks if another edit removed the selected keys. */
+  /** Delete must not fall through to these marks when another edit clears the selection. */
   protectedRange?: Timeline["range"];
   /**
    * An element inside the one selected graphic, or one outside every clip under `NO_CLIP`, which
@@ -175,7 +175,17 @@ export function gapSelection(
 }
 export const emptySelection: Selection = { ids: new Set(), anchor: null };
 
-export function lostKeyframes({ range }: Timeline): Selection {
+/** A clip, transition, edit point or gap takes Delete before the marked range. */
+export function hasEditTarget({ ids, gap, transition, editPoint }: Selection) {
+  return (
+    ids.size > 0 ||
+    gap !== undefined ||
+    transition !== undefined ||
+    editPoint !== undefined
+  );
+}
+
+export function lostSelection({ range }: Timeline): Selection {
   return range.in !== null && range.out !== null
     ? { ...emptySelection, protectedRange: range }
     : emptySelection;
@@ -462,7 +472,7 @@ export function pruneSelection(
       .map((clip) => clip.id),
   );
   const { keyframes, part } = current;
-  if (keyframes && !ids.has(keyframes.clip)) return lostKeyframes(timeline);
+  if (keyframes && !ids.has(keyframes.clip)) return lostSelection(timeline);
   const clip =
     keyframes && timeline.clips.find(({ id }) => id === keyframes.clip);
   const keys = new Set<KeyframeKey>();
@@ -477,7 +487,7 @@ export function pruneSelection(
       }
     }
     // Delete must not fall through to the clip when a trim hid the whole selection.
-    if (trimmed && !keys.size) return lostKeyframes(timeline);
+    if (trimmed && !keys.size) return lostSelection(timeline);
   }
   if (
     ids.size === current.ids.size &&

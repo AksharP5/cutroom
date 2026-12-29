@@ -226,7 +226,7 @@ export function ProjectTimeline({
     if (!part && !protectedRange) return false;
     showToast(
       protectedRange
-        ? "The selected keyframes changed. Press Esc to edit the marked range."
+        ? "The selection changed. Press Esc to edit the marked range."
         : part?.clip === NO_CLIP
           ? "Only clips can be removed here. Remove this part in Source."
           : "Only whole clips can be removed. Press Esc to select the clip.",

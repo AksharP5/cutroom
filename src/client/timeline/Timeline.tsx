@@ -127,7 +127,7 @@ import { mediaDrag, subscribeMediaDrag } from "./mediaDrag";
 import { syncMotion } from "./motion";
 import type { LaneGestureOptions } from "./lanes";
 import type { ClipNames } from "./names";
-import { selectedEditEdges, selectedSpan } from "./selection";
+import { hasEditTarget, selectedEditEdges, selectedSpan } from "./selection";
 import type { Selection } from "./selection";
 import { createViewport } from "./view";
 import { endSeams, useSeams } from "./seams";
@@ -2290,10 +2290,8 @@ export function Timeline({
   const wash =
     markIn !== null &&
     markOut !== null &&
-    selection.ids.size === 0 &&
-    !selection.gap &&
-    selection.transition === undefined &&
-    !selection.editPoint
+    !selection.protectedRange &&
+    !hasEditTarget(selection)
       ? {
           lift: rangeTracks(timeline, false),
           close: rangeTracks(timeline, true),
