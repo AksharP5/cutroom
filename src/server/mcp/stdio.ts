@@ -30,9 +30,12 @@ const MessageSchema = z.object({
   method: z.string().optional(),
   params: z.unknown().optional(),
 });
+type Message = Pick<z.output<typeof MessageSchema>, "id" | "method">;
 type Bridge = ReturnType<typeof startBridge>;
 
-/** Requests a bridge has and has not answered. */
+/** A call waiting for startup can be cancelled before the bridge sees it. */
+const queued = new Map<string | number, Message>();
+/** Requests the bridge has received but not yet answered. */
 const unanswered = new Set<string | number>();
 let drained = Promise.withResolvers<void>();
 let initialize: { id: string | number; line: string } | undefined;
@@ -42,14 +45,30 @@ let bridge = startBridge(await installedApp());
 let queue = Promise.resolve();
 
 process.stdout.on("error", () => process.exit(1));
+const connection = new AbortController();
 const input = createInterface({ input: process.stdin });
 input.on("line", (line) => {
   if (!line.trim()) return;
-  forgetCancelled(line);
-  queue = queue.then(() => forward(line));
+  const { id, method, params } = parse(line) ?? {};
+  if (method === "notifications/cancelled") {
+    const { data } = z
+      .object({ requestId: z.union([z.string(), z.number()]) })
+      .safeParse(params);
+    if (data) {
+      if (queued.delete(data.requestId)) return;
+      // A live call needs its cancellation now, even if the queue is waiting for a server.
+      answered(data.requestId);
+      bridge.write(line);
+      return;
+    }
+  }
+  const message = { id, method };
+  if (method === "tools/call" && id !== undefined) queued.set(id, message);
+  queue = queue.then(() => forward(line, message));
 });
 input.on("close", () => {
-  void queue.then(() => bridge.close());
+  connection.abort();
+  bridge.close();
 });
 
 function startBridge({
@@ -123,16 +142,6 @@ function answered(id: string | number) {
   drained = Promise.withResolvers();
 }
 
-/** A cancelled request gets no answer. */
-function forgetCancelled(line: string) {
-  const message = parse(line);
-  if (message?.method !== "notifications/cancelled") return;
-  const { data } = z
-    .object({ requestId: z.union([z.string(), z.number()]) })
-    .safeParse(message.params);
-  if (data) answered(data.requestId);
-}
-
 function parse(line: string) {
   try {
     return MessageSchema.safeParse(JSON.parse(line)).data;
@@ -141,15 +150,22 @@ function parse(line: string) {
   }
 }
 
-async function forward(line: string) {
-  const { id, method } = parse(line) ?? {};
+async function forward(line: string, message: Message) {
+  if (connection.signal.aborted) return;
+  const { id, method } = message;
   if (method === "initialize" && id !== undefined) initialize = { id, line };
   if (method === "notifications/initialized") initialized = line;
   if (method === "tools/call") {
-    try {
-      await serve();
-    } catch (error) {
-      const text = error instanceof Error ? error.message : String(error);
+    if (id !== undefined && queued.get(id) !== message) return;
+    const text = await serve().catch((error: unknown) =>
+      error instanceof Error ? error.message : String(error),
+    );
+    if (id !== undefined) {
+      if (queued.get(id) !== message) return;
+      queued.delete(id);
+    }
+    if (text !== undefined) {
+      if (connection.signal.aborted) return;
       send({
         id,
         result: { content: [{ type: "text", text }], isError: true },
@@ -157,9 +173,9 @@ async function forward(line: string) {
       return;
     }
   }
+  if (connection.signal.aborted) return;
   if (id !== undefined && method !== undefined) unanswered.add(id);
   bridge.write(line);
-  forgetCancelled(line);
 }
 
 const send = (message: object) =>
@@ -174,6 +190,7 @@ async function serve() {
     baseUrl,
     expectedVersion: app.version,
     joinNewer: true,
+    signal: connection.signal,
   });
   const serving =
     joined.root && joined.version !== app.version
@@ -192,6 +209,7 @@ async function serve() {
   }
   if (bridge.version === serving.version) return;
   while (unanswered.size) await drained.promise;
+  if (connection.signal.aborted) return;
   const outdated: Bridge = bridge;
   bridge = startBridge(serving);
   outdated.replace();

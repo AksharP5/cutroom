@@ -9,4 +9,7 @@ const server = createLocalMcpServer(
 );
 await server.connect(new StdioServerTransport());
 // A call the server never answers would keep this process after whoever started it has gone.
-process.stdin.once("end", () => setTimeout(process.exit, 5_000).unref());
+process.stdin.once("end", () => {
+  setTimeout(process.exit, 5_000).unref();
+  void server.close();
+});
