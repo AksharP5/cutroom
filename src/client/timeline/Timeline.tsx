@@ -1269,10 +1269,6 @@ const TrackHeads = memo(function TrackHeads({
           tabIndex={0}
           title="Drag to resize track. Arrow keys adjust height."
           onPointerDown={(event) => resize.start(event, row)}
-          onPointerMove={resize.move}
-          onPointerUp={() => resize.finish(true)}
-          onPointerCancel={() => resize.finish(false)}
-          onLostPointerCapture={() => resize.finish(false)}
           onKeyDown={(event) => {
             const change =
               event.key === "ArrowUp" ? -4 : event.key === "ArrowDown" ? 4 : 0;
@@ -1818,6 +1814,11 @@ export function Timeline({
     if (ids.size === eligibleCanvasClips.size) return eligibleCanvasClips;
     return ids.size ? ids : NO_CANVAS_CLIPS;
   }, [eligibleCanvasClips, selection.anchor, selection.ids, timeline.clips]);
+  const fitsVertically = layout.height <= room - sceneHeight;
+  const [resizeRoom, setResizeRoom] = useState<{
+    above: number;
+    below: number;
+  } | null>(null);
   const resize = useTrackResize({
     root: grid,
     tracks: shownTracks,
@@ -1825,6 +1826,20 @@ export function Timeline({
     layout,
     settings: viewSettings,
     save: onViewSettings,
+    // Rows can enter either edge during a resize. The mounted window already
+    // reaches past the bottom of the lanes by the ruler and scene strip.
+    reserve: (height) =>
+      setResizeRoom(
+        height !== null && !fitsVertically
+          ? {
+              above: MAX_TRACK_HEIGHT - height,
+              below: Math.max(
+                0,
+                height - MIN_TRACK_HEIGHT - sizes.ruler - sceneHeight,
+              ),
+            }
+          : null,
+      ),
     resizeMix: (element, height) => gestures.resizeMix(element, height),
     draw: (next) => {
       const view = viewport.current?.state();
@@ -1929,6 +1944,7 @@ export function Timeline({
     trackDrag,
   ]);
   useLayoutEffect(() => {
+    resize.refresh();
     syncMotion(lanes.current);
     if (moving) refreshDrag.current();
   }, [mounted, canvasClips, layout.rows, timeline, speedShown, moving]);
@@ -2282,7 +2298,12 @@ export function Timeline({
     );
   };
   const rows = mounted
-    ? rowsBetween(layout.rows, mounted.rows.from, mounted.rows.to)
+    ? rowsBetween(
+        layout.rows,
+        // Expanding a track can start a scroll even if every track originally fit.
+        fitsVertically ? 0 : mounted.rows.from - (resizeRoom?.above ?? 0),
+        mounted.rows.to + (resizeRoom?.below ?? 0),
+      )
     : [];
   // In to Out on the lanes X lifts from, and fainter on those only Shift+X closes through sync
   // lock. A selection takes the keys instead, as in keys.ts.
@@ -2561,6 +2582,12 @@ export function Timeline({
           <div
             className="tl-heads"
             style={{ minHeight: layout.height }}
+            onPointerMove={resize.move}
+            onPointerUp={(event) => resize.finish(true, event.pointerId)}
+            onPointerCancel={(event) => resize.finish(false, event.pointerId)}
+            onLostPointerCapture={(event) =>
+              resize.finish(false, event.pointerId)
+            }
             onPointerDownCapture={(event) => {
               // A secondary press opens the track menu, never its rename field.
               if (event.button === 2) event.preventDefault();
