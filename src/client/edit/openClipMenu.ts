@@ -215,13 +215,19 @@ export function openClipMenu(
     clipMenuItems({
       gap: gap && {
         close: () =>
-          void editTimeline(projectId, "Close gap", () => [
-            { type: "closeGap", track: gap.track, at: gap.from },
-          ]),
+          void editTimeline(
+            projectId,
+            "Close gap",
+            () => [{ type: "closeGap", track: gap.track, at: gap.from }],
+            view.timeline,
+          ),
         closeAll: () =>
-          void editTimeline(projectId, "Close all gaps", () => [
-            { type: "closeGaps" },
-          ]),
+          void editTimeline(
+            projectId,
+            "Close all gaps",
+            () => [{ type: "closeGaps" }],
+            view.timeline,
+          ),
       },
       timeline: view.timeline,
       size: view.size,

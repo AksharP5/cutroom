@@ -343,6 +343,27 @@ test("a right-click on a gap closes that gap or every gap, each in one Undo", as
   await expect(page.getByText("Left 1 gap with clips on V2.")).toBeVisible();
   await page.keyboard.press("Control+z");
   await expect.poll(starts).toEqual(placed);
+
+  // While this menu is open, a second editor lengthens the gap.
+  const previous = await openGap();
+  const current = TimelineViewSchema.parse(
+    await (await request.get(`${url}/timeline`)).json(),
+  );
+  const moved = await request.post(`${url}/commands`, {
+    data: {
+      expectedRevision: current.revision,
+      commands: [{ type: "move", clipIds: ["card-3"], by: 15 }],
+    },
+  });
+  expect(moved.ok(), await moved.text()).toBe(true);
+  await expect(timeline.locator("[data-gap]")).toHaveCount(0);
+  await previous
+    .getByRole("menuitem", { name: "Close gap", exact: true })
+    .click();
+  await expect(page.locator(".toast span")).toHaveText(
+    "An agent changed those clips first.",
+  );
+  expect(await starts()).toEqual({ ...placed, "card-3": 345 });
 });
 
 test("the row under the pointer takes the backing, and the keys take it from there", async ({
