@@ -63,7 +63,10 @@ const frame = {
   src: "http://x/?a=1",
   setAttribute: (n: string) => attrs.add(n),
   removeAttribute: (n: string) => attrs.delete(n),
-  toggleAttribute: () => {},
+  toggleAttribute: (n: string, enabled: boolean) => {
+    if (enabled) attrs.add(n);
+    else attrs.delete(n);
+  },
   hasAttribute: (n: string) => attrs.has(n),
 } as unknown as HTMLIFrameElement;
 const state = {
@@ -226,5 +229,54 @@ test("parking videos in a playing preview keeps its clock", async () => {
   } finally {
     usePipeline.setState({ active: false });
     preview.dispose();
+  }
+});
+
+test("Play uses an already drawn frame but seeks when the playhead gets ahead of it", async () => {
+  const { createTransport } = await import("../src/client/edit/transport");
+  const transport = createTransport();
+  const count = sent.length;
+  const preview = connectPreview(frame, {
+    onUnload() {},
+    onRampFailure() {},
+    mixScope: { projectId: "resume", composition: "index.html" },
+  });
+  try {
+    const activating = preview.activate();
+    deliver({ id: await answer("paint") });
+    await activating;
+    transport.setTimeline({
+      fps: { num: 30, den: 1 },
+      duration: 90,
+      range: { in: null, out: null },
+    });
+    transport.attach(preview.player, 0);
+    const start = () => {
+      const before = sent.length;
+      transport.dispatch({ type: "toggle" });
+      return sent.slice(before);
+    };
+    transport.seek(30);
+    deliver({ id: await answer("seek"), state: { ...state, time: 1 } });
+    expect(start()).toMatchObject([{ action: "play" }]);
+
+    // The second seek has not painted yet. Play still has to land there.
+    transport.seek(60);
+    expect(start().slice(-2)).toMatchObject([
+      { action: "seek", time: 2 },
+      { action: "play" },
+    ]);
+
+    transport.seek(89);
+    const last = sent.findLast(({ action }) => action === "seek")!;
+    deliver({ id: last.id, state: { ...state, time: 89 / 30 } });
+    expect(start().slice(-2)).toMatchObject([
+      { action: "seek", time: 0 },
+      { action: "play" },
+    ]);
+  } finally {
+    transport.attach(null);
+    preview.dispose();
+    sent.length = count;
   }
 });
