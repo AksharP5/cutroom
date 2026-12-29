@@ -85,6 +85,8 @@ export interface RuntimePlayer {
    * may show a quicker stand-in picture first, as long as the exact frame replaces it at rest.
    */
   seek(seconds: number, moving?: boolean): void;
+  /** While paused, draw the latest exact frame even if steps arrive faster than it decodes. */
+  step?(seconds: number): void;
   /**
    * Stops playback on the frame at `seconds`, or on the later one it shows by the time it stops,
    * up to `last`. `later` hears how many frames later.
@@ -565,8 +567,28 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
       };
     },
     step(frames: number) {
-      transport.seek(get().frame + frames);
-      set({ steps: get().steps + 1 });
+      const { frame, state, held, seeks, steps, fps } = get();
+      const next = clamp(frame + frames);
+      if (state.kind === "stopped" && !held && !waiting && !player?.playing()) {
+        // A panned timeline still needs to reveal the playhead at either end.
+        if (next === frame && !player?.status?.().seeking) {
+          commandId++;
+          set({ seeks: seeks + 1 });
+          return;
+        }
+        if (player?.step) {
+          commandId++;
+          set({
+            frame: next,
+            seeks: seeks + 1,
+            steps: steps + Number(next !== frame),
+          });
+          player.step(frameTime(next, fps));
+          return;
+        }
+      }
+      transport.seek(next);
+      if (next !== frame) set({ steps: get().steps + 1 });
     },
     /** Seeks while a pointer drags the playhead; `release` ends it. */
     scrub(frame: number) {

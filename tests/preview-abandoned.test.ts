@@ -174,6 +174,62 @@ test("a late seek cannot rewind the clock or put a timeout back after recovery",
   }
 });
 
+test("frame steps skip superseded pictures and Play starts on the final step", async () => {
+  const { createTransport } = await import("../src/client/edit/transport");
+  const transport = createTransport();
+  const count = sent.length;
+  const preview = connectPreview(frame, {
+    onUnload() {},
+    onRampFailure() {},
+    mixScope: { projectId: "steps", composition: "index.html" },
+  });
+  try {
+    const activating = preview.activate();
+    deliver({ id: await answer("paint") });
+    await activating;
+    preview.present();
+    transport.setTimeline({
+      fps: { num: 30, den: 1 },
+      duration: 300,
+      range: { in: null, out: null },
+    });
+    transport.attach(preview.player, 0);
+    const start = sent.length;
+    const actions = () =>
+      sent
+        .slice(start)
+        .filter(({ action }) => ["pause", "seek", "play"].includes(action));
+    transport.step(1);
+    const first = await answer("seek");
+    transport.step(1);
+    transport.step(3);
+    await Promise.resolve();
+    expect(transport.use.getState().frame).toBe(5);
+    expect(actions()).toEqual([]);
+    deliver({ id: first, error: PREVIEW_FRAME_TIMEOUT });
+    expect(preview.player.time()).toBe(5 / 30);
+    expect(useWorkspace.getState().editorErrors.previewFrame).toBeNull();
+    await Bun.sleep(0);
+    expect(actions()).toMatchObject([
+      { action: "seek", time: 5 / 30, scrub: false },
+    ]);
+    const latest = await answer("seek");
+    transport.step(-1);
+    transport.dispatch({ type: "toggle" });
+    deliver({ id: latest, state: { ...state, time: 5 / 30 } });
+    await Bun.sleep(0);
+    expect(actions().slice(-2)).toMatchObject([
+      { action: "seek", time: 4 / 30 },
+      { action: "play" },
+    ]);
+    expect(preview.player.time()).toBe(4 / 30);
+  } finally {
+    transport.attach(null);
+    preview.dispose();
+    sent.length = count;
+  }
+});
+
 test("an abandoned mix confirmation cannot replace the current playing level", async () => {
   const preview = connectPreview(frame, {
     onUnload() {},
