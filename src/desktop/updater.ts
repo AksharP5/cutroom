@@ -582,6 +582,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       const staged = await stageInstallVersion({
         unpackedUpdate: join(extractDir, expectedRoot),
         expectedVersion: nextVersion,
+        retryFailed: manual && persisted.failedVersions.includes(nextVersion),
         installRoot,
       });
 
