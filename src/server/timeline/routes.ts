@@ -2431,8 +2431,11 @@ export function createTimelineRoutes(
         AgentReplySchema,
         c.req.query(),
       );
+      const formatChanged = batch.commands.some(
+        ({ type }) => type === "setFormat",
+      );
       const {
-        view: { detectAnimation, ...result },
+        view: { detectAnimation, ...view },
         before,
         encodedSummary,
         historyId,
@@ -2485,17 +2488,16 @@ export function createTimelineRoutes(
           shiftedClips: (result) => result.shiftedClips,
           unchangedClipIds: (result) => result.unchangedClipIds,
           cutClipIds: (result) => result.cutClipIds,
+          withSummary:
+            !reply || fullTimeline || formatChanged
+              ? (result, summary) => ({
+                  ...result,
+                  view: { ...result.view, ...summary },
+                })
+              : undefined,
           origin: echoOrigin,
         },
       );
-      const formatChanged = batch.commands.some(
-        ({ type }) => type === "setFormat",
-      );
-      const view = {
-        ...result,
-        ...((!reply || fullTimeline || formatChanged) &&
-          (await reviews.changeSummary(project, batch.composition))),
-      };
       const response = reply
         ? agentEditReply(
             {
@@ -2517,7 +2519,7 @@ export function createTimelineRoutes(
         return c.json({
           path: match.path,
           anchors: match.anchors,
-          revision: result.revision,
+          revision: view.revision,
         });
       const followup = async () => {
         // Give the committed edit's response a turn to flush before running source inspection.

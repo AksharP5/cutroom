@@ -1173,6 +1173,11 @@ export function createReviewService(store: ProjectStore) {
         shiftedClips?: (result: T) => ReadonlyMap<string, number> | undefined;
         unchangedClipIds?: (result: T) => ReadonlySet<string>;
         cutClipIds?: (result: T) => ReadonlySet<string>;
+        /** Attach the review state before another edit can enter the project queue. */
+        withSummary?: (
+          result: T,
+          summary: Awaited<ReturnType<typeof clipChanges>>,
+        ) => T;
         origin?: string;
       } = {},
     ) =>
@@ -1182,6 +1187,13 @@ export function createReviewService(store: ProjectStore) {
           allowMissing: options.create,
         });
         composition = posix.normalize(composition.replaceAll("\\", "/"));
+        const finish = async (value: T) =>
+          options.withSummary
+            ? options.withSummary(
+                value,
+                await clipChanges(project, composition, "summary"),
+              )
+            : value;
         let review: Awaited<ReturnType<typeof reconcileState>>;
         let before: ClipVersions = new Map();
         let savedBefore: Saved | undefined;
@@ -1199,7 +1211,7 @@ export function createReviewService(store: ProjectStore) {
             error instanceof ReviewFileError ||
             error instanceof ProjectDocumentError
           )
-            return (await work()).value;
+            return finish((await work()).value);
           throw error;
         }
         const actor = token === undefined ? undefined : agent(project, token);
@@ -1261,7 +1273,7 @@ export function createReviewService(store: ProjectStore) {
                 (edit) => edit.by === "agent" && edit.accepted !== true,
               ))
           )
-            return value;
+            return finish(value);
           const cutClipIds = options.cutClipIds?.(value);
           const cut = [...changed].filter(
             (id): id is string => id !== null && !!cutClipIds?.has(id),
@@ -1304,7 +1316,7 @@ export function createReviewService(store: ProjectStore) {
             error,
           );
         }
-        return value;
+        return finish(value);
       }),
     clipChanges: (project: Project, composition: string) =>
       serialize(project, async () => {
