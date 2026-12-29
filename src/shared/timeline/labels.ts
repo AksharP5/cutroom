@@ -315,6 +315,11 @@ export function editLabel(
                 : clip.start - command.to;
             return `${grew > 0 ? "Extended" : "Shortened"} ${target([clip.id])} by ${span(Math.abs(grew))}${command.edge === "start" ? " at its start" : ""}${command.ripple ? ", with ripple" : ""}`;
           }
+          if (command.to < 0) {
+            // A ripple can reveal source before frame zero while the clip stays put.
+            const amount = clip ? ` by ${span(clip.start - command.to)}` : "";
+            return `${pending ? "Extend" : "Extended"} start${named ? ` of ${target([command.clipId])}` : ""}${amount} with ripple`;
+          }
           return pending
             ? `${command.ripple ? "Ripple trim" : "Trim"} ${command.edge} of ${target([command.clipId])} to ${time(command.to)}`
             : `${command.ripple ? "Ripple trimmed" : "Trimmed"} ${command.edge}${named ? ` of ${target([command.clipId])}` : ""} to ${time(command.to)}`;

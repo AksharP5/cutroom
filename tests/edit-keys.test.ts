@@ -146,6 +146,26 @@ test("Q and W ripple trim the first clip under the playhead, following sync lock
   expect(press("trimRippleStartToPlayhead", idle, 60)).toEqual([]);
 });
 
+test("Trim can put the opening frames of a linked shot back at frame zero", () => {
+  const before = sequence(musicOff);
+  const cut = apply(before, press("trimRippleStartToPlayhead", before, 20));
+  const target = {
+    selection: new Set<string>(),
+    frame: 0,
+    editPoint: { mode: "start", to: "a" } as const,
+  };
+  const back = editKeys.editNudgeTrimStepTrimMultiFrameLeft;
+  const restored = apply(cut, back.commands(cut, { ...target, trim: "slip" }));
+  for (const id of ["a", "a-sound"])
+    expect(restored.clips.find((item) => item.id === id)).toMatchObject({
+      start: 0,
+      duration: 85,
+      mediaStart: 0.5,
+    });
+  expect(starts(restored)).toMatchObject({ b: 85, title: 185, music: 0 });
+  expect(() => back.commands(cut, target)).toThrow("before the timeline");
+});
+
 test("a selected clip under the playhead is trimmed even on a track with auto-select off", () => {
   const timeline = sequence(musicOff);
   expect(press("trimRippleEndToPlayhead", timeline, 60, ["music"])).toEqual([

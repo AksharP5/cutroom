@@ -316,6 +316,31 @@ test("free and wall-clamped trim sweeps match fresh uncached drags in both direc
   );
 });
 
+test("ripple drag stops at the last source frame, lets go there and can extend a loop", () => {
+  const timeline = baseTimeline();
+  const pull = (loop: boolean) => {
+    const drag = beginDrag(
+      {
+        ...timeline,
+        clips: timeline.clips.map((clip) =>
+          loop && clip.id === "c" ? { ...clip, loop: true } : clip,
+        ),
+      },
+      { kind: "trim", clipId: "c", edge: "end", ripple: true },
+      new Set(["c"]),
+      400,
+      0,
+    );
+    return (frame: number) => dragPreview(drag, { frame, track: 0, reach: 0 });
+  };
+  const trim = pull(false);
+  expect(trim(570)).toMatchObject({ delta: 110, limit: "End of media" });
+  expect(trim(680)).toMatchObject({ delta: 110, limit: "End of media" });
+  expect(trim(510).limit).toBeUndefined();
+  expect(trim(509).delta).toBe(109);
+  expect(pull(true)(680).delta).toBe(280);
+});
+
 test("ripple trim with removes_clips and spanning music pieces matches fresh uncached drags", () => {
   const base = baseTimeline();
   const timeline = normalizeTimeline({

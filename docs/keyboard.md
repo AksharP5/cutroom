@@ -239,7 +239,7 @@ Ctrl+Shift+, and Ctrl+Shift+. swap one selected clip with the clip next to it on
 
 `,` and `.` nudge the selected clips and their linked partners one frame, and Shift+`,` and Shift+`.` five, overwriting what they land on. With the Trim tool they slip the selected clips instead, so `.` shows one frame earlier of the source. S switches them between slip and slide, which moves the clips between their neighbours. Alt+`,` and Alt+`.` slip only the selected sound, which puts it out of sync with its picture. If even one clip would run past the start or end of its source, the whole selection stays put. Holding any of these keys repeats, and the whole hold is one undo step.
 
-With an edit point selected, `,` and `.` trim it one frame, or five with Shift. With Trim a one-sided trim ripples. With Select it leaves a gap when shortened and stops at the neighbour when extended.
+With an edit point selected, `,` and `.` trim it one frame, or five with Shift. With Trim a one-sided trim ripples. At frame zero, press `,` or drag the first edge left with Trim to bring back earlier footage. With Select it leaves a gap when shortened and stops at the neighbour when extended.
 
 Ctrl+Alt+L unlinks the selected clips when any is linked and links them otherwise. Ctrl+D brings the selected clip's Duration into view in the inspector and selects its value. R does the same for Speed on video and audio clips. Press Enter to apply a new value or Esc to cancel. Ctrl+Alt+[ and Ctrl+Alt+] show the clip's previous and next version.
 
