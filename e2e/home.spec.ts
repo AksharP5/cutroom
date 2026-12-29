@@ -563,6 +563,34 @@ test("Go reads a folder again once its drive is connected", async ({
   await expect(open).toBeEnabled();
 });
 
+test("canceling a slow folder open keeps the editor on Home", async ({
+  page,
+  request,
+}) => {
+  const project = await create(request, { name: `Open ${Date.now()}` });
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/cutroom/projects/import", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open folder", exact: true }).click();
+  const folder = page.getByLabel("Folder path", { exact: true });
+  await folder.fill(project.path);
+  await folder.press("Enter");
+  const dialog = page.getByRole("dialog");
+  const open = dialog.getByRole("button", { name: "Open this folder" });
+  await open.click();
+  await expect(open).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const finished = page.waitForResponse("**/api/cutroom/projects/import");
+  release.resolve();
+  expect((await finished).ok()).toBe(true);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(tile(page, project.name)).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+});
+
 test("a copy's progress goes on after a request that failed, on one tile", async ({
   page,
   request,
@@ -631,22 +659,22 @@ test("a project whose folder moved asks where it went, and one that is gone come
   await page.goto("/");
   await tile(page, project.name).click();
 
-  const choose = async (path: string) => {
-    await question.getByRole("button", { name: "Choose folder" }).click();
-    const open = page.getByRole("button", { name: "Open this folder" });
-    await expect(open).toBeEnabled();
-    await page.getByLabel("Folder path", { exact: true }).fill(path);
-    await page.getByLabel("Folder path", { exact: true }).press("Enter");
-    await open.click();
-  };
-
-  // A wrong folder says why and asks again.
-  await choose(other.path);
-  await expect(page.locator(".toast-slot")).toContainText(
-    `already on the list as "${other.name}"`,
-  );
-  await expect(question).toBeVisible();
-  await choose(away);
+  await question.getByRole("button", { name: "Choose folder" }).click();
+  const picker = page.getByRole("dialog", {
+    name: `Choose the ${project.name} folder`,
+  });
+  const field = picker.getByLabel("Folder path", { exact: true });
+  const open = picker.getByRole("button", { name: "Open this folder" });
+  await field.fill(other.path);
+  await field.press("Enter");
+  await open.click();
+  await expect(picker.getByRole("alert")).toContainText(other.name);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(other.path);
+  await field.fill(away);
+  await expect(picker.getByRole("alert")).toHaveCount(0);
+  await field.press("Enter");
+  await open.click();
   await expect(page).toHaveURL(new RegExp(project.id));
   await expect(question).toHaveCount(0);
   await expect(page.locator(".project-switcher")).toContainText(project.name);

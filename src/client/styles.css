@@ -4084,8 +4084,15 @@ button.chat-steps[data-finished]:hover {
 .file-location button:last-child {
   min-width: 46px;
 }
+.file-list + .modal-actions .quiet-label {
+  margin-right: auto;
+}
 .file-list > .inline-error {
-  margin: var(--space-3);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-panel);
+  padding: var(--space-2);
 }
 .file-list {
   height: clamp(112px, 100dvh - 240px, 364px);
