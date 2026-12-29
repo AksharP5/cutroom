@@ -2468,6 +2468,24 @@ export function Timeline({
       return clip;
   };
 
+  function openLaneMenu(event: MouseEvent<HTMLDivElement>, clip: Clip | null) {
+    // A second button must not interrupt a drag.
+    if (useWorkspace.getState().gesture) {
+      event.preventDefault();
+      return;
+    }
+    // A locked clip cannot become the selection. Its clip menu would edit the previous selection.
+    const row =
+      clip && layout.rows.find(({ track }) => track.index === clip.track);
+    if (row?.track.locked) return onTrackMenu(event, event.currentTarget, row);
+    onClipMenu(
+      event,
+      event.currentTarget,
+      clip,
+      clip ? null : gestures.gapAtPointer(event),
+    );
+  }
+
   return (
     <div className="tl" style={{ "--span": SPAN }}>
       <div className="tl-scroll" ref={scroller}>
@@ -2753,17 +2771,11 @@ export function Timeline({
               const clip = gestures.menuHitAt(event)?.clip;
               if (!clip) return;
               event.stopPropagation();
-              onClipMenu(event, event.currentTarget, clip, null);
+              openLaneMenu(event, clip);
             }}
             onContextMenu={(event) => {
               if (event.button < 0) return;
-              const clip = gestures.menuHitAt(event)?.clip ?? null;
-              onClipMenu(
-                event,
-                event.currentTarget,
-                clip,
-                clip ? null : gestures.gapAtPointer(event),
-              );
+              openLaneMenu(event, gestures.menuHitAt(event)?.clip ?? null);
             }}
           >
             {rows.map((row) => (

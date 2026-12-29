@@ -1042,11 +1042,6 @@ export function ProjectTimeline({
           )
         }
         onClipMenu={(event, anchor, clip, gap) => {
-          // A drag under way keeps the pointer; a second button does not interrupt it.
-          if (useWorkspace.getState().gesture) {
-            event.preventDefault();
-            return;
-          }
           // A right-click selects as a click does, and the menu acts on the selection.
           const current = useTimeline.getState().selection;
           if (!clip) setSelection(gap ?? emptySelection);
