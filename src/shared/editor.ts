@@ -24,6 +24,7 @@ export interface EditorContext {
   duration: number;
   isPlaying: boolean;
   compositionPath: string;
+  revision: string;
   selectedElementIds: string[];
   /** The selected clips by name, for the agent. */
   selectedClips?: SelectedClip[];

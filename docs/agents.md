@@ -27,7 +27,9 @@ Use **Refresh agents** at the bottom of the chat list after installing a skill o
 
 Use the paperclip to attach a file. Select an image thumbnail to inspect it before sending. Escape returns to the thumbnail. The × removes the attachment from the draft and leaves the file on disk.
 
-Each message carries a context block after your words: the project name and path, the playhead, the open composition, the selected clips (id, name, kind, start and end in seconds), the In and Out marks as `range` when either is set, and a digest of review notes. Attached file paths follow, and frames captured for new review notes go as images. Files you attach from outside the project are copied into `.cutroom/attachments/` first.
+Each message carries a context block after your words: the project name and path, the playhead, the open composition and revision, the selected clips (id, name, kind, start and end in seconds), the In and Out marks as `range` when either is set, and a digest of review notes. Attached file paths follow, and frames captured for new review notes go as images. Files you attach from outside the project are copied into `.cutroom/attachments/` first.
+
+Cutroom captures the selection when you send or queue a message. If the clip details exceed the context limit, the message includes the count and every selected ID. If the IDs alone are too long, `selectedElementIdsFile` points to a JSON array of IDs under the project's `.cutroom/attachments/`. Identical lists share one file. Use the revision in the message to check for later edits before acting on a selection.
 
 To read the first selected clip mid-turn, run `hyperframes preview --context --json --context-fields selection --port 4317` from the project folder. The folder tells Cutroom which video you’re editing, even when project names match. Replace `4317` if you changed Cutroom’s port.
 

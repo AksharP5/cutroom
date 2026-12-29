@@ -14,7 +14,6 @@ import {
   FilmStrip,
 } from "@phosphor-icons/react";
 import { z } from "zod";
-import type { EditorContext } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
 import { clipEnd, frameTime, toFrames } from "../../shared/timeline/apply";
 import type { Timeline } from "../../shared/timeline/schema";
@@ -70,7 +69,7 @@ import {
   toggleKeyframeRows,
 } from "./keyframeKeys";
 import { inspectorSubject } from "./inspector/fields";
-import { editorContext, publishSelection } from "./agentContext";
+import { publishSelection } from "./agentContext";
 import { ExportControl } from "./ExportDialog";
 import { MenuButton } from "../components/MenuButton";
 import type { MenuItem } from "../components/menu";
@@ -164,7 +163,6 @@ export function EditPage({
   projectId,
   projectName,
   notes,
-  onContext,
   onSaveNote,
   onOpenNote,
   projectPath,
@@ -173,7 +171,6 @@ export function EditPage({
   projectName: string;
   /** Review notes, shown as pins on the picture and the timeline ruler. */
   notes: readonly ReviewItem[];
-  onContext?: (context: EditorContext) => void;
   onSaveNote: SaveNote;
   onOpenNote(id: string): void;
   /** The project folder, for copying a file's full path. */
@@ -479,18 +476,6 @@ export function EditPage({
     };
   }, [projectId]);
 
-  const contextReport = useRef(onContext);
-  contextReport.current = onContext;
-  useEffect(() => {
-    const send = () => contextReport.current?.(editorContext());
-    send();
-    const transportChanged = useTransport.subscribe(send);
-    const timelineChanged = useTimeline.subscribe(send);
-    return () => {
-      transportChanged();
-      timelineChanged();
-    };
-  }, []);
   useEffect(() => publishSelection(projectId), [projectId]);
   const canScrubTimeline = useEffectEvent(
     () =>

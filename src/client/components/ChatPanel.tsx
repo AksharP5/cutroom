@@ -240,7 +240,7 @@ export function ChatPanel({
 }: {
   project: Pick<Project, "id" | "path">;
   visible: boolean;
-  getContext: () => string;
+  getContext: () => Promise<string>;
   getReviewAttachments: () => Promise<string[]>;
   onSent: () => void;
   prompt: string | null;
@@ -739,7 +739,6 @@ export function ChatPanel({
           );
           return skill ? [{ name, path: skill.path }] : [];
         });
-    const context = getContext();
     const submission: TurnSubmission = {
       kind: queuesMessage ? "follow-up" : "turn",
       stopped: false,
@@ -749,6 +748,8 @@ export function ChatPanel({
     setError("");
     let createdId: string | undefined;
     try {
+      const context = await getContext();
+      if (submission.stopped) return;
       await waitForNoteCaptures(projectId);
       if (submission.stopped) return;
       const files = [

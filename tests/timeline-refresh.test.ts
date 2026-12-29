@@ -227,6 +227,42 @@ test("a refresh cannot redirect Delete to a replacement key, parent clip or mark
   }
 });
 
+test("a message reads the current playhead and selection only for its own loaded timeline", async () => {
+  const { editorContext } = await import("../src/client/edit/agentContext");
+  const { useTransport } = await import("../src/client/edit/transport");
+  const { timeline } = parseComposition(
+    `<main data-composition-id="main" data-duration="10" data-fps="30"><div id="title" data-start="1" data-duration="3" data-track-index="0">Title</div></main>`,
+    emptyTimelineSettings(),
+  );
+  const before = useTimeline.getState();
+  const playhead = useTransport.getState();
+  try {
+    useTimeline.setState({
+      projectId: "cut",
+      composition: "index.html",
+      view: { composition: "index.html", revision: "a", timeline },
+      selection: { ids: new Set(["title"]), anchor: "title" },
+    });
+    useTransport.setState({
+      frame: 75,
+      fps: timeline.fps,
+      duration: timeline.duration,
+      range: { in: 30, out: 120 },
+    });
+    expect(editorContext("cut")).toMatchObject({
+      currentTime: 2.5,
+      selectedElementIds: ["title"],
+      range: { in: 1, out: 4 },
+    });
+    expect(editorContext("other")).toBeNull();
+    useTimeline.setState({ view: null });
+    expect(editorContext("cut")).toBeNull();
+  } finally {
+    useTimeline.setState(before, true);
+    useTransport.setState(playhead, true);
+  }
+});
+
 test("a refusal names tracks and frames as the timeline does, and leaves clip and file names alone", () => {
   const { timeline } = parseComposition(
     `<main data-composition-id="main" data-duration="10" data-fps="30"><video id="shot" src="shot.mp4" data-start="0" data-duration="5" data-track-index="0"></video><audio id="song" src="Track 1.mp3" data-start="0" data-duration="5" data-track-index="1"></audio></main>`,

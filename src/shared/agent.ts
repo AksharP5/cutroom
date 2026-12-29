@@ -143,6 +143,8 @@ export const agentStatusSchema = z.enum([
 ]);
 export type AgentStatus = z.infer<typeof agentStatusSchema>;
 
+export const AGENT_CONTEXT_LIMIT = 100_000;
+
 export const agentTurnSchema = z
   .object({
     text: z.string().max(200_000),
@@ -151,7 +153,7 @@ export const agentTurnSchema = z
       .max(30)
       .default([]),
     attachments: z.array(agentAttachmentSchema).max(30).default([]),
-    context: z.string().max(100_000).optional(),
+    context: z.string().max(AGENT_CONTEXT_LIMIT).optional(),
   })
   .refine(
     (value) => value.text.trim().length > 0 || value.attachments.length > 0,
