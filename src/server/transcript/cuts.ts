@@ -60,8 +60,8 @@ const frameOn = (clip: Clip, source: number, fps: Fps) =>
 const middle = (word: TranscriptWord) => (word.start + word.end) / 2;
 
 /** The word heard last: one that starts earlier can play on past the words after it. */
-const lastHeard = (words: readonly TranscriptWord[]) =>
-  words.reduce((last, word) => (word.end >= last.end ? word : last));
+const lastHeard = (last: TranscriptWord | undefined, word: TranscriptWord) =>
+  !last || word.end >= last.end ? word : last;
 
 /**
  * A transcript with the file each name its timeline's clips use plays, by the path it owns, so a
@@ -1075,7 +1075,7 @@ export function cutCommands(
       }
       run = undefined;
       cutBefore = cut ? word : undefined;
-      previous = previous ? lastHeard([previous, word]) : word;
+      previous = lastHeard(previous, word);
       continue;
     }
     if (!run) {
@@ -1094,11 +1094,11 @@ export function cutCommands(
     run.to = Math.max(run.to, word.end);
     run.words.push(word);
     if (!cut) run.taken.add(word.id);
-    run.last = lastHeard([run.last, word]);
+    run.last = lastHeard(run.last, word);
     const shownPiece = shown[index];
     if (shownPiece) run.shownPieces.add(shownPiece);
     cutBefore = cut ? word : undefined;
-    previous = previous ? lastHeard([previous, word]) : word;
+    previous = lastHeard(previous, word);
   }
   type Range = { from: number; to: number; also: boolean; words: Set<string> };
   /**
@@ -1336,7 +1336,7 @@ export function cutCommands(
     if (!piece || !wordIds.has(word.id)) continue;
     const whole = reach(piece);
     const before = taken.get(whole);
-    const last = before ? lastHeard([before.last.word, word]) : word;
+    const last = lastHeard(before?.last.word, word);
     taken.set(whole, {
       first: before?.first ?? { word, piece, at },
       last: { word: last, piece, at },
@@ -2091,10 +2091,14 @@ export function restoreCommands(
     if (from !== undefined) startsAt.set(words[0]!, from);
     if (to !== undefined) endsAt.set(words[0]!, to);
   }
-  const stretches: { words: TranscriptWord[]; at: number }[] = [];
-  let open:
-    | { words: TranscriptWord[]; at: number; from: number; to: number }
-    | undefined;
+  const stretches: {
+    words: TranscriptWord[];
+    last: TranscriptWord;
+    at: number;
+    from: number;
+    to: number;
+  }[] = [];
+  let open: (typeof stretches)[number] | undefined;
   for (let orderIndex = 0; orderIndex < order.length; orderIndex++) {
     const { word, index } = order[orderIndex]!;
     if (!wordIds.has(word.id) || places[index]!.length) {
@@ -2109,12 +2113,13 @@ export function restoreCommands(
       open.from === from &&
       open.to === to &&
       !startsAt.has(word.id) &&
-      mid < (endsAt.get(lastHeard(open.words).id) ?? Infinity)
-    )
+      mid < (endsAt.get(open.last.id) ?? Infinity)
+    ) {
       open.words.push(word);
-    else {
-      open = { words: [word], at: orderIndex, from, to };
-      stretches.push({ words: open.words, at: orderIndex });
+      open.last = lastHeard(open.last, word);
+    } else {
+      open = { words: [word], last: word, at: orderIndex, from, to };
+      stretches.push(open);
     }
   }
   let state = timeline;
@@ -2412,9 +2417,8 @@ export function restoreCommands(
     };
   };
   /** The pieces either side of a stretch, and the ones it touches. */
-  const around = ({ words: stretch, at }: (typeof stretches)[number]) => {
+  const around = ({ words: stretch, last, at }: (typeof stretches)[number]) => {
     const first = stretch[0]!;
-    const last = lastHeard(stretch);
     const stretchSet = new Set(stretch);
     const currentPieces = activePieces(state);
     let cachedShown: (Placed | undefined)[] | undefined;
@@ -2546,9 +2550,8 @@ export function restoreCommands(
         align(touchesLater.clip, touchesEarlier.to);
     }
   for (const entry of stretches.toReversed()) {
-    const { words: stretch, at } = entry;
+    const { words: stretch, last, at } = entry;
     const first = stretch[0]!;
-    const last = lastHeard(stretch);
     const {
       stretchSet,
       earlier,

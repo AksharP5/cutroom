@@ -21,10 +21,10 @@ const applyAll = (timeline: Timeline, commands: CommandInput[]) =>
     timeline,
   );
 
-test("cutCommands, cutEdges, cutMarks, tightenCommands, and restoreCommands scale to 10,000 words", () => {
+function interview(count: number) {
   const words: { id: string; text: string; start: number; end: number }[] = [];
   let t = 0.2;
-  for (let i = 0; i < 10_000; i++) {
+  for (let i = 0; i < count; i++) {
     const start = Math.round(t * 1000) / 1000;
     const end = Math.round((start + 0.25) * 1000) / 1000;
     words.push({ id: `w${i}`, text: `word${i}`, start, end });
@@ -82,7 +82,11 @@ test("cutCommands, cutEdges, cutMarks, tightenCommands, and restoreCommands scal
       ["bed.m4a", "bed.m4a"],
     ]),
   };
+  return { initial, transcript };
+}
 
+test("cutCommands, cutEdges, cutMarks, tightenCommands, and restoreCommands scale to 10,000 words", () => {
+  const { initial, transcript } = interview(10_000);
   // Pre-fragment with 500 scattered cuts (~1,000 take pieces).
   const preCutIds = new Set<string>();
   for (let i = 0; i < 500; i++) preCutIds.add(`w${5 + i * 20}`);
@@ -135,4 +139,24 @@ test("cutCommands, cutEdges, cutMarks, tightenCommands, and restoreCommands scal
   const restoreMs = performance.now() - tRestore;
   expect(restoredCmds.length).toBeGreaterThanOrEqual(50);
   expect(restoreMs).toBeLessThan(1_000);
+});
+
+test("restoring one long passage keeps linked picture and sound in sync", () => {
+  const { initial, transcript } = interview(25_000);
+  const ids = new Set(transcript.words.slice(100, -100).map(({ id }) => id));
+  const cut = cutCommands(transcript, initial, ids);
+  const shortened = applyAll(initial, cut.commands);
+  expect(shortened.duration).toBeLessThan(initial.duration);
+  const notes = cutEdges(initial, shortened, cut.removed, new Set());
+  const start = performance.now();
+  const restore = restoreCommands(
+    transcript,
+    shortened,
+    ids,
+    (id) => `${id}-restored`,
+    undefined,
+    notes,
+  );
+  expect(performance.now() - start).toBeLessThan(500);
+  expect(applyAll(shortened, restore).clips).toEqual(initial.clips);
 });
