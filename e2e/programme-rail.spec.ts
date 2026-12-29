@@ -119,3 +119,29 @@ test("the portrait rail keeps its width and follows timeline zoom, scroll and Fi
   await page.keyboard.press("Shift+KeyZ");
   await expect(window).toHaveCSS("visibility", "hidden");
 });
+
+test("a dense run of markers leaves the playback line visible between chapters", async ({
+  page,
+  request,
+}) => {
+  const { rail, clock, edit } = await open(page, request);
+  await edit([
+    ...Array.from({ length: 91 }, (_, i) => ({
+      type: "setMarker" as const,
+      frame: 90 + i,
+      name: "Cue " + i,
+    })),
+    { type: "setMarker", frame: 270, name: "Credits" },
+  ]);
+  const chapters = rail.locator(".programme-chapters");
+  const mask = () =>
+    chapters.evaluate((element) => getComputedStyle(element).maskImage);
+  await expect.poll(mask).toContain("75%");
+  expect(await mask()).toContain("25%");
+  expect(await mask()).not.toContain("50%");
+
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(clock).toHaveText("00:00:03:00");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(clock).toHaveText("00:00:03:01");
+});

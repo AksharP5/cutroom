@@ -461,6 +461,8 @@ A marker or note inside a cut stays at the join. Review shows **Footage removed*
 
 M adds a named marker at the playhead. Double-click a marker, or focus it and press Enter, to change its name and choose grey, green, violet, rose, or teal. Save commits one undo step; Escape cancels. The same popover can delete the marker. Agents can name and colour markers through MCP `timeline_edit` with `setMarker`, and delete them with `removeMarker`. The project and MCP keep each colour's original name: grey is `blue`, green is `green`, violet is `purple`, rose is `pink` and teal is `yellow`. A teal marker therefore reads `yellow` in `timeline_read`, and an agent sets teal as `yellow`. An agent can also set `cyan`, which shows grey, and `red`, which shows rose.
 
+The playback bar below the viewer shows a break at each marker when there’s room. Close markers share a break so you can still see playback progress. Use Shift+Up or Shift+Down to visit each one.
+
 Adjacent clips from the same source share one name at the visible left edge of the run. Names show when a clip or run spans at least 60 px. Point at a clip or select it alone to read its own name and duration. While a trim, ripple trim or roll is held, each resized clip's duration reads the length it would have and stays at its held edge.
 
 Filmstrips and the small copies used for scrubbing are made at low priority, so editing and the viewer come first and a filmstrip can fill in more slowly while you work. On Linux and macOS, that work pauses while you play or seek in the GPU viewer. Work resumes where it left off after the playhead has been still for two seconds. You can keep editing before those copies are ready.

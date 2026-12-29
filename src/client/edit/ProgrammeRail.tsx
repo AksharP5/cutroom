@@ -3,6 +3,7 @@ import type { CSSProperties, PointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useAgentEditsVisible } from "../workspace";
 import { mergeRanges } from "../../shared/timeline/apply";
+import type { Marker } from "../../shared/timeline/schema";
 import { agentSpans } from "../timeline/math";
 import { useTimeline } from "./timeline";
 import { frameAtScrubPointer, transport } from "./transport";
@@ -15,10 +16,22 @@ import "./programme-rail.css";
 const share = (frame: number, duration: number) =>
   Math.min(1, Math.max(0, frame / Math.max(1, duration)));
 
-function chapterMask(markers: readonly number[], duration: number) {
-  const gaps = [...new Set(markers)]
-    .filter((frame) => frame > 0 && frame < duration)
-    .sort((a, b) => a - b);
+function chapterMask(
+  markers: readonly Marker[],
+  duration: number,
+  width: number,
+) {
+  if (!width || !duration || !markers.length) return undefined;
+  // Leave at least six pixels of track between two-pixel gaps. Compare with
+  // the preceding marker so a crowded run gets one break at its start.
+  const spacing = (8 * duration) / width;
+  const gaps = markers
+    .map(({ frame }) => frame)
+    .sort((a, b) => a - b)
+    .filter(
+      (frame, i, frames) =>
+        frame - (frames[i - 1] ?? 0) >= spacing && duration - frame >= spacing,
+    );
   if (!gaps.length) return undefined;
 
   const stops = gaps.flatMap((frame) => {
@@ -85,8 +98,8 @@ export function ProgrammeRail({
   const composition = useTimeline((state) => state.composition);
   const markers = timeline?.markers;
   const mask = useMemo(
-    () => chapterMask(markers?.map(({ frame }) => frame) ?? [], duration),
-    [markers, duration],
+    () => chapterMask(markers ?? [], duration, resolvedWidth),
+    [markers, duration, resolvedWidth],
   );
   const clips = timeline?.clips;
   const agentChanges = useTimeline((state) => state.view?.agentChanges);
