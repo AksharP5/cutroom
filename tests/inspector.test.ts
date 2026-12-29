@@ -504,6 +504,26 @@ test("away from its clip, an edit label names the clip and says how far it chang
   );
 });
 
+test("extending the first clip names the restored length instead of a negative timecode", () => {
+  const timeline = parseComposition(
+    '<main data-composition-id="main" data-fps="30" data-duration="3"><video id="shot" src="shot.mp4" data-start="0" data-media-start="1" data-duration="3" data-track-index="0"></video></main>',
+    emptyTimelineSettings(),
+  ).timeline;
+  const command = CommandSchema.parse({
+    type: "trim",
+    clipId: "shot",
+    edge: "start",
+    to: -5,
+    ripple: true,
+  });
+  expect(editLabel([command], timeline, "Edit", "history")).toBe(
+    "Extended start by 5 frames with ripple",
+  );
+  expect(editLabel([command], timeline, "Edit", "pending")).toBe(
+    "Extend start of shot.mp4 by 5 frames with ripple",
+  );
+});
+
 test("edit labels describe the commands with past tense and the actual values", () => {
   const timeline = parseComposition(
     '<main data-composition-id="main" data-fps="30" data-duration="6"></main>',
