@@ -927,6 +927,62 @@ test("a move snaps, stops at the timeline's start, and carries only its own kind
   expect(locked).toMatchObject({ valid: false, limit: "V2 is locked" });
 });
 
+test("moving straight up a track keeps linked clips in time even beside the playhead", () => {
+  const timeline = {
+    ...sequence(),
+    fps: { num: 30000, den: 1001 },
+    duration: 18000,
+    clips: [
+      clip("camera", 0, 6000, 900, { link: "take" }),
+      clip("mic", 2, 6000, 900, { link: "take" }),
+    ],
+  };
+  const held = drag(
+    { kind: "move", clipId: "camera", alone: false },
+    ["camera", "mic"],
+    6450,
+    timeline,
+    5925,
+  );
+  // At Fit, the playhead is five pixels away from the start of the shot.
+  for (const frame of [6450, 6465, 6420]) {
+    const lifted = dragPreview(held, { frame, track: 1, reach: 120 });
+    expect(lifted).toMatchObject({ snap: null, delta: 0 });
+    expect(committed(timeline, lifted)).toEqual({
+      camera: [1, 6000, 900],
+      mic: [2, 6000, 900],
+    });
+  }
+  // A deliberate four-pixel drag snaps, and bypass allows fine placement.
+  expect(dragPreview(held, { frame: 6390, track: 1, reach: 120 }).delta).toBe(
+    -75,
+  );
+  expect(dragPreview(held, { frame: 6465, track: 1, reach: 0 }).delta).toBe(15);
+});
+
+test("returning to the starting frame releases a held snap and restores the preceding shot", () => {
+  const timeline = sequence();
+  const held = drag(
+    { kind: "move", clipId: "b", alone: false },
+    ["b"],
+    150,
+    timeline,
+    99,
+  );
+  const over = dragPreview(held, { frame: 149, track: 0, reach: 0.8 });
+  expect(over.snap?.frame).toBe(99);
+  expect(places(over.shown).a).toEqual([0, 0, 99]);
+  // At ten pixels per frame, one pixel short of the press is back on the same frame.
+  const back = dragPreview(held, {
+    frame: 149.9,
+    track: 0,
+    reach: 0.8,
+    snapped: over.snap?.frame,
+  });
+  expect(back).toMatchObject({ snap: null, delta: 0, commands: [] });
+  expect(places(back.shown)).toEqual(places(timeline));
+});
+
 test("an overwrite drag previews both surviving pieces and anchors the covered clip", () => {
   const timeline = sequence();
   const preview = dragPreview(
