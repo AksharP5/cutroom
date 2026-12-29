@@ -13,6 +13,7 @@ import {
 import { sceneFlashes, sceneName } from "../../shared/timeline/scene";
 import { syncOffsets } from "../../shared/timeline/sync";
 import { sourceOutFrame, speedPoints } from "../../shared/timeline/speed";
+import { TimelineViewSchema } from "../../shared/timeline/schema";
 import type {
   Clip,
   Fps,
@@ -23,7 +24,36 @@ import type {
 
 export const TimelineReplyFormatSchema = z.enum(["auto", "compact", "legacy"]);
 type ReplyFormat = z.infer<typeof TimelineReplyFormatSchema>;
-type TimelineFilters = { from?: number; to?: number; tracks?: number[] };
+export const TimelineReadSchema = z.object({
+  from: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe(
+      "First frame of interest; clips ending after it are returned. from and to also narrow markers; tracks and the revision cover the whole timeline",
+    ),
+  to: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe("Exclusive end frame of interest"),
+  tracks: z
+    .array(z.number().int().nonnegative())
+    .min(1)
+    .optional()
+    .describe("Track indexes whose clips to return; omit for all"),
+  replyFormat: TimelineReplyFormatSchema.default("auto").describe(
+    "auto keeps the original shape until the clips pass 64 KiB of JSON; compact omits null fields, playbackRate 1, hasAudio and adjustment false, enabled true, fadeIn and fadeOut 0, style {} and fx [], and keeps authored values such as opacity 1 and volume 0; legacy always includes the original clip fields and whole clip list unless filtered",
+  ),
+});
+type TimelineFilters = Omit<z.infer<typeof TimelineReadSchema>, "replyFormat">;
+// The review ledger has additional fields for the editor, such as every frame in a ripple.
+const ReadMetadataSchema = TimelineViewSchema.omit({
+  timeline: true,
+  reviewEntries: true,
+});
 
 /** Large unfiltered reads use a summary to stay within MCP client reply limits. */
 const CLIP_DETAIL_BUDGET = 64 * 1024;
@@ -187,11 +217,10 @@ function compactClip(clip: AgentClip) {
 /** A timeline read, with review marks only for the clips and frames it returns. */
 export function readTimelineReply(
   view: TimelineView,
-  filters: TimelineFilters,
-  format: ReplyFormat,
+  { replyFormat: format, ...filters }: z.infer<typeof TimelineReadSchema>,
   backgrounds?: ReadonlyMap<string, ClipBackground>,
 ) {
-  const { agentChanges, agentMarks, ...rest } = view;
+  const { agentChanges, agentMarks, ...rest } = ReadMetadataSchema.parse(view);
   const timeline = readTimeline(view.timeline, filters, format, backgrounds);
   if ("clipSummary" in timeline)
     return {
@@ -233,16 +262,15 @@ function readTimeline(
     return timeline;
 
   const { clips, ...details } = timeline;
-  const compact = clips.map(compactClip);
   const { from, to, tracks } = filters;
-  // An unfiltered read past the budget summarizes rather than dropping fields from every clip.
-  if (
-    from !== undefined ||
-    to !== undefined ||
-    tracks !== undefined ||
-    (format === "compact" && fitsClipBudget(compact))
-  )
-    return { ...details, clips: compact };
+  const filtered =
+    from !== undefined || to !== undefined || tracks !== undefined;
+  // Above the default budget, an unfiltered read only needs counts and spans.
+  if (filtered || format === "compact") {
+    const compact = clips.map(compactClip);
+    if (filtered || fitsClipBudget(compact))
+      return { ...details, clips: compact };
+  }
 
   const counts = new Map<
     number,

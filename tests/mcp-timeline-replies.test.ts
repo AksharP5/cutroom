@@ -26,13 +26,18 @@ async function connect() {
   const project = await fixture.store.create({ name: "Replies" });
   await addStarterClips(project);
   const requests: string[] = [];
+  let timelineBytes = 0;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: createMcpHttpHandler({
-      fetch: (url, init) => {
-        requests.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
-        return fixture.app.request(url, init);
+      fetch: async (url, init) => {
+        const { pathname } = new URL(url);
+        requests.push(`${init?.method ?? "GET"} ${pathname}`);
+        const response = await fixture.app.request(url, init);
+        if (pathname.endsWith("/timeline"))
+          timelineBytes = (await response.clone().arrayBuffer()).byteLength;
+        return response;
       },
     }),
   });
@@ -59,6 +64,9 @@ async function connect() {
     client,
     endpoint,
     requests,
+    get timelineBytes() {
+      return timelineBytes;
+    },
     result,
     read,
     project,
@@ -756,6 +764,9 @@ test("a 1,000-clip MCP read gives track spans and its ripple returns every affec
       }),
     );
     const summary = view.parse(await mcp.result("timeline_read", {}));
+    // The loopback server must not send all 1,000 clips to the agent bridge first.
+    expect(mcp.timelineBytes).toBeGreaterThan(0);
+    expect(mcp.timelineBytes).toBeLessThan(8 * 1024);
     expect(summary.revision).toBe(configured.revision);
     expect(summary.timeline).toMatchObject({
       clipSummary: {
@@ -783,6 +794,7 @@ test("a 1,000-clip MCP read gives track spans and its ripple returns every affec
         replyFormat: "compact",
       }),
     );
+    expect(mcp.timelineBytes).toBeLessThan(8 * 1024);
     expect(scoped.revision).toBe(summary.revision);
     expect(scoped.timeline).toMatchObject({
       clips: [{ id: "shot-990", track: 1, start: 300, duration: 30 }],

@@ -21,6 +21,7 @@ import type { Measure } from "./timelineReply";
 import {
   MeasureSchema,
   TimelineReplyFormatSchema,
+  TimelineReadSchema,
   agentEditReply,
   boundedMeasure,
   readTimelineReply,
@@ -193,10 +194,9 @@ export function registerTimelineTools(
     projectId: string,
     composition: string,
     signal?: AbortSignal,
-    clipEdits = false,
   ) => {
     const read = await fetchLocal(
-      `/api/cutroom${timelinePath(projectId, composition)}${clipEdits ? "&clipEdits=1" : ""}`,
+      `/api/cutroom${timelinePath(projectId, composition)}`,
       { signal },
     );
     if (!read.ok)
@@ -247,28 +247,7 @@ export function registerTimelineTools(
         "background is null when a video keeps its background; once removed it has state: ready (the cutout shows), waiting, running (progress 0 to 1), needs-model (matte_download first) or failed (error says why).",
       inputSchema: {
         ...input,
-        from: z
-          .number()
-          .int()
-          .nonnegative()
-          .optional()
-          .describe(
-            "First frame of interest; clips ending after it are returned. from and to also narrow markers; tracks and the revision cover the whole timeline",
-          ),
-        to: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe("Exclusive end frame of interest"),
-        tracks: z
-          .array(z.number().int().nonnegative())
-          .min(1)
-          .optional()
-          .describe("Track indexes whose clips to return; omit for all"),
-        replyFormat: TimelineReplyFormatSchema.default("auto").describe(
-          "auto keeps the original shape until the clips pass 64 KiB of JSON; compact omits null fields, playbackRate 1, hasAudio and adjustment false, enabled true, fadeIn and fadeOut 0, style {} and fx [], and keeps authored values such as opacity 1 and volume 0; legacy always includes the original clip fields and whole clip list unless filtered",
-        ),
+        ...TimelineReadSchema.shape,
         clipEdits: z
           .boolean()
           .default(false)
@@ -278,44 +257,34 @@ export function registerTimelineTools(
       },
       annotations: readOnly,
     },
-    async ({
-      projectId,
-      composition,
-      from,
-      to,
-      tracks,
-      clipEdits,
-      replyFormat,
-    }) => {
-      const result = await readView(
-        projectId,
-        composition,
+    ({ projectId, composition, clipEdits, ...options }) => {
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(options))
+        if (value !== undefined) query.set(key, String(value));
+      if (clipEdits) query.set("clipEdits", "1");
+      return request(
+        `${timelinePath(projectId, composition)}&${query}`,
+        "GET",
         undefined,
-        clipEdits,
+        {
+          reply: async (raw) => {
+            if (raw && typeof raw === "object" && "result" in raw)
+              return raw.result;
+            // An older server, or a clip awaiting a matte, still sends the editor's view.
+            const { clipEdits: ledger, ...view } =
+              TimelineViewSchema.parse(raw);
+            const backgrounds = view.timeline.clips.some(
+              (clip) => clip.background,
+            )
+              ? await readBackgrounds(projectId, composition)
+              : undefined;
+            return {
+              ...readTimelineReply(view, options, backgrounds),
+              ...(clipEdits && { clipEdits: ledger }),
+            };
+          },
+        },
       );
-      if (!result.ok) return result.failure;
-      const {
-        clipEdits: ledger,
-        reviewEntries: _reviewEntries,
-        ...view
-      } = result.view;
-      // Matte progress is read only when a clip has its background removed.
-      const backgrounds = view.timeline.clips.some((clip) => clip.background)
-        ? await readBackgrounds(projectId, composition)
-        : undefined;
-      const reply = {
-        ...readTimelineReply(
-          view,
-          { from, to, tracks },
-          replyFormat,
-          backgrounds,
-        ),
-        ...(clipEdits && { clipEdits: ledger }),
-      };
-      return {
-        content: [{ type: "text", text: JSON.stringify(reply) }],
-        structuredContent: { result: reply },
-      };
     },
   );
   server.registerTool(
