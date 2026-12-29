@@ -1006,6 +1006,83 @@ for (const { pipeline, supersede } of [
   });
 }
 
+test("playback keeps the last picture and clock together while the next proxy piece loads", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Next piece", width: 640, height: 360, duration: 64 },
+      })
+    ).json(),
+  );
+  // Matroska forces the editing proxy regardless of Chromium's HEVC support.
+  await makeHevcRecording(join(project.path, "take.mkv"), 64);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body style="margin:0;background:black"><main id="main" data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="64">
+<video id="recording" src="take.mkv" muted data-start="0" data-duration="64" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>
+</main></body></html>`,
+  );
+
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  const release = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.searchParams.get("cutroom-piece") === "3",
+    async (route) => {
+      asked.resolve();
+      await release.promise;
+      await route.continue();
+    },
+  );
+  const stage = page.locator(".edit-stage");
+  const video = page
+    .frameLocator("iframe[data-live]")
+    .locator("video#recording");
+  const frame = () =>
+    video.evaluate(() =>
+      Math.round(
+        ((
+          window as Window & { __player?: { getTime(): number } }
+        ).__player?.getTime() ?? -1) * 30,
+      ),
+    );
+  try {
+    await page.goto(`/#project/${project.id}`);
+    await expect(stage).toHaveAttribute("data-preview-ready", {
+      timeout: 45000,
+    });
+    await seekFrame(page, 347);
+    await expect(stage).toHaveAttribute("data-preview-ready");
+    expect(await shownFrame(page, 16)).toBe(347);
+    await page.keyboard.press("l");
+    await asked.promise;
+    await expect.poll(frame).toBeGreaterThanOrEqual(357);
+    // Keep the next four seconds unavailable beyond the normal suspended-file wake.
+    await page.waitForTimeout(1200);
+    expect(await frame()).toBeLessThanOrEqual(360);
+    expect(
+      await video.evaluate(
+        (el: HTMLVideoElement) =>
+          !el.seeking && el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
+      ),
+    ).toBe(true);
+    expect(await shownFrame(page, 16)).toBeGreaterThanOrEqual(357);
+  } finally {
+    release.resolve();
+  }
+  await expect.poll(frame).toBeGreaterThan(370);
+  await page.keyboard.press("k");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await shownFrame(page, 16)).toBe(await frame());
+});
+
 test("a recording placed while its proxy is made shows the new timeline at once and its frame when the piece comes", async ({
   page,
   request,
