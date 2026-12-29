@@ -29,6 +29,7 @@ test("NVENC parts get their tier's settings, one GOP and the capture path's colo
   const part = {
     frames: 120,
     inputs: [["-i", "in.mp4"]],
+    playing: 1,
     graph: "[0:v]null[v]",
     outputPath: "out.mp4",
     cpus: 16,
@@ -77,6 +78,7 @@ test("parallel exports divide CPUs across parts and decoders, including after GP
       ["-i", "screen.mp4"],
       ["-i", "camera.mp4"],
     ],
+    playing: 2,
     graph: "[0:v][1:v]overlay[v]",
     outputPath: "out.mp4",
     cpus: 16,
@@ -101,6 +103,16 @@ test("parallel exports divide CPUs across parts and decoders, including after GP
       partEncoderArgs({ ...part, encoder, workers: 1, decodeThreads: 1 }),
     ),
   ).toEqual(["1", "1", "16"]);
+  // Shots that play one after another each decode on the part's whole share.
+  expect(
+    threads(
+      partEncoderArgs({
+        ...part,
+        playing: 1,
+        encoder: sourceEncoder(source, "h264_nvenc"),
+      }),
+    ),
+  ).toEqual(["4", "4"]);
 });
 
 const isX264 = async (path: string) =>

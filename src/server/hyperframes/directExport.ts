@@ -1517,6 +1517,7 @@ export function partEncoderArgs({
   encoder,
   frames,
   inputs,
+  playing,
   graph,
   outputPath,
   workers,
@@ -1528,12 +1529,14 @@ export function partEncoderArgs({
 > & {
   frames: number;
   inputs: string[][];
+  /** The most inputs any one piece draws from. The pieces play in turn, so only these decode at once. */
+  playing: number;
   graph: string;
 }) {
   const worker = Math.max(1, Math.floor(cpus / workers));
   const decoder = Math.min(
     decodeThreads ?? Infinity,
-    Math.max(1, Math.floor(worker / inputs.length)),
+    Math.max(1, Math.floor(worker / playing)),
   );
   const args = buildEncoderArgs(
     {
@@ -1941,7 +1944,10 @@ async function encodePartAttempt(
     )!;
     return [composite, ...over, ...(yuv || rgb ? [] : delivered)].join(",");
   };
+  /** The first input each piece opens beyond its own. */
+  const further: number[] = [];
   for (const [index, piece] of pieces.entries()) {
+    further.push(opened);
     const composited = piece.finish?.length ? `c${index}_0` : `p${index}`;
     if (piece.finish?.length)
       chains.push(
@@ -2126,7 +2132,17 @@ async function encodePartAttempt(
         /(?<=:interp=tetrahedral),format=gbrp(\|gbrap)?(?=,scale=out_color_matrix)/g,
         "",
       );
-  const args = partEncoderArgs({ ...input, frames: total, inputs, graph });
+  const args = partEncoderArgs({
+    ...input,
+    frames: total,
+    inputs,
+    playing: Math.max(
+      ...further.map(
+        (from, index) => 1 + (further[index + 1] ?? opened) - from,
+      ),
+    ),
+    graph,
+  });
   const cached =
     input.cache &&
     !retry.size &&

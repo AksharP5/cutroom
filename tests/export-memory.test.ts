@@ -284,6 +284,11 @@ test("source parts give up decoder threads, then encoders, before an export is r
       decodeThreads: 9,
     });
   expect(plan(60)).toEqual({ encoders: Math.min(PARALLEL_ENCODES, 2) });
+  expect(plan(12)).toEqual(
+    PARALLEL_ENCODES === 1
+      ? { encoders: 1 }
+      : { encoders: 2, decodeThreads: 4 },
+  );
   expect(plan(6)).toEqual({ encoders: 1, decodeThreads: 2 });
   expect(plan(4.1)).toEqual({ encoders: 1, decodeThreads: 1 });
   expect(plan(3.8)).toEqual({
