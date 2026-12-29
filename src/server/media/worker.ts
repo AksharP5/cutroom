@@ -547,10 +547,11 @@ try {
                       await piece.file.end();
                       emit({ type: "piece", index: piece.index });
                     }
-                    piece = {
-                      index,
-                      file: Bun.file(join(directory, `${index}.mp4`)).writer(),
-                    };
+                    const path = join(directory, `${index}.mp4`);
+                    // A seek can interrupt this piece. Bun's writer leaves trailing
+                    // bytes on a shorter retry, which ends playback at the join.
+                    await rm(path, { force: true });
+                    piece = { index, file: Bun.file(path).writer() };
                   }
                 }
                 piece?.file.write(box);

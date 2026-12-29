@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  mkdir,
   mkdtemp,
   readFile,
   rename,
@@ -20,6 +21,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { allowsLocalRequest } from "../src/server/localAccess";
+import { startMediaWorker } from "../src/server/media/process";
+import { MediaProbeSchema, PiecesSchema } from "../src/server/media/protocol";
 import { createMediaRoutes } from "../src/server/media/routes";
 import { createMediaService } from "../src/server/media/service";
 import { createReviewService } from "../src/server/projects/review";
@@ -509,6 +512,60 @@ test.skipIf(!tools)(
     }
   },
   60_000,
+);
+
+test.skipIf(!tools)(
+  "retrying a partly written proxy piece keeps every later frame playable",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cutroom-retry-piece-"));
+    try {
+      const source = join(directory, "camera.mov");
+      await numbered(source, "prores", { seconds: 5, size: "320x200" });
+      const input = { source, directory, ffmpeg: "ffmpeg", ffprobe: "ffprobe" };
+      await startMediaWorker({ ...input, kind: "probe" }, undefined, 1000).done;
+      const info = MediaProbeSchema.parse(
+        await Bun.file(join(directory, "probe.json")).json(),
+      );
+      await startMediaWorker(
+        { ...input, kind: "pieces", info },
+        undefined,
+        1000,
+      ).done;
+      const pieces = PiecesSchema.parse(
+        await Bun.file(join(directory, "pieces.json")).json(),
+      );
+      const job = { ...input, kind: "proxy", info, encoder: "x264" } as const;
+      // A seek interrupted an encode whose last fragment was larger than the retry.
+      await mkdir(join(directory, "pieces"));
+      await writeFile(
+        join(directory, "pieces", "0.mp4"),
+        Buffer.alloc(512 * 1024, 0x41),
+      );
+      await startMediaWorker(
+        {
+          ...job,
+          proxy: {
+            step: "encode",
+            pieces,
+            first: 0,
+            end: pieces.cuts.length + 1,
+          },
+        },
+        undefined,
+        1000,
+      ).done;
+      await startMediaWorker(
+        { ...job, proxy: { step: "join", pieces } },
+        undefined,
+        1000,
+      ).done;
+      const proxy = await frames(join(directory, "proxy.mp4"));
+      expect(proxy.numbers).toEqual((await frames(source)).numbers);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  30_000,
 );
 
 test.skipIf(!tools)(
