@@ -1294,20 +1294,21 @@ function shown(projectId: string): TimelineView | null {
     }
     if (hold)
       edit.anchors = editAnchors(hold.before, hold.after, edit.commands);
+    const options = {
+      clipboards,
+      composition: edit.composition,
+      frameSize: size,
+    };
     if (
       needsServerProjection(edit.commands) ||
       !sameRate(edit.fps, current.fps) ||
-      anchorsChanged(edit.anchors, current)
+      anchorsChanged(edit.anchors, current, options)
     ) {
       invalidateHeldEdit(hold);
       continue;
     }
     try {
-      timeline = applyAll(current, edit.commands, {
-        clipboards,
-        composition: edit.composition,
-        frameSize: size,
-      });
+      timeline = applyAll(current, edit.commands, options);
       if (hold) {
         hold.before = current;
         hold.after = timeline;
@@ -1676,7 +1677,14 @@ async function send(edit: Edit) {
         "unsupported",
         "The frame rate changed. Make the edit again.",
       );
-    if (anchorsChanged(edit.anchors, base.timeline)) throw changed;
+    if (
+      anchorsChanged(edit.anchors, base.timeline, {
+        clipboards,
+        composition: base.composition,
+        frameSize: base.size,
+      })
+    )
+      throw changed;
     try {
       let historyId: string | undefined;
       const request = json("POST", {
@@ -2043,7 +2051,15 @@ export async function editTimeline(
       return await group.result;
     }
     const anchors = editAnchors(from, named.timeline, commands);
-    if (from !== view.timeline && anchorsChanged(anchors, view.timeline))
+    const options = {
+      clipboards,
+      composition: view.composition,
+      frameSize: view.size,
+    };
+    if (
+      from !== view.timeline &&
+      anchorsChanged(anchors, view.timeline, options)
+    )
       throw new TimelineError(
         "unsupported",
         "An agent changed those clips first.",
@@ -2052,9 +2068,7 @@ export async function editTimeline(
       from === view.timeline
         ? named.timeline
         : applyAll(view.timeline, commands, {
-            clipboards,
-            composition: view.composition,
-            frameSize: view.size,
+            ...options,
             onRippleCut: countRemovedClips(removed),
           });
     edit = {
