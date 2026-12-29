@@ -1394,6 +1394,73 @@ test("linked trims name the blocking partner track, and a snap back to the origi
   });
 });
 
+test("Alt-roll follows paired microphone cuts without trimming unrelated music", () => {
+  const base = sequence();
+  const roll = {
+    kind: "roll",
+    left: "mic-a",
+    right: "mic-b",
+    alone: true,
+  } as const;
+  for (const paired of [false, true]) {
+    const timeline = normalizeTimeline({
+      ...base,
+      tracks: [...base.tracks, { ...base.tracks[2]!, index: 3 }],
+      clips: [
+        clip("b", 0, 100, 100, { link: "second" }),
+        clip("mic-a", 2, 0, 100, { link: "first" }),
+        clip("mic-b", 2, 100, 100, { link: "second", mediaStart: 1 }),
+        clip("other-a", 3, 0, 100, { link: "first" }),
+        clip("other-b", 3, 100, 100, {
+          src: paired ? "mic.wav" : "music.wav",
+          link: paired ? "second" : null,
+          mediaStart: 1,
+        }),
+      ],
+    });
+    const preview = dragPreview(drag(roll, ["mic-a"], 100, timeline), {
+      frame: 88,
+      track: 2,
+      reach: 0,
+    });
+    expect(committed(timeline, preview)).toEqual({
+      b: [0, 100, 100],
+      "mic-a": [2, 0, 88],
+      "mic-b": [2, 88, 112],
+      "other-a": paired ? [3, 0, 88] : [3, 0, 100],
+      "other-b": paired ? [3, 88, 112] : [3, 100, 100],
+    });
+    // Only the incoming mic has linked picture to measure the split against.
+    expect(preview.readout).toBe("Sound 12 f early");
+  }
+});
+
+test("an offset angle stays a snap target for Alt-resize and Alt-roll", () => {
+  const timeline = normalizeTimeline({
+    ...sequence(),
+    clips: [
+      clip("a", 0, 0, 100, { link: "first" }),
+      clip("b", 0, 100, 100, { link: "second", mediaStart: 1 }),
+      clip("screen", 1, 0, 91, { link: "first" }),
+    ],
+  });
+  for (const intent of [
+    { kind: "trim", clipId: "a", edge: "end", ripple: false, alone: true },
+    { kind: "roll", left: "a", right: "b", alone: true },
+  ] as const) {
+    const preview = dragPreview(drag(intent, ["a"], 100, timeline), {
+      frame: 93,
+      track: 0,
+      reach: 4,
+    });
+    expect(preview.snap).toEqual({ frame: 91, name: "Cut" });
+    expect(committed(timeline, preview)).toMatchObject({
+      a: [0, 0, 91],
+      screen: [1, 0, 91],
+    });
+  }
+});
+
 test("a roll moves the cut and leaves both clips' far edges where they were", () => {
   const timeline = sequence();
   const roll = (frame: number) =>

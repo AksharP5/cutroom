@@ -748,7 +748,6 @@ interface DragCache {
     right?: Clip;
     from: number;
     cuts: readonly { from: string; to: string }[];
-    other: Clip | null;
     bounded: BoundedState;
   };
   move?: {
@@ -801,6 +800,34 @@ function sameKindAt(timeline: Timeline, clip: Clip, edge: "start" | "end") {
   );
 }
 
+/** A split edit moves only paired cuts in the pressed lanes. An unrelated clip
+ * can start where a microphone ends, even when that microphone is linked. */
+function splitRoll(
+  timeline: Timeline,
+  intent: Extract<Intent, { kind: "roll" }>,
+) {
+  const left = timeline.clips.find((clip) => clip.id === intent.left);
+  const right = timeline.clips.find((clip) => clip.id === intent.right);
+  if (!left || !right) return;
+  const incoming = new Map(
+    sameKindAt(timeline, right, "start").map((clip) => [clip.track, clip.id]),
+  );
+  const cuts = sameKindAt(timeline, left, "end").flatMap((clip) => {
+    const to = incoming.get(clip.track);
+    return to ? [{ from: clip.id, to }] : [];
+  });
+  const opposite = (member: Clip) =>
+    member.link === null
+      ? undefined
+      : timeline.clips.find(
+          (clip) =>
+            clip.link === member.link && isAudio(clip) !== isAudio(member),
+        );
+  const previous = opposite(left);
+  const reference = previous ? clipEnd(previous) : opposite(right)?.start;
+  return { cuts, reference };
+}
+
 /** A drag under way: the timeline it started from and what it carries, fixed at the press. */
 export interface Drag {
   intent: Exclude<Intent, { kind: "marquee" }>;
@@ -814,6 +841,7 @@ export interface Drag {
   carried: readonly Clip[];
   /** The selected clips, which a move names and a gain or fade drag sets together. */
   named: readonly Clip[];
+  splitRoll?: ReturnType<typeof splitRoll>;
   /** How far a slip or slide can go each way, in frames. */
   range?: { min: number; max: number };
   targets: readonly SnapTarget[];
@@ -872,24 +900,27 @@ export function beginDrag(
   let trackUntil: Map<number, number> | undefined;
   const moving = new Set(carried.map((clip) => clip.id));
   const movingEdges = new Map<string, "start" | "end">();
+  const split =
+    intent.kind === "roll" && intent.alone
+      ? splitRoll(timeline, intent)
+      : undefined;
+  const mark = (id: string, edge: "start" | "end") => {
+    const prev = movingEdges.get(id);
+    if (prev && prev !== edge) moving.add(id);
+    else movingEdges.set(id, edge);
+  };
   const excludeEdge = (id: string, edge: "start" | "end") => {
     const clip = timeline.clips.find((item) => item.id === id);
     if (!clip) return;
-    const mark = (clipId: string) => {
-      const prev = movingEdges.get(clipId);
-      if (prev && prev !== edge) moving.add(clipId);
-      else movingEdges.set(clipId, edge);
-    };
-    mark(clip.id);
-    // Alone, the other kind's cut stays where it is, a place to snap back to.
-    const alone = "alone" in intent && intent.alone;
+    if (intent.kind === "trim" && intent.alone) {
+      for (const member of sameKindAt(timeline, clip, edge))
+        mark(member.id, edge);
+      return;
+    }
+    mark(clip.id, edge);
     if (clip.link !== null)
       for (const partner of timeline.clips)
-        if (
-          partner.link === clip.link &&
-          !(alone && isAudio(partner) !== isAudio(clip))
-        )
-          mark(partner.id);
+        if (partner.link === clip.link) mark(partner.id, edge);
   };
   if (intent.kind === "trim") {
     const clip = timeline.clips.find((item) => item.id === intent.clipId);
@@ -920,6 +951,11 @@ export function beginDrag(
     } else {
       excludeEdge(intent.clipId, intent.edge);
     }
+  } else if (split) {
+    for (const { from, to } of split.cuts) {
+      mark(from, "end");
+      mark(to, "start");
+    }
   } else if (intent.kind === "roll") {
     excludeEdge(intent.left, "end");
     excludeEdge(intent.right, "start");
@@ -930,6 +966,7 @@ export function beginDrag(
     origin,
     carried,
     named,
+    splitRoll: split,
     // Found once, by trying the edit, so each pointer move only clamps.
     ...(edited && {
       range:
@@ -1536,27 +1573,13 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       if (!rollCache) {
         const left = findPrimary(intent.left);
         const from = clipEnd(left);
-        const cuts = intent.alone
-          ? sameKindAt(timeline, left, "end").flatMap((member) => {
-              const next = timeline.clips.find(
-                (other) =>
-                  other.track === member.track &&
-                  other.start === clipEnd(member),
-              );
-              return next ? [{ from: member.id, to: next.id }] : [];
-            })
-          : [{ from: intent.left, to: intent.right }];
-        const other =
-          intent.alone && left.link !== null
-            ? (timeline.clips.find(
-                (clip) =>
-                  clip.link === left.link && isAudio(clip) !== isAudio(left),
-              ) ?? null)
-            : null;
-        rollCache = { left, from, cuts, other, bounded: {} };
+        const cuts = drag.splitRoll?.cuts ?? [
+          { from: intent.left, to: intent.right },
+        ];
+        rollCache = { left, from, cuts, bounded: {} };
         cache.roll = rollCache;
       }
-      const { left, from, cuts, other, bounded } = rollCache;
+      const { left, from, cuts, bounded } = rollCache;
       const findRight = () => {
         if (!rollCache.right) rollCache.right = find(intent.right);
         return rollCache.right;
@@ -1592,9 +1615,11 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       );
       const { to, outcome, limit } = resolved;
       // Held alone, the readout says how far the sound cut sits from the picture cut it left.
-      const offset = other
-        ? (to - clipEnd(other)) * (isAudio(left) ? 1 : -1)
-        : 0;
+      const reference = drag.splitRoll?.reference;
+      const offset =
+        reference === undefined
+          ? 0
+          : (to - reference) * (isAudio(left) ? 1 : -1);
       return {
         ...previewFromOutcome(
           "Roll",
