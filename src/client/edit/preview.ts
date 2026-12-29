@@ -726,7 +726,8 @@ export function connectPreview(
   let playbackAnchor: PlaybackClock | null = null;
   let buffering = false;
   /** Runtime messages queued before this command must not undo the local playback intent. */
-  let playbackRequest: string | null = null;
+  const queuedSeek = Symbol();
+  let playbackRequest: string | typeof queuedSeek | null = null;
   const captionFrame = () => {
     if (pictureTarget === picture && !state.playing)
       for (const listener of captionFrameListeners) listener();
@@ -738,8 +739,8 @@ export function connectPreview(
   >();
   /** Requests given up on, whose late replies are expected and show no error. */
   const abandoned = new Set<string>();
-  const followPlayback = (id: string) => {
-    if (playbackRequest) abandoned.add(playbackRequest);
+  const followPlayback = (id: string | typeof queuedSeek) => {
+    if (typeof playbackRequest === "string") abandoned.add(playbackRequest);
     playbackRequest = id;
   };
   /**
@@ -1012,12 +1013,9 @@ export function connectPreview(
   // A moving playhead waits for each picture before asking for the next, so a decode is
   // never abandoned for a newer one before it shows anything. The preview paints on its
   // own, so the next seek starts as soon as the last one shows rather than at our paint.
-  const moving = seekQueue<number>(
-    async (time) => {
-      await request("seek", { time, scrub: true }, closing.signal, (id) => {
-        frame.setAttribute("data-seek-pending", "");
-        followPlayback(id);
-      });
+  const moving = seekQueue<{ time: number; scrub: boolean }>(
+    async (destination) => {
+      await request("seek", destination, closing.signal, followPlayback);
     },
     // Transport replies and timeouts report only for the latest request above.
     () => {},
@@ -1027,6 +1025,15 @@ export function connectPreview(
     },
     () => {},
   );
+  const move = (time: number, scrub: boolean) => {
+    clock = null;
+    playbackAnchor = null;
+    state.time = time;
+    frame.setAttribute("data-seek-pending", "");
+    // An older reply can finish its decode but must not publish its frame over this one.
+    followPlayback(queuedSeek);
+    moving.push({ time, scrub });
+  };
   let onLater = (_frames: number) => {};
   const rest = (time: number, stop?: { last: number; step: number }) => {
     clock = null;
@@ -1051,14 +1058,8 @@ export function connectPreview(
       frame.setAttribute("data-seek-pending", "");
       followPlayback(send("pause"));
     },
-    seek: (time, scrub) => {
-      if (!scrub) return rest(time);
-      clock = null;
-      playbackAnchor = null;
-      state.time = time;
-      frame.setAttribute("data-seek-pending", "");
-      moving.push(time);
-    },
+    seek: (time, scrub) => (scrub ? move(time, true) : rest(time)),
+    step: (time) => move(time, false),
     settle: (time, stop, later) => {
       // The GPU canvas already shows this frame, since the editor's clock chose what it drew.
       if (usePipeline.getState().active) {

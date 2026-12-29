@@ -157,6 +157,28 @@ test("at 23.976 and 29.97 the runtime stopping at its end ends playback, or loop
   }
 });
 
+test("stepping past an end reveals the playhead without replaying the same picture or sound", () => {
+  const { seeks } = open(thirty, 2);
+  const before = state();
+  seeks.length = 0;
+  transport.step(-1);
+  expect(state().seeks).toBeGreaterThan(before.seeks);
+  expect(state().steps).toBe(before.steps);
+  expect(seeks).toEqual([]);
+
+  transport.step(60);
+  expect(state().frame).toBe(59);
+  transport.step(1);
+  transport.step(30);
+  expect(state().steps).toBe(before.steps + 1);
+  expect(seeks).toEqual([59 / 30]);
+
+  // An arrow must still stop playback even if it can't move the playhead.
+  transport.dispatch({ type: "toggle" });
+  transport.step(-1);
+  expect(state()).toMatchObject({ frame: 0, state: { kind: "stopped" } });
+});
+
 test("reverse steps the runtime frame by frame and stops at the first frame", () => {
   const { elapse, seeks } = open(thirty, 4);
   transport.seek(60);
