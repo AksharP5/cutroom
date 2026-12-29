@@ -1,4 +1,4 @@
-// Modified by Cutroom so named eases sample as bent segments.
+// Modified by Cutroom for named eases and sample-accurate Hold steps.
 /**
  * Plays automation envelopes through native AudioParam scheduling.
  *
@@ -94,6 +94,12 @@ function segmentOps(
   const toTime = toCtx(b.t);
   const fromTime = Math.max(scheduledAt, toCtx(a.t));
   if (toTime <= fromTime) return [];
+  if (lane.target === VOLUME_TARGET && a.ease === "hold") {
+    return [
+      { kind: "set", time: fromTime, value: apply(a.v) },
+      { kind: "set", time: toTime, value: apply(b.v) },
+    ];
+  }
   // Entered wherever the playhead is, which is mid-segment when it landed inside it.
   const enter = Math.max(a.t, elapsed);
   const values = isStraight(a, scale, map)

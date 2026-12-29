@@ -13,7 +13,11 @@ import {
   processCompositionAudio,
 } from "@hyperframes/engine";
 import { TimelineError, applyAll } from "../src/shared/timeline/apply";
-import { clipFades, openAutomation } from "../src/shared/timeline/mix";
+import {
+  clipFades,
+  openAutomation,
+  volumePoints,
+} from "../src/shared/timeline/mix";
 import {
   envelopeAt,
   envelopeHeight,
@@ -709,6 +713,37 @@ test.skipIf(!Bun.which("ffmpeg"))(
   // Renders and decodes real audio for five edge-edit modes and a shortened reference.
   60_000,
 );
+
+test("splitting a fade preserves an editable Hold through its last sample", () => {
+  // The volume rises at frame 15 and drops at frame 30, exactly at the fade knee.
+  const points = [
+    { t: 0, v: 0, ease: "hold" },
+    { t: 0.5005, v: 1, ease: "hold" },
+    { t: 1.001, v: 0 },
+  ];
+  const lane = JSON.stringify({
+    version: 1,
+    lanes: [{ target: "volume", points }],
+  });
+  const source = faded(1.001, 0)
+    .replace('data-fps="30"', 'data-fps="30000/1001"')
+    .replace("<audio ", `<audio data-automation='${lane}' `);
+  const cut = edited(source, [{ type: "split", clipIds: ["music"], at: 5 }]);
+  const tail = cut.timeline.clips.find((clip) => clip.id === "music-2")!;
+  const volume = parseAutomation(tail.automation!).lanes[0]!;
+  const offset = 0.166833; // Frame 5 in the saved HTML.
+  expect(sampleAutomationLane(volume, 0.5005 - offset - 1 / 48_000)).toBe(0);
+  expect(sampleAutomationLane(volume, 0.5005 - offset)).toBeCloseTo(0.5, 5);
+  expect(sampleAutomationLane(volume, 1.001 - offset - 1 / 48_000)).toBeCloseTo(
+    1,
+    4,
+  );
+  expect(sampleAutomationLane(volume, 1.001 - offset)).toBe(0);
+  const editable = volumePoints(tail.automation, cut.timeline.fps)!;
+  edited(cut.html, [
+    { type: "setClip", clipId: tail.id, automation: { volume: editable } },
+  ]);
+});
 
 test("head trims keep edge fades, and extending a cut ramp reaches its original endpoint", () => {
   const head = edited(faded(2, 0), [

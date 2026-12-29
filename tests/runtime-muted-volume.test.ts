@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { parseHTML } from "linkedom";
+import { scheduleVolume } from "../vendor/hyperframes/packages/core/src/runtime/audioFx";
 
 interface RuntimeMediaClip {
   el: HTMLMediaElement;
@@ -326,4 +327,36 @@ test("buffer-owned playback before first native sync preserves script-authored v
     getCompositionDuration: () => 4,
   });
   expect(audio.volume).toBeCloseTo(0.2, 5);
+});
+
+test("seeking a 115% clip keeps held volume unchanged through the last sample before the key", () => {
+  // Frame 31 at 29.97 fps lands 7 ns after sample 1559 on this seek.
+  const key = 1.034367;
+  const elapsed = 1.152171 / 1.15;
+  const scheduledAt = 2048 / 48_000;
+  for (const start of [0, 1]) {
+    const changes: [number, number][] = [];
+    const param = {
+      cancelScheduledValues() {},
+      setValueAtTime(value: number, at: number) {
+        changes.push([at, value]);
+      },
+      linearRampToValueAtTime() {
+        throw new Error("A ramp can mix the next level into the held sample");
+      },
+    } as unknown as AudioParam;
+    const points = [
+      { t: 0, v: start, ease: "hold" as const },
+      { t: key, v: 1 - start },
+    ];
+    scheduleVolume(
+      { param },
+      { version: 1, lanes: [{ target: "volume", points }] },
+      { scheduledAt, elapsed, rate: 1 },
+    );
+    expect(changes).toEqual([
+      [scheduledAt, start],
+      [scheduledAt + (key - elapsed), 1 - start],
+    ]);
+  }
 });
