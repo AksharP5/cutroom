@@ -48,20 +48,17 @@ const REPEATS_LISTED = 50;
 
 const seconds = (value: number) => value.toFixed(2);
 
-/**
- * Each word's span on the timeline. A cut word has none, so it sits where restoring it would put
- * it: at the end of the kept word before it, or at the start of the first kept word when none is.
- */
+/** A cut word sits at the clip edge Script seeks to, including any room tone. */
 function wordsInRange(words: Word[], { from, to }: Range) {
   if (from === undefined && to === undefined) return words;
   const start = from ?? -Infinity;
   const end = to ?? Infinity;
-  const first = words.find((word) => word.timelineStart !== null);
-  let previous = first?.timelineStart ?? 0;
-  return words.filter(({ timelineStart, timelineEnd }) => {
-    if (timelineStart === null || timelineEnd === null)
-      return previous >= start && previous < end;
-    previous = timelineEnd;
+  return words.filter(({ timelineStart, timelineEnd, cutAt }) => {
+    if (timelineStart === null || timelineEnd === null) {
+      // Only a take with no clips has no edge.
+      const at = cutAt ?? 0;
+      return at >= start && at < end;
+    }
     return (
       timelineStart < end && (timelineEnd > start || timelineStart >= start)
     );
