@@ -220,14 +220,16 @@ export function ProjectTimeline({
     else return false;
     return true;
   };
-  /** A part can't be removed by itself, and removing its whole clip instead would surprise. */
-  const keepsPart = () => {
-    const { part } = useTimeline.getState().selection;
-    if (!part) return false;
+  /** A missing target must not turn a key press into a larger edit. */
+  const protectsSelection = () => {
+    const { part, protectedRange } = useTimeline.getState().selection;
+    if (!part && !protectedRange) return false;
     showToast(
-      part.clip === NO_CLIP
-        ? "Only clips can be removed here. Remove this part in Source."
-        : "Only whole clips can be removed. Press Esc to select the clip.",
+      protectedRange
+        ? "The selected keyframes changed. Press Esc to edit the marked range."
+        : part?.clip === NO_CLIP
+          ? "Only clips can be removed here. Remove this part in Source."
+          : "Only whole clips can be removed. Press Esc to select the clip.",
       null,
       {
         tone: "info",
@@ -245,7 +247,7 @@ export function ProjectTimeline({
         if (editsKeyframes(action, heldKey)) return;
         if (
           (action === "editDelete" || action === "editBackspace") &&
-          keepsPart()
+          protectsSelection()
         )
           return;
         // The store's selection, not this render's: a click just before the key has not rendered.
@@ -422,7 +424,7 @@ export function ProjectTimeline({
       copyKeyframes(projectId, picked.clip, picked.keys);
       return deleteKeyframes(projectId, picked.clip, picked.keys);
     }
-    if (!keepsPart()) clipboard(action);
+    if (!protectsSelection()) clipboard(action);
   };
   const chooseDestination = ({
     kind,
@@ -583,8 +585,17 @@ export function ProjectTimeline({
     },
     editDeselectAll: (key) => {
       // Esc with nothing selected steps out of a sub-composition, as in Studio.
-      const { ids, transition, gap, editPoint, keyframes, part, anchor } =
-        useTimeline.getState().selection;
+      const {
+        ids,
+        transition,
+        gap,
+        editPoint,
+        keyframes,
+        part,
+        anchor,
+        protectedRange,
+      } = useTimeline.getState().selection;
+      if (protectedRange) return setSelection(emptySelection);
       if (keyframes || part) return setSelection({ ids, anchor });
       if (
         keymap.editDeselectAll.keys[key] === "Esc" &&

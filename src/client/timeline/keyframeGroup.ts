@@ -31,6 +31,17 @@ export const pickKeyframes = (clip: Clip, keys: ReadonlySet<KeyframeKey>) =>
       .map(({ frame, value, ease }) => ({ property, frame, value, ease })),
   );
 
+export const removeKeyframes = (
+  clipId: string,
+  keys: ReturnType<typeof pickKeyframes>,
+): CommandInput[] =>
+  keys.map(({ property, frame }) => ({
+    type: "removeKeyframe",
+    clipId,
+    property,
+    frame,
+  }));
+
 /** The keys of a property's keyframes inside the clip. */
 export const keysOf = (clip: Clip, property: KeyframeProperty) =>
   (tracksOf(clip)[property] ?? [])

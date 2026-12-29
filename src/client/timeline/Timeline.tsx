@@ -143,7 +143,7 @@ import { TimecodeText } from "../components/TimecodeText";
 import { blurPointerButton, hint, keymap, useKeymap } from "../keymap";
 import { FramePreview } from "../edit/FramePreview";
 import type { FramePreviewControl } from "../edit/FramePreview";
-import { useTimeline } from "../edit/timeline";
+import { stillOpen, useTimeline } from "../edit/timeline";
 import { MatteBars } from "./MatteBars";
 import {
   SKIM_PREVIEW_HEIGHT,
@@ -1578,6 +1578,12 @@ export function Timeline({
     useSyncExternalStore(subscribeMediaDrag, mediaDrag) !== null;
   const scenes = useMemo(() => sceneRuns(timeline), [timeline]);
   const sceneHeight = scenes.length ? SCENE_HEIGHT : 0;
+  // A keyframe menu can outlive the clip and frame it opened on.
+  const editKeyframes = useCallback<LaneGestureOptions["onEdit"]>(
+    (label, commands) =>
+      stillOpen(source.composition) && onEdit(label, commands, timeline),
+    [source.composition, onEdit, timeline],
+  );
   const keyframed = useKeyframeRows(timeline.clips);
   const keyframedTrack = keyframed?.track;
   const keyframedHeight = keyframed
@@ -3021,7 +3027,7 @@ export function Timeline({
                               viewport.current?.frameAtClient(x) ?? 0
                             }
                             onSeek={onSeek}
-                            onEdit={onEdit}
+                            onEdit={editKeyframes}
                             onGesture={onGesture}
                           />
                         ))}
@@ -3059,7 +3065,7 @@ export function Timeline({
                     snapping={snapping}
                     playhead={clock.frame}
                     onSeek={onSeek}
-                    onEdit={onEdit}
+                    onEdit={editKeyframes}
                     onGesture={onGesture}
                   />
                 )}
