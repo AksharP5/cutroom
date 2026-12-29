@@ -464,12 +464,18 @@ export function registerTimelineTools(
   const applyPlan = async (
     projectId: string,
     composition: string,
-    kind: "duck" | "carve" | "loudness",
+    kind: "duck" | "carve" | "loudness" | "sync",
     body: object,
     noteId: string | undefined,
+    expectedRevision?: string,
   ) => {
     const before = await readView(projectId, composition);
     if (!before.ok) return before.failure;
+    if (
+      expectedRevision !== undefined &&
+      before.view.revision !== expectedRevision
+    )
+      return failed(409, "Timeline changed. Read it again before syncing.");
     const planned = await fetchLocal(
       `/api/cutroom/projects/${id(projectId)}/audio/${kind}?composition=${id(composition)}`,
       {
@@ -479,15 +485,17 @@ export function registerTimelineTools(
       },
     );
     if (!planned.ok) return failedResponse(planned);
-    const {
-      label,
-      commands,
-      revision: _,
-      ...measured
-    } = MeasureSchema.extend({
+    const { label, commands, revision, ...measured } = MeasureSchema.extend({
       label: z.string(),
       commands: z.array(CommandSchema),
+      revision: z.string(),
     }).parse(await planned.json());
+    // Another editor can change the timeline and undo it between the two reads.
+    if (revision !== before.view.revision)
+      return failed(
+        409,
+        "The timeline changed during measurement. Read it again before mixing.",
+      );
     return commit(projectId, before.view, label, commands, measured, noteId);
   };
   registerVersionTools(server, readView, request);
@@ -584,30 +592,8 @@ export function registerTimelineTools(
       },
       annotations: edits,
     },
-    async ({ projectId, composition, expectedRevision, noteId, ...sync }) => {
-      const before = await readView(projectId, composition);
-      if (!before.ok) return before.failure;
-      if (before.view.revision !== expectedRevision)
-        return failed(409, "Timeline changed. Read it again before syncing.");
-      const planned = await fetchLocal(
-        `/api/cutroom/projects/${id(projectId)}/audio/sync?composition=${id(composition)}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(sync),
-        },
-      );
-      if (!planned.ok) return failedResponse(planned);
-      const {
-        label,
-        commands,
-        revision: _,
-        ...measured
-      } = z
-        .looseObject({ label: z.string(), commands: z.array(CommandSchema) })
-        .parse(await planned.json());
-      return commit(projectId, before.view, label, commands, measured, noteId);
-    },
+    ({ projectId, composition, expectedRevision, noteId, ...sync }) =>
+      applyPlan(projectId, composition, "sync", sync, noteId, expectedRevision),
   );
   server.registerTool(
     "audio_duck",

@@ -2228,6 +2228,73 @@ test("Duck under voice lowers a music bed only while the voice speaks, Normalize
   );
 });
 
+test("Duck under voice refuses a save if the voice moved after analysis", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Move the narration", duration: 9 },
+      })
+    ).json(),
+  );
+  for (const [name, frequency] of [
+    ["voice", 440],
+    ["bed", 110],
+  ] as const)
+    await exec("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `sine=frequency=${frequency}:sample_rate=48000:duration=9`,
+      join(project.path, `${name}.wav`),
+    ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    '<main data-composition-id="main" data-width="320" data-height="240" data-duration="9" data-fps="30"><audio id="voice" src="voice.wav" data-start="1" data-duration="2" data-track-index="1"></audio><audio id="music" src="bed.wav" data-start="0" data-duration="9" data-track-index="2"></audio></main>',
+  );
+  const api = `/api/cutroom/projects/${project.id}`;
+  const read = async () =>
+    TimelineViewSchema.parse(
+      await (await request.get(`${api}/timeline`)).json(),
+    );
+  await defaultAudioRows(request, api);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator("iframe[data-live]")).toBeVisible();
+  await settledPpf(page);
+  await page.route(
+    "**/commands",
+    async (route) => {
+      // Only the voice moves. The gain points are being written to the untouched music clip.
+      await request.post(`${api}/commands`, {
+        headers: { "x-cutroom-agent": "external" },
+        data: {
+          expectedRevision: (await read()).revision,
+          commands: [{ type: "move", clipIds: ["voice"], by: 90 }],
+        },
+        failOnStatusCode: true,
+      });
+      await route.continue();
+    },
+    { times: 1 },
+  );
+
+  await page
+    .locator('[data-clip="music"]')
+    .click({ button: "right", position: { x: 40, y: 7 } });
+  await openMenuGroup(page, "Audio");
+  await page.getByRole("menuitem", { name: "Duck under voice" }).click();
+  await expect(page.locator(".toast")).toContainText(
+    "changed during audio analysis",
+  );
+  const { clips } = (await read()).timeline;
+  expect(clips.find((clip) => clip.id === "voice")?.start).toBe(120);
+  expect(clips.find((clip) => clip.id === "music")?.automation).toBeNull();
+});
+
 test("Duck, Carve and Normalize change nothing when another timeline opens while they measure", async ({
   page,
   request,
