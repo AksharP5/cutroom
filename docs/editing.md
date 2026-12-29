@@ -596,7 +596,7 @@ While the pointer or keyboard focus is in the list, rows stay in place after you
 
 If `.cutroom/review.json` or `.cutroom/review-ledger.json` becomes unreadable, Review shows the error, and statuses stop changing and undo, redo, and restore are blocked until it is repaired, so no sent request is lost; transcripts and chat keep working. An unreadable `cutroom.json` does not block undo, because undo is how it gets repaired. Edits an agent makes to `cutroom.json` directly, rather than through Cutroom's tools, are credited to an outside agent.
 
-Pending text stays in place when switching notebook tabs or hiding panels. Agent drafts also survive project switches and reloads. Review frames and transcription controls stay with their owning project; returning to a running transcription resumes its status updates.
+Pending text stays in place when switching notebook tabs or hiding panels. Each review note keeps its own answer or send-back draft. If the question or result changes while you type, choose **Answer** or **Reject** again to review your draft before sending it. Agent drafts also survive project switches and reloads. Review frames and transcription controls stay with their owning project; returning to a running transcription resumes its status updates.
 
 ## Script
 

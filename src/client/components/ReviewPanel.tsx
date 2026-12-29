@@ -11,6 +11,8 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { z } from "zod";
+import { createStore, useStore } from "zustand";
+import type { StoreApi } from "zustand";
 import type {
   HumanReviewActionSchema,
   ReviewItem,
@@ -27,6 +29,7 @@ import {
   readCurrentReviewFrame,
   toReviewStatuses,
 } from "../review";
+import { sameValue } from "../edit/anchors";
 import { loadTimeline, useTimeline } from "../edit/timeline";
 import {
   clearChangeMark,
@@ -331,6 +334,167 @@ function showNextStop(timeline: Timeline, stops: ReturnType<typeof passStops>) {
   useTimeline.setState({ reveal: { from: frame, to: frame } });
 }
 
+type Answer = {
+  review: Extract<ReviewItem["review"], { status: "blocked" | "done" }>;
+  note: string;
+  sending?: boolean;
+};
+type ActOnNote = (item: ReviewItem, action: HumanAction) => Promise<void>;
+
+function ReviewActions({
+  item,
+  answers,
+  onAct,
+  run,
+}: {
+  item: ReviewItem;
+  answers: StoreApi<Map<string, Answer>>;
+  onAct: ActOnNote;
+  run: (action: () => Promise<void>) => Promise<void>;
+}) {
+  const { id, review } = item;
+  const answer = useStore(answers, (all) => all.get(id));
+  const opener = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const reply = answer?.review.status === "blocked";
+  const changed = answer && !sameValue(answer.review, review);
+  const held = !!answer?.note.trim();
+  useEffect(() => {
+    if (!held) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      event.returnValue = "";
+      void window.cutroomDesktop?.closeHeld(
+        "Send or cancel your answer to the agent before closing Cutroom.",
+      );
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [held]);
+
+  function setAnswer(next?: Answer) {
+    const all = new Map(answers.getState());
+    if (next) all.set(id, next);
+    else all.delete(id);
+    answers.setState(all, true);
+  }
+
+  function open() {
+    if (
+      answer?.sending ||
+      (review.status !== "blocked" && review.status !== "done")
+    )
+      return;
+    if (!answer || changed) setAnswer({ review, note: answer?.note ?? "" });
+    field.current?.focus();
+  }
+
+  function cancel() {
+    if (answer?.sending) return;
+    setAnswer();
+    opener.current?.focus();
+  }
+
+  const canSubmit = held && !answer?.sending && !changed;
+  return (
+    <>
+      {review.status === "done" && (
+        <div className="review-row-decide">
+          <button
+            className="text-button"
+            disabled={answer?.sending}
+            onClick={() => void run(() => onAct(item, { type: "accept" }))}
+          >
+            Accept
+          </button>
+          <button ref={opener} className="text-button quiet" onClick={open}>
+            Reject
+          </button>
+        </div>
+      )}
+      {review.status === "blocked" && (
+        <div className="review-row-decide">
+          <button ref={opener} className="text-button" onClick={open}>
+            Answer
+          </button>
+        </div>
+      )}
+      {answer && (!changed || held) && (
+        <form
+          className="review-answer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!canSubmit) return;
+            setAnswer({ ...answer, sending: true });
+            void run(async () => {
+              try {
+                await onAct(item, {
+                  type: reply ? "reply" : "reject",
+                  note: answer.note,
+                });
+                setAnswer();
+              } catch (error) {
+                setAnswer(answer);
+                throw error;
+              }
+            });
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            cancel();
+          }}
+        >
+          {changed && !answer.sending && (
+            <p role="status">
+              {review.status === "blocked"
+                ? "The question changed. Choose Answer to reuse your draft."
+                : review.status === "done"
+                  ? "The result changed. Choose Reject to reuse your draft."
+                  : "This note changed. Your draft was not sent."}
+            </p>
+          )}
+          <textarea
+            ref={field}
+            autoFocus={!changed}
+            aria-label={
+              reply ? "Answer the agent" : "What still needs to change?"
+            }
+            placeholder={reply ? "Your answer" : "What still needs to change?"}
+            value={answer.note}
+            readOnly={changed || answer.sending}
+            onChange={(event) =>
+              setAnswer({ ...answer, note: event.target.value })
+            }
+            rows={2}
+          />
+          <div>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={cancel}
+              disabled={answer.sending}
+            >
+              {changed && !answer.sending ? "Discard draft" : "Cancel"}
+            </button>
+            {(review.status === "blocked" || review.status === "done") && (
+              <button
+                className="primary-button"
+                disabled={!canSubmit}
+                aria-busy={answer.sending}
+              >
+                {reply ? "Reply" : "Send back"}
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+    </>
+  );
+}
+
 export function ReviewPanel({
   projectId,
   visible,
@@ -348,7 +512,7 @@ export function ReviewPanel({
   items: ReviewItem[];
   reviewError?: string;
   onSeek: (item: ReviewItem) => void;
-  onAct: (item: ReviewItem, action: HumanAction) => Promise<void>;
+  onAct: ActOnNote;
   onDelete: (item: ReviewItem) => Promise<void>;
   onReorder: (noteId: string, beforeId: string | null) => Promise<void>;
   onClearMarks: () => Promise<void>;
@@ -456,27 +620,10 @@ export function ReviewPanel({
   const [error, setError] = useState("");
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const details = items.find((item) => item.id === detailsId);
-  const [answer, setAnswer] = useState<{
-    id: string;
-    type: "reject" | "reply";
-    note: string;
-  } | null>(null);
-  const answerOpener = useRef<HTMLButtonElement | null>(null);
-  const answerHeld =
-    !!answer?.note.trim() && items.some(({ id }) => id === answer.id);
-  useEffect(() => {
-    if (!answerHeld) return;
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      event.returnValue = "";
-      void window.cutroomDesktop?.closeHeld(
-        "Send or cancel your answer to the agent before closing Cutroom.",
-      );
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [answerHeld]);
+  // Drafts follow a note between status groups. Typing only updates that note.
+  const [answers] = useState(() =>
+    createStore(() => new Map<string, Answer>()),
+  );
   const fresh = items.filter((item) => item.review.status === "open");
   const queued = items.filter((item) =>
     unfinishedStatuses.some((status) => status === item.review.status),
@@ -495,14 +642,8 @@ export function ReviewPanel({
       setError(error instanceof Error ? error.message : String(error));
     }
   }
-  function closeAnswer() {
-    setAnswer(null);
-    answerOpener.current?.focus();
-  }
-
   function row(item: ReviewItem) {
     const status = item.review.status;
-    const answering = answer?.id === item.id ? answer : null;
     const result = outcome(item);
     const clip =
       view?.composition === item.compositionPath
@@ -515,12 +656,6 @@ export function ReviewPanel({
         (clip?.adjustment ? clipName(clip) : elementName(item.elementId)))
       : "Picture";
     const at = queued.findIndex((candidate) => candidate.id === item.id);
-    const open =
-      (type: "reject" | "reply") =>
-      (event: { currentTarget: HTMLButtonElement }) => {
-        answerOpener.current = event.currentTarget;
-        setAnswer({ id: item.id, type, note: "" });
-      };
     return (
       <article
         className="review-row"
@@ -650,82 +785,7 @@ export function ReviewPanel({
           />
         </button>
         {result && <ReviewOutcome text={result} />}
-        {status === "done" && (
-          <div className="review-row-decide">
-            <button
-              className="text-button"
-              onClick={() => void run(() => onAct(item, { type: "accept" }))}
-            >
-              Accept
-            </button>
-            <button className="text-button quiet" onClick={open("reject")}>
-              Reject
-            </button>
-          </div>
-        )}
-        {status === "blocked" && (
-          <div className="review-row-decide">
-            <button className="text-button" onClick={open("reply")}>
-              Answer
-            </button>
-          </div>
-        )}
-        {answering && (
-          <form
-            className="review-answer"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!answering.note.trim()) return;
-              void run(async () => {
-                await onAct(item, {
-                  type: answering.type,
-                  note: answering.note,
-                });
-                setAnswer(null);
-              });
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.preventDefault();
-              event.stopPropagation();
-              closeAnswer();
-            }}
-          >
-            <textarea
-              autoFocus
-              aria-label={
-                answering.type === "reply"
-                  ? "Answer the agent"
-                  : "What still needs to change?"
-              }
-              placeholder={
-                answering.type === "reply"
-                  ? "Your answer"
-                  : "What still needs to change?"
-              }
-              value={answering.note}
-              onChange={(event) =>
-                setAnswer({ ...answering, note: event.target.value })
-              }
-              rows={2}
-            />
-            <div>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={closeAnswer}
-              >
-                Cancel
-              </button>
-              <button
-                className="primary-button"
-                disabled={!answering.note.trim()}
-              >
-                {answering.type === "reply" ? "Reply" : "Send back"}
-              </button>
-            </div>
-          </form>
-        )}
+        <ReviewActions item={item} answers={answers} onAct={onAct} run={run} />
       </article>
     );
   }

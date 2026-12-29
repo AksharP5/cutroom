@@ -298,6 +298,81 @@ test("review notes stay grouped by state until the owner accepts, answers, or re
   await expect(group("Queued")).toContainText("Make the background red");
 });
 
+test("review replies survive another note saving and a changed result", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Parallel review" },
+      })
+    ).json(),
+  );
+  const base = `/api/cutroom/projects/${project.id}/review`;
+  const add = async (body: string) =>
+    ReviewItemSchema.parse(
+      await (await request.post(base, { data: { body } })).json(),
+    ).id;
+  const voice = await add("Dialogue");
+  const title = await add("Opening title");
+  const agent = (id: string, data: object) =>
+    request.post(`${base}/${id}/agent`, { data });
+  await agent(voice, { type: "block", question: "Which microphone?" });
+  await agent(title, { type: "complete", note: "Moved up six pixels." });
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const review = page.getByRole("region", {
+    name: "Review notes",
+    exact: true,
+  });
+  const reply = review.getByLabel("Answer the agent");
+  const draft = review.getByLabel("What still needs to change?");
+  const reject = review.getByRole("button", { name: "Reject", exact: true });
+  await review.getByRole("button", { name: "Answer", exact: true }).click();
+  await reply.fill("Use the lavalier.");
+  await reject.click();
+  await draft.fill("A little higher.");
+  await reject.click();
+  await expect(draft).toHaveValue("A little higher.");
+  await expect(reply).toHaveValue("Use the lavalier.");
+
+  const saving = Promise.withResolvers<void>();
+  await page.route(`**${base}/${voice}/human`, async (route) => {
+    await saving.promise;
+    await route.continue();
+  });
+  const submit = review.getByRole("button", { name: "Reply", exact: true });
+  try {
+    await submit.click();
+    await expect(submit).toBeDisabled();
+    await draft.fill("Raise it ten pixels.");
+  } finally {
+    saving.resolve();
+  }
+  await expect(review.getByText("You added: Use the lavalier.")).toBeVisible();
+  await expect(draft).toHaveValue("Raise it ten pixels.");
+
+  await agent(title, { type: "reject", note: "Try the other style." });
+  await agent(title, { type: "complete", note: "Changed the font." });
+  await expect(review.getByText("Changed the font.")).toBeVisible();
+  const sendBack = review.getByRole("button", { name: "Send back" });
+  await expect(sendBack).toBeDisabled();
+  await reject.click();
+  await expect(draft).toHaveValue("Raise it ten pixels.");
+  await sendBack.click();
+  await expect(
+    review.getByText("You added: Raise it ten pixels."),
+  ).toBeVisible();
+
+  await agent(voice, { type: "block", question: "Which track?" });
+  await review.getByRole("button", { name: "Answer", exact: true }).click();
+  await expect(reply).toBeFocused();
+  await agent(voice, { type: "reply", note: "Audio 2" });
+  await expect(review.getByText("Audio 2", { exact: false })).toBeVisible();
+  await expect(reply).toHaveCount(0);
+});
+
 test("an unreadable review file shows its error without the empty state", async ({
   page,
   request,
