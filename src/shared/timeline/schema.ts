@@ -2071,6 +2071,8 @@ export const TIMELINE_SAVE_ECHO_HEADER = "x-cutroom-timeline-save-echo";
 export const EDIT_SUMMARY_HEADER = "x-cutroom-edit-summary";
 export const EDIT_WARNING_HEADER = "x-cutroom-edit-warning";
 export const EDIT_HISTORY_HEADER = "x-cutroom-history-entry";
+/** The editor needs Undo/Redo controls and entry IDs, without the file details. */
+export const EDITOR_HISTORY_HEADER = "x-cutroom-editor-history";
 export const TabOriginSchema = z.uuid();
 
 export const AnimationLeftBehindSchema = z.object({

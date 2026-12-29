@@ -15,6 +15,7 @@ import { isTimelineErrorCode } from "../../shared/timeline/errors";
 import {
   AnimationFeedbackSchema,
   EDIT_HISTORY_HEADER,
+  EDITOR_HISTORY_HEADER,
   GROUPED_EDIT_HEADER,
   TAB_ORIGIN_HEADER,
   TIMELINE_SAVE_ECHO_HEADER,
@@ -394,8 +395,9 @@ function predictStep(projectId: string, step: "undo" | "redo") {
     }
     if (!listed) return null;
   }
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  for (const entry of entries.toReversed()) {
+  let byId: Map<string, (typeof entries)[number]> | undefined;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
     if (taken.has(entry.id) || entry.skipped) continue;
     if (step === "undo") {
       if (entry.undoes || entry.undone) continue;
@@ -406,9 +408,10 @@ function predictStep(projectId: string, step: "undo" | "redo") {
       if (entry.undone) continue;
       return null;
     }
+    if (entry.undone) continue;
+    byId ??= new Map(entries.map((item) => [item.id, item]));
     const original = byId.get(entry.undoes);
-    if (entry.undone || !original || original.undoes || !original.undone)
-      continue;
+    if (!original || original.undoes || !original.undone) continue;
     return historyPictures.has(entry.id) ? entry.id : null;
   }
   return null;
@@ -552,6 +555,7 @@ let rangeEdits: { from: string; to: string } | undefined;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */
 const answers = new Map<string, TimelineView>();
 let timelineReads: ReadCache<TimelineView> = {};
+let historyReads: ReadCache<typeof emptyHistory> = {};
 /** Edits shown already and not yet answered, oldest first. */
 let pending: Edit[] = [];
 const pendingHistory = new Map<string, Set<Promise<unknown>>>();
@@ -961,6 +965,7 @@ export function openTimeline(
   rangeEdits = undefined;
   answers.clear();
   timelineReads = {};
+  historyReads = {};
   toldTracks.clear();
   historyPictures.clear();
   stepsShown = [];
@@ -1358,7 +1363,11 @@ export function stillOpen(composition: string, outcome = "Nothing changed") {
 }
 
 const readHistory = (projectId: string, signal?: AbortSignal) =>
-  api(`${project(projectId)}/history`, HistorySchema, { signal });
+  api(`${project(projectId)}/history`, HistorySchema, {
+    signal,
+    headers: { [EDITOR_HISTORY_HEADER]: "1" },
+    reuse: historyReads,
+  });
 
 /** Keep a refresh from redirecting Delete to a replacement key, its clip or the marked range. */
 function refreshedSelection(
@@ -1406,18 +1415,18 @@ function settle(
     dismissRipple();
     rippleRevision = null;
   }
-  if (
-    history.entries.some(
-      ({ id }) => id === unobservedNoteHistory.get(projectId),
-    )
-  )
+  const note = unobservedNoteHistory.get(projectId);
+  if (note && history.entries.some(({ id }) => id === note))
     unobservedNoteHistory.delete(projectId);
   if (
     unobservedTimelineHistory?.projectId === projectId &&
     history.entries.some(({ id }) => id === unobservedTimelineHistory?.entryId)
   )
     unobservedTimelineHistory = undefined;
-  if (JSON.stringify(confirmedHistory) !== JSON.stringify(history))
+  if (
+    confirmedHistory.entries.length !== history.entries.length ||
+    !sameValue(confirmedHistory, history)
+  )
     confirmedHistory = history;
   const nextView = shown(projectId);
   const nextHistory = historyControls(projectId);
@@ -2575,7 +2584,10 @@ export function stepHistory(
             HistoryReplaySchema,
             {
               ...request,
-              headers: { [TAB_ORIGIN_HEADER]: tabOrigin },
+              headers: {
+                [TAB_ORIGIN_HEADER]: tabOrigin,
+                [EDITOR_HISTORY_HEADER]: "1",
+              },
               readAfter: onScreen,
             },
           );
