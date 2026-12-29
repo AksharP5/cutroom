@@ -65,7 +65,23 @@ test("New project remembers its format and the Inspector previews, applies and u
     },
   );
   expect(added.ok(), await added.text()).toBe(true);
-  await page.reload();
+  // The viewer has the project's shape before its page has loaded.
+  const opened = Promise.withResolvers<void>();
+  await page.route("**/isolated-preview?*", async (route) => {
+    await opened.promise;
+    await route.continue();
+  });
+  await page.reload({ waitUntil: "commit" });
+  await expect
+    .poll(async () => {
+      const box = await page.locator(".edit-picture").boundingBox();
+      return box && box.height / box.width;
+    })
+    .toBeCloseTo(16 / 9, 1);
+  await expect(page.locator(".edit-stage")).not.toHaveAttribute(
+    "data-preview-ready",
+  );
+  opened.resolve();
 
   await page.getByRole("button", { name: "Edit project format" }).click();
   const format = page.getByRole("dialog", { name: "Project format" });

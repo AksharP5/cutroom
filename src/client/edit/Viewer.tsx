@@ -385,6 +385,9 @@ export function Viewer({
     audioSwap.current?.gen !== handoff.candidate.gen
       ? handoff.candidate
       : handoff.confirmed;
+  const timelineSize = useTimeline(({ view }) =>
+    live ? undefined : view?.size,
+  );
   const fallback = usePipeline((state) => state.fallback);
   const still = fallback === "unavailable" ? null : fallback;
   const sameTimeline = useTimeline(
@@ -2622,7 +2625,7 @@ export function Viewer({
     }
   };
 
-  const fit = live ?? { width: 1920, height: 1080 };
+  const fit = live ?? timelineSize ?? { width: 1920, height: 1080 };
   const fitScale = fullscreen
     ? Math.min(stageSize.width / fit.width, stageSize.height / fit.height)
     : Math.min(
