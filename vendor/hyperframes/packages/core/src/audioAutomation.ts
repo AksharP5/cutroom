@@ -1,4 +1,4 @@
-// Modified by Cutroom for named eases, held gain changes and clip-local rate offsets.
+// Modified by Cutroom for named eases, adaptive bends, held gain changes and clip-local rate offsets.
 /**
  * Automation envelopes for audio tracks.
  *
@@ -180,9 +180,43 @@ export const VOLUME_RANGE: AutomationRange = {
   default: 1,
 };
 
-/** Bounded sampling for volume curves drawn as straight pieces by the PCM baker. */
-export function volumeSegmentSampleCount(duration: number): number {
-  return Math.min(4096, Math.max(2, Math.ceil(duration * 30)));
+/**
+ * Approximate `value` with up to 4096 straight segments. Includes the endpoint
+ * at `end`. The caller supplies the point at `start`.
+ */
+export function linearRun(
+  value: (time: number) => number,
+  start: number,
+  end: number,
+  tolerance = 0.0001,
+): HfAutomationPoint[] {
+  const out: HfAutomationPoint[] = [];
+  // A near-vertical tangent can need sub-sample spacing at just one end.
+  // Limit total work separately from how far that end can subdivide.
+  let splitsLeft = 4095;
+  function visit(a: number, b: number, low: number, high: number, mid: number, depth: number) {
+    // Probe the quarters too: an S curve crosses its chord at the midpoint.
+    // Each quarter is the midpoint of one child, so we only sample it once.
+    const middle = (a + b) / 2;
+    const left = value((a + middle) / 2);
+    const right = value((middle + b) / 2);
+    const step = high - low;
+    if (
+      depth < 16 &&
+      splitsLeft > 0 &&
+      (Math.abs(mid - (low + step * 0.5)) > tolerance ||
+        Math.abs(left - (low + step * 0.25)) > tolerance ||
+        Math.abs(right - (low + step * 0.75)) > tolerance)
+    ) {
+      splitsLeft--;
+      visit(a, middle, low, mid, left, depth + 1);
+      visit(middle, b, mid, high, right, depth + 1);
+      return;
+    }
+    out.push({ t: b, v: high });
+  }
+  visit(start, end, value(start), value(end), value((start + end) / 2), 0);
+  return out;
 }
 
 /** Whether the segment leaving `point` bends: by `ease`, `curve`, or through a `viaX`/`viaY` point. */
@@ -199,12 +233,13 @@ export function gainedVolume(v: number, gain: number, gainAhead = false): number
   return gainAhead && g > 0 ? product / g : product;
 }
 
-// Split straight segments where their product reaches the ceiling; sample bent crossings.
+// PCM and scrub playback join points with straight lines. Web Audio schedules
+// its own bends unless the gain ceiling changes their shape.
 export function gainedVolumePoints(
   lane: HfAutomationLane,
   gain: number,
   gainAhead = false,
-  holds: "linear" | "step" = "linear",
+  mode: "linear" | "step" = "linear",
 ): HfAutomationPoint[] {
   const out: HfAutomationPoint[] = [];
   const points = lane.points;
@@ -215,7 +250,7 @@ export function gainedVolumePoints(
     if (b && a.ease === "hold") {
       const v = gainedVolume(a.v, gain, gainAhead);
       // An AudioParam can jump directly. Even a short ramp can touch the previous sample.
-      if (holds === "step") {
+      if (mode === "step") {
         out.push({ t: a.t, v, ease: "hold" });
         continue;
       }
@@ -228,18 +263,15 @@ export function gainedVolumePoints(
       continue;
     }
     const crosses = b !== undefined && (g * a.v - MAX_AUDIO_GAIN) * (g * b.v - MAX_AUDIO_GAIN) < 0;
-    if (!crosses) {
-      out.push({ ...a, v: gainedVolume(a.v, gain, gainAhead) });
+    if (b && isBentSegment(a) && (mode === "linear" || crosses)) {
+      // Use the same error bound as a cut inside the curve. A fixed sampling
+      // frequency can miss most of a short bend, changing its sound after a cut.
+      const value = (t: number) => gainedVolume(sampleAutomationLane(lane, t), gain, gainAhead);
+      out.push({ t: a.t, v: value(a.t) }, ...linearRun(value, a.t, b.t).slice(0, -1));
       continue;
     }
-    out.push({ t: a.t, v: gainedVolume(a.v, gain, gainAhead) });
-    if (isBentSegment(a)) {
-      const steps = volumeSegmentSampleCount(b.t - a.t);
-      for (let k = 1; k < steps; k += 1) {
-        const t = a.t + ((b.t - a.t) * k) / steps;
-        out.push({ t, v: gainedVolume(sampleAutomationLane(lane, t), gain, gainAhead) });
-      }
-    } else {
+    out.push({ ...a, v: gainedVolume(a.v, gain, gainAhead) });
+    if (crosses) {
       const t = a.t + ((MAX_AUDIO_GAIN / g - a.v) / (b.v - a.v)) * (b.t - a.t);
       out.push({ t, v: gainedVolume(MAX_AUDIO_GAIN / g, g, gainAhead) });
     }
