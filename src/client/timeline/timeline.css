@@ -319,8 +319,6 @@
   position: absolute;
   top: var(--ruler-flag-top);
   left: calc(var(--f) * var(--ppf) * 1px - var(--size-marker-w) / 2);
-  display: flex;
-  gap: var(--space-2);
 }
 .tl-marker {
   position: relative;
@@ -345,8 +343,7 @@
 /* The name gives way to the next marker or in/out bracket, and hides when under 16px is left. */
 .tl-marker span {
   --room: calc(
-    (var(--next) - var(--f)) * var(--ppf) * 1px / var(--count) -
-      var(--size-marker-w) - 6px
+    (var(--next) - var(--f)) * var(--ppf) * 1px - var(--size-marker-w) - 6px
   );
   max-width: clamp(0px, (var(--room) - 16px) * 9999, var(--room));
   overflow: hidden;
@@ -388,8 +385,24 @@
   background: var(--marker);
   clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
 }
-.tl-marker + .tl-marker::before {
-  clip-path: circle(2px);
+.tl-marker-stack::before {
+  clip-path: polygon(
+    0 0,
+    70% 0,
+    70% 65%,
+    35% 100%,
+    0 65%,
+    0 0,
+    85% 0,
+    100% 0,
+    100% 65%,
+    85% 75%,
+    85% 0
+  );
+}
+.tl-marker-stack span {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
 }
 .tl-marker.blue,
 .tl-marker.cyan {

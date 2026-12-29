@@ -3,6 +3,7 @@ import { wrapSource } from "../../shared/timeline/piece";
 import { clipEnd } from "../../shared/timeline/apply";
 import type {
   AgentMark,
+  Marker,
   Clip,
   Fps,
   Timeline,
@@ -784,6 +785,25 @@ export function agentSpans(
     spans.sort((a, b) => a.from - b.from);
   }
   return spans;
+}
+
+/** Group only overlapping flags. Cap each group at six hit widths so a dense run stays navigable. */
+export function markerGroups(markers: readonly Marker[], spacing: number) {
+  const groups: Marker[][] = [];
+  let group: Marker[] | undefined;
+  for (const marker of markers) {
+    if (
+      group &&
+      marker.frame - group.at(-1)!.frame < spacing &&
+      marker.frame - group[0]!.frame < spacing * 6
+    )
+      group.push(marker);
+    else {
+      group = [marker];
+      groups.push(group);
+    }
+  }
+  return groups;
 }
 
 /**

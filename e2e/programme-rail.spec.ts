@@ -87,6 +87,48 @@ test("adding, moving and removing a marker moves the gap in the rail", async ({
   await expect.poll(gap).toBe("none");
 });
 
+test("crowded markers can be found, edited, and stepped through without zooming", async ({
+  page,
+  request,
+}) => {
+  const { edit, clock, timeline } = await open(page, request);
+  await edit([
+    ...Array.from({ length: 12 }, (_, index) => ({
+      type: "setMarker" as const,
+      frame: 30 + index,
+      name: `Cue ${index}`,
+      note: index === 7 ? "Door closes" : "",
+    })),
+    { type: "setMarker", frame: 270, name: "End card" },
+  ]);
+  const group = page.getByRole("button", { name: /12 markers from/ });
+  await expect(group).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Marker End card" }),
+  ).toBeVisible();
+  await group.click();
+  const search = page.getByRole("searchbox", { name: "Find a marker" });
+  await search.fill("door");
+  await search.press("Enter");
+  await expect(clock).toHaveText("00:00:01:07");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(clock).toHaveText("00:00:01:08");
+  await group.click({ button: "right" });
+  await search.fill("00:00:01:03");
+  await search.press("Enter");
+  const name = page.getByLabel("Marker name", { exact: true });
+  await expect(name).toHaveValue("Cue 3");
+  await name.fill("Pickup");
+  await name.press("Enter");
+  await expect
+    .poll(async () => (await timeline()).timeline.markers[3]?.name)
+    .toBe("Pickup");
+  await group.press("Enter");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(group).toBeFocused();
+});
+
 test("a single mark highlights the rail through the unmarked end", async ({
   page,
   request,
