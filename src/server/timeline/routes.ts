@@ -198,6 +198,8 @@ import { linkedBoxes } from "../hyperframes/linkedFootage";
 import { titleNotices } from "./titleNotice";
 import {
   TimelineReplyFormatSchema,
+  TimelineReadSchema,
+  readTimelineReply,
   agentEditReply,
 } from "../mcp/timelineReply";
 
@@ -1750,7 +1752,7 @@ export function createTimelineRoutes(
   const timelineSnapshot = (
     project: Project,
     composition: string,
-    details = false,
+    { details = false, cutWords = true } = {},
   ) =>
     reviews.readComposition(
       project,
@@ -1764,15 +1766,17 @@ export function createTimelineRoutes(
           return {
             composition,
             revision,
-            timeline: {
-              ...parsed.timeline,
-              cutWords: await cutWordsOf(
-                project,
-                composition,
-                document.transcripts,
-                parsed.timeline,
-              ),
-            },
+            timeline: cutWords
+              ? {
+                  ...parsed.timeline,
+                  cutWords: await cutWordsOf(
+                    project,
+                    composition,
+                    document.transcripts,
+                    parsed.timeline,
+                  ),
+                }
+              : parsed.timeline,
             size: compositionSize(parsed.root),
             drawsOutsideClips: drawsOutsideClips(parsed) || undefined,
           } satisfies TimelineView;
@@ -1790,15 +1794,27 @@ export function createTimelineRoutes(
     );
   api.get("/projects/:id/timeline", async (c) => {
     const project = await store.get(c.req.param("id"));
-    const composition = canonicalProjectPath(
-      c.req.query("composition") ?? "index.html",
-    );
-    const snapshot = await timelineSnapshot(
-      project,
-      composition,
-      c.req.query("clipEdits") === "1",
-    );
+    const query = c.req.query();
+    const composition = canonicalProjectPath(query.composition ?? "index.html");
+    const read =
+      query.replyFormat !== undefined
+        ? parseInput(TimelineReadSchema, {
+            replyFormat: query.replyFormat,
+            from: query.from === undefined ? undefined : Number(query.from),
+            to: query.to === undefined ? undefined : Number(query.to),
+            tracks: query.tracks
+              ?.split(",")
+              .map((track) => track && Number(track)),
+          })
+        : null;
+    const snapshot = await timelineSnapshot(project, composition, {
+      details: query.clipEdits === "1",
+      cutWords: !read,
+    });
     if (snapshot.error !== undefined) return c.json(snapshot, 422);
+    // Clips with removed backgrounds use the bridge to combine the view with live matte status.
+    if (read && !snapshot.timeline.clips.some((clip) => clip.background))
+      return c.json({ result: readTimelineReply(snapshot, read) });
     return revalidatedJson(c, snapshot);
   });
   // What a tab compares with the timeline it shows, without the timeline being read.
