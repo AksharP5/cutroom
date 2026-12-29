@@ -1,4 +1,5 @@
 import { ImportScriptSchema } from "../../shared/transcriptInput";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -116,6 +117,9 @@ const project = {
 const annotation = { ...project, annotationId: z.string() };
 const transcript = { ...project, transcriptId: z.string() };
 
+// A tool may issue several requests, including retries while the local server restarts.
+const toolSignal = new AsyncLocalStorage<AbortSignal>();
+
 /**
  * Answers a call whose input has a mistake before the library handles it, since the library drops
  * a field it does not know and runs the rest.
@@ -140,7 +144,7 @@ function checkToolInput(
             content: problem.map((text) => ({ type: "text", text })),
             isError: true,
           }
-        : handler(request, extra);
+        : toolSignal.run(extra.signal, () => handler(request, extra));
     });
 }
 
@@ -169,6 +173,8 @@ export function createMcpServer(options: McpOptions = {}) {
     },
   };
   const requestLocal = async (path: string, init?: RequestInit) => {
+    const signal = init?.signal ?? toolSignal.getStore();
+    signal?.throwIfAborted();
     const headers = new Headers(init?.headers);
     headers.set("origin", baseUrl);
     headers.set(AGENT_HEADER, credential);
@@ -180,7 +186,7 @@ export function createMcpServer(options: McpOptions = {}) {
         ),
       ),
     );
-    return fetchLocal(`${baseUrl}${path}`, { ...init, headers });
+    return fetchLocal(`${baseUrl}${path}`, { ...init, headers, signal });
   };
   const requestApi = async (
     path: string,
@@ -506,7 +512,7 @@ export function createMcpServer(options: McpOptions = {}) {
       },
       annotations: readOnly,
     },
-    ({ projectId, query, composition, offset }) =>
+    ({ projectId, query, composition, offset }, { signal }) =>
       requestApi(`/projects/${id(projectId)}`, "GET", undefined, {
         reply: async (result) => {
           const { files, fileVersions } = z
@@ -534,6 +540,7 @@ export function createMcpServer(options: McpOptions = {}) {
           await Promise.all(
             Array.from({ length: Math.min(8, page.length) }, async () => {
               while (next < page.length) {
+                signal.throwIfAborted();
                 const index = next++;
                 const response = await requestLocal(
                   `/api/cutroom/projects/${id(projectId)}/media/details?path=${id(page[index]!.path)}`,

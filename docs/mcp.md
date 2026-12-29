@@ -4,6 +4,8 @@ Give your agent the command `cutroom mcp`. It works with the window open or clos
 
 The first tool call starts Cutroom's background server if it isn't running. When Cutroom updates, the connection stays open and the agent gets the new version's tools.
 
+Cancelling a call stops queued edits and retries for that call, including during a restart. A write that Cutroom already accepted may still finish. Check the project and its history before repeating an interrupted edit.
+
 You can also connect over HTTP with the **MCP address** in Settings. Cutroom must already be running, and `media_import` is not available. Run `cutroom server` to keep it running without a window. The endpoint at `/mcp` accepts only loopback origins.
 
 ## Run tools from a shell

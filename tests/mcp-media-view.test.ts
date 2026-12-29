@@ -167,6 +167,49 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   15_000,
 );
 
+test("cancelling media_files stops the remaining probes on the page", async () => {
+  const files = Array.from({ length: 100 }, (_, i) => `take-${i}.mp4`);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let probes = 0;
+  const server = createMcpServer({
+    fetch: async (url) => {
+      if (url.endsWith("/projects/test"))
+        return Response.json({
+          files,
+          fileVersions: Object.fromEntries(files.map((path) => [path, "one"])),
+        });
+      probes++;
+      started.resolve();
+      await release.promise;
+      return Response.json({ bytes: 1 });
+    },
+  });
+  const client = new Client({ name: "cancel-list", version: "1" });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  await server.connect(remote);
+  await client.connect(local);
+  try {
+    const cancel = new AbortController();
+    const result = client.callTool(
+      { name: "media_files", arguments: { projectId: "test" } },
+      undefined,
+      { signal: cancel.signal },
+    );
+    await started.promise;
+    cancel.abort();
+    await expect(result).rejects.toThrow();
+    const inFlight = probes;
+    release.resolve();
+    await Bun.sleep(0);
+    expect(probes).toBe(inFlight);
+  } finally {
+    release.resolve();
+    await client.close();
+    await server.close();
+  }
+});
+
 test("cancelling media_view stops polling an unfinished preview", async () => {
   const controller = new AbortController();
   const firstPoll = Promise.withResolvers<AbortSignal>();

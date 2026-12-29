@@ -17,6 +17,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../src/server/app";
+import { unavailable } from "../src/server/lifetime";
 import { Hono } from "hono";
 import { createProjectRoutes } from "../src/server/projects/routes";
 import { createReviewService } from "../src/server/projects/review";
@@ -284,6 +285,73 @@ test("the published stdio entry point connects an outside agent to the running s
     await fixture.close();
   }
 });
+
+test.each(["startup", "restart"])(
+  "only live stdio edits run after server %s",
+  async (phase) => {
+    const fixture = await projectFixture();
+    const entered = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    let restarting = phase === "restart";
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        if (request.url.endsWith("/health")) {
+          if (phase === "startup") {
+            entered.resolve();
+            await ready.promise;
+          }
+          return Response.json({ app: "cutroom", ok: true });
+        }
+        if (restarting && request.method === "POST") {
+          const { name } = z
+            .object({ name: z.string() })
+            .parse(await request.json());
+          if (name === "Cancelled") entered.resolve();
+          else restarting = false;
+          return unavailable("Restarting");
+        }
+        return fixture.app.fetch(request);
+      },
+    });
+    const client = new Client({ name: "restart-test", version: "1" });
+    const create = (name: string, signal?: AbortSignal) =>
+      client.callTool(
+        { name: "project_create", arguments: { name } },
+        undefined,
+        { signal },
+      );
+    try {
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: [join(import.meta.dir, "../src/server/mcp/stdio.ts")],
+          env: {
+            PATH: process.env.PATH ?? "",
+            CUTROOM_URL: server.url.origin,
+            CUTROOM_DATA_DIR: fixture.directory,
+          },
+        }),
+      );
+      const cancel = new AbortController();
+      const first = create("Cancelled", cancel.signal);
+      await entered.promise;
+      // A second call can already be waiting when the first one is cancelled.
+      const queued = phase === "startup" ? create("Keep") : undefined;
+      cancel.abort();
+      await expect(first).rejects.toThrow();
+      ready.resolve();
+      expect((await (queued ?? create("Keep"))).isError).not.toBe(true);
+      expect(fixture.store.registered().map((p) => p.name)).toEqual(["Keep"]);
+    } finally {
+      ready.resolve();
+      await client.close();
+      await server.stop(true);
+      await fixture.close();
+    }
+  },
+);
 
 test("MCP transcription status retains the legacy job shape through successful and failed shared jobs", async () => {
   const fixture = await projectFixture();
