@@ -767,6 +767,52 @@ test("author undo refuses queued presses when another owner edit advances histor
   ).toHaveText("An edit from the other tab");
 });
 
+test("queued Redo cannot reverse an Undo made in another window after the keypress", async ({
+  page,
+  request,
+}) => {
+  const { project, read } = await rippleProject(request);
+  const api = `/api/cutroom/projects/${project.id}`;
+  for (const change of [
+    { type: "setClip", clipId: "last", text: "New ending" },
+    { type: "setMarker", frame: 30, name: "First cut" },
+  ]) {
+    const response = await request.post(`${api}/commands`, {
+      data: { expectedRevision: (await read()).revision, commands: [change] },
+    });
+    expect(response.ok()).toBe(true);
+  }
+  const undo = () => request.post(`${api}/history/undo`, { data: {} });
+  expect((await undo()).ok()).toBe(true);
+  await page.goto(`/#project/${project.id}`);
+  const ending = page.frameLocator("iframe[data-live]").locator("#last");
+  await expect(ending).toHaveText("New ending");
+
+  const sent = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const replies: number[] = [];
+  await page.route(`**${api}/history/redo`, async (route) => {
+    sent.resolve();
+    await release.promise;
+    const response = await route.fetch();
+    replies.push(response.status());
+    await route.fulfill({ response });
+  });
+  try {
+    await page.keyboard.press("Control+Shift+z");
+    await sent.promise;
+    await page.keyboard.press("Control+Shift+z");
+    // Both presses came before the other window undid the ending.
+    expect((await undo()).ok()).toBe(true);
+  } finally {
+    release.resolve();
+  }
+  await expect.poll(() => replies).toEqual([409, 409]);
+  await expect(ending).toHaveText("Last");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(ending).toHaveText("New ending");
+});
+
 test("author undo targets a saved timeline edit before history refreshes", async ({
   page,
   request,
