@@ -399,7 +399,7 @@ async function holdPictureHit(page: Page) {
   });
   return async (
     from: readonly [number, number],
-    to?: readonly [number, number],
+    to?: readonly [number, number] | "menu",
     releaseModifier?: "Shift",
   ) => {
     await page.mouse.move(...from);
@@ -408,15 +408,20 @@ async function holdPictureHit(page: Page) {
       page.locator('.edit-select-hover[data-outlined="badge"]'),
     ).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("hold-pick")));
-    await page.mouse.down();
-    if (to) await page.mouse.move(...to);
+    if (to === "menu") {
+      await page.mouse.down({ button: "right" });
+      await page.mouse.up({ button: "right" });
+    } else {
+      await page.mouse.down();
+      if (to) await page.mouse.move(...to);
+    }
     const root = page.locator("html");
     await expect(root).toHaveAttribute("data-held-pick", /.+/);
     const id = await root.getAttribute("data-requested-pick");
     if (!id) throw new Error("Expected a hit request for the press");
     await expect(root).toHaveAttribute("data-held-pick", id);
     if (releaseModifier) await page.keyboard.down(releaseModifier);
-    await page.mouse.up();
+    if (to !== "menu") await page.mouse.up();
     if (releaseModifier) await page.keyboard.up(releaseModifier);
     await expect(root).toHaveAttribute("data-held-pick", id);
 
@@ -631,6 +636,43 @@ test("a quick drag released before the pick moves the pressed clip once", async 
     .poll(() => drawn("badge"))
     .toMatchObject({ left: 280, top: 150 });
   expect(commands).toHaveLength(1);
+});
+
+test("a picture menu cannot replace a newer selection or lift it through a locked title", async ({
+  page,
+  request,
+}) => {
+  const hold = await holdPictureHit(page);
+  const { at, selected } = await open(
+    page,
+    request,
+    composition.replace("#shot{inset:0;", "#shot{inset:0 0 0 150px;"),
+  );
+  const menu = page.getByRole("menu", { name: "Clip" });
+  const lift = menu.getByRole("menuitem", { name: /^Lift/ });
+  const release = await hold(at(240, 125), "menu");
+  await page.mouse.click(...at(50, 315));
+  await expect(selected).toHaveText("Slide");
+  await release();
+  await waitFrames(page);
+  await expect(menu).toBeHidden();
+  await expect(selected).toHaveText("Slide");
+
+  await page.getByRole("button", { name: "Lock V2", exact: true }).click();
+  // Blank picture, then a locked title over blank picture. Keep Slide selected in both cases.
+  for (const x of [30, 100]) {
+    await page.mouse.click(...at(x, 125), { button: "right" });
+    await expect(menu).toBeVisible();
+    await expect(lift).toHaveCount(0);
+    await expect(selected).toHaveText("Slide");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  }
+
+  // The right side of the same locked title covers a selectable shot.
+  await page.mouse.click(...at(175, 125), { button: "right" });
+  await expect(lift).toBeEnabled();
+  await expect(selected).toHaveText("Shot");
 });
 
 test("a click still selects when the pick arrives after pointer-up", async ({

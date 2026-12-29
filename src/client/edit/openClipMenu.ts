@@ -10,6 +10,7 @@ import { ApiError, api, json } from "../api";
 import { freezeAt } from "./keys";
 import { beatsIn } from "../../shared/timeline/beats";
 import { editBeats, useBeats } from "./beats";
+import { emptySelection } from "../timeline/selection";
 import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
 import {
@@ -184,17 +185,18 @@ function mediaRow(composition: string, clip: Clip | undefined) {
 }
 
 /**
- * Opens the clip menu for the selection as it stands. `clicked` is the clip a right-click landed
- * on, already selected; without one, as from the menu key, the first selected clip stands in.
+ * Omit `clicked` for the current selection, as with the menu key. A right-click on the picture
+ * passes the clip it selected or null for empty space, which leaves the selection alone.
  */
 export function openClipMenu(
   event: Parameters<typeof openContextMenu>[0],
   projectId: string,
   anchor: Parameters<typeof openContextMenu>[3],
-  clicked?: Clip,
+  clicked?: Clip | null,
 ) {
-  const { view, selection, keyframeRows } = useTimeline.getState();
+  const { view, selection: current, keyframeRows } = useTimeline.getState();
   if (!view) return;
+  const selection = clicked === null ? emptySelection : current;
   // The menu acts on the whole clip, so a part of it is let go.
   const { part, ...clips } = selection;
   if (part) useTimeline.setState({ selection: clips });
@@ -257,7 +259,7 @@ export function openClipMenu(
               : [];
           },
         ),
-      clicked,
+      clicked: clicked ?? undefined,
       keyframeRows,
       onAddVersion: addClipVersion,
       onBackground: (clips, remove) =>

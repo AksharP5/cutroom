@@ -414,7 +414,7 @@ function installPreviewBridge(
         name === "data-hf-upcoming" ||
         (element instanceof HTMLMediaElement && name === "preload") ||
         element.matches(
-          "[data-cutroom-video-hold], [data-cutroom-edit-frame]",
+          "[data-cutroom-video-hold], [data-cutroom-edit-frame], [data-hf-color-grading-canvas]",
         ) ||
         (element.matches("hf-audio-group[data-cutroom-track]") &&
           name === "data-volume")

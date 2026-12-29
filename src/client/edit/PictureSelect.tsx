@@ -459,6 +459,7 @@ export function PictureSelect({
   const handlePress = useRef(false);
   const hoverOutline = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
+  const menuRequest = useRef(0);
   const hover = useRef<Hover>({
     over: false,
     x: 0,
@@ -1098,6 +1099,7 @@ export function PictureSelect({
   // Esc cancels a drag before any other shortcut hears it. Modifiers redraw a stationary drag.
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (event.type === "keydown") menuRequest.current++;
       const current = press.current;
       // Alt steps a click down the stack, so a resting pointer shows the clip it would reach.
       if (!current && hover.current.cycle !== event.altKey) {
@@ -1149,12 +1151,14 @@ export function PictureSelect({
       act(current);
     };
     const blur = () => {
+      menuRequest.current++;
       endShape(true);
       end(true);
       endNudge(false);
     };
     // Timeline presses keep focus where it was. The arrows go back to the playhead anyway.
     const leave = (event: PointerEvent) => {
+      menuRequest.current++;
       if (press.current?.released) end(true);
       const element = surface.current;
       if (
@@ -1550,9 +1554,10 @@ export function PictureSelect({
           );
           return;
         }
-        // A right-click picks the clip drawn under it first, once the preview says which, and
-        // keeps the selection when nothing is.
+        // A later press can choose another clip before the preview answers this one.
         event.preventDefault();
+        const request = ++menuRequest.current;
+        const before = useTimeline.getState();
         const point = {
           button: event.button,
           clientX: event.clientX,
@@ -1561,7 +1566,16 @@ export function PictureSelect({
         };
         const open = (hits: readonly PictureHit[]) => {
           const { view, selection } = useTimeline.getState();
-          if (!view) return;
+          if (
+            request !== menuRequest.current ||
+            !surface.isConnected ||
+            !latest.current.active ||
+            !view ||
+            selection !== before.selection ||
+            view.composition !== before.view?.composition ||
+            !sameValue(view.timeline, before.view.timeline)
+          )
+            return;
           const hit = pick(view.timeline, hits, false);
           if (hit?.clipId === NO_CLIP) pickPart(hit);
           else if (hit && !selection.ids.has(hit.clipId)) select(hit, false);
@@ -1569,13 +1583,17 @@ export function PictureSelect({
             point,
             projectId,
             surface,
-            view.timeline.clips.find((item) => item.id === hit?.clipId),
+            view.timeline.clips.find((item) => item.id === hit?.clipId) ?? null,
           );
         };
         void hitPicture(
           (event.clientX - bounds.left) / scale.x,
           (event.clientY - bounds.top) / scale.y,
-        ).then(open, () => open([]));
+        ).then(
+          open,
+          // A replaced preview cannot tell us what was under the pointer.
+          () => {},
+        );
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && nudge.current) {

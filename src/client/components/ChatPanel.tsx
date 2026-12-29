@@ -123,6 +123,10 @@ const draftSchema = z.object({
     .default({}),
 });
 
+type Draft = z.infer<typeof draftSchema>;
+// A project can be reopened while its previous composer is still sending.
+const restoredComposers = new Map<string, (sent: Draft) => void>();
+
 const skillMentions = (text: string) =>
   new Set(text.match(/\$[\w:/.-]+/g)?.map((mention) => mention.slice(1)));
 
@@ -134,6 +138,15 @@ function readDraft(projectId: string) {
     return draftSchema.safeParse(value).data;
   } catch {
     return undefined;
+  }
+}
+
+function discardSavedDraft(projectId: string, expected: Draft | undefined) {
+  if (!expected || !sameValue(readDraft(projectId), expected)) return;
+  try {
+    localStorage.removeItem(`cutroom:draft:${projectId}`);
+  } catch {
+    /* A successful send still clears the open composer without storage. */
   }
 }
 
@@ -376,19 +389,26 @@ export function ChatPanel({
       setSkillChoices(Object.fromEntries(remaining));
   }, [draft, skillChoices]);
 
+  const currentDraft =
+    draft || attachments.length
+      ? { version: 1 as const, text: draft, attachments, skillChoices }
+      : undefined;
+  const clearRestoredDraft = useEffectEvent((sent: Draft) => {
+    if (!sameValue(sent, currentDraft)) return;
+    setDraft("");
+    setAttachments([]);
+  });
   const saveDraft = useEffectEvent(() => {
-    const value =
-      draft || attachments.length
-        ? { version: 1 as const, text: draft, attachments, skillChoices }
-        : undefined;
     // A second window may have saved a newer draft while this one was open.
-    if (sameValue(savedDraft.current, value)) return;
+    if (sameValue(savedDraft.current, currentDraft)) return;
     try {
-      const key = `cutroom:draft:${projectId}`;
-      if (value) localStorage.setItem(key, JSON.stringify(value));
-      else if (sameValue(readDraft(projectId), savedDraft.current))
-        localStorage.removeItem(key);
-      savedDraft.current = value;
+      if (currentDraft)
+        localStorage.setItem(
+          `cutroom:draft:${projectId}`,
+          JSON.stringify(currentDraft),
+        );
+      else discardSavedDraft(projectId, savedDraft.current);
+      savedDraft.current = currentDraft;
     } catch {
       /* Browser storage can be disabled; the open composer still works. */
     }
@@ -401,11 +421,13 @@ export function ChatPanel({
 
   useEffect(() => {
     window.addEventListener("pagehide", saveDraft);
+    if (restoredDraft) restoredComposers.set(projectId, clearRestoredDraft);
     return () => {
+      restoredComposers.delete(projectId);
       saveDraft();
       window.removeEventListener("pagehide", saveDraft);
     };
-  }, []);
+  }, [projectId, restoredDraft]);
 
   const loadSessions = useCallback(async () => {
     const request = ++listRequest.current;
@@ -795,6 +817,8 @@ export function ChatPanel({
       if (submission.stopped) return;
       if (sent.queued && linkedThread && view.current === openedView)
         setNotice({ message: "Queued in T3 Code", kind: "queued" });
+      discardSavedDraft(projectId, currentDraft);
+      if (currentDraft) restoredComposers.get(projectId)?.(currentDraft);
       setDraft((current) => (current === draft ? "" : current));
       setAttachments((current) =>
         current.filter((path) => !submittedAttachments.includes(path)),
