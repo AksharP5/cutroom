@@ -144,6 +144,7 @@ export const agentStatusSchema = z.enum([
 export type AgentStatus = z.infer<typeof agentStatusSchema>;
 
 export const AGENT_CONTEXT_LIMIT = 100_000;
+export const AGENT_ATTACHMENT_LIMIT = 30;
 
 export const agentTurnSchema = z
   .object({
@@ -152,7 +153,10 @@ export const agentTurnSchema = z
       .array(z.object({ name: z.string().min(1), path: z.string().optional() }))
       .max(30)
       .default([]),
-    attachments: z.array(agentAttachmentSchema).max(30).default([]),
+    attachments: z
+      .array(agentAttachmentSchema)
+      .max(AGENT_ATTACHMENT_LIMIT)
+      .default([]),
     context: z.string().max(AGENT_CONTEXT_LIMIT).optional(),
   })
   .refine(
@@ -162,7 +166,12 @@ export const agentTurnSchema = z
 export type AgentTurn = z.infer<typeof agentTurnSchema>;
 
 const queuedTurnsSchema = z.array(
-  z.object({ id: z.string(), turn: agentTurnSchema }),
+  z.object({
+    id: z.string(),
+    turn: agentTurnSchema,
+    /** Resolve the same notes again after Stop or a failed run, using their current frames. */
+    reviewNoteIds: z.array(z.string()).optional(),
+  }),
 );
 
 export const t3ThreadIdSchema = z

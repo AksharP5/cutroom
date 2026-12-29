@@ -40,7 +40,10 @@ import {
   environmentVersion,
 } from "../src/server/agents/environment";
 import { createProjectStore } from "../src/server/projects/store";
-import { createReviewService } from "../src/server/projects/review";
+import {
+  addAnnotation,
+  createReviewService,
+} from "../src/server/projects/review";
 
 const cleanup: Array<() => Promise<unknown> | void> = [];
 afterEach(async () => {
@@ -185,24 +188,23 @@ describe("agent conversations", () => {
       await setup(runtimeFactory);
     const frame = join(project.path, "marked-frame.png");
     await writeFile(frame, "synthetic frame");
-    const note = await review.add(
-      project,
-      { body: "Lift the headline", time: 1, compositionPath: "index.html" },
-      undefined,
-    );
+    const { value: note } = await addAnnotation(projects, project, {
+      kind: "comment",
+      body: "Lift the headline",
+      time: 1,
+      compositionPath: "index.html",
+      strokes: [],
+    });
     await review.attachFrame(project, note.id, frame);
     const { id } = await service.create({
       projectId: project.id,
       provider: "codex",
     });
-    const files = [
-      { path: join(project.path, "index.html") },
-      { path: frame, mimeType: "image/png" },
-    ];
+    const file = { path: join(project.path, "index.html") };
     await service.send(id, {
       text: "Work through my review notes.",
       skills: [],
-      attachments: files,
+      attachments: [file],
     });
     await idle(service, id);
     await service.dispose();
@@ -217,7 +219,7 @@ describe("agent conversations", () => {
       {
         role: "user",
         text: "Work through my review notes.",
-        attachments: files,
+        attachments: [file, { path: frame, mimeType: "image/png" }],
       },
     ]);
   });
@@ -342,7 +344,7 @@ describe("agent conversations", () => {
         };
       },
     };
-    const { project, service, review } = await setup(runtime);
+    const { project, projects, service, review } = await setup(runtime);
     const note = await review.add(
       project,
       { body: "Keep the blue card", time: 1, compositionPath: "index.html" },
@@ -391,15 +393,18 @@ describe("agent conversations", () => {
     await service.removeFollowUp(id, deleted.id);
     await service.queueFollowUp(id, turn("Third"));
     expect(service.get(id).messages.map(({ text }) => text)).toEqual(["First"]);
-    await review.add(
-      project,
-      {
+    const frame = join(project.path, "new-note.png");
+    await writeFile(frame, "synthetic frame");
+    for (const file of ["gone.png", "new-note.png", "new-note.png"]) {
+      const { value: added } = await addAnnotation(projects, project, {
+        kind: "comment",
         body: "New note after sending",
         time: 2,
         compositionPath: "index.html",
-      },
-      undefined,
-    );
+        strokes: [],
+      });
+      await review.attachFrame(project, added.id, join(project.path, file));
+    }
     first.resolve();
     await last.promise;
     await idle(service, id);
@@ -411,8 +416,92 @@ describe("agent conversations", () => {
     expect(observed[1]?.context).toContain(`[queued] ${note.id}`);
     expect(observed[1]?.context).toContain("New note after sending");
     expect(observed[1]?.context).toContain("Selected at frame 25");
-    expect(observed[1]?.attachments).toEqual([{ path: attachment }]);
+    expect(observed[1]?.attachments).toEqual([
+      { path: attachment },
+      { path: frame, mimeType: "image/png" },
+    ]);
+    expect(observed[2]?.attachments).toEqual([]);
+    expect(service.get(id).messages[1]?.attachments).toEqual(
+      observed[1]?.attachments,
+    );
     expect(service.get(id).queuedTurns).toEqual([]);
+  });
+
+  test("Resume rechecks queued screenshots after a failed send and restart", async () => {
+    const observed: AgentTurn[] = [];
+    const runtime: RuntimeFactory = {
+      ...factory(async () => {}),
+      create: () => ({
+        async send(turn) {
+          observed.push(turn);
+          if (observed.length === 1) throw new Error("Native turn failed.");
+        },
+        interrupt: async () => {},
+        dispose: () => {},
+      }),
+    };
+    const { project, projects, service, dataDir, review } =
+      await setup(runtime);
+    const { id } = await service.create({
+      projectId: project.id,
+      provider: "codex",
+    });
+    const manual = join(project.path, "frame.png");
+    const image = join(project.path, "notes", "frame.png");
+    const removed = join(project.path, "notes", "withdrawn.png");
+    await writeFile(manual, "Manually attached");
+    const capture = async (path: string) => {
+      const { value } = await addAnnotation(projects, project, {
+        kind: "comment",
+        body: "Check this shot",
+        time: 1,
+        compositionPath: "index.html",
+        strokes: [],
+      });
+      await Bun.write(path, "Captured frame");
+      await review.attachFrame(project, value.id, path);
+      return value.id;
+    };
+    await capture(image);
+    const withdrawn = await capture(removed);
+    await service.queueFollowUp(id, {
+      text: "Check the notes",
+      skills: [],
+      attachments: [{ path: manual }],
+    });
+    await service.resumeFollowUps(id);
+    await idle(service, id, "error");
+    await service.dispose();
+    expect(observed[0]?.attachments.map(({ path }) => path)).toEqual([
+      manual,
+      image,
+      removed,
+    ]);
+
+    await review.act(
+      project,
+      withdrawn,
+      { type: "withdraw", reason: "Changed my mind" },
+      { kind: "human" },
+    );
+    const reopened = await createAgentService({
+      projects,
+      dataDir,
+      review: createReviewService(projects),
+      runtimeFactory: runtime,
+    });
+    cleanup.push(() => reopened.dispose());
+    await reopened.resumeFollowUps(id);
+    await idle(reopened, id);
+    expect(observed[1]?.attachments.map(({ path }) => path)).toEqual([
+      manual,
+      image,
+    ]);
+    const messages = reopened
+      .get(id)
+      .messages.filter(({ role }) => role === "user");
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.attachments).toEqual(observed[1]?.attachments);
   });
 
   test("Stop during preparation preserves an unsent follow-up for explicit resume", async () => {

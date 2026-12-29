@@ -18,6 +18,7 @@ import {
 } from "@phosphor-icons/react";
 import { z } from "zod";
 import {
+  AGENT_ATTACHMENT_LIMIT,
   agentPermissionsSchema,
   agentProviderSchema,
   agentCapabilitiesSchema,
@@ -244,7 +245,6 @@ export function ChatPanel({
   project,
   visible,
   getContext,
-  getReviewAttachments,
   onSent,
   prompt,
   onPromptConsumed,
@@ -256,7 +256,6 @@ export function ChatPanel({
   project: Pick<Project, "id" | "path">;
   visible: boolean;
   getContext: () => Promise<string>;
-  getReviewAttachments: () => Promise<string[]>;
   onSent: () => void;
   prompt: string | null;
   onPromptConsumed: () => void;
@@ -737,6 +736,10 @@ export function ChatPanel({
 
   async function send(sendNotes = false) {
     if (!sendAvailable || (!sendNotes && !canSend)) return;
+    if (attachments.length > AGENT_ATTACHMENT_LIMIT) {
+      setError(`Attach up to ${AGENT_ATTACHMENT_LIMIT} files per message.`);
+      return;
+    }
     const openedView = view.current;
     const text =
       sendNotes && !draft.trim() ? "Work through my review notes." : draft;
@@ -765,13 +768,6 @@ export function ChatPanel({
       if (submission.stopped) return;
       await waitForNoteCaptures(projectId);
       if (submission.stopped) return;
-      const files = [
-        ...new Set([
-          ...submittedAttachments,
-          ...(await getReviewAttachments()),
-        ]),
-      ].slice(0, 30);
-      if (submission.stopped) return;
       let active = session;
       if (!active || (!linkedThread && active.provider !== provider)) {
         active = await api(
@@ -791,7 +787,7 @@ export function ChatPanel({
         {
           text,
           skills,
-          attachments: files.map((path) => ({ path })),
+          attachments: draftFiles,
           context,
         },
       );
@@ -1364,8 +1360,14 @@ export function ChatPanel({
               <button
                 className="icon-button"
                 aria-label="Attach a file"
-                data-tip="Attach a file"
-                disabled={unavailable}
+                data-tip={
+                  attachments.length >= AGENT_ATTACHMENT_LIMIT
+                    ? `Up to ${AGENT_ATTACHMENT_LIMIT} files per message`
+                    : "Attach a file"
+                }
+                disabled={
+                  unavailable || attachments.length >= AGENT_ATTACHMENT_LIMIT
+                }
                 onClick={() =>
                   void pickAttachment()
                     .then((path) => {

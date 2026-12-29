@@ -1355,17 +1355,6 @@ export function App() {
                 project={project}
                 visible={chatVisible}
                 getContext={getContext}
-                getReviewAttachments={async () => {
-                  const notebook = await api(
-                    `/projects/${project.id}/notebook`,
-                    NotebookSchema,
-                  );
-                  return notebook.items.flatMap((note) =>
-                    note.review.status === "open" && note.framePath
-                      ? [note.framePath]
-                      : [],
-                  );
-                }}
                 onSent={() =>
                   void refreshDocument().catch((error: unknown) =>
                     showToast(

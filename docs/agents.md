@@ -25,9 +25,11 @@ Use **Refresh agents** at the bottom of the chat list after installing a skill o
 
 ## Local context
 
-Use the paperclip to attach a file. Select an image thumbnail to inspect it before sending. Escape returns to the thumbnail. The × removes the attachment from the draft and leaves the file on disk.
+Use the paperclip to attach up to 30 files per message. Select an image thumbnail to inspect it before sending. Escape returns to the thumbnail. The × removes the attachment from the draft and leaves the file on disk.
 
-Each message carries a context block after your words: the project name and path, the playhead, the open composition and revision, the selected clips (id, name, kind, start and end in seconds), the In and Out marks as `range` when either is set, and a digest of review notes. Attached file paths follow, and frames captured for new review notes go as images. Files you attach from outside the project are copied into `.cutroom/attachments/` first.
+Each message includes the project name and path, playhead, open composition and revision, selected clips (id, name, kind, start and end in seconds), In and Out marks as `range` when either is set, and a digest of review notes. Attached file paths follow. Files from outside the project are copied into `.cutroom/attachments/` first.
+
+When a native agent starts a turn, Cutroom fills any remaining attachment slots with images from newly submitted review notes. Queued follow-ups pick up changes to those notes and skip withdrawn notes and missing screenshots. **Resume queue** checks the screenshots again. Older releases saved review screenshots as ordinary attachments. If you changed review notes after queuing a message in an older release, remove that follow-up and queue it again.
 
 Cutroom captures the selection when you send or queue a message. If the clip details exceed the context limit, the message includes the count and every selected ID. If the IDs alone are too long, `selectedElementIdsFile` points to a JSON array of IDs under the project's `.cutroom/attachments/`. Identical lists share one file. Use the revision in the message to check for later edits before acting on a selection.
 
