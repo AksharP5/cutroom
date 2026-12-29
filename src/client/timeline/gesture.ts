@@ -1089,7 +1089,7 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       if (frame === point.frame && gain === point.gain)
         return still("Move volume point", null);
       const moved = points.map((each, index) =>
-        index === intent.index ? { frame, gain } : each,
+        index === intent.index ? { ...each, frame, gain } : each,
       );
       return cachedEdit(
         `point:${frame}:${gain}`,

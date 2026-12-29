@@ -15,7 +15,7 @@ import {
 } from "@hyperframes/core/audio-automation";
 import type { HfAutomationLane } from "@hyperframes/core/audio-automation";
 import type { Clip, Fps } from "../../shared/timeline/schema";
-import { clipFades } from "../../shared/timeline/mix";
+import { clipFades, volumePointGain } from "../../shared/timeline/mix";
 import { CLIP_GAP, spanBox } from "./math";
 import type { Row } from "./math";
 
@@ -129,6 +129,19 @@ type Lane = HfAutomationLane | undefined;
 
 const laneAt = (fps: Fps, time: number, lane: Lane) =>
   lane ? sampleAutomationLane(lane, (time * fps.den) / fps.num) : 1;
+
+/** Inserting a point in a Hold leaves the rest of the gap held too. */
+export function volumePointAt(clip: Clip, fps: Fps, frame: number) {
+  const lane = volumeLane(clip);
+  if (!lane) return { frame, gain: 1 };
+  const t = (frame * fps.den) / fps.num;
+  const prior = lane.points.findLastIndex((point) => point.t <= t);
+  return {
+    frame,
+    gain: volumePointGain(sampleAutomationLane(lane, t)),
+    ...(lane.points[prior]?.ease === "hold" && { shapeFrom: prior }),
+  };
+}
 
 /** Core's linear fade ramps from already clamped fades, so a waveform column allocates nothing. */
 function fadeAt(clip: Clip, time: number, { fadeIn, fadeOut }: Fades) {
@@ -275,34 +288,69 @@ export function drawnPoints(clip: Clip, fps: Fps, body: number) {
       const frame = (point.t * fps.num) / fps.den;
       return {
         at: (frame / clip.duration) * 100,
-        level: envelopeHeight(clip, fps, frame, body, lane, fades),
+        level: drawn(
+          clip.volume ?? 1,
+          point.v,
+          fadeAt(clip, frame, fades),
+          body,
+        ),
         hidden: frame > clip.duration,
       };
     }) ?? []
   );
 }
 
-/** Draw native automation and fades at the clip's gain level, in a body of this height. */
-export function fadePath(clip: Clip, fps: Fps, body: number) {
+/** Draw and hit-test the same gain line. A held level jumps vertically at the next point. */
+export function gainCurve(
+  clip: Clip,
+  fps: Fps,
+  body: number,
+  width = 100,
+  height = 100,
+) {
   const fades = clipFades(clip);
   const lane = volumeLane(clip);
-  const framesPerSecond = fps.num / fps.den;
-  const times = [
-    ...new Set([
-      ...(lane
-        ? Array.from({ length: 33 }, (_, index) => (clip.duration * index) / 32)
-        : [0, clip.duration]),
-      fades.fadeIn,
-      clip.duration - fades.fadeOut,
-      ...(lane?.points.map((point) => point.t * framesPerSecond) ?? []),
-    ]),
-  ]
-    .filter((time) => time >= 0 && time <= clip.duration)
-    .sort((a, b) => a - b);
-  return times
-    .map((time, index) => {
-      return `${index ? "L" : "M"}${((time / clip.duration) * 100).toFixed(2)},${envelopeHeight(clip, fps, time, body, lane, fades).toFixed(2)}`;
-    })
+  const times = new Set([
+    0,
+    clip.duration,
+    fades.fadeIn,
+    clip.duration - fades.fadeOut,
+  ]);
+  if (lane) {
+    for (let i = 1; i < 32; i++) times.add((clip.duration * i) / 32);
+    for (const point of lane.points) {
+      const frame = (point.t * fps.num) / fps.den;
+      if (frame > clip.duration) break;
+      times.add(frame);
+    }
+  }
+  const curve: { x: number; y: number }[] = [];
+  const yAt = (value: number, fade: number) =>
+    (drawn(clip.volume ?? 1, value, fade, body) / 100) * height;
+  let index = 0;
+  for (const frame of [...times].sort((a, b) => a - b)) {
+    const x = (frame / clip.duration) * width;
+    const fade = fadeAt(clip, frame, fades);
+    const point = lane?.points[index];
+    if (lane && point && (point.t * fps.num) / fps.den === frame) {
+      const previous = lane.points[index - 1];
+      if (previous?.ease === "hold" && previous.v !== point.v)
+        curve.push({ x, y: yAt(previous.v, fade) });
+      curve.push({ x, y: yAt(point.v, fade) });
+      index++;
+    } else {
+      curve.push({ x, y: yAt(laneAt(fps, frame, lane), fade) });
+    }
+  }
+  return curve;
+}
+
+export function fadePath(clip: Clip, fps: Fps, body: number) {
+  return gainCurve(clip, fps, body)
+    .map(
+      ({ x, y }, index) =>
+        `${index ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)}`,
+    )
     .join(" ");
 }
 

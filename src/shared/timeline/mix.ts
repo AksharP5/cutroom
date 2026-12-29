@@ -14,7 +14,8 @@ import type { HfAutomationLane } from "@hyperframes/core/audio-automation";
 import { clampFadesToDuration } from "@hyperframes/core/audio-fade";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { TimelineError } from "./errors.ts";
-import type { Clip, Fps } from "./schema.ts";
+import type { z } from "zod";
+import type { Clip, Fps, VolumePointSchema } from "./schema.ts";
 
 export const CUTROOM_AUDIO_GROUP_PREFIX = "cutroom-bus-";
 
@@ -352,10 +353,7 @@ export function joinAutomation(
 }
 
 /** A point on a clip's volume lane: clip-local frames, and linear gain on top of the clip's gain. */
-export interface VolumePoint {
-  frame: number;
-  gain: number;
-}
+export type VolumePoint = z.infer<typeof VolumePointSchema>;
 
 /** A volume point's gain to six places, without rounding +12 dB above its limit. */
 export const volumePointGain = (gain: number) =>
@@ -364,6 +362,18 @@ export const volumePointGain = (gain: number) =>
 /** A clip's gain moved by a ratio, up to +12 dB. A silent clip stays silent. */
 export const shiftGain = (volume: number | null, ratio: number) =>
   Math.min(MAX_AUDIO_GAIN, (volume ?? 1) * ratio);
+
+/** Keep both keys when a cut or a tight bend puts two levels on one rounded tick. */
+function volumeFrame(points: readonly LanePoint[], index: number, fps: Fps) {
+  const time = points[index]!.t;
+  const frame = automationFrame(time, fps);
+  const previous = points[index - 1];
+  const next = points[index + 1];
+  return (previous && automationFrame(previous.t, fps) === frame) ||
+    (next && automationFrame(next.t, fps) === frame)
+    ? (time * fps.num) / fps.den
+    : frame;
+}
 
 /** The clip's volume lane as points, or null when it has none. */
 export function volumePoints(
@@ -375,16 +385,22 @@ export function volumePoints(
     (entry) => entry.target === VOLUME_TARGET,
   );
   return (
-    lane?.points.map((point) => ({
-      frame: automationFrame(point.t, fps),
-      gain: volumePointGain(point.v),
-    })) ?? null
+    lane?.points.map((point, index) => {
+      const frame = volumeFrame(lane.points, index, fps);
+      const gain = volumePointGain(point.v);
+      // Both the editor and agents write back the full lane when changing one point.
+      const keep =
+        isBentSegment(point) ||
+        frameSeconds(frame, fps) !== point.t ||
+        gain !== point.v;
+      return keep ? { frame, gain, shapeFrom: index } : { frame, gain };
+    }) ?? null
   );
 }
 
 /**
- * Automation with its volume lane replaced by straight runs between these points. Effect lanes
- * stay; no points removes the volume lane, and with it automation that holds nothing else.
+ * Replace the volume lane, leaving effects and speed intact. A plain frame and gain start a
+ * straight run. Point edits can keep the original shape and precision through shapeFrom.
  */
 export function withVolumePoints(
   automation: string | null,
@@ -394,10 +410,33 @@ export function withVolumePoints(
   const parsed = automation
     ? parseAutomation(automation)
     : { version: HF_AUDIO_AUTOMATION_VERSION, lanes: [] };
-  const timed = points
-    .map((point) => ({ t: frameSeconds(point.frame, fps), v: point.gain }))
-    .sort((a, b) => a.t - b.t);
-  if (timed.some((point, index) => index && point.t === timed[index - 1]!.t))
+  const source = parsed.lanes.find(
+    (lane) => lane.target === VOLUME_TARGET,
+  )?.points;
+  const ordered = points.toSorted((a, b) => a.frame - b.frame);
+  const timed = ordered.map(({ frame, gain, shapeFrom }) => {
+    const t = frameSeconds(frame, fps);
+    if (shapeFrom === undefined) return { t, v: gain };
+    const prior = source?.[shapeFrom];
+    if (!source || !prior)
+      throw new TimelineError(
+        "unsupported",
+        "The volume point to copy is missing.",
+      );
+    return {
+      ...prior,
+      t: volumeFrame(source, shapeFrom, fps) === frame ? prior.t : t,
+      v: volumePointGain(prior.v) === gain ? prior.v : gain,
+    };
+  });
+  if (
+    timed.some(
+      (point, index) =>
+        index &&
+        (point.t <= timed[index - 1]!.t ||
+          ordered[index]!.frame === ordered[index - 1]!.frame),
+    )
+  )
     throw new TimelineError(
       "unsupported",
       "Two volume points share a frame. Give each its own frame.",

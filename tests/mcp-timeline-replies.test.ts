@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parseAutomation } from "@hyperframes/core/audio-automation";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,6 +12,7 @@ import { MediaListSchema } from "../src/shared/project";
 import {
   CommandSchema,
   TimelineViewSchema,
+  VolumePointSchema,
 } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 import { addStarterClips } from "./starter-clips";
@@ -904,6 +906,52 @@ test("a project of about a hundred clips keeps detailed reads and compresses uni
     expect(edit.changes.clips.shifted).toEqual([
       { by: -30, ids: Array.from({ length: 99 }, (_, i) => `shot-${i + 1}`) },
     ]);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("an agent can change one volume point without fading in an earlier mute", async () => {
+  const mcp = await connect();
+  try {
+    const volume = [
+      { t: 0, v: 0, ease: "hold" },
+      { t: 1.001012, v: 1 },
+      { t: 1.5, v: 1 },
+    ] as const;
+    const lane = JSON.stringify({
+      version: 1,
+      lanes: [{ target: "volume", points: volume }],
+    });
+    const file = join(mcp.project.path, "index.html");
+    await writeFile(
+      file,
+      `<main data-composition-id="main" data-duration="2" data-fps="30000/1001"><audio id="take" src="voice.wav" data-start="0" data-track-index="0" data-duration="2" data-automation='${lane}'></audio></main>`,
+    );
+    const { revision, timeline } = z
+      .object({
+        revision: z.string(),
+        timeline: z.object({
+          clips: z.array(
+            z.object({
+              automation: z.object({ volume: z.array(VolumePointSchema) }),
+            }),
+          ),
+        }),
+      })
+      .parse(await mcp.result("timeline_read", { replyFormat: "compact" }));
+    const automation = timeline.clips[0]!.automation;
+    automation.volume[2]!.gain = 0.25;
+    await mcp.result("timeline_edit", {
+      expectedRevision: revision,
+      commands: [{ type: "setClip", clipId: "take", automation }],
+    });
+    const saved = TimelineViewSchema.parse(
+      await (await mcp.request(`/projects/${mcp.project.id}/timeline`)).json(),
+    );
+    const points = parseAutomation(saved.timeline.clips[0]!.automation!)
+      .lanes[0]!.points;
+    expect(points).toEqual([volume[0], volume[1], { t: 1.5, v: 0.25 }]);
   } finally {
     await mcp.close();
   }
