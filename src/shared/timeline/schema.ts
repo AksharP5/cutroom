@@ -1524,6 +1524,29 @@ export const CommandSchema = z.discriminatedUnion("type", [
     .describe("Retime one keyframe, keeping its value and ease."),
   z
     .object({
+      type: z.literal("moveKeyframes"),
+      clipId,
+      property: z.enum(KEYFRAME_PROPERTIES),
+      frames: z
+        .array(keyframeFrame)
+        .min(2)
+        .max(MAX_KEYFRAMES)
+        .refine(
+          (frames) => new Set(frames).size === frames.length,
+          "Give each keyframe once.",
+        ),
+      by: z.number().int(),
+    })
+    .refine(
+      ({ frames, by }) =>
+        frames.every((frame) => keyframeFrame.safeParse(frame + by).success),
+      "A keyframe would move past the allowed range.",
+    )
+    .describe(
+      "Move several keyframes of one property together by a signed number of frames. Give their original clip-local frames. Each destination must be in the clip and clear of keyframes that stay.",
+    ),
+  z
+    .object({
       type: z.literal("recordMove"),
       clipId,
       points: z

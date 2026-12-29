@@ -769,9 +769,10 @@ Three commands edit single keyframes, each one undo step:
 { "type": "setKeyframe", "clipId": "logo", "property": "scale", "frame": 0, "value": { "x": 0.8, "y": 0.8 }, "ease": "ease-out" }
 { "type": "removeKeyframe", "clipId": "logo", "property": "scale", "frame": 0 }
 { "type": "moveKeyframe", "clipId": "logo", "property": "scale", "frame": 0, "to": 12 }
+{ "type": "moveKeyframes", "clipId": "logo", "property": "scale", "frames": [0, 12, 24], "by": 12 }
 ```
 
-`setKeyframe` adds a keyframe or changes the one at that frame. What it leaves out of `value` keeps what the clip shows there, so `{ "property": "position", "frame": 30, "value": { "x": 80 } }` moves only X. The first keyframe replaces the static value, and `setClip` refuses a keyframed property. Removing the last keyframe leaves its value as the static value. `moveKeyframe` keeps the value and ease. Keyframes must lie inside the clip, one per frame per property. `setClip.keyframes` replaces all of a clip's tracks at once, and `null` clears them. Keyframing Scale or Rotation on a clip with a static Position keyframes Position too, at the same frame.
+`setKeyframe` adds a keyframe or changes the one at that frame. What it leaves out of `value` keeps what the clip shows there, so `{ "property": "position", "frame": 30, "value": { "x": 80 } }` moves only X. The first keyframe replaces the static value, and `setClip` refuses a keyframed property. Removing the last keyframe leaves its value as the static value. `moveKeyframe` keeps the value and ease. Use `moveKeyframes` to shift several keys of one property together. A positive `by` moves them later, a negative one earlier. A key can land on a frame another selected key leaves. Keyframes must lie inside the clip, one per frame per property. `setClip.keyframes` replaces all of a clip's tracks at once, and `null` clears them. Keyframing Scale or Rotation on a clip with a static Position keyframes Position too, at the same frame.
 
 `recordMove` moves a clip along a path, as recording a drag on the picture does:
 
