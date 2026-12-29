@@ -12,9 +12,8 @@ import {
 
 const playlists = new WeakMap<HTMLMediaElement, string>();
 
-export function playsProxyPlaylist(el: HTMLMediaElement): boolean {
-  const href = playlists.get(el);
-  return href !== undefined && href === el.getAttribute("src");
+export function playsProxyPlaylist(el: HTMLMediaElement, src = el.getAttribute("src")): boolean {
+  return playlists.get(el) === src;
 }
 
 function withoutRetryFlag(href: string): string {

@@ -6146,6 +6146,8 @@ export function initSandboxRuntimeModular(): void {
         getCompositionDuration: () => getSafeTimelineDurationSeconds(state.capturedTimeline, 0),
         canonicalFps: state.canonicalFps,
       });
+      // The visibility pass still describes the old frame. Sync has the new source time.
+      for (const { el } of clips) showStillWhenDue(el, true);
     },
     commit: (time) => {
       applySeek(time);

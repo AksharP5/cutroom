@@ -837,6 +837,86 @@ test.afterAll(async () => {
   if (longRecording) await rm(await longRecording, { force: true });
 });
 
+async function longProxyProject(request: APIRequestContext, mediaStart = 0) {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Long recording",
+          width: 640,
+          height: 360,
+          duration: 240,
+        },
+      })
+    ).json(),
+  );
+  await copyFile(
+    await makeLongRecording(),
+    join(project.path, "recording.mp4"),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="240" data-fps="30">
+<video id="recording" src="recording.mp4" muted data-start="0" data-duration="${240 - mediaStart}" data-media-start="${mediaStart}" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>
+</main></body></html>`,
+  );
+  return project;
+}
+
+test("while the first video segment loads, only the latest seek replaces the opening picture", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const project = await longProxyProject(request, 0.166667);
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  const segment = Promise.withResolvers<void>();
+  const earlier = Promise.withResolvers<void>();
+  let waiting = false;
+  let earlierRequested = false;
+  await page.route(
+    (url) => url.searchParams.has("cutroom-piece"),
+    async (route) => {
+      waiting = true;
+      await segment.promise;
+      await route.continue();
+    },
+  );
+  await page.route(
+    (url) =>
+      Math.round(Number(url.searchParams.get("hf-proxy-still")) * 30) === 22,
+    async (route) => {
+      earlierRequested = true;
+      await earlier.promise;
+      await route.continue();
+    },
+  );
+  const stage = page.locator(".edit-stage");
+  const video = page.frameLocator("iframe[data-live]").locator("#recording");
+  try {
+    await page.goto(`/#project/${project.id}`);
+    await expect.poll(() => waiting).toBe(true);
+    await expect.poll(() => shownFrame(page, 16)).toBe(5);
+    await expect(stage).not.toHaveAttribute("data-preview-ready");
+    const opening = await video.getAttribute("poster");
+    await seekFrame(page, 17);
+    await expect.poll(() => earlierRequested).toBe(true);
+    await seekFrame(page, 41);
+    earlier.resolve();
+    await expect.poll(() => video.getAttribute("poster")).not.toBe(opening);
+    expect(await shownFrame(page, 16)).toBe(46);
+  } finally {
+    earlier.resolve();
+    segment.resolve();
+  }
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  await expect(video).not.toHaveAttribute("poster");
+  expect(await shownFrame(page, 16)).toBe(46);
+});
+
 /** Model Chromium presenting and returning the same stale frame after a seek settles. */
 function delayProxyPicture() {
   if (window === window.top) return;
@@ -904,28 +984,7 @@ for (const { pipeline, supersede } of [
     : `a long HEVC recording shows the frame under the playhead from its proxy's pieces before the proxy is finished, with the footage pipeline ${pipeline ? "on" : "off"}`;
   test(title, async ({ page, request }) => {
     test.setTimeout(150_000);
-    const project = ProjectSchema.parse(
-      await (
-        await request.post("/api/cutroom/projects", {
-          data: {
-            name: "Long recording",
-            width: 640,
-            height: 360,
-            duration: 240,
-          },
-        })
-      ).json(),
-    );
-    await copyFile(
-      await makeLongRecording(),
-      join(project.path, "recording.mp4"),
-    );
-    await writeFile(
-      join(project.path, "index.html"),
-      `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body><main id="main" data-composition-id="main" data-width="640" data-height="360" data-duration="240" data-fps="30">
-<video id="recording" src="recording.mp4" muted data-start="0" data-duration="240" data-media-start="0" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>
-</main></body></html>`,
-    );
+    const project = await longProxyProject(request);
     const pieces: string[] = [];
     page.on("request", (sent) => {
       const piece = new URL(sent.url()).searchParams.get("cutroom-piece");
