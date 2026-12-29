@@ -479,6 +479,19 @@ test("a trash folder that is a link is neither counted nor emptied", async () =>
   expect(await present("elsewhere/keep.mp3")).toBe(true);
 });
 
+test("the removal warning counts every nested scene in a large project", async () => {
+  const additional = 1_002;
+  await Promise.all(
+    Array.from({ length: additional }, (_, i) =>
+      link(at("compositions/intro.html"), at(`compositions/take-${i}.html`)),
+    ),
+  );
+  const response = await post("remove", { path: "assets/my clip.mp4" });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ uses: additional + 3 });
+  expect(await readFile(at("assets/my clip.mp4"))).toEqual(VIDEO);
+});
+
 test("remove asks before taking a file the timeline still uses", async () => {
   const asked = await post("remove", { path: "assets/my clip.mp4" });
   expect(asked.status).toBe(409);

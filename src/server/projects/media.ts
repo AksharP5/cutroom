@@ -1,5 +1,5 @@
 import { readdir, stat } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 import { collectSubCompositionSrcs } from "@hyperframes/parsers/asset-resolution";
 import { inMediaTrash, localMediaPath } from "../../shared/media";
 import type { MediaClip, Project } from "../../shared/project";
@@ -42,17 +42,16 @@ export async function compositionFiles(
 ): Promise<string[]> {
   const sources: string[] = [];
   const ignored = new Set(["node_modules", "dist", "build"]);
-  const walk = async (directory: string) => {
+  const walk = async (prefix: string) => {
+    const directory = join(project.path, prefix);
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (entry.name.startsWith(".") || ignored.has(entry.name)) continue;
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) await walk(path);
+      if (entry.isDirectory()) await walk(`${prefix}${entry.name}/`);
       else if (entry.isFile() && /\.html?$/i.test(entry.name))
-        sources.push(relative(project.path, path));
-      if (sources.length > 1000) return;
+        sources.push(prefix + entry.name);
     }
   };
-  await walk(project.path);
+  await walk("");
   return sources;
 }
 
