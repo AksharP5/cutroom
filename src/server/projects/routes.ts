@@ -769,11 +769,20 @@ export function createProjectRoutes(
     if (c.req.header(AGENT_HEADER) !== undefined)
       throw new HttpError(409, "Agents must use the agent review route.");
     const project = await store.get(c.req.param("id"));
-    const action = parseInput(HumanReviewActionSchema, await c.req.json());
+    const { expectedReview, ...action } = parseInput(
+      HumanReviewActionSchema,
+      await c.req.json(),
+    );
     return c.json(
-      await reviews.act(project, c.req.param("itemId"), action, {
-        kind: "human",
-      }),
+      await reviews.act(
+        project,
+        c.req.param("itemId"),
+        action,
+        {
+          kind: "human",
+        },
+        expectedReview,
+      ),
     );
   });
   api.post("/projects/:id/review/:itemId/agent", async (c) => {
