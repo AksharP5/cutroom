@@ -2711,11 +2711,31 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       join(project.path, "index.html"),
       `<main data-composition-id="main" data-duration="7" data-fps="30"><audio id="voice" src="voice.wav" data-start="0" data-duration="7" data-track-index="0"></audio><audio id="music" src="music.wav" data-start="0" data-duration="7" data-track-index="1"></audio></main>`,
     );
+    let moveDuringMeasurement = true;
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       fetch: createMcpHttpHandler({
-        fetch: (url, init) => fixture.app.request(url, init),
+        fetch: async (url, init) => {
+          if (!moveDuringMeasurement || !url.includes("/audio/duck"))
+            return fixture.app.request(url, init);
+          moveDuringMeasurement = false;
+          // The editor tries a later start while the agent measures, then reverts it.
+          const path = `/projects/${project.id}`;
+          const before = TimelineViewSchema.parse(
+            await (await fixture.request(`${path}/timeline`)).json(),
+          );
+          const moved = await fixture.request(`${path}/commands`, "POST", {
+            expectedRevision: before.revision,
+            commands: [{ type: "move", clipIds: ["voice"], by: 30 }],
+          });
+          expect(moved.status).toBe(200);
+          const plan = await fixture.app.request(url, init);
+          expect(
+            (await fixture.request(`${path}/history/undo`, "POST")).status,
+          ).toBe(200);
+          return plan;
+        },
       }),
     });
     const client = new Client({ name: "audio-test", version: "1" });
@@ -2740,12 +2760,16 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
           ).json(),
         ).timeline;
       const initial = await timeline();
-      const ducked = reply.parse(
-        await client.callTool({
+      const duck = () =>
+        client.callTool({
           name: "audio_duck",
           arguments: { projectId: project.id, bed: "music" },
-        }),
-      ).structuredContent.result;
+        });
+      const stale = await duck();
+      expect(stale.isError).toBe(true);
+      expect(JSON.stringify(stale.content)).toContain("409");
+      expect(await timeline()).toEqual(initial);
+      const ducked = reply.parse(await duck()).structuredContent.result;
       expect(ducked.measured).toMatchObject({ voices: ["voice"], speech: 2 });
       const music = (await timeline()).clips.find(({ id }) => id === "music")!;
       const points = volumePoints(music.automation, initial.fps)!;

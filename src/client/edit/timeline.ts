@@ -466,11 +466,16 @@ export const useTimeline = create(() => ({
   reveal: null as (FrameRange & { quiet?: true }) | null,
 }));
 
+export const measurementChanged =
+  "The timeline changed during audio analysis. Try again.";
+
 /** An edit as the user made it: commands built once, from the view they saw. */
 interface Edit {
   projectId: string;
   composition: string;
   label: string;
+  /** A mix depends on clips it never changes, such as the voice over a music bed. */
+  measuredRevision?: string;
   /** Sent as they are, with every new piece named, so the server makes exactly what was shown. */
   commands: Command[];
   fps: Timeline["fps"];
@@ -1318,6 +1323,8 @@ function shown(projectId: string): TimelineView | null {
       frameSize: size,
     };
     if (
+      (edit.measuredRevision !== undefined &&
+        edit.measuredRevision !== view.revision) ||
       needsServerProjection(edit.commands) ||
       !sameRate(edit.fps, current.fps) ||
       anchorsChanged(edit.anchors, current, options)
@@ -1735,6 +1742,11 @@ async function send(edit: Edit) {
       confirmed.view.composition === edit.composition
         ? confirmed.view
         : await read(edit.projectId, undefined, true, edit.composition);
+    if (
+      edit.measuredRevision !== undefined &&
+      edit.measuredRevision !== base.revision
+    )
+      throw new TimelineError("unsupported", measurementChanged);
     // A cut at absolute frames only means the same cut while the clips it names are where the
     // user saw them; an agent may have moved them since, whether or not the revision is stale.
     if (!sameRate(edit.fps, base.timeline.fps))
@@ -2041,7 +2053,9 @@ export async function editTimeline(
   projectId: string,
   /** Named after the commands, falling back to `label`. `{ name }` names a whole command, such as Even out levels, whose commands are its details. */
   label: string | { name: string },
-  build: (timeline: Timeline) => CommandInput[],
+  build:
+    | ((timeline: Timeline) => CommandInput[])
+    | { commands: Command[]; revision: string },
   /** A mouse gesture keeps the timeline it was pressed on, even across server answers. */
   basis?: Timeline,
   /** Runs with the accepted optimistic edit, before another key can act on it. */
@@ -2077,7 +2091,17 @@ export async function editTimeline(
         "unsupported",
         "The frame rate changed. Make the edit again.",
       );
-    const input = z.array(CommandSchema).parse(build(from));
+    const measuredRevision =
+      typeof build === "function" ? undefined : build.revision;
+    if (
+      measuredRevision !== undefined &&
+      measuredRevision !== savedView()?.revision
+    )
+      throw new TimelineError("unsupported", measurementChanged);
+    const input =
+      typeof build === "function"
+        ? z.array(CommandSchema).parse(build(from))
+        : build.commands;
     if (!input.length) return false;
     builtCommands = input;
     let removed: RemovedClips = new Map();
@@ -2162,6 +2186,7 @@ export async function editTimeline(
           ? editLabel(commands, from, label, "history", view.size)
           : label.name,
       commands,
+      measuredRevision,
       fps: from.fps,
       uses: new Set(
         commands.flatMap((command) =>

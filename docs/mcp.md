@@ -395,6 +395,8 @@ Pass `clipIds` and `mode: "even"` to reduce loudness differences across up to 1,
 
 In even mode, each entry in `measured.clips` gives `clipId`, source LUFS `measured`, `samplePeak` in dBFS, `gainDb`, linear `volume` and resulting LUFS `reaches`. `measured.spread.before` and `.after` give the standard deviation of clip LUFS, excluding clips with no loudness reading.
 
+If another edit changes the timeline during an audio measurement, read the timeline again before retrying. A duck, carve, loudness or sync plan only applies to the revision it measured.
+
 For many clips, a duck, carve or loudness reply stays short: `measured` has `voiceCount` in place of `voices`, and `clipCount` with the `min` and `max` of `measured`, `reaches` and `volume` in place of `clips`. Read a clip's saved gain with `timeline_read`. `timeline_add_transitions` and `timeline_sync` shorten a long list of changes as `timeline_edit` does.
 
 With `path`, `audio_loudness` changes nothing and measures a saved export: `lufs` (integrated) and `truePeak` (dBTP). `path` is any video or WAV `export_list` returns, however long ago it was exported. `jobId` does the same for an export that finished in the last five minutes. To deliver a mix at a loudness, pass `loudness` to [`export_start`](#export).

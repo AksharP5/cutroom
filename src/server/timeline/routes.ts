@@ -1986,8 +1986,9 @@ export function createTimelineRoutes(
       c.req.query("composition") ?? "index.html",
     );
     const input = parseInput(DuckRequestSchema, await c.req.json());
-    const { parsed } = await read(project, composition);
-    return c.json(await duckPlan(project, composition, parsed.timeline, input));
+    const { parsed, revision } = await read(project, composition);
+    const plan = await duckPlan(project, composition, parsed.timeline, input);
+    return c.json({ ...plan, revision });
   });
   api.post("/projects/:id/audio/carve", async (c) => {
     const project = await store.get(c.req.param("id"));
@@ -1995,10 +1996,9 @@ export function createTimelineRoutes(
       c.req.query("composition") ?? "index.html",
     );
     const input = parseInput(CarveRequestSchema, await c.req.json());
-    const { parsed } = await read(project, composition);
-    return c.json(
-      await carvePlan(project, composition, parsed.timeline, input),
-    );
+    const { parsed, revision } = await read(project, composition);
+    const plan = await carvePlan(project, composition, parsed.timeline, input);
+    return c.json({ ...plan, revision });
   });
   api.post("/projects/:id/audio/loudness", async (c) => {
     const project = await store.get(c.req.param("id"));
@@ -2013,7 +2013,7 @@ export function createTimelineRoutes(
       parsed.timeline,
       input,
     );
-    return c.json(input.mode === "even" ? { ...plan, revision } : plan);
+    return c.json({ ...plan, revision });
   });
   // A clip's grade baked into a project LUT, for other clips or any editor that reads .cube files.
   api.post("/projects/:id/grade/lut", async (c) => {

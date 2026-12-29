@@ -14,6 +14,7 @@ import { clipMenuItems } from "./clipMenu";
 import { copyGrade, hasCopiedGrade, pasteGrade } from "./copyGrade";
 import {
   editTimeline,
+  measurementChanged,
   clipboardKind,
   stillOpen,
   useTimeline,
@@ -28,8 +29,7 @@ const PlanSchema = z.object({
   label: z.string(),
   commands: z.array(CommandSchema),
   notice: z.string().optional(),
-  /** The revision the plan was measured on; its moves are relative to it. */
-  revision: z.string().optional(),
+  revision: z.string(),
   /** The files a sync by sound lined up: the camera's, and every other. */
   camera: z.string().optional(),
   synced: z.array(z.object({ src: z.string() })).optional(),
@@ -62,14 +62,15 @@ async function measureBeds(
   const refusals: ApiError[] = [];
   for (const bed of beds) {
     try {
-      plans.push(
-        await measure(projectId, composition, kind, {
-          bed: bed.id,
-          ...(voices.length && {
-            voices: voices.map(({ id }) => id),
-          }),
+      const plan = await measure(projectId, composition, kind, {
+        bed: bed.id,
+        ...(voices.length && {
+          voices: voices.map(({ id }) => id),
         }),
-      );
+      });
+      if (plans[0] && plans[0].revision !== plan.revision)
+        throw new Error(measurementChanged);
+      plans.push(plan);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       refusals.push(error);
@@ -86,6 +87,7 @@ async function measureBeds(
       plans.length > 1
         ? `${kind === "duck" ? "Duck" : "Carve"} ${plans.length} clips under the voice`
         : first.label,
+    revision: first.revision,
     commands: plans.flatMap(({ commands }) => commands),
     ...(notices.size && { notice: [...notices].join(" ") }),
   };
@@ -108,20 +110,12 @@ async function applyPlan(
       dismiss();
       return;
     }
-    if (
-      plan.revision &&
-      plan.revision !== useTimeline.getState().view?.revision
-    ) {
-      dismiss();
-      showToast("The timeline changed while it was measured. Try again.");
-      return;
-    }
     // Several commands read as the plan's name, with each one in its details. One command says
     // what it did, such as the gain it set.
     const applied = await editTimeline(
       projectId,
       plan.commands.length > 1 ? { name: plan.label } : plan.label,
-      () => plan.commands,
+      plan,
     );
     dismiss();
     if (!applied || !plan.notice) return;
