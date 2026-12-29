@@ -133,19 +133,24 @@ test("a loop at 2x restarts at its source In point", () => {
   ).toEqual([28_800, 95_998, 28_800, 28_802, 28_800]);
 });
 
-test("a muted track and a track soloed out give zero gain", () => {
+test("scrubbing respects track mute, solo and a muted clip on the solo track", () => {
   const html = page(
     "30",
     [
       `<audio id="one" src="talk.wav" data-start="0" data-duration="4" data-track-index="1"></audio>`,
       `<audio id="two" src="talk.wav" data-start="0" data-duration="4" data-track-index="2"></audio>`,
+      `<audio id="quiet" src="talk.wav" muted data-start="4" data-duration="4" data-track-index="2"></audio>`,
     ].join(""),
   );
   const levels = (timeline: Timeline) =>
-    plan(timeline).map(({ clipId, gain }) => [clipId, gainAt(gain, 48_000)]);
+    plan(timeline).map(({ clipId, samples, gain }) => [
+      clipId,
+      gainAt(gain, samples.start + 48_000),
+    ]);
   expect(levels(edited(html, []).timeline)).toEqual([
     ["one", 1],
     ["two", 1],
+    ["quiet", 0],
   ]);
   expect(
     levels(
@@ -154,12 +159,14 @@ test("a muted track and a track soloed out give zero gain", () => {
   ).toEqual([
     ["one", 0],
     ["two", 1],
+    ["quiet", 0],
   ]);
   expect(
     levels(edited(html, [{ type: "setTrack", index: 2, solo: true }]).timeline),
   ).toEqual([
     ["one", 0],
     ["two", 1],
+    ["quiet", 0],
   ]);
 });
 
