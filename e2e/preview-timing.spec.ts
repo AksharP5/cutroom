@@ -556,6 +556,47 @@ test("the first razor on footage in a new project and its undo keep the preview 
   await expect(picture.locator("#card")).toHaveCSS("z-index", "auto");
 });
 
+test("the first seek after Undo reaches footage beyond the previous end", async ({
+  page,
+  request,
+}) => {
+  const { edit } = await fixture(request, page);
+  const original = await live(page);
+  const before = await token(page);
+  await edit(
+    [{ type: "removeRange", from: 120, to: 300, ripple: true }],
+    "Shorten",
+  );
+  await waitForPreview(page, { after: before, timing: true });
+  await expect
+    .poll(() => readRow(page, "Project", /^Undo/))
+    .toMatchObject({
+      label: "Undo Shorten",
+    });
+  const picture = page.locator("iframe[data-live]").contentFrame();
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() =>
+      picture
+        .locator("#v1")
+        .evaluate((video: HTMLVideoElement) => video.currentTime),
+    )
+    .toBeGreaterThan(0.1);
+  await page.keyboard.press("k");
+  await waitForPreview(page);
+
+  const short = await token(page);
+  await page.keyboard.press("Control+z");
+  await waitForPreview(page, { after: short, timing: true });
+  await seek(page, 230);
+  const target = (230 * 1001) / 30000;
+  const time = await picture
+    .locator("#v2")
+    .evaluate((video: HTMLVideoElement) => video.currentTime);
+  expect(Math.abs(time - target)).toBeLessThan(1001 / 30000);
+  expect(await live(page)).toBe(original);
+});
+
 test("paused timing keeps the document and matches fresh pictures at NTSC cuts, linked source-in/rate, titles, undo and redo", async ({
   page,
   request,
