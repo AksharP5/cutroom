@@ -3404,6 +3404,39 @@ test("markers follow music ripples only when there is no picture", () => {
   }
 });
 
+test("an editor retry cannot remove or rename a replacement marker", () => {
+  const marked = run(timeline([]), {
+    type: "setMarker",
+    frame: 29,
+    name: "Intro",
+  });
+  const { id } = marked.markers[0]!;
+  const remove = { type: "removeMarker", id } as const;
+  const rename = { type: "setMarker", id, name: "Opening" } as const;
+  const deletion = editAnchors(marked, run(marked, remove), [remove]);
+  const edit = editAnchors(marked, run(marked, rename), [rename]);
+  const replaced = run(marked, remove, {
+    type: "setMarker",
+    id,
+    frame: 240,
+    name: "Outro",
+  });
+  expect(anchorsChanged(deletion, replaced)).toBe(true);
+  expect(anchorsChanged(edit, replaced)).toBe(true);
+
+  const moved = run(marked, {
+    type: "setMarker",
+    id,
+    frame: 60,
+    note: "New note",
+  });
+  expect(anchorsChanged(deletion, moved)).toBe(true);
+  expect(anchorsChanged(edit, moved)).toBe(false);
+  expect(
+    anchorsChanged(deletion, run(marked, { type: "setMarker", frame: 120 })),
+  ).toBe(false);
+});
+
 test("setMarker on an existing marker changes only the fields it names", () => {
   const added = run(timeline([]), {
     type: "setMarker",

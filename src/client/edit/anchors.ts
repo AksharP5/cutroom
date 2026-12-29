@@ -10,6 +10,7 @@ import { groupClips } from "../../shared/timeline/tailShift";
 import type {
   Clip,
   CommandInput,
+  Marker,
   Timeline,
 } from "../../shared/timeline/schema";
 
@@ -103,6 +104,23 @@ function changesNeighborTiming(command: CommandInput) {
   );
 }
 
+type MarkerTarget = { marker: Marker; type: "setMarker" | "removeMarker" };
+
+export const markerChangedReason =
+  "This marker changed. Check it before trying again.";
+
+// An agent can remove a marker and give a new one the same ID. A rename can
+// follow its cue to a new frame, but deletion would discard every changed field.
+export function markerChanged(
+  timeline: Timeline,
+  { marker, type }: MarkerTarget,
+) {
+  const current = timeline.markers.find(({ id }) => id === marker.id);
+  return type === "removeMarker"
+    ? !sameValue(marker, current)
+    : current?.name !== marker.name;
+}
+
 /** Changed clips and the occupancy of overwrite destinations, including empty ranges. */
 export function editAnchors(
   before: Timeline,
@@ -110,9 +128,16 @@ export function editAnchors(
   commands: readonly CommandInput[],
 ) {
   const destinations: (Destination & { clips: Clip[] })[] = [];
+  const targetsOnRuler: { markers?: MarkerTarget[] } = {};
   // A no-op on the original clip can overwrite a newer value on retry.
   const targets = new Set(
     commands.flatMap((command) => {
+      if (command.type === "removeMarker" || command.type === "setMarker") {
+        const marker = before.markers.find(({ id }) => id === command.id);
+        if (marker)
+          (targetsOnRuler.markers ??= []).push({ marker, type: command.type });
+        return [];
+      }
       if ("clipId" in command && command.clipId) return [command.clipId];
       if ("clipIds" in command) return command.clipIds ?? [];
       if (
@@ -134,7 +159,7 @@ export function editAnchors(
     ? { before, commands, changed: new Map<string, Clip | undefined>() }
     : undefined;
   if (!rangeEdit && !targets.size && before.clips === after.clips)
-    return { clips: [], destinations };
+    return { clips: [], destinations, ...targetsOnRuler };
   const clips = new Map(after.clips.map((clip) => [clip.id, clip]));
   const placed: Clip[] = [];
   if (
@@ -187,6 +212,7 @@ export function editAnchors(
   return {
     clips: anchored,
     destinations,
+    ...targetsOnRuler,
     ...(rangeEdit && { rangeEdit }),
   };
 }
@@ -201,6 +227,8 @@ export function anchorsChanged(
   >,
 ) {
   const range = anchors.rangeEdit;
+  if (anchors.markers?.some((target) => markerChanged(timeline, target)))
+    return true;
   if (!range && !anchors.clips.length && !anchors.destinations.length)
     return false;
   // History reads can bring just a new marker in a fresh copy of the timeline.

@@ -28,6 +28,19 @@
   width: 100%;
   height: var(--size-field);
 }
+.marker-conflict {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  height: var(--size-field);
+  gap: var(--space-1);
+}
+.marker-conflict span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
 .marker-colors {
   display: flex;
   gap: var(--space-2);

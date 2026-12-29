@@ -68,6 +68,7 @@ import { FxRack } from "../edit/inspector/FxRack";
 import { Modal } from "../components/Modal";
 import { clipName } from "../../shared/timeline/labels";
 import { MarkerEditor } from "./MarkerEditor";
+import { markerChanged, markerChangedReason } from "../edit/anchors";
 import type { Marker, Track } from "../../shared/timeline/schema";
 import type { TimelineClock, TimelinePin, TimelineProps } from "./Timeline";
 import {
@@ -179,8 +180,15 @@ export function ProjectTimeline({
     marker: Marker;
     anchor: { x: number; y: number };
   } | null>(null);
+  const latestMarker =
+    editingMarker &&
+    view?.timeline.markers.find(({ id }) => id === editingMarker.marker.id);
+  useEffect(() => {
+    if (!latestMarker) setEditingMarker(null);
+  }, [latestMarker]);
   const viewSettings = useViewSettings();
   useEffect(() => {
+    setEditingMarker(null);
     if (composition) return openViewSettings(projectId, composition);
   }, [projectId, composition]);
   const mixerOpen = useWorkspace((state) => state.mixer);
@@ -740,10 +748,23 @@ export function ProjectTimeline({
       () => [{ type: "setTrack", index: track.index, kind: track.kind, role }],
     );
   };
-  const removeMarker = ({ id }: Marker) =>
-    editTimeline(projectId, "Remove marker", () => [
-      { type: "removeMarker", id },
-    ]);
+  const changeMarker = (
+    marker: Marker,
+    changes: Partial<Pick<Marker, "name" | "color">> | null,
+  ) =>
+    editTimeline(
+      projectId,
+      changes ? "Edit marker" : "Remove marker",
+      (timeline) => {
+        const type = changes ? "setMarker" : "removeMarker";
+        if (
+          view.composition !== useTimeline.getState().composition ||
+          markerChanged(timeline, { marker, type })
+        )
+          throw new Error(markerChangedReason);
+        return [{ type, id: marker.id, ...changes }];
+      },
+    );
   const densityName = (density: string) =>
     density[0]!.toUpperCase() + density.slice(1);
   /** A header's switches, the track density, and adding or removing a track. */
@@ -1100,7 +1121,10 @@ export function ProjectTimeline({
                       });
                     },
                   },
-                  { label: "Remove marker", run: () => removeMarker(marker) },
+                  {
+                    label: "Remove marker",
+                    run: () => changeMarker(marker, null),
+                  },
                 ]
               : [
                   { action: "markMarkerAdd" },
@@ -1129,36 +1153,19 @@ export function ProjectTimeline({
         onOpenMarker={(marker, anchor) => setEditingMarker({ marker, anchor })}
         onOpenClip={(clip) => void openClip(projectId, clip)}
       />
-      {editingMarker &&
-        view.timeline.markers.some(
-          ({ id }) => id === editingMarker.marker.id,
-        ) && (
-          <MarkerEditor
-            key={editingMarker.marker.id}
-            {...editingMarker}
-            onClose={() => setEditingMarker(null)}
-            onSave={(changes) =>
-              // Only the changed fields are sent, so an agent's newer edit to the others stays,
-              // even when it lands after this edit was made.
-              editTimeline(projectId, "Edit marker", (timeline) => {
-                if (
-                  !timeline.markers.some(
-                    ({ id }) => id === editingMarker.marker.id,
-                  )
-                )
-                  throw new Error("This marker was removed.");
-                return [
-                  {
-                    type: "setMarker",
-                    id: editingMarker.marker.id,
-                    ...changes,
-                  },
-                ];
-              })
-            }
-            onDelete={() => removeMarker(editingMarker.marker)}
-          />
-        )}
+      {editingMarker && latestMarker && (
+        <MarkerEditor
+          key={`${editingMarker.marker.id}:${editingMarker.marker.name}`}
+          {...editingMarker}
+          latestName={latestMarker.name}
+          onReload={() =>
+            setEditingMarker({ ...editingMarker, marker: latestMarker })
+          }
+          onClose={() => setEditingMarker(null)}
+          onSave={(changes) => changeMarker(editingMarker.marker, changes)}
+          onDelete={() => changeMarker(editingMarker.marker, null)}
+        />
+      )}
     </>
   );
 }

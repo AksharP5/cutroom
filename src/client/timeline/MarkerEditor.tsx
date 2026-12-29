@@ -15,12 +15,16 @@ const colors = [
 
 export function MarkerEditor({
   marker,
+  latestName,
+  onReload,
   anchor,
   onClose,
   onSave,
   onDelete,
 }: {
   marker: Marker;
+  latestName: string;
+  onReload(): void;
   anchor: { x: number; y: number };
   onClose(): void;
   /** Only the fields this editor changed; the rest stay as the marker now is. */
@@ -52,8 +56,10 @@ export function MarkerEditor({
     };
   }, []);
 
+  const renamed = !saving && latestName !== marker.name;
+
   async function save(remove = false) {
-    if (saving) return;
+    if (saving || renamed) return;
     if (!remove && name === marker.name && color === marker.color) {
       onClose();
       return;
@@ -109,37 +115,54 @@ export function MarkerEditor({
           id="marker-name"
           ref={field}
           value={name}
+          readOnly={renamed || saving}
           maxLength={500}
           onChange={(event) => setName(event.target.value)}
         />
-        <div className="marker-colors" role="group" aria-label="Marker colour">
-          {colors.map(([value, label, token]) => (
-            <button
-              key={value}
-              type="button"
-              aria-label={label}
-              data-tip={label}
-              aria-pressed={
-                color === value ||
-                (value === "blue" && color === "cyan") ||
-                (value === "pink" && color === "red")
-              }
-              style={{ "--marker": `var(${token})` }}
-              onClick={() => setColor(value)}
-            />
-          ))}
-        </div>
+        {renamed ? (
+          <div className="marker-conflict">
+            <span role="status" title={latestName}>
+              {latestName ? `Renamed to “${latestName}”` : "Name cleared"}
+            </span>
+            <button type="button" className="text-button" onClick={onReload}>
+              Load latest
+            </button>
+          </div>
+        ) : (
+          <div
+            className="marker-colors"
+            role="group"
+            aria-label="Marker colour"
+          >
+            {colors.map(([value, label, token]) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={label}
+                disabled={saving}
+                data-tip={label}
+                aria-pressed={
+                  color === value ||
+                  (value === "blue" && color === "cyan") ||
+                  (value === "pink" && color === "red")
+                }
+                style={{ "--marker": `var(${token})` }}
+                onClick={() => setColor(value)}
+              />
+            ))}
+          </div>
+        )}
         <div className="marker-editor-actions">
           <button
             type="button"
             className="icon-button"
             aria-label="Delete marker"
-            disabled={saving}
+            disabled={saving || renamed}
             onClick={() => void save(true)}
           >
             <Trash />
           </button>
-          <button className="secondary-button" disabled={saving}>
+          <button className="secondary-button" disabled={saving || renamed}>
             Save
           </button>
         </div>

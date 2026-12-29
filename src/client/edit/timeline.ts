@@ -62,6 +62,7 @@ import {
   anchorsChanged,
   editAnchors,
   keepUnchanged,
+  markerChangedReason,
   sameValue,
   undoOver,
 } from "./anchors";
@@ -1745,8 +1746,15 @@ async function send(edit: Edit) {
         composition: base.composition,
         frameSize: base.size,
       })
-    )
+    ) {
+      if (
+        edit.commands.some(
+          ({ type }) => type === "setMarker" || type === "removeMarker",
+        )
+      )
+        throw new TimelineError("unsupported", markerChangedReason);
       throw changed;
+    }
     try {
       let historyId: string | undefined;
       const request = json("POST", {

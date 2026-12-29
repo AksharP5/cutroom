@@ -321,6 +321,29 @@ test("marker names and token colours edit in place and remain readable through M
         color: "pink",
         note: "Agent moved this",
       });
+
+    await page.getByRole("button", { name: "Marker Renamed" }).dblclick();
+    const field = editor.getByLabel("Marker name", { exact: true });
+    await field.fill("My draft");
+    const renamed = await client.callTool({
+      name: "timeline_edit",
+      arguments: {
+        projectId: project.id,
+        expectedRevision: (await read()).revision,
+        commands: [{ type: "setMarker", id: "beat", name: "New cue" }],
+      },
+    });
+    expect(renamed.isError).not.toBe(true);
+    const loadLatest = editor.getByRole("button", { name: "Load latest" });
+    await expect(loadLatest).toBeVisible();
+    await expect(field).toHaveValue("My draft");
+    await expect(editor.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expect(
+      editor.getByRole("button", { name: "Delete marker" }),
+    ).toBeDisabled();
+    await loadLatest.click();
+    await expect(field).toHaveValue("New cue");
+    await expect(field).toBeFocused();
   } finally {
     await client.close();
   }
