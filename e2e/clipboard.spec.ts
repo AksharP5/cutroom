@@ -200,20 +200,32 @@ test("after End, each paste goes after the last clip and cuts nothing", async ({
       .toSorted((a, b) => a[0]! - b[0]!);
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
-  await timeline.locator('[data-clip="first"]').click();
-  await page.keyboard.press("Control+c");
-  await page.keyboard.press("End");
-  const original = [
+  const copy = Promise.withResolvers<void>();
+  await page.route("**/timeline/copy", async (route) => {
+    await copy.promise;
+    await route.continue();
+  });
+  try {
+    await timeline.locator('[data-clip="first"]').click();
+    await page.keyboard.press("Control+c");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Control+v");
+    await page.keyboard.press("Control+v");
+  } finally {
+    copy.resolve();
+  }
+  const twice = [
     [0, 30],
     [30, 90],
+    [120, 30],
+    [150, 30],
   ];
-  await page.keyboard.press("Control+v");
-  await expect.poll(spans).toEqual([...original, [120, 30]]);
-  await expect(timeline.locator("[data-clip]")).toHaveCount(3);
+  await expect.poll(spans).toEqual(twice);
+  await expect(timeline.locator("[data-clip]")).toHaveCount(4);
   await page.keyboard.press("Control+Shift+v");
-  await expect.poll(spans).toEqual([...original, [120, 30], [150, 30]]);
+  await expect.poll(spans).toEqual([...twice, [180, 30]]);
   await page.keyboard.press("Control+z");
-  await expect.poll(spans).toEqual([...original, [120, 30]]);
+  await expect.poll(spans).toEqual(twice);
 });
 
 test("Paste Insert explains how to leave a restricted clip out of the ripple", async ({

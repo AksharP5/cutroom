@@ -3039,7 +3039,15 @@ export function clipboardEdit(
       await edit(
         projectId,
         "Pasted clips",
-        () => [{ type: "paste", clipboardId: item.id, at, mode: action }],
+        // End follows the timeline, including earlier pastes queued behind the same copy.
+        (timeline) => [
+          {
+            type: "paste",
+            clipboardId: item.id,
+            at: afterEnd ? timeline.duration : at,
+            mode: action,
+          },
+        ],
         undefined,
         (timeline, _commands, origins) => {
           // The playhead stays at the end, so another paste goes after this one.
