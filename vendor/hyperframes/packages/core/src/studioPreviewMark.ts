@@ -1,4 +1,4 @@
-// Modified by Cutroom to mark a video painted before its cut.
+// Modified by Cutroom to mark early video frames and read preview metadata during playback.
 import { isWebKit } from "./runtime/mediaClock.js";
 
 export {
@@ -18,7 +18,12 @@ export const STUDIO_PREVIEW_CAPTURE_MODE = "capture";
 export const PREVIEW_FOR_ANOTHER_SITE_META = "hyperframes-preview-for-another-site";
 
 export function servedToAnotherSite(doc: Document): boolean {
-  return doc.querySelector(`meta[name="${PREVIEW_FOR_ANOTHER_SITE_META}"]`) !== null;
+  // Playback checks this on every message. The live collection also sees late marks
+  // without walking every clip in an unmarked document.
+  for (const meta of doc.getElementsByTagName("meta")) {
+    if (meta.matches(`[name="${PREVIEW_FOR_ANOTHER_SITE_META}"]`)) return true;
+  }
+  return false;
 }
 
 export function markedForStudio(doc: Document): boolean {
