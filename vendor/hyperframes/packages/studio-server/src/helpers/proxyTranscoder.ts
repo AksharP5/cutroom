@@ -1,5 +1,6 @@
 // Modified by Cutroom to release handoff protection once serveWhileOpen tracks the open stream and
-// name the AAC search method.
+// name the AAC search method. An indexed poster uses the same picture as export.
+import type { PreviewStill, StudioApiAdapter } from "../types.js";
 import { terminalText } from "@hyperframes/core/terminal-text";
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -1979,7 +1980,7 @@ interface StillJob {
 
 const stillsInFlight = new Map<string, StillJob>();
 
-/** One JPEG of the source at a time (to a tenth of a second), sized like the copy's box. A
+/** One JPEG of the source at the playhead, sized like the copy's box. A
  * caller's `signal` detaches that caller; once no caller is left, the still's ffmpeg is ended. */
 export const resolveStill = (...args: Parameters<typeof findStill>): Promise<string> =>
   findStill(...args).then(handOut);
@@ -1991,15 +1992,19 @@ async function findStill(
   box?: PreviewProxyBox,
   startUncachedStill: (make: () => Promise<string>) => Promise<string> = (make) => make(),
   signal?: AbortSignal,
+  select?: StudioApiAdapter["previewStill"],
 ): Promise<string> {
   signal?.throwIfAborted();
   const source = await canonicalizeProxySource(projectDir, absoluteSourcePath);
-  const at = Math.max(0, Math.floor(atSeconds * 10 + 1e-6) / 10);
+  const version = await sameVersion(source.sourcePath);
+  const at = Math.max(0, atSeconds);
+  const frame = await select?.(source.sourcePath, source.projectDir, at, signal);
+  signal?.throwIfAborted();
   const key = fastCopyKey(
     source.sourcePath,
-    await sameVersion(source.sourcePath),
+    version,
     PROXY_PARAMS_VERSION,
-    `still-${STILL_ENCODING}@${at}`,
+    `still-${STILL_ENCODING}@${frame ? `frame-${frame.ordinal}` : at}`,
     box,
   );
   const cachePath = join(source.projectDir, CACHE_DIR_NAME, `${key}${PROXY_STILL_EXTENSION}`);
@@ -2009,7 +2014,7 @@ async function findStill(
   if (!job) {
     const abandoned = new AbortController();
     const made = startUncachedStill(() =>
-      makeStill(source, at, box, cachePath, abandoned.signal),
+      makeStill(source, at, box, cachePath, abandoned.signal, frame),
     ).finally(() => forgetStill(cachePath, started));
     const started: StillJob = { made, waiters: 0, abandoned };
     stillsInFlight.set(cachePath, started);
@@ -2049,28 +2054,32 @@ async function makeStill(
   box: PreviewProxyBox | undefined,
   cachePath: string,
   signal: AbortSignal,
+  frame?: PreviewStill | null,
 ): Promise<string> {
   const ffmpegPath = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpegPath) throw new FfmpegUnavailableError();
   const metadata = await probeMediaMetadata(source.sourcePath);
   if (metadata.probeError === NOT_MEDIA) throw new ProxyTranscodeError(NOT_MEDIA, null, "");
-  if (metadata.durationSeconds !== undefined && at > metadata.durationSeconds) {
+  if (!frame && metadata.durationSeconds !== undefined && at > metadata.durationSeconds) {
     throw new StillPastEndError();
   }
   const toJpegMatrix = `colorspace=all=bt709:iall=bt709:ispace=${browserMatrixOf(metadata.color.colorSpace)}:space=bt470bg`;
-  const filter = `${await buildVideoFilter(ffmpegPath, source.sourcePath, metadata, false, box, undefined, signal)},${toJpegMatrix}`;
+  const filter = [
+    ...(frame?.filters ?? []),
+    await buildVideoFilter(ffmpegPath, source.sourcePath, metadata, false, box, undefined, signal),
+    toJpegMatrix,
+  ].join(",");
   mkdirWithinProject(source.projectDir, dirname(cachePath));
   const tempPath = join(dirname(cachePath), `.tmp-${randomUUID()}-${basename(cachePath)}`);
   try {
     const args = [
       "-y",
-      "-ss",
-      String(at),
+      ...(frame ? ["-copyts", ...frame.args] : ["-ss", String(at)]),
       ...mediaInputArgs(source.sourcePath),
       "-i",
       source.sourcePath,
       "-map",
-      "0:V:0",
+      frame ? `0:${frame.stream}` : "0:V:0",
     ];
     args.push("-frames:v", "1", "-vf", filter, "-pix_fmt", "yuvj420p", "-q:v", "3", tempPath);
     await spawnFfmpeg(ffmpegPath, args, TRANSCODE_STALL_MS, signal);

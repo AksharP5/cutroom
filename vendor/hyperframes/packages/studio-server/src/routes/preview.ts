@@ -1,4 +1,4 @@
-// Modified by Cutroom for other root entries, host playback copies and bodyless HEAD responses.
+// Modified by Cutroom for other entries, host playback copies, indexed stills and bodyless HEAD.
 import { responseBody } from "@hyperframes/core/failed-response";
 import { terminalFailure, terminalText } from "@hyperframes/core/terminal-text";
 import { referencedFontResponse } from "@hyperframes/share/referencedFont.mjs";
@@ -1421,7 +1421,16 @@ export function registerPreviewRoutes(
       }
       try {
         const inSlot = (make: () => Promise<string>) => runStillJob(make, c.req.raw.signal);
-        const ask = () => resolveStill(project.dir, file, at, proxyBox, inSlot, c.req.raw.signal);
+        const ask = () =>
+          resolveStill(
+            project.dir,
+            file,
+            at,
+            proxyBox,
+            inSlot,
+            c.req.raw.signal,
+            adapter.previewStill,
+          );
         const still = await ask().catch((err) =>
           err instanceof JobAbandonedError && !c.req.raw.signal.aborted
             ? ask()

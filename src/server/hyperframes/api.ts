@@ -128,6 +128,9 @@ import {
   captureCopies,
   drawFromCopies,
 } from "./captureCopies";
+import { pictureAt } from "../../shared/timeline/piece";
+import { sourcePictures } from "../media/pictureIndex";
+import { ordinalDecode } from "./pictureSelection";
 import { captureStill } from "./captureStill";
 import { timedCaptureMedia } from "./captureWorkload";
 import { measureLoudness } from "../timeline/audio";
@@ -1983,6 +1986,15 @@ export function createHyperframesApi(
       }));
     },
     resolveProject,
+    async previewStill(file, projectDir, seconds, signal) {
+      const source = await sourcePictures(file, { projectDir, signal });
+      if (!source) return null;
+      const frame = pictureAt(source.index, seconds);
+      if (frame === null) return null;
+      const ordinal = Number(frame);
+      const { args, filters } = ordinalDecode(source, [ordinal], 0);
+      return { ordinal, stream: source.stream, args, filters };
+    },
     async playbackCopy(project, path) {
       if (!media || !isMkvRecording(path)) return null;
       return media.playbackCopy(await store.get(project.id), path);

@@ -4401,16 +4401,23 @@ function installPreviewBridge(
    * that left the picture while they waited.
    */
   const askedPieces = new WeakMap<HTMLVideoElement, number>();
+  const showingStill = (video: HTMLVideoElement) =>
+    video.hasAttribute("data-hf-preview-still");
   const findUnmade = () => {
     for (const video of unmade)
       if (
         !video.isConnected ||
         video.preload === "none" ||
-        waitingFor(video) === null
+        (!showingStill(video) && waitingFor(video) === null)
       )
         unmade.delete(video);
     for (const video of document.querySelectorAll("video")) {
       if (video.preload === "none" || unmade.has(video)) continue;
+      if (showingStill(video)) {
+        unmade.add(video);
+        reportUnmade();
+        continue;
+      }
       const target = waitingFor(video);
       if (target === null) continue;
       const path = editingProxyPath(video);
@@ -4441,7 +4448,7 @@ function installPreviewBridge(
       );
     }
   };
-  for (const type of ["seeked", "loadeddata"])
+  for (const type of ["seeked", "loadeddata", "hf-preview-still-ended"])
     document.addEventListener(
       type,
       (event) => {
@@ -4449,8 +4456,9 @@ function installPreviewBridge(
         if (
           !(video instanceof HTMLVideoElement) ||
           !unmade.has(video) ||
+          showingStill(video) ||
           video.seeking ||
-          video.readyState < 2 ||
+          (video.readyState < 2 && type !== "hf-preview-still-ended") ||
           Math.abs(
             nativeTime.get!.call(video) -
               (asked.get(video)?.at ?? nativeTime.get!.call(video)),
@@ -5418,7 +5426,8 @@ function installPreviewBridge(
         asked.delete(event.target);
         const hold = holds.get(event.target);
         if (hold) hold.reloaded = true;
-        if (unmade.delete(event.target)) reportUnmade();
+        if (!showingStill(event.target) && unmade.delete(event.target))
+          reportUnmade();
       }
     },
     true,

@@ -765,6 +765,65 @@ async function makeHevcRecording(path: string, duration: number) {
   return path;
 }
 
+test("the temporary picture of a trimmed recording matches its first decoded frame", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Opening picture", width: 640, height: 360, duration: 2 },
+      })
+    ).json(),
+  );
+  await makeHevcRecording(join(project.path, "take.mkv"), 3);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><body style="margin:0">
+      <main data-composition-id="main" data-width="640" data-height="360" data-duration="2" data-fps="30">
+        <video id="take" muted src="take.mkv" data-start="0" data-duration="2" data-media-start="0.166667" data-track-index="0" style="width:100%;height:100%"></video>
+      </main></body></html>`,
+  );
+  let encoding = true;
+  await page.route(
+    (url) =>
+      url.searchParams.has("hf-proxy") &&
+      !url.searchParams.has("hf-proxy-still"),
+    (route) =>
+      encoding
+        ? route.fulfill({
+            status: 202,
+            headers: {
+              "access-control-allow-origin": "*",
+              "cache-control": "no-store",
+              "retry-after": "1",
+            },
+          })
+        : route.continue(),
+  );
+  await page.goto("/#project/" + project.id);
+  const video = page.frameLocator("iframe.edit-frame").locator("#take");
+  await expect(video).toHaveAttribute("poster", /.+/);
+  const stage = page.locator(".edit-stage");
+  await expect(page.locator("iframe[data-live]")).toHaveAttribute(
+    "data-standin",
+    "true",
+  );
+  await expect(stage).not.toHaveAttribute("data-preview-ready");
+  await expect.poll(() => shownFrame(page, 16)).toBe(5);
+  await seekFrame(page, 12);
+  await expect.poll(() => shownFrame(page, 16)).toBe(17);
+  encoding = false;
+  await expect(video).toHaveAttribute("src", /hf-proxy=h264/);
+  await expect(video).not.toHaveAttribute("poster");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await shownFrame(page, 16)).toBe(17);
+});
+
 /** Four minutes, made once for both pipeline settings. */
 let longRecording: Promise<string> | undefined;
 const makeLongRecording = () =>
