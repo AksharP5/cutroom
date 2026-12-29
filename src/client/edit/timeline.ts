@@ -2075,6 +2075,17 @@ export async function editTimeline(
       group.edit.commands.push(...commands);
       group.combined = repetition.commands.map((step, index) => {
         const previous = group.combined[index]!;
+        if (
+          step.type === "trim" &&
+          previous.type === "trim" &&
+          step.ripple &&
+          step.edge === "start"
+        ) {
+          // A ripple keeps the incoming edge in place, so each target
+          // measures another step from the same frame.
+          const clip = from.clips.find(({ id }) => id === step.clipId)!;
+          return { ...step, to: previous.to + (step.to - clip.start) };
+        }
         return step.type === "trim" || previous.type === "trim"
           ? step
           : { ...step, by: previous.by + step.by };
