@@ -1,6 +1,7 @@
 import { activeVersion, mediaVersions } from "../../shared/timeline/versions";
 import { constants } from "node:fs";
 import {
+  chmod,
   copyFile,
   mkdir,
   mkdtemp,
@@ -17,6 +18,7 @@ import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { runFfprobe } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { audioClockFilter } from "@hyperframes/parsers/media-streams";
+import { hasCode } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath, mediaKind, mediaName } from "../../shared/media";
 import {
@@ -43,6 +45,7 @@ import type { RampRun } from "../../shared/timeline/rampRuns";
 import { speedPoints, withRateLane } from "../../shared/timeline/speed";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { readProjectLut } from "../grade/luts";
+import { createStaging } from "../hyperframes/ownedDirectories";
 import { sliceRun } from "../hyperframes/rampAudio";
 import { prepareLocalRun } from "../hyperframes/rampSource";
 import {
@@ -110,12 +113,7 @@ async function claimFolder(directory: string, name: string) {
       await mkdir(path);
       return path;
     } catch (error) {
-      if (!(
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "EEXIST"
-      ))
-        throw error;
+      if (!hasCode(error, "EEXIST")) throw error;
       if (await sweepPackage(path).catch(() => false)) number--;
     }
   }
@@ -343,7 +341,7 @@ const describeRate = ({ num, den }: { num: number; den: number }) =>
 
 /**
  * Writes a folder Resolve opens: the timeline as FCPXML, its markers as an EDL, and a summary of
- * what could not be carried. Nothing is written outside the new folder.
+ * what could not be carried. Publish the whole package into the reserved folder at once.
  */
 export async function exportResolve(
   read: ResolveSource,
@@ -469,10 +467,10 @@ export async function exportResolve(
     directory,
     options.folder ?? `${stem} Resolve`,
   );
+  let staged: string | undefined;
+  let handoff: string | undefined;
   try {
-    const staged = await mkdtemp(
-      join(folder, `.cutroom-render-${ownerMark()}-`),
-    );
+    staged = await mkdtemp(join(folder, `.cutroom-render-${ownerMark()}-`));
     const result = await writePackage(
       source,
       options,
@@ -493,14 +491,30 @@ export async function exportResolve(
         ),
       );
     options.signal?.throwIfAborted();
-    for (const name of await readdir(staged))
-      await rename(join(staged, name), join(folder, name));
-    await rm(staged, { recursive: true });
+    // Publish the package in one rename. A file someone added to the visible
+    // folder stops the rename, even if its name matches one of our files.
+    handoff = await createStaging(directory);
+    const ready = join(handoff, "package");
+    await rename(staged, ready);
+    staged = undefined;
+    options.signal?.throwIfAborted();
+    if (process.platform === "win32") await rmdir(folder);
+    else await chmod(ready, (await stat(folder)).mode & 0o777);
+    await rename(ready, folder);
     return result;
   } catch (error) {
-    // The folder is this export's own, so a failure leaves nothing half-written behind.
-    await rm(folder, { recursive: true, force: true });
+    if (staged) await rm(staged, { recursive: true, force: true });
+    await rmdir(folder).catch((failure: unknown) => {
+      if (!hasCode(failure, "ENOENT", "ENOTEMPTY", "EEXIST")) throw failure;
+    });
+    if (handoff && hasCode(error, "ENOTEMPTY", "EEXIST"))
+      throw new HttpError(
+        409,
+        `Files appeared in "${basename(folder)}" during export. Export again to use a new folder.`,
+      );
     throw error;
+  } finally {
+    if (handoff) await rm(handoff, { recursive: true, force: true });
   }
 }
 

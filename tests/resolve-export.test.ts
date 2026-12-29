@@ -19,6 +19,9 @@ import {
   ResolveExportJobSchema,
   ResolveExportSchema,
 } from "../src/shared/export";
+import { emptyTimelineSettings } from "../src/shared/timeline/schema";
+import { exportResolve } from "../src/server/resolve/export";
+import { parseComposition } from "../src/server/timeline/composition";
 import { voiceoverWav } from "../src/shared/voiceover";
 import { readCube } from "../src/server/grade/luts";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
@@ -56,6 +59,53 @@ const clip = (path: string, colour: string) =>
     ...["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"],
     ...["-c:a", "aac", "-shortest", path],
   ]);
+
+test.each(["cancel", "publish"])(
+  "Resolve keeps a file added to the package during export (%s)",
+  async (action) => {
+    const f = await projectFixture();
+    try {
+      const project = await f.store.create({ name: "Interview" });
+      const folder = join(f.directory, "Interview Resolve");
+      const filename = action === "cancel" ? "poster.jpg" : "Summary.txt";
+      const other = join(folder, filename);
+      const controller = new AbortController();
+      const { timeline } = parseComposition(
+        '<main data-composition-id="main" data-duration="2"></main>',
+        emptyTimelineSettings(),
+      );
+      const task = exportResolve(
+        {
+          project,
+          composition: "index.html",
+          name: project.name,
+          timeline,
+          size: { width: 320, height: 240 },
+          images: new Map(),
+        },
+        {
+          directory: f.directory,
+          copyMedia: false,
+          signal: controller.signal,
+          render: async () => {
+            throw new Error("This timeline has no layers");
+          },
+          indexOutput: async () => {
+            await writeFile(other, "A second editor", { flag: "wx" });
+            if (action === "cancel") controller.abort();
+          },
+        },
+      );
+      await expect(task).rejects.toThrow(
+        action === "cancel" ? /aborted/i : /appeared/i,
+      );
+      expect(await readdir(folder)).toEqual([filename]);
+      expect(await readFile(other, "utf8")).toBe("A second editor");
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test.skipIf(!Bun.which("ffmpeg")).each(["pcm_s24le", "flac"])(
   "Resolve gets full-level stereo from a mono %s microphone and keeps native stereo media",
