@@ -614,7 +614,7 @@ export const ClipSchema = z.object({
   versionSilent: z.literal(true).optional(),
   /** False while `data-hidden` keeps the clip out of preview and render. */
   enabled: z.boolean(),
-  /** Set while a video's own sound is muted and its picture still shows. */
+  /** An audio element muted in the source, or a video's own sound muted in the editor. */
   audioMuted: z.literal(true).optional(),
   /** Set while `data-start` names another clip and still resolves to `start`. */
   startRef: z.object({ clipId, offset: z.number().int() }).nullable(),

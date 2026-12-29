@@ -1833,9 +1833,14 @@ function projectMarkup(
     const group = element.attrs["data-audio-group"];
     const authoredGroup = group && !managedGroups.has(group);
     const playbackRate = readPlaybackRate(attribute);
-    const versionSilent = element.attrs[VERSION_SILENT_ATTRIBUTE] !== undefined;
+    const silence = element.attrs[VERSION_SILENT_ATTRIBUTE];
     const audioClip = isAudioKind(kind);
-    const hasAudio = audioClip ? !versionSilent : hasVideoAudio(element);
+    const hasAudio = audioClip ? silence === undefined : hasVideoAudio(element);
+    // A silent take also writes muted. Keep the clip's mute only if it was already there.
+    const audioMuted = audioClip
+      ? element.attrs.muted !== undefined &&
+        (silence === undefined || silence === "muted")
+      : hasAudio && element.attrs[AUDIO_MUTED] !== undefined;
     const sourceGrade =
       (kind === "video" || kind === "image") &&
       element.attrs[GRADE_ATTRIBUTE] === undefined
@@ -2050,9 +2055,7 @@ function projectMarkup(
       ...((kind === "video" || isAudioKind(kind)) &&
         element.attrs.loop !== undefined && { loop: true }),
       hasAudio,
-      ...(kind === "video" &&
-        hasAudio &&
-        element.attrs[AUDIO_MUTED] !== undefined && { audioMuted: true }),
+      ...(audioMuted && { audioMuted: true }),
       link: element.attrs["data-link"] || null,
       label:
         element.attrs["data-timeline-label"] ??
@@ -2140,7 +2143,7 @@ function projectMarkup(
         element.attrs["data-hidden"] === undefined ||
         element.attrs["data-cutroom-track-hidden"] !== undefined,
       ...list,
-      ...(versionSilent && { versionSilent: true }),
+      ...(silence !== undefined && { versionSilent: true }),
       startRef:
         referenced && referencedEnd
           ? {
