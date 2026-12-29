@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import {
   compositionDiagnosticsScript,
   compositionScriptSources,
@@ -60,7 +61,9 @@ import type {
 
 // The bridge selects pictures with the same module export uses, bundled once for the browser.
 const pictureBuild = await Bun.build({
-  entrypoints: [new URL("./previewPictures.ts", import.meta.url).pathname],
+  entrypoints: [
+    fileURLToPath(new URL("./previewPictures.ts", import.meta.url)),
+  ],
   target: "browser",
   format: "iife",
   minify: true,

@@ -145,7 +145,7 @@ jobs:
           tmp_root=$(mktemp -d)
           trap 'rm -rf "$tmp_root"' EXIT
           extract_dir="$tmp_root/extract"
-          fake_home="$tmp_root/home"
+          fake_home="$tmp_root/Cutroom user #2"
           mkdir -p "$extract_dir" "$fake_home"
           tar -xzf "release/${ARCHIVE}" -C "$extract_dir"
           package_dir="$extract_dir/cutroom-${VERSION}-linux-x64"
