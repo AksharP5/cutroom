@@ -70,6 +70,7 @@ async function connect() {
     result,
     read,
     project,
+    review: fixture.review,
     app: fixture.app,
     request: fixture.request,
     async close() {
@@ -641,6 +642,66 @@ test("an agent closes every gap in one Undo, with chapters, notes and a mark at 
     await mcp.result("history_undo", {});
     expect((await mcp.read()).timeline).toEqual(before.timeline);
   } finally {
+    await mcp.close();
+  }
+});
+
+test("an edit's timeline and review marks describe the same save when another agent adds a title", async () => {
+  const mcp = await connect();
+  const titles = new Client({ name: "Titles", version: "1" });
+  const release = Promise.withResolvers<void>();
+  try {
+    await titles.connect(new StreamableHTTPClientTransport(mcp.endpoint));
+    const { revision } = await mcp.read();
+    const source = z
+      .object({ version: z.string(), content: z.string() })
+      .parse(await mcp.result("source_read", {}, titles));
+    // Hold the project queue until both clients have submitted their edits, in order.
+    const first = Promise.withResolvers<void>();
+    const { editComposition } = mcp.review;
+    let submitted = 0;
+    mcp.review.editComposition = (...args) => {
+      const pending = editComposition(...args);
+      if (++submitted === 1) first.resolve();
+      else release.resolve();
+      return pending;
+    };
+    const held = mcp.review.readComposition(
+      mcp.project,
+      "index.html",
+      async () => {
+        await release.promise;
+        return {};
+      },
+    );
+    const marking = mcp.result("timeline_edit", {
+      expectedRevision: revision,
+      fullTimeline: true,
+      commands: [{ type: "setMarker", frame: 5, name: "Cue" }],
+    });
+    await first.promise;
+    const title =
+      '<div id="new-title" class="clip" data-start="1" data-duration="1" data-track-index="3">New title</div>';
+    const adding = mcp.result(
+      "source_write",
+      {
+        expectedVersion: source.version,
+        content: source.content.replace("</main>", title + "</main>"),
+      },
+      titles,
+    );
+    const [reply] = await Promise.all([marking, adding, held]);
+    const marker = TimelineViewSchema.parse(reply);
+    expect(marker.timeline.clips.map(({ id }) => id)).not.toContain(
+      "new-title",
+    );
+    expect(marker.agentChanges).toEqual([]);
+    const latest = await mcp.read();
+    expect(latest.revision).not.toBe(marker.revision);
+    expect(latest.agentChanges).toEqual(["new-title"]);
+  } finally {
+    release.resolve();
+    await titles.close();
     await mcp.close();
   }
 });
