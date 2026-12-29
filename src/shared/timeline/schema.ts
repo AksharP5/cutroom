@@ -45,6 +45,14 @@ export const VolumePointSchema = z.object({
   gain: volume.describe(
     "Linear gain on top of the clip's own: 1 = no change, 0.5 = -6 dB, 0 = silence, up to +12 dB",
   ),
+  shapeFrom: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe(
+      "Keep the outgoing curve from this zero-based point in the current volume envelope",
+    ),
 });
 
 /** Static CSS values are canonical to six decimals, beyond CSS parser float precision. */
@@ -1396,7 +1404,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
             .array(VolumePointSchema)
             .max(MAX_AUTOMATION_POINTS)
             .describe(
-              "The whole volume envelope, in straight runs between points; the first point's gain holds before it and the last one's after it. A baked ramp may bend between points, and writing its points back makes the runs straight. [] removes the envelope",
+              "The whole volume envelope. Runs are straight unless a point uses shapeFrom. The first and last levels extend to the edges. [] removes the envelope",
             ),
         })
         .nullable()

@@ -5903,7 +5903,10 @@ test("a full volume envelope keeps every point and does not flatten a ramp to fi
     );
   const cut = remove(points);
   expect(cut.clips).toHaveLength(1);
-  expect(volumePoints(cut.clips[0]!.automation, fps)).toEqual(
+  const original = cut.clips[0]!.automation;
+  const kept = volumePoints(original, fps)!;
+  expect(withVolumePoints(original, kept, fps)).toEqual(original);
+  expect(kept.map(({ frame, gain }) => ({ frame, gain }))).toEqual(
     points.map(({ frame, gain }) => ({
       frame: frame ? frame - 20 : frame,
       gain,

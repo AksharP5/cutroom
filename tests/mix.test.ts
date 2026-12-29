@@ -19,13 +19,16 @@ import {
   volumePoints,
 } from "../src/shared/timeline/mix";
 import {
+  drawnPoints,
   envelopeAt,
   envelopeHeight,
   fadePath,
   gainFromDrag,
   gainLevel,
+  volumePointAt,
   waveformScale,
 } from "../src/client/timeline/mix";
+import { beginDrag, dragPreview } from "../src/client/timeline/gesture";
 import { emptyMeter, meterSample } from "../src/client/timeline/meters";
 import {
   CommandSchema,
@@ -826,6 +829,103 @@ test("a ducked clip's waveform stays a third of its unity height, and its fade s
   // The fade is not floored: halfway down it the wave is at the root of a half, then gone.
   expect(scale(-24, 250)).toBeCloseTo(Math.sqrt(0.5) / 3, 10);
   expect(scale(-24, 300)).toBe(0);
+});
+
+test("moving a later point keeps an authored mute and bend in the drag and saved HTML", () => {
+  const points = [
+    { t: 0, v: 0, ease: "hold" as const },
+    { t: 1.001012, v: 1, viaX: 0.2, viaY: 0.7 },
+    { t: 1.5015, v: 0.5 },
+    { t: 2.002, v: 1 },
+  ];
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [{ target: "volume", points }],
+  });
+  const source = html.replace(
+    "<audio ",
+    `<audio data-automation='${automation}' `,
+  );
+  const { timeline } = parseComposition(source, emptyTimelineSettings());
+  const clip = timeline.clips[0]!;
+  const preview = dragPreview(
+    beginDrag(
+      timeline,
+      { kind: "point", clipId: clip.id, index: 3 },
+      new Set(),
+      60,
+      0,
+    ),
+    {
+      frame: 62,
+      track: clip.track,
+      reach: 0,
+      level: { at: gainLevel(0.5, 60), body: 60 },
+    },
+  );
+  expect(preview.valid).toBe(true);
+  const saved = edited(source, preview.commands).timeline;
+  for (const result of [preview.shown, saved]) {
+    const lane = parseAutomation(result.clips[0]!.automation!).lanes[0]!;
+    expect(sampleAutomationLane(lane, 1.001)).toBe(0);
+    expect(lane.points.slice(0, 3)).toEqual(points.slice(0, 3));
+    expect(lane.points[3]!.v).toBeCloseTo(0.5, 2);
+  }
+
+  const kept = volumePoints(clip.automation, timeline.fps)!;
+  const insertAt = (frame: number) =>
+    edited(source, [
+      {
+        type: "setClip",
+        clipId: clip.id,
+        automation: {
+          volume: [...kept, volumePointAt(clip, timeline.fps, frame)],
+        },
+      },
+    ]);
+  // The existing 1.001012 s point is already on frame 30, even though it is 12 μs late.
+  expect(() => insertAt(30)).toThrow("Two volume points share a frame");
+  const insert = insertAt(15);
+  const lane = parseAutomation(insert.timeline.clips[0]!.automation!).lanes[0]!;
+  expect(sampleAutomationLane(lane, 1.001)).toBe(0);
+  expect(sampleAutomationLane(lane, 1.001012)).toBe(1);
+
+  // Trimming at frame 30 leaves the muted head and the key 12 μs apart.
+  const trim = edited(source, [
+    { type: "trim", clipId: clip.id, edge: "start", to: 30 },
+  ]);
+  const right = trim.timeline.clips[0]!;
+  const volume = volumePoints(right.automation, timeline.fps)!;
+  volume.at(-1)!.gain = 0.25;
+  const changed = edited(trim.html, [
+    { type: "setClip", clipId: right.id, automation: { volume } },
+  ]);
+  const moved = parseAutomation(changed.timeline.clips[0]!.automation!)
+    .lanes[0]!;
+  expect(sampleAutomationLane(moved, 0)).toBe(0);
+  expect(sampleAutomationLane(moved, 0.000012)).toBe(1);
+});
+
+test("the gain line and its handle jump together on the first 29.97 fps frame", () => {
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  const points = [
+    { t: 0, v: 0, ease: "hold" },
+    { t: 0.033367, v: 1 },
+  ];
+  const clip = {
+    ...timeline.clips[0]!,
+    duration: 10,
+    automation: JSON.stringify({
+      version: 1,
+      lanes: [{ target: "volume", points }],
+    }),
+  };
+  const body = 60;
+  const level = gainLevel(1, body);
+  expect(drawnPoints(clip, timeline.fps, body)[1]!.level).toBe(level);
+  expect(fadePath(clip, timeline.fps, body)).toContain(
+    `L10.00,100.00 L10.00,${level.toFixed(2)}`,
+  );
 });
 
 test("the drawn fade follows core's linear amplitude ramp and reaches its knee and silence", () => {

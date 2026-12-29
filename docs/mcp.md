@@ -344,7 +344,7 @@ A clip's `authoredAudioGroupId` is its bus. `timeline.authoredAudioGroups` lists
 
 ### Volume automation
 
-A clip with sound can carry a volume envelope, which the editor draws as points on its gain line. Reads give it as `automation: { "volume": [{ "frame": 90, "gain": 1 }, { "frame": 150, "gain": 0.25 }] }`: clip-local frames, and gain as a linear level on top of the clip's own gain, so 1 changes nothing and 0.25 is -12 dB. The level runs straight between points and holds before the first and after the last. `lanes` names any effect-parameter lanes, and `automation` is `null` when there are none.
+A clip with sound can carry a volume envelope, which the editor draws as points on its gain line. Reads give it as `automation: { "volume": [{ "frame": 90, "gain": 1 }, { "frame": 150, "gain": 0.25 }] }`: clip-local frames, and gain as a linear level on top of the clip's own gain, so 1 changes nothing and 0.25 is -12 dB. The level holds before the first point and after the last. A point with a curve, a Hold or more precise timing or gain also carries `shapeFrom`. Keep it when writing the points back to preserve the original shape and precision. `lanes` names any effect-parameter lanes, and `automation` is `null` when there are none.
 
 ```json
 {
@@ -360,7 +360,7 @@ A clip with sound can carry a volume envelope, which the editor draws as points 
 }
 ```
 
-`setClip.automation.volume` replaces the envelope with the points given, in any order; two points on one frame are refused, as is an envelope on a clip without sound. `[]` removes the volume envelope and keeps effect automation, and `automation: null` removes both. The envelope moves with the clip. A tail trim keeps it; a razor or head trim keeps the level at the cut but drops points before the new first frame.
+`setClip.automation.volume` replaces the envelope with the points given, in any order. Points start straight runs by default. Add `"shapeFrom": 0` to a point to keep the original first point’s curve to the next point, including a Hold. The index counts from zero in the envelope before the edit. Two points on one frame are refused, as is an envelope on a clip without sound. `[]` removes the volume envelope and keeps effect automation, and `automation: null` removes both. The envelope moves with the clip. A tail trim keeps it; a razor or head trim keeps the level at the cut but drops points before the new first frame.
 
 ### Audio effects
 

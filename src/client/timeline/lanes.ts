@@ -3,8 +3,10 @@ import {
   drawnPoints,
   envelopeAt,
   volumeLane,
+  volumePointAt,
   envelopeHeight,
   drawClipMix,
+  gainCurve,
   gainFromDrag,
   mixBody,
   nameStrip,
@@ -12,12 +14,7 @@ import {
 import type { GainDrag } from "./mix";
 import type { BeatsOf } from "../../shared/timeline/beats";
 import { audioGainToText, gainTimesLane } from "@hyperframes/core/audio-gain";
-import { sampleAutomationLane } from "@hyperframes/core/audio-automation";
-import {
-  clipFades,
-  volumePointGain,
-  volumePoints,
-} from "../../shared/timeline/mix";
+import { clipFades, volumePoints } from "../../shared/timeline/mix";
 import { isAudioKind } from "../../shared/timeline/schema";
 import {
   speedAtFrame,
@@ -1430,29 +1427,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
         bodyY >= -1.5 &&
         bodyY <= body + 1.5
       ) {
-        const framesPerSecond = timeline.fps.num / timeline.fps.den;
-        const times = [
-          ...new Set([
-            ...(lane
-              ? Array.from(
-                  { length: 33 },
-                  (_, index) => (clip.duration * index) / 32,
-                )
-              : [0, clip.duration]),
-            fades.fadeIn,
-            clip.duration - fades.fadeOut,
-            ...(lane?.points.map((point) => point.t * framesPerSecond) ?? []),
-          ]),
-        ]
-          .filter((time) => time >= 0 && time <= clip.duration)
-          .sort((a, b) => a - b);
-        const polyline = times.map((time) => ({
-          x: (time / clip.duration) * width,
-          y:
-            (envelopeHeight(clip, timeline.fps, time, body, lane, fades) /
-              100) *
-            body,
-        }));
+        const polyline = gainCurve(clip, timeline.fps, body, width, body);
         if (nearPolyline(polyline, x, bodyY, 1.5))
           return { ...hit, mix: "gain" };
       }
@@ -2614,20 +2589,13 @@ export function useLaneGestures(options: LaneGestureOptions) {
       Math.min(clip.duration, Math.round(frameAt(clientX) - clip.start)),
     );
     if (points.some((point) => Math.round(point.frame) === frame)) return;
-    const lane = volumeLane(clip);
-    const gain = lane
-      ? volumePointGain(
-          sampleAutomationLane(
-            lane,
-            (frame * timeline.fps.den) / timeline.fps.num,
-          ),
-        )
-      : 1;
     onEdit("Add volume point", [
       {
         type: "setClip",
         clipId: clip.id,
-        automation: { volume: [...points, { frame, gain }] },
+        automation: {
+          volume: [...points, volumePointAt(clip, timeline.fps, frame)],
+        },
       },
     ]);
   }
