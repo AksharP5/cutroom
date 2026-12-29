@@ -808,13 +808,14 @@ test("the temporary picture of a trimmed recording matches its first decoded fra
   await page.goto("/#project/" + project.id);
   const video = page.frameLocator("iframe.edit-frame").locator("#take");
   await expect(video).toHaveAttribute("poster", /.+/);
+  // Once the picture is here, showing it must not wait out the five-second video hold.
+  await expect.poll(() => shownFrame(page, 16), { timeout: 3_000 }).toBe(5);
   const stage = page.locator(".edit-stage");
   await expect(page.locator("iframe[data-live]")).toHaveAttribute(
     "data-standin",
     "true",
   );
   await expect(stage).not.toHaveAttribute("data-preview-ready");
-  await expect.poll(() => shownFrame(page, 16)).toBe(5);
   await seekFrame(page, 12);
   await expect.poll(() => shownFrame(page, 16)).toBe(17);
   encoding = false;

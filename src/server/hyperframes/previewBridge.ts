@@ -8436,7 +8436,13 @@ function installPreviewBridge(
           if (initialTiming && confirmedStructure === null) {
             // A seek sent before the structure is confirmed, such as reopening a timeline at the
             // frame it was left on, is not recorded. Its late writes would read as an edit.
-            await win.__hfWaitForSeekCompletion?.().catch(() => {});
+            // A proxy still already stands in for missing frames. Wait for layout and
+            // authored changes without putting the viewer behind the decoder again.
+            await win
+              .__hfWaitForSeekCompletion?.(
+                hasPendingFootage() ? { videoFrames: false } : undefined,
+              )
+              .catch(() => {});
             await new Promise((resolve) => requestAnimationFrame(resolve));
           }
           if (initialTiming && confirmedStructure === null) {
