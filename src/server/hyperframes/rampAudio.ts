@@ -283,7 +283,11 @@ export async function prepareStretch<
   // Never feed the stretcher source past a cut. It reads ahead and can blend that sound
   // back into the kept samples. The reader supplies silence beyond the decoded span.
   signal?.throwIfAborted();
-  const origin = Math.max(0, begin);
+  // Every repetition begins at the authored In, even if the first output sample rounds later.
+  const origin = Math.max(
+    0,
+    loopEnd === undefined ? begin : (sourceBounds?.[0] ?? begin),
+  );
   const directory = await mkdtemp(join(dirname(destination), ".audio-ramp-"));
   try {
     const readEnd = Math.min(end, loopEnd ?? Infinity);

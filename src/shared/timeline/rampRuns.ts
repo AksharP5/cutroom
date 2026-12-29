@@ -65,8 +65,11 @@ const floorDiv = (n: bigint, d: bigint) =>
 export function documentRampRuns({
   fps,
   placed,
+  includeRampLoops = false,
 }: {
   fps: Fps;
+  /** The export mixer repeats the recording from its In point before stretching. */
+  includeRampLoops?: boolean;
   placed: ReadonlyMap<
     string,
     | { kind: "text" | "image" }
@@ -78,6 +81,7 @@ export function documentRampRuns({
     key: string;
     start: bigint;
     end: bigint;
+    loop?: boolean;
     sourceStart: number;
     sourceEnd: number;
   };
@@ -88,7 +92,7 @@ export function documentRampRuns({
   for (const [key, item] of placed) {
     if (
       item.kind !== "media" ||
-      item.loop ||
+      (item.loop && !includeRampLoops) ||
       item.silent ||
       typeof item.curve !== "object"
     )
@@ -101,7 +105,9 @@ export function documentRampRuns({
     const base = floorDiv(zero.n * rate, zero.d);
     const phase = fraction(zero.n * rate - base * zero.d, zero.d);
     const points = piece.line.rate.points;
-    const family = `${stretchGroup(item)}\0${item.src}\0${JSON.stringify(points)}\0${piece.zero}\0${zero.n}/${zero.d}`;
+    const family = item.loop
+      ? key
+      : `${stretchGroup(item)}\0${item.src}\0${JSON.stringify(points)}\0${piece.zero}\0${zero.n}/${zero.d}`;
     const entry = families.get(family) ?? {
       src: item.src,
       run: {
@@ -113,6 +119,7 @@ export function documentRampRuns({
     };
     entry.members.push({
       key,
+      loop: item.loop,
       start: start - base,
       end: end - base,
       sourceStart: Math.round(
@@ -134,11 +141,12 @@ export function documentRampRuns({
       while (members[next]?.start === end) end = members[next++]!.end;
       const whole: RampRun = { ...run, first: Number(first) };
       const frames = Number(end - first);
-      const { sourceStart } = members[index]!;
+      const { sourceStart, loop } = members[index]!;
       const { sourceEnd } = members[next - 1]!;
       const startSample = runSourceTime(whole, 0) * AUDIO_SAMPLE_RATE;
       const endSample = runSourceTime(whole, frames) * AUDIO_SAMPLE_RATE;
       if (
+        loop ||
         Math.round(startSample) < sourceStart ||
         Math.round(endSample) > sourceEnd
       )

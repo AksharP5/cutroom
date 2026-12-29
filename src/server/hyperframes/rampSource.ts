@@ -17,6 +17,7 @@ import { z } from "zod";
 import { localMediaInputOptions } from "../media/input.ts";
 import { prepareRampRun, prepareStretch, sliceRun } from "./rampAudio.ts";
 import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece.ts";
+import { runSourceTime } from "../../shared/timeline/rampRuns.ts";
 import type { RampRun, RunSlice } from "../../shared/timeline/rampRuns.ts";
 
 const clockProbe = z.object({
@@ -226,14 +227,14 @@ export async function sliceLocalRun(
     const key = `${directory}\0${source}\0${JSON.stringify(run)}\0${constant}\0${frames}\0${loop}`;
     let made = madeRuns.get(key);
     if (!made) {
-      if (constant === null)
+      if (constant === null && !loop)
         console.warn(
           `Preparing ramp audio for ${basename(source)} during the export.`,
         );
       const target = join(directory, `${madeRuns.size}.wav`);
       made = mkdir(directory, { recursive: true })
         .then(async () => {
-          if (constant === null)
+          if (constant === null && !loop)
             return prepareLocalRun(
               source,
               target,
@@ -250,7 +251,7 @@ export async function sliceLocalRun(
           );
           const start = run.zero / 1e6;
           const seconds = frames / AUDIO_SAMPLE_RATE;
-          if (constant >= 1)
+          if (constant !== null && constant >= 1)
             return decode(target, start, seconds, constant, true);
           const loopEnd = loop
             ? Math.round(
@@ -259,11 +260,13 @@ export async function sliceLocalRun(
               )
             : undefined;
           if (loopEnd !== undefined && loopEnd <= 0) return;
-          // Slowed pieces share one stretch up to the last continuous piece's Out.
+          // The loop reader repeats the source cycle before applying speed, even as it changes.
           return prepareStretch(
             target,
             frames,
-            (frame) => start + (frame / AUDIO_SAMPLE_RATE) * constant,
+            constant === null
+              ? (frame) => runSourceTime(run, frame)
+              : (frame) => start + (frame / AUDIO_SAMPLE_RATE) * constant,
             (path, from, length) =>
               decode(path, from, length, 1, seconds <= MAX_DEEP_SECONDS),
             signal,

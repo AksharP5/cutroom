@@ -686,7 +686,7 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
-  "a slowed loop matches two complete repeats and a partial one through the final sample",
+  "a loop at constant or changing speed matches the expanded source through the last partial repeat",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "slowed-loop-mix-"));
     try {
@@ -711,13 +711,32 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
           cycle.subarray(0, 9600 * 4),
         ]),
       );
-      const timing = 'data-duration="2" data-playback-rate="0.5"';
-      const clips =
-        audio("looped", "0", timing + " loop", "0.1") +
-        audio("expanded", "2", timing, "0", "expanded.wav");
-      const mix = await mixed(dir, "loop", [30, 1], 120, clips);
-      expect(mix.subarray(95_904, 96_000).some(Boolean)).toBe(true);
-      expect(mix.subarray(0, 96_000)).toEqual(mix.subarray(96_000, 192_000));
+      // Both speeds consume exactly one second of source. The ramp changes rate mid-cycle.
+      const speeds = [
+        'data-playback-rate="0.5"',
+        `data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":0.25,"ease":"hold"},{"t":1,"v":0.75}]}]}'`,
+      ];
+      const clips = speeds
+        .map((speed, i) => {
+          const timing = `data-duration="2" ${speed}`;
+          return (
+            audio("looped-" + i, String(i * 4), timing + " loop", "0.1") +
+            audio(
+              "expanded-" + i,
+              String(i * 4 + 2),
+              timing,
+              "0",
+              "expanded.wav",
+            )
+          );
+        })
+        .join("");
+      const mix = await mixed(dir, "loop", [30, 1], 240, clips);
+      for (const start of [0, 192_000]) {
+        const looped = mix.subarray(start, start + 96_000);
+        expect(looped.subarray(95_904).some(Boolean)).toBe(true);
+        expect(looped).toEqual(mix.subarray(start + 96_000, start + 192_000));
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
