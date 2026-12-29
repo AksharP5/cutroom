@@ -59,10 +59,20 @@ export async function sourceWithCurrentStyles(
   return refreshSourceStyles(html, scope, generated) ?? html;
 }
 
-/** One revision covers both halves of the timeline: composition HTML and its sidecar settings. */
-export const revisionOf = (sourceVersion: string, settings: TimelineSettings) =>
+/** Timeline copies share clip IDs, HTML and settings. A revision belongs to one copy. */
+export const revisionOf = (
+  project: Project,
+  composition: string,
+  sourceVersion: string,
+  settings: TimelineSettings,
+) =>
   fileContentVersion(
-    `${sourceVersion}\n${JSON.stringify(TimelineSettingsSchema.parse(settings))}`,
+    JSON.stringify([
+      project.id,
+      composition,
+      sourceVersion,
+      TimelineSettingsSchema.parse(settings),
+    ]),
   );
 
 /**

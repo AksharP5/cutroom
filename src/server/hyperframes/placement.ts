@@ -268,6 +268,7 @@ export function appliedHint(value: string | null | undefined) {
 }
 
 export function clipProjection(
+  project: Project,
   parsed: ParsedComposition,
   settings: TimelineSettings,
   previous: Applied,
@@ -329,7 +330,8 @@ export function clipProjection(
     return;
   if (from !== to) {
     if (
-      revisionOf(previous.source, settings) !== previous.timeline ||
+      revisionOf(project, "index.html", previous.source, settings) !==
+        previous.timeline ||
       fileContentVersion(
         html.slice(0, start) + attr(from) + html.slice(end),
       ) !== previous.source
@@ -423,8 +425,10 @@ export async function preparePlacement(
       if (
         settings &&
         src.version === target.revision.source &&
-        revisionOf(src.version, settings) === target.revision.timeline &&
-        revisionOf(revision.source, settings) === revision.timeline &&
+        revisionOf(project, "index.html", src.version, settings) ===
+          target.revision.timeline &&
+        revisionOf(project, "index.html", revision.source, settings) ===
+          revision.timeline &&
         trackMixStamp(doc) === mixStamp &&
         dependencies === deps
       )
@@ -457,6 +461,7 @@ export async function preparePlacement(
     const projection =
       expected && id
         ? clipProjection(
+            project,
             target.parsed,
             settings,
             expected,

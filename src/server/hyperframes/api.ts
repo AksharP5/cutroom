@@ -3193,6 +3193,7 @@ export function createHyperframesApi(
                     facts.lengths.has(c.src),
                 )
                   ? clipProjection(
+                      project,
                       parsed,
                       settings,
                       expected,
@@ -3241,10 +3242,12 @@ export function createHyperframesApi(
       response.ok
     ) {
       const source = sourceBefore.version;
-      const timeline = revisionOf(source, settings);
+      const timeline = revisionOf(project, "index.html", source, settings);
       if (
         timeline ===
         revisionOf(
+          project,
+          "index.html",
           source,
           doc.timelines["index.html"] ?? emptyTimelineSettings(),
         )
