@@ -743,6 +743,7 @@ export function createDuplicateRoutes(
             await cloneFile(source, stage, entry, "copy");
           else later.push(entry);
         }
+        store.assertCurrentFolder(project);
         return { entries, large: later };
       });
       machine.transition({ status: "running", progress: 0 });

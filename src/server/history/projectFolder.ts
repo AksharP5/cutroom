@@ -8,9 +8,15 @@ import {
   chmodSync,
   unlinkSync,
   type PathLike,
+  type Stats,
 } from "node:fs";
 import { pinnedDirectory } from "../../local/mediaImport";
 import { sameFolder } from "./historyId";
+
+export function matchesProjectFolder(dir: string, folder: Stats) {
+  const now = statSync(dir, { throwIfNoEntry: false });
+  return !!now && now.dev === folder.dev && sameFolder(now, folder);
+}
 
 export function pinProjectFolder(dir: string) {
   const fd =
@@ -28,12 +34,7 @@ export function pinProjectFolder(dir: string) {
   };
   try {
     const folder = statSync(path);
-    const current = () => {
-      const now = statSync(dir, { throwIfNoEntry: false });
-      return (
-        !closed && !!now && now.dev === folder.dev && sameFolder(now, folder)
-      );
-    };
+    const current = () => !closed && matchesProjectFolder(dir, folder);
     return { path, current, close };
   } catch (error) {
     close();

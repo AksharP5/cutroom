@@ -1,6 +1,10 @@
 import { historyCache } from "../history/historyCache";
 import { followFolder, movedFrom } from "../history/historyId";
-import { guardedPublication, pinProjectFolder } from "../history/projectFolder";
+import {
+  guardedPublication,
+  matchesProjectFolder,
+  pinProjectFolder,
+} from "../history/projectFolder";
 import {
   HistoryClosedError,
   openProjectHistory,
@@ -10,7 +14,7 @@ import {
 import { fpsToFfmpegArg } from "@hyperframes/core";
 import { replaceFileAtomically } from "@hyperframes/core/atomic-file";
 import { isUtf8 } from "node:buffer";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, type Stats } from "node:fs";
 import { projectEditedAt } from "./edited";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
@@ -378,11 +382,23 @@ export async function createProjectStore(options: {
     });
     if (!folder?.isDirectory())
       throw new HttpError(404, "The project folder was not found.");
+    return folder;
   };
+  // A request can wait in several queues. A later lookup at the same path must not
+  // replace the folder identity that the waiting request saw.
+  const folderReads = new WeakMap<Project, Stats>();
   const get = async (id: string) => {
-    const project = find(id);
-    await requireFolder(project.path);
+    const project = { ...find(id) };
+    folderReads.set(project, await requireFolder(project.path));
     return project;
+  };
+  const assertCurrentFolder = (project: Project) => {
+    const folder = folderReads.get(project);
+    if (
+      find(project.id).path !== project.path ||
+      (folder && !matchesProjectFolder(project.path, folder))
+    )
+      throw new ProjectFolderChangedError();
   };
   /** An existing folder that can be a project, by its real path. */
   const compositionFolder = async (input: string) => {
@@ -444,6 +460,7 @@ export async function createProjectStore(options: {
   const historyIfAvailable = (project: Project) => historyForDir(project.path);
   const history = async (project: Project) => {
     const opened = await historyIfAvailable(project);
+    assertCurrentFolder(project);
     if (!opened) throw new HttpError(503, HISTORY_UNAVAILABLE);
     return opened;
   };
@@ -453,8 +470,7 @@ export async function createProjectStore(options: {
       const pending = previous
         .catch(() => undefined)
         .then(() => {
-          if (find(project.id).path !== project.path)
-            throw new ProjectFolderChangedError();
+          assertCurrentFolder(project);
           return change();
         });
       queues.set(project.path, pending);
@@ -867,6 +883,7 @@ export async function createProjectStore(options: {
       );
     },
     get,
+    assertCurrentFolder,
     history,
     historyIfAvailable,
     readHistory: (project: Project) => {
