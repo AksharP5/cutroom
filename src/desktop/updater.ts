@@ -459,7 +459,10 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
     activeCheckPromise = new Promise<void>((done) => {
       resolveRun = done;
     });
-    status = "checking";
+    // A scheduled check may find a newer release, but the staged one stays
+    // available to restart until another verified package replaces it.
+    const ready = manual ? undefined : persisted.pending;
+    status = ready ? "ready" : "checking";
     availableVersion = persisted.pending?.version ?? null;
     errorMessage = null;
     let stagingDir: string | undefined;
@@ -524,9 +527,11 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       }
 
       download = { received: 0, total: archiveAsset.size };
-      status = "downloading";
-      availableVersion = nextVersion;
-      emit();
+      if (!ready) {
+        status = "downloading";
+        availableVersion = nextVersion;
+        emit();
+      }
 
       assertAllowedDownloadUrl(
         checksumAsset.browser_download_url,
@@ -565,8 +570,10 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       });
 
       controller.signal.throwIfAborted();
-      status = "preparing";
-      emit();
+      if (!ready) {
+        status = "preparing";
+        emit();
+      }
       const expectedRoot = `cutroom-${nextVersion}-linux-${arch}`;
       const entries = await listTarEntries(archivePath, controller.signal);
       validateArchiveEntries(entries, expectedRoot);
@@ -614,6 +621,8 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
       if (controller.signal.aborted) {
         status = persisted.pending ? "ready" : "idle";
         availableVersion = persisted.pending?.version ?? null;
+      } else if (ready && persisted.pending === ready) {
+        console.warn("Cutroom could not check for a newer update:", error);
       } else {
         status = persisted.pending ? "ready" : "error";
         availableVersion = persisted.pending?.version ?? availableVersion;
