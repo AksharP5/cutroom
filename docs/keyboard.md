@@ -168,6 +168,8 @@ Shift+S turns audio scrubbing on or off. It is off by default, so dragging the p
 
 Space on the last frame plays from the start, or from In with Loop on. Pressed while a project is still opening, it plays the project once it has opened, and pressing it again before then takes that back.
 
+Loop repeats the part between In and Out that’s still on the timeline. If a cut removes the whole marked range, Loop repeats the remaining timeline until you change the marks or undo the cut.
+
 `=` opens the clock for a time: type its digits, which fill from the right, then Enter to go there or Esc to stay.
 
 `/` plays from two seconds before the selected clips, gap or cut to two seconds after them, or two seconds either side of the playhead when nothing is selected, then puts the playhead back. Press `/` again to restart the pass. With Loop on it repeats. Any other playback key or seek ends it.
