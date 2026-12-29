@@ -30,6 +30,7 @@ import { z } from "zod";
 import {
   MediaListSchema,
   RunningWorkSchema,
+  SCRIPT_REVISION_HEADER,
   transcriptChangesSchema,
   TranscriptFillSchema,
   TranscriptImportedSchema,
@@ -78,7 +79,7 @@ import {
 import type { ReadCache } from "../api";
 import { fetchMediaReady, mediaAssetUrl } from "../mediaAsset";
 import { sameValue } from "../edit/anchors";
-import { openComposition, readTimelineRevision } from "../edit/compositions";
+import { openComposition } from "../edit/compositions";
 import { queueNoteChange, savingScript, scriptEdits } from "../edit/noteStore";
 import { previewCaption } from "../edit/preview";
 import {
@@ -506,6 +507,9 @@ export const ScriptPanel = memo(function ScriptPanel({
 }) {
   const [media, setMedia] = useState<MediaClip[] | null>(null);
   const [views, setViews] = useState<TranscriptView[]>([]);
+  const [revisions, setRevisions] = useState<
+    Record<string, string | undefined>
+  >({});
   const [notice, setNotice] = useState("");
   const [lastCut, setLastCut] = useState<{
     at: string[];
@@ -632,7 +636,11 @@ export const ScriptPanel = memo(function ScriptPanel({
       const read = <T,>(
         path: string,
         schema: z.ZodType<T>,
-        show: (value: T, started: typeof replies.current) => void,
+        show: (
+          value: T,
+          started: typeof replies.current,
+          revision?: string,
+        ) => void,
         reuse?: ReadCache<T>,
       ) => {
         const lane = lanes.current.get(path) ?? {
@@ -651,14 +659,23 @@ export const ScriptPanel = memo(function ScriptPanel({
             lane.queued = null;
             const signal = refreshRequest.current?.signal;
             const started = { ...replies.current };
-            const value = await api(`/projects/${projectId}${path}`, schema, {
-              signal,
-              reuse,
-            }).catch((error: unknown) => {
+            let revision: string | undefined;
+            const value = await api(
+              `/projects/${projectId}${path}`,
+              schema,
+              {
+                signal,
+                reuse,
+              },
+              (headers) => {
+                revision = headers.get(SCRIPT_REVISION_HEADER) ?? undefined;
+              },
+            ).catch((error: unknown) => {
               if (!signal?.aborted) throw error;
               return null;
             });
-            if (value !== null && !signal?.aborted) show(value, started);
+            if (value !== null && !signal?.aborted)
+              show(value, started, revision);
           });
         lane.queued = next;
         lane.last = next;
@@ -670,8 +687,18 @@ export const ScriptPanel = memo(function ScriptPanel({
         read(
           "/transcripts",
           TranscriptListSchema,
-          (scripts, started) => {
+          (scripts, started, revision) => {
             if (started.transcripts === replies.current.transcripts) {
+              const versions = new URLSearchParams(revision);
+              const seen = Object.fromEntries(
+                scripts.transcripts.map(({ id, sourceFile }) => [
+                  id,
+                  versions.get(sourceFile) ?? scripts.revisions?.[sourceFile],
+                ]),
+              );
+              setRevisions((current) =>
+                sameValue(current, seen) ? current : seen,
+              );
               // The save reply already showed the edit. Leave the words and their DOM alone
               // when the follow-up read brings back the same transcript.
               setViews((current) =>
@@ -909,6 +936,19 @@ export const ScriptPanel = memo(function ScriptPanel({
       );
   if (!Array.isArray(selection) && !selectedPause) setSelected([]);
   const hasSelection = selected.length > 0 || selectedPause !== undefined;
+  // New material can now overlap the selected words even if the words did not move.
+  // Only our own queued Script saves may advance a selection's timeline.
+  const picked = useRef<{
+    selection: typeof selection;
+    script: TranscriptView;
+    revision?: string;
+  } | null>(null);
+  const seen = active && revisions[active.id];
+  useLayoutEffect(() => {
+    if (!active || !hasSelection) picked.current = null;
+    else if (picked.current?.selection !== selection)
+      picked.current = { selection, script: active, revision: seen };
+  }, [active, hasSelection, selection, seen]);
   const markers = useMemo(() => {
     const result = new Map<string, PauseMarker>();
     for (const pause of pauses) {
@@ -1598,11 +1638,11 @@ export const ScriptPanel = memo(function ScriptPanel({
     [seekTo, extendTo, selectedWords],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSelected([]);
     anchor.current = null;
     focus.current = null;
-  }, [active?.id]);
+  }, [active?.id, active?.wordsVersion]);
   useEffect(() => {
     if (!active?.id) return;
     setError("");
@@ -1810,6 +1850,7 @@ export const ScriptPanel = memo(function ScriptPanel({
       (!wordIds.length && (input.action !== "tighten" || hasSelection))
     )
       return;
+    const choice = direct ? null : picked.current;
     const change = {
       action: input.action,
       wordIds,
@@ -1826,15 +1867,22 @@ export const ScriptPanel = memo(function ScriptPanel({
     const edit = queueNoteChange(projectId, async () => {
       // A later gesture used the previous preview. Stop if it failed, and use
       // the saved times when deciding which splice the playhead should follow.
-      const prior = previous && (await previous).view;
+      const prior = await previous;
+      const follows = prior && sameTranscript(prior.view, active);
       const word =
-        prior?.id === active.id && first
-          ? prior.words.find((item) => item.id === first.id)
+        follows && first
+          ? prior.view.words.find((item) => item.id === first.id)
           : first;
-      const { source } = await readTimelineRevision(
-        projectId,
-        active.sourceFile,
-      );
+      const expectedRevision = follows
+        ? prior.revision
+        : choice
+          ? choice.revision
+          : seen;
+      if (
+        !expectedRevision ||
+        (choice && !sameTranscript(choice.script, active))
+      )
+        throw new Error("The script changed. Select the words again.");
       let entry: string | null = null;
       const { fps, frame } = transport.use.getState();
       const {
@@ -1851,7 +1899,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         json("POST", {
           ...input,
           ...(wordIds.length && { wordIds }),
-          expectedVersion: source,
+          expectedRevision,
           expectedWordsVersion: active.wordsVersion,
           positionsOnly: "runs",
           captionTimes: [
@@ -1896,7 +1944,7 @@ export const ScriptPanel = memo(function ScriptPanel({
         splice !== undefined && entry
           ? { splice, entry, revision }
           : input.action === "restore" || removed.length > 0;
-      return { view, also, saved, notices };
+      return { view, also, saved, notices, revision, expectedRevision };
     });
     savingScript.set(projectId, edit);
     try {
@@ -1937,7 +1985,8 @@ export const ScriptPanel = memo(function ScriptPanel({
           ),
         );
       } else follow();
-      const { view, also, saved, notices } = await edit;
+      const { view, also, saved, notices, revision, expectedRevision } =
+        await edit;
       // The reply is the script after the cut, so it shows now rather than after the refresh
       // the edit starts, which waits behind the timeline and preview reloads.
       if (target.length) {
@@ -1949,6 +1998,12 @@ export const ScriptPanel = memo(function ScriptPanel({
         );
       }
       replies.current.transcripts++;
+      if (
+        picked.current?.revision === expectedRevision &&
+        sameTranscript(picked.current.script, view)
+      )
+        picked.current.revision = revision;
+      setRevisions((current) => ({ ...current, [view.id]: revision }));
       setViews((current) =>
         current.map((item) => (item.id === view.id ? view : item)),
       );

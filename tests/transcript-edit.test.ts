@@ -103,6 +103,14 @@ test("a transcript read is a 304 until the words or their place on the timeline 
       language: "en",
       words,
     });
+    // Another cut of the same interview has an independent timeline.
+    await writeFile(join(project.path, "other.html"), source);
+    await service.importTranscript(project, {
+      sourceFile: "other.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words,
+    });
     const read = (etag?: string) =>
       fixture.app.request(`/api/cutroom/projects/${project.id}/transcripts`, {
         headers: etag ? { "if-none-match": etag } : {},

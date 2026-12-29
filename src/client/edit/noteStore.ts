@@ -22,7 +22,7 @@ const changes = new Map<string, Promise<void>>();
 // actual result for Export, since the history queue recovers after a refusal.
 export const savingScript = new Map<
   string,
-  Promise<{ view: TranscriptView }>
+  Promise<{ view: TranscriptView; revision: string }>
 >();
 export type ScriptRevision = "saving" | number;
 export const scriptEdits = createStore<{

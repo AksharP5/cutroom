@@ -34,6 +34,7 @@ import {
   RelocateProjectSchema,
   RenameProjectSchema,
   RenameTimelineSchema,
+  SCRIPT_REVISION_HEADER,
   SourceWriteSchema,
   TranscribeInputSchema,
   transcriptChanges,
@@ -795,8 +796,16 @@ export function createProjectRoutes(
   api.get("/projects/:id/transcripts", async (c) => {
     const project = await store.get(c.req.param("id"));
     const query = c.req.query();
-    if (query.detail === undefined)
-      return revalidatedJson(c, await transcripts.list(project));
+    if (query.detail === undefined) {
+      const { revisions, ...list } = await transcripts.list(project);
+      // A new title can change what a cut would ripple without moving a single word.
+      // Keep the header bounded on projects with many timelines.
+      const encoded = new URLSearchParams(revisions).toString();
+      if (encoded.length > 4096)
+        return revalidatedJson(c, { ...list, revisions });
+      if (encoded) c.header(SCRIPT_REVISION_HEADER, encoded);
+      return revalidatedJson(c, list);
+    }
 
     const read = parseInput(TranscriptReadSchema, {
       ...query,

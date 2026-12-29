@@ -106,6 +106,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
       detail: z.literal("words"),
       transcripts: z.array(
         counts.extend({
+          revision: z.string(),
           words: z.array(z.object({ id: z.string(), cut: z.boolean() })),
         }),
       ),
@@ -155,6 +156,7 @@ test("a long transcript reads as lines, a stretch of it as words, and edits answ
     const cut = await call("transcript_edit", {
       transcriptId: transcript.id,
       expectedWordsVersion: words!.wordsVersion,
+      expectedRevision: words!.revision,
       action: "cut",
       wordIds: ["cue-6-2", "cue-6-3"],
     });
@@ -323,13 +325,27 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
       return listed.transcripts[0]!.words;
     };
 
+    const beforeMarkers = (await read()).revision;
     await call("timeline_edit", {
-      expectedRevision: (await read()).revision,
+      expectedRevision: beforeMarkers,
       commands: [
         { type: "setMarker", frame: 105, name: "Inside word 3" },
         { type: "setMarker", frame: 870, name: "Closing" },
       ],
     });
+    // Markers change what a cut moves without touching the HTML or the transcript.
+    const stale = await client.callTool({
+      name: "transcript_edit",
+      arguments: {
+        projectId: project.id,
+        transcriptId: transcript.id,
+        action: "cut",
+        expectedRevision: beforeMarkers,
+        wordIds: ["w3"],
+      },
+    });
+    expect(stale.isError).toBe(true);
+    expect(JSON.stringify(stale.content)).toContain("The composition changed.");
     await call("review_add", { time: 3.5, body: "Check word 3" });
     await call("review_add", { time: 29, body: "Check the closing shot" });
     await call("transcript_edit", {
