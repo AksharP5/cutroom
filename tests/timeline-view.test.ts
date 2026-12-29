@@ -1,4 +1,5 @@
 import { waveformPeak } from "../src/client/timeline/math";
+import { setRowHeight } from "../src/client/timeline/heights";
 import { createViewport } from "../src/client/timeline/view";
 import {
   rampSourceSeconds,
@@ -458,6 +459,21 @@ test("normal density shares the timeline's height, V1 and A1 first, and keeps a 
   expect(heights(313, { 0: 72 })[2]).toBe(72);
   expect(heights(313, { 2: 51 })[1]).toBe(51);
   expect(total(heights(400, { 1: 72 }))).toBeGreaterThan(384 - tracks.length);
+});
+
+test("dragging a shared row back to its old height restores every lane exactly", () => {
+  const tracks = [track(0), track(1, { kind: "audio" }), track(2)];
+  const sizes = {
+    video: 56,
+    audio: 44,
+    seam: 1,
+    divider: 2,
+    fill: { height: 230, compact: 32 },
+  };
+  const layout = trackRows(tracks, sizes);
+  const v1 = layout.rows[1]!;
+  const heights = setRowHeight(layout, sizes, v1, v1.height);
+  expect(trackRows(tracks, { ...sizes, heights }).rows).toEqual(layout.rows);
 });
 
 test("new-track bands use the same row geometry as the created tracks", () => {

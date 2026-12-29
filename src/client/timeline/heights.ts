@@ -16,6 +16,8 @@ export function setRowHeight(
   row: Row,
   height: number,
 ) {
+  // Pinning even the original height would redistribute rounding pixels to other lanes.
+  if (height === row.height) return heights ?? {};
   const above = fill ? rows.filter(({ top }) => top < row.top) : [];
   return {
     ...Object.fromEntries(
