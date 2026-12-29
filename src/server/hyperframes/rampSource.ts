@@ -11,7 +11,7 @@ import type { RateSpec } from "@hyperframes/core";
 import { z } from "zod";
 import { localMediaInputOptions } from "../media/input.ts";
 import { prepareRampRun, prepareStretch, sliceRun } from "./rampAudio.ts";
-import { runBuildFrames } from "../../shared/timeline/rampRuns.ts";
+import { AUDIO_SAMPLE_RATE } from "../../shared/timeline/piece.ts";
 import type { RampRun, RunSlice } from "../../shared/timeline/rampRuns.ts";
 
 const clockProbe = z.object({
@@ -151,7 +151,7 @@ async function localDecoder(
 
 /**
  * Prepare a ramp run from a local source, as the media service does for the viewer and export,
- * long enough to cover `frames`. `keepDepth` keeps a 24-bit source at 24 bits.
+ * long enough to cover `frames`.
  */
 export async function prepareLocalRun(
   source: string,
@@ -160,15 +160,12 @@ export async function prepareLocalRun(
   frames: number,
   signal?: AbortSignal,
   timeout?: number,
-  keepDepth = false,
 ) {
-  const decode = await localDecoder(source, signal, timeout);
-  const deep = keepDepth && runBuildFrames(frames) / 48_000 <= MAX_DEEP_SECONDS;
   return prepareRampRun(
     output,
     run,
     frames,
-    (path, start, seconds) => decode(path, start, seconds, 1, deep),
+    await localDecoder(source, signal, timeout),
     signal,
   );
 }
@@ -199,9 +196,8 @@ export async function prepareLocalRamp(
 const madeRuns = new Map<string, Promise<string | null>>();
 
 /**
- * The export mixer's input for a piece: its samples of the run. A run without points is the
- * constant `playbackRate`, sped up as HyperFrames speeds up an uncut clip. The server prepares
- * ramp runs before the render and passes their files. Any other run is made once here.
+ * The export mixer's input for a piece is its samples of the run. The server prepares ramp
+ * runs before the render and passes their files. Any other run is made once here.
  */
 export async function sliceLocalRun(
   source: string,
@@ -224,25 +220,31 @@ export async function sliceLocalRun(
         );
       const target = join(directory, `${madeRuns.size}.wav`);
       made = mkdir(directory, { recursive: true })
-        .then(async () =>
-          constant === null || run.points.length
-            ? prepareLocalRun(
-                source,
-                target,
-                run,
-                frames,
-                signal,
-                timeout,
-                constant !== null,
-              )
-            : (await localDecoder(source, signal, timeout))(
-                target,
-                run.zero / 1e6,
-                frames / 48_000,
-                constant,
-                true,
-              ),
-        )
+        .then(async () => {
+          if (constant === null)
+            return prepareLocalRun(
+              source,
+              target,
+              run,
+              frames,
+              signal,
+              timeout,
+            );
+          const decode = await localDecoder(source, signal, timeout);
+          const start = run.zero / 1e6;
+          const seconds = frames / AUDIO_SAMPLE_RATE;
+          if (constant >= 1)
+            return decode(target, start, seconds, constant, true);
+          // Slowed pieces share one stretch up to the last continuous piece's Out.
+          return prepareStretch(
+            target,
+            frames,
+            (frame) => start + (frame / AUDIO_SAMPLE_RATE) * constant,
+            (path, from, length) =>
+              decode(path, from, length, 1, seconds <= MAX_DEEP_SECONDS),
+            signal,
+          );
+        })
         .then((result) => (result?.success ? target : null));
       madeRuns.set(key, made);
     }

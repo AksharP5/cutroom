@@ -722,8 +722,8 @@ test("a run that starts before its source is silent there, not an error", async 
       96_000,
       (frame) => frame / 48_000 - 1,
       async (path, start, seconds) => {
-        // The source from its start, and a second past the end for the stretcher to read ahead.
-        expect([start, seconds]).toEqual([0, 2]);
+        // Only the second half of the stretch is inside the source.
+        expect([start, seconds]).toEqual([0, 1]);
         await writeFile(path, await readFile(join(dir, "index.wav")));
         return { success: true, outputPath: path };
       },

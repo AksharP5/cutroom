@@ -240,12 +240,11 @@ export async function prepareStretch<
   signal?: AbortSignal,
 ): Promise<Result | undefined> {
   const begin = Math.round(sourceAt(0) * SAMPLE_RATE);
-  const last = Math.round(sourceAt(frames) * SAMPLE_RATE);
-  if (frames < 1 || frames > MAX_WAV_FRAMES || last - begin > MAX_WAV_FRAMES)
+  const end = Math.round(sourceAt(frames) * SAMPLE_RATE);
+  if (frames < 1 || frames > MAX_WAV_FRAMES || end - begin > MAX_WAV_FRAMES)
     return;
-  // The stretcher reads ahead of the source sample it is at. Decoding a second further means
-  // what it reads near the end is the source, as it would be in a longer stretch.
-  const end = last + SAMPLE_RATE;
+  // Never feed the stretcher source past a cut. It reads ahead and can blend that sound
+  // back into the kept samples. The reader supplies silence beyond the decoded span.
   signal?.throwIfAborted();
   const origin = Math.max(0, begin);
   const directory = await mkdtemp(join(dirname(destination), ".audio-ramp-"));
@@ -286,7 +285,8 @@ export const prepareRampRun = <
     destination,
     runBuildFrames(frames),
     (frame) => runSourceTime(run, frame),
-    decode,
+    // A cached ramp can grow. Keep its lookahead identical across file extensions.
+    (path, start, seconds) => decode(path, start, seconds + 1),
     signal,
   );
 
