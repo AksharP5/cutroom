@@ -82,7 +82,7 @@ function shareStretches(audios: AudioElement[]): AudioElement[] {
       for (const member of members)
         shared.set(member, {
           run: {
-            points: slowed ? [{ t: 0, v: first.playbackRate }] : [],
+            points: [],
             zero: Math.round(first.mediaStart * 1e6),
             phase: ["0", "1"],
             first: 0,

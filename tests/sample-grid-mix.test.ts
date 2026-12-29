@@ -488,7 +488,7 @@ for (const [codec, scale] of [
   );
 
 test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
-  "a slowed clip's sound stays with its picture and keeps a 24-bit recording's quietest detail",
+  "a slowed clip keeps quiet 24-bit sounds in sync without playing the next sound past its Out",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "slowed-mix-"));
     try {
@@ -506,15 +506,16 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
         "pcm_s24le",
         join(dir, "source.wav"),
       ]);
+      // Both clips end just as the next burst starts at 2 s in the source.
       const clips = [
-        { speed: 0.25, start: 0, seconds: 8 },
-        { speed: 0.5, start: 8, seconds: 4 },
+        { speed: 0.25, start: 0, seconds: 7 },
+        { speed: 0.5, start: 7, seconds: 3.5 },
       ];
       const pcm = await mixed(
         dir,
         "slowed",
         [30, 1],
-        360,
+        315,
         clips
           .map(({ speed, start, seconds }) =>
             audio(
@@ -528,7 +529,9 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
         undefined,
         50_000,
       );
-      for (const { speed, start } of clips)
+      for (const { speed, start, seconds } of clips) {
+        const out = (start + seconds) * 48_000;
+        expect(pcm.subarray(out - 4800, out).some(Boolean)).toBe(false);
         for (const burst of [0.5, 1, 1.5]) {
           const expected = start + (burst + 0.05 - 0.25) / speed;
           const from = Math.round((expected - 0.2 / speed) * 48_000);
@@ -546,6 +549,7 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
             `${burst} s at ${speed}x`,
           ).toBeLessThan(0.005);
         }
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
