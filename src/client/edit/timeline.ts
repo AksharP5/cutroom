@@ -2895,6 +2895,7 @@ export function clipboardEdit(
   const clipIds = [...selection.ids];
   const seen = view?.timeline;
   const afterEnd = !!seen?.duration && at === seen.duration;
+  const playheadCommand = transport.commandId;
   const made = Promise.withResolvers<void>();
   if (action !== "copy") {
     const editing = { projectId, made: made.promise };
@@ -3103,6 +3104,11 @@ export function clipboardEdit(
           );
         return;
       }
+      const { frame, duration } = useTransport.getState();
+      // An earlier queued paste can have advanced End. A later seek wins.
+      const followEnd =
+        afterEnd &&
+        (transport.commandId === playheadCommand || frame === duration - 1);
       let saved = () => {};
       clipboards.set(item.id, item.clips);
       await edit(
@@ -3120,7 +3126,8 @@ export function clipboardEdit(
         undefined,
         (timeline, _commands, origins) => {
           // The playhead stays at the end, so another paste goes after this one.
-          if (afterEnd) saved = transport.follow(timeline.duration);
+          if (followEnd) saved = transport.follow(timeline.duration);
+          if (epoch !== currentRefusalEpoch()) return;
           // Destination heads and tails are new pieces too; select only the clipboard copies.
           const ids = new Set(
             [...origins].flatMap(([id, origin]) =>
