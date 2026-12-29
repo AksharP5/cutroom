@@ -2372,17 +2372,13 @@ function run(
       // Nothing is cut, so every clip keeps its id; linked clips must move by the same amount.
       batch.ripples.push({ at: gap.from, change: gap.from - gap.to });
       const shift = (clip: Clip) => clip.start - byId.get(clip.id)!.start;
-      for (const clip of next) {
-        const stranded =
-          clip.link !== null &&
-          next.find(
-            (other) => other.link === clip.link && shift(other) !== shift(clip),
-          );
+      for (const [link, group] of groupClips(next, (clip) => clip.link)) {
+        if (link === null) continue;
+        const clip = group[0]!;
+        const delta = shift(clip);
+        const stranded = group.find((other) => shift(other) !== delta);
         if (!stranded) continue;
-        const other = trackLabel(
-          timeline,
-          shift(clip) ? stranded.track : clip.track,
-        );
+        const other = trackLabel(timeline, delta ? stranded.track : clip.track);
         throw new TimelineError(
           "unsupported",
           `Linked clips of ${clipName(clip)} on ${other} do not ripple, so closing the gap would put them out of sync. Turn on sync lock on ${other}, or unlink them.`,
