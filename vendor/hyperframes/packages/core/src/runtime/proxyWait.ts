@@ -1,3 +1,4 @@
+// Modified by Cutroom to distinguish segmented previews from completed video files.
 import { wallSetTimeout } from "./wallClock";
 import { capturePageIn } from "../studioPreviewMark";
 import {
@@ -8,6 +9,13 @@ import {
   PREVIEW_PROXY_RETRY_PARAM,
   waitForServedCopy,
 } from "../previewProxyBox";
+
+const playlists = new WeakMap<HTMLMediaElement, string>();
+
+export function playsProxyPlaylist(el: HTMLMediaElement): boolean {
+  const href = playlists.get(el);
+  return href !== undefined && href === el.getAttribute("src");
+}
 
 function withoutRetryFlag(href: string): string {
   const url = new URL(href, document.baseURI);
@@ -57,6 +65,7 @@ export async function waitForServedProxy(
   onAsk?: () => void,
   playing: () => boolean = () => false,
   onReason?: (reason?: string) => void,
+  media?: HTMLMediaElement,
 ): Promise<boolean> {
   const onUnwatchedCapturePage = capturePageIn(document);
   try {
@@ -74,6 +83,11 @@ export async function waitForServedProxy(
       onAnswer: (answer) => {
         reportProgress(answer, onProgress);
         reportLastReason(answer, onReason);
+        if (media && answer?.ok && answer.status !== 202 && live()) {
+          if (answer.headers.get("content-type")?.startsWith("application/vnd.apple.mpegurl"))
+            playlists.set(media, href);
+          else if (playlists.get(media) === href) playlists.delete(media);
+        }
       },
       addressAfterFirstAsk: withoutRetryFlag,
     });

@@ -942,6 +942,7 @@ async function makeCopy(el: HTMLMediaElement, job: CopyJob, scale: number | null
         still,
         isPreviewPlaying,
         (word) => (reason = word),
+        el,
       );
     }
   } finally {
@@ -1486,6 +1487,8 @@ function rewaitForCopy(el: HTMLMediaElement): boolean {
     false,
     undefined,
     isPreviewPlaying,
+    undefined,
+    el,
   ).then((served) => {
     rewait.waiting = false;
     if (live()) reloadServedCopy(el, served);

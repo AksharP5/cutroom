@@ -1,7 +1,7 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to let its live preview rediscover adapter animations after adding clips,
 // tick between frames where the next sound starts, leave proxy decisions to the preload pass, keep
-// media its footage pipeline parked, read
+// media its footage pipeline parked, wait for segmented video without seeking, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. Play, Pause and paused seeks visit the clips near the
 // playhead, and Play paints the next video out of sight before its cut.
@@ -263,6 +263,7 @@ import {
   forgetPositionEdit,
   installPositionEditsSeekReapply,
 } from "./positionEdits";
+import { playsProxyPlaylist } from "./proxyWait";
 import { stillStandsIn, unheldPoster, unproxiedSrc } from "./proxySrc";
 import { applyVariableBindings, unproxiedMediaSrc } from "./applyVariableBindings";
 import { holdRenderUntilRuntimeGifsAreRead, scriptSetGifs } from "./runtimeGif";
@@ -7427,6 +7428,9 @@ export function initSandboxRuntimeModular(): void {
   type DataAhead = { src: string; sinceMs: number; checkedTick: number; wokenAtMs?: number };
   const dataAhead = new WeakMap<HTMLMediaElement, DataAhead>();
   const wakeIfSuspended = (el: HTMLMediaElement): void => {
+    // Chromium can report the whole playlist as buffered while waiting for the next piece.
+    // Seeking here abandons that wait and lets the playhead run past the picture.
+    if (playsProxyPlaylist(el)) return;
     if (freezesIfSoughtBeforeFirstPicture(el) || !buffersAhead(el) || !staysInPlaceIfSought(el))
       return;
     const now = performance.now();
