@@ -1575,6 +1575,23 @@ test("relink puts another file where the clips look for a missing one, and Undo 
   expect(await present("assets/other.mp4")).toBe(true);
 });
 
+test("relink to a take already beside the missing file undoes only its references", async () => {
+  const missing = "assets/my clip.mp4";
+  const path = "assets/my clip.mov";
+  const original = await readFile(at("index.html"), "utf8");
+  await rename(at(missing), at(path));
+  await (await fixture.store.history(project)).checkpoint();
+
+  expect((await post("relink", { missing, path })).status).toBe(200);
+  expect(await readFile(at("index.html"), "utf8")).toContain("my%20clip.mov");
+  expect((await step("undo")).status).toBe(200);
+  expect(await readFile(at("index.html"), "utf8")).toBe(original);
+  expect(await readFile(at(path))).toEqual(VIDEO);
+  expect((await step("redo")).status).toBe(200);
+  expect(await readFile(at("index.html"), "utf8")).toContain("my%20clip.mov");
+  expect(await present(missing)).toBe(false);
+});
+
 test("relink to another extension points every reference at the new file in its missing folder", async () => {
   await mkdir(at("footage"));
   await writeFile(at("footage/talk.mp4"), VIDEO);
