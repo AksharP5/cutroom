@@ -2045,14 +2045,17 @@ export const ScriptPanel = memo(function ScriptPanel({
   }
 
   function askAboutSelection() {
-    if (!active || !selectedWords.length) return;
-    const time =
-      selectedWords.find((word) => word.timelineStart !== null)
-        ?.timelineStart ??
-      active.start ??
-      0;
+    const first = selectedWords[0];
+    if (!active || !first) return;
+    const time = first.timelineStart ?? first.cutAt;
+    const position =
+      time === undefined
+        ? "off the timeline"
+        : first.cut
+          ? `cut at ${timecode(time)}`
+          : timecode(time);
     onAsk(
-      `At ${timecode(time)}, about this passage from ${active.mediaPath} in ${active.sourceFile}:\n\n"${selectedWords.map((word) => word.text).join(" ")}"\n\n`,
+      `About this passage in ${active.sourceFile} (${position}), starting at ${timecode(first.start)} in ${active.mediaPath}:\n\n"${selectedWords.map((word) => word.text).join(" ")}"\n\n`,
     );
   }
 

@@ -579,6 +579,12 @@ test("cut words at the end seek to the last frame without reloading the timeline
   await button("bravo").click();
   await expect(playhead).toHaveText("00:00:01:00");
   expect(reads).toEqual([]);
+
+  await button("echo").click();
+  await button("Ask agent").click();
+  await expect(page.getByLabel("Message your agent")).toHaveValue(
+    /index\.html.*00:03\.00.*00:04\.00.*speech\.webm[\s\S]*"echo"/,
+  );
 });
 
 test("hidden cut words stay out of Restore across a reload until shown again", async ({

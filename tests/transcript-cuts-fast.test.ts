@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLevels } from "../src/server/media/levels";
 import { encodePeaks, peakSampleRate } from "../src/server/media/peaks";
+import { transcriptsReply } from "../src/server/mcp/transcriptReply";
 import { scriptLines, wordRuns } from "../src/client/components/scriptLines";
 import { CutWordsSchema } from "../src/shared/project";
 import { apply } from "../src/shared/timeline/apply";
@@ -333,6 +334,19 @@ test("omitted words seek to clip edges even when the edit skips minutes of sourc
     [2.65, undefined],
     [null, 3.15],
   ]);
+
+  // Ask agent gives the same clip edge, even when there is room tone after "yes".
+  const wordsAt = (from: number) => {
+    const [reply] = transcriptsReply(
+      { transcripts: [view], unreadable: [] },
+      { detail: "words", from, to: from + 0.01 },
+    ).transcripts;
+    return reply && "words" in reply && reply.words.map(({ id }) => id);
+  };
+  expect(wordsAt(0)).toEqual(["head"]);
+  expect(wordsAt(1)).toEqual([]);
+  expect(wordsAt(2.15)).toEqual(["and"]);
+  expect(wordsAt(3.15)).toEqual(["tail"]);
 });
 
 test("a caption ends at the first audible reply even when the speaker's lines were reordered", () => {
