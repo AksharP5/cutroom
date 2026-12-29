@@ -94,6 +94,12 @@ export function structureMarkup(
       attributes.delete("data-hf-preview-seek-hold");
       attributes.delete("data-cutroom-media-corrections");
     } else if (
+      // During native seeks the runtime puts its still immediately before the held video.
+      // Authored canvases can also opt out of layout, so keep them in the comparison.
+      (element.localName === "canvas" &&
+        attributes.has("data-layout-ignore") &&
+        attributes.get("aria-hidden") === "true" &&
+        element.nextElementSibling?.matches("video[data-hf-seek-video]")) ||
       attributes.has("data-cutroom-video-hold") ||
       attributes.has("data-cutroom-edit-frame") ||
       attributes.has("data-cutroom-caption-line") ||
