@@ -312,6 +312,16 @@ test("Alt+D turns each selected clip on or off, and M adds one marker at the pla
   expect(press("markMarkerAdd", marked, 45)).toEqual([]);
 });
 
+test("a queued removal still targets the marker added with M after another tab saves first", () => {
+  const original = sequence();
+  const add = press("markMarkerAdd", original, 45);
+  const local = apply(original, add).markers[0]!;
+  const outside = apply(original, press("markMarkerAdd", original, 150));
+  const retried = apply(outside, add);
+  const removed = apply(retried, [{ type: "removeMarker", id: local.id }]);
+  expect(removed.markers).toEqual(outside.markers);
+});
+
 test("a cut belongs to the incoming V1 clip, never the spanning music", () => {
   const timeline = sequence();
   expect(press("trimRippleStartToPlayhead", timeline, 100)).toEqual([
