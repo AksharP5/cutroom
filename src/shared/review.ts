@@ -214,6 +214,18 @@ export function transition(
       409,
       `The ${role === "external" ? "outside agent" : role} cannot ${next.type} a note that is ${review.status}.`,
     );
+  if (
+    review.status === "working" &&
+    turn &&
+    review.turnId !== turn.id &&
+    (next.type === "complete" ||
+      next.type === "block" ||
+      (next.type === "release" && turn.kind === "message"))
+  )
+    throw new HttpError(
+      409,
+      "Another session is working on this note. Wait for it to finish or have the owner return it to the queue.",
+    );
   const messageId = turn?.kind === "message" ? turn.id : undefined;
   const to = (review: Review): ReviewState => ({ review, instructions });
   switch (next.type) {

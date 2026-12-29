@@ -189,6 +189,14 @@ describe("review transitions", () => {
   test.each<[ReviewStatus, ReviewAction, ReviewActor]>([
     ["open", { type: "send" }, agent],
     ["working", claim, agent],
+    [
+      "working",
+      { type: "release" },
+      {
+        kind: "agent",
+        turn: { kind: "message", id: "message-2", token: "token-2" },
+      },
+    ],
     ["blocked", claim, agent],
     ["queued", claim, human],
     ["working", complete, human],
