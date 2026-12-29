@@ -950,6 +950,26 @@ test("an agent's cut inside one sound hands over to its later piece at the cut",
   ).toEqual([]);
 });
 
+test("an agent's ripple replaces the playing preview even when the fader check is unavailable", async ({
+  page,
+  request,
+}) => {
+  const { allowPages, cutInside, playPast } = await open(page, request);
+  await allowPages();
+  await page.route("**/isolated-preview?cutroom-mix=1&*", (route) =>
+    route.fulfill({ status: 503 }),
+  );
+  await page.keyboard.press("Space");
+  await playPast(3.1);
+  const stage = page.locator(".edit-stage");
+  const before = await stage.getAttribute("data-preview-ready");
+  await cutInside();
+  await waitForPreview(page, { after: before });
+  const live = page.frameLocator("iframe[data-live]");
+  await expect(live.locator("#b")).toHaveAttribute("data-start", "7");
+  await expect(live.locator("#b-sound")).toHaveAttribute("data-start", "7");
+});
+
 test("playback runs on through an agent's cut whose sound has not loaded", async ({
   page,
   request,

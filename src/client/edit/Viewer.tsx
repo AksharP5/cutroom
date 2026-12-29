@@ -1104,6 +1104,7 @@ export function Viewer({
               checking.current ??= attempt;
             }
           }
+          let pictureAndSoundChanged = false;
           if (
             preview &&
             (preview.beneath ||
@@ -1136,6 +1137,15 @@ export function Viewer({
                   ? saved
                   : await preview.readSounds();
               if (signal.aborted || !isLatest()) return;
+              // When the saved picture and sound both changed, a fader or scene
+              // layout alone cannot update the page. The sound still goes ahead.
+              pictureAndSoundChanged =
+                sounds?.mix === null &&
+                change.path === ROOT_COMPOSITION &&
+                sounds.version === change.version &&
+                !preview.linked &&
+                sounds.signature !==
+                  (preview.beneath?.signature ?? preview.state.mixSignature);
               if (sounds?.mix) {
                 await joined;
                 if (sounds.version !== pipeline.current?.drawnSource) {
@@ -1164,6 +1174,7 @@ export function Viewer({
           }
           if (
             preview &&
+            !pictureAndSoundChanged &&
             unconfirmedClipPage.current !== picture.gen &&
             (/\.html?$/i.test(change.path) ||
               change.path === PROJECT_DOCUMENT_PATH)
