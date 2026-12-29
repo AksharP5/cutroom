@@ -63,7 +63,7 @@ export function registerReviewTools(
     "review_claim",
     {
       description:
-        "Start work on a new or queued note. To resume a blocked note the owner's message answered, pass that answer; it is saved with the note. Only this session's edits attach to the claim. For a note left working by a previous session, release it before claiming it again.",
+        "Claim a new or queued note. For a blocked note, pass the owner's answer to save it and resume. Only this session's edits attach to the claim. Other sessions cannot block or complete it. To take over a stopped session's claim, have the owner or an outside client release it first.",
       inputSchema: reviewActions.claim.omit({ type: true }).extend(note),
       annotations,
     },
@@ -181,7 +181,7 @@ export function registerReviewTools(
     "review_release",
     {
       description:
-        "Return a claimed note to the queue, for example a claim left by a client that stopped.",
+        "Return your claim to the queue. An outside client can also release a stopped session's claim for the owner.",
       inputSchema: note,
       annotations,
     },

@@ -26,7 +26,7 @@ cutroom stop
 
 Exports and transcriptions carry on after the command returns. Read `export_status` or `transcription_status` until they finish.
 
-History shows these edits as made by Shell. Set `CUTROOM_AGENT_NAME` to use another name. Each name can undo its own edits, so give two agents working at once different names.
+By default, `cutroom call` records edits as Shell. Give each parallel agent a different `CUTROOM_AGENT_NAME` and keep it consistent across calls. Shell commands with the same name share review claims and Undo history.
 
 `cutroom stop` refuses while the window is open or anything is running, and says which.
 
@@ -1053,7 +1053,7 @@ Claim a note before working on it, then complete it with a short note or block i
 
 An outside client may also accept, send back, answer, reorder, restore and release notes. `review_accept_all` clears agent edit marks in a `composition` or the whole project and returns `{ accepted }`. The edits are already applied. Clearing marks preserves the edits, Undo history and note statuses. Cutroom's own agent may release its claim but cannot accept, send back, answer, reorder or restore. `review_reorder` takes `noteId` and `beforeId`, another unfinished note or `null` for the end.
 
-Each MCP session associates edits with its own claims. If you reconnect and need to continue a note from an earlier session, use `review_release` and `review_claim` on that note. When a session has several claimed notes, pass `noteId` to each tool that edits a timeline, scene or script, such as `source_write`, `timeline_edit` or `captions_edit`. With one claimed note it is automatic, and ambiguous edits are refused before writing, so accepting one note never accepts another note's clips.
+Each MCP session associates edits with its own claims. Only the session that holds a claim can block or complete that note, even if another session has the same display name. If you reconnect and need to continue a note from an earlier session, use `review_release` and `review_claim` on that note. When a session has several claimed notes, pass `noteId` to each tool that edits a timeline, scene or script, such as `source_write`, `timeline_edit` or `captions_edit`. With one claimed note it is automatic, and ambiguous edits are refused before writing, so accepting one note never accepts another note's clips.
 
 ## Export
 

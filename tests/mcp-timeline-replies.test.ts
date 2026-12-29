@@ -194,6 +194,39 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
+test("only the current claimant can finish or block a working note, even when clients share a name", async () => {
+  const mcp = await connect();
+  const other = new Client({ name: "reply-test", version: "1" });
+  try {
+    await other.connect(new StreamableHTTPClientTransport(mcp.endpoint));
+    const { id: noteId } = ReviewItemSchema.parse(
+      await mcp.result("review_add", { body: "Check the first cut" }),
+    );
+    await mcp.result("review_claim", { noteId });
+    const complete = {
+      name: "review_complete",
+      arguments: { projectId: mcp.project.id, noteId, note: "Cut checked" },
+    };
+    expect((await other.callTool(complete)).isError).toBe(true);
+    const question = await other.callTool({
+      name: "review_block",
+      arguments: { projectId: mcp.project.id, noteId, question: "Which clip?" },
+    });
+    expect(question.isError).toBe(true);
+
+    // An outside client can still take over a stopped session's claim explicitly.
+    await mcp.result("review_release", { noteId }, other);
+    await mcp.result("review_claim", { noteId }, other);
+    expect((await mcp.client.callTool(complete)).isError).toBe(true);
+    expect(
+      await mcp.result("review_complete", { noteId, note: "Trimmed" }, other),
+    ).toMatchObject({ review: { status: "done", note: "Trimmed" } });
+  } finally {
+    await other.close();
+    await mcp.close();
+  }
+});
+
 test("accepting a review note leaves another MCP session's edits pending", async () => {
   const mcp = await connect();
   const other = new Client({ name: "reply-test", version: "1" });
