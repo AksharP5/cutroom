@@ -1,6 +1,11 @@
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { exactAudioRead, runFfmpeg, runFfprobe } from "@hyperframes/engine";
+import {
+  extractAudioMetadata,
+  exactAudioRead,
+  runFfmpeg,
+  runFfprobe,
+} from "@hyperframes/engine";
 import type { RenderHost } from "@hyperframes/engine";
 import {
   decodableAudioStream,
@@ -200,6 +205,8 @@ export async function prepareLocalRamp(
 /** Runs an export had to make itself, because the server did not hand them over. */
 const madeRuns = new Map<string, Promise<string | null>>();
 
+export type LocalRun = RunSlice & { file?: string; loop?: boolean };
+
 /**
  * The export mixer's input for a piece is its samples of the run. The server prepares ramp
  * runs before the render and passes their files. Any other run is made once here.
@@ -207,7 +214,7 @@ const madeRuns = new Map<string, Promise<string | null>>();
 export async function sliceLocalRun(
   source: string,
   output: string,
-  { run, from, to, frames, file }: RunSlice & { file?: string },
+  { run, from, to, frames, file, loop = false }: LocalRun,
   playbackRate?: RateSpec,
   signal?: AbortSignal,
   timeout?: number,
@@ -216,7 +223,7 @@ export async function sliceLocalRun(
   if (!path) {
     const constant = typeof playbackRate === "number" ? playbackRate : null;
     const directory = join(dirname(output), ".ramp-runs");
-    const key = `${directory}\0${source}\0${JSON.stringify(run)}\0${constant}\0${frames}`;
+    const key = `${directory}\0${source}\0${JSON.stringify(run)}\0${constant}\0${frames}\0${loop}`;
     let made = madeRuns.get(key);
     if (!made) {
       if (constant === null)
@@ -245,6 +252,13 @@ export async function sliceLocalRun(
           const seconds = frames / AUDIO_SAMPLE_RATE;
           if (constant >= 1)
             return decode(target, start, seconds, constant, true);
+          const loopEnd = loop
+            ? Math.round(
+                (await extractAudioMetadata(source, { signal }))
+                  .durationSeconds * AUDIO_SAMPLE_RATE,
+              )
+            : undefined;
+          if (loopEnd !== undefined && loopEnd <= 0) return;
           // Slowed pieces share one stretch up to the last continuous piece's Out.
           return prepareStretch(
             target,
@@ -254,6 +268,7 @@ export async function sliceLocalRun(
               decode(path, from, length, 1, seconds <= MAX_DEEP_SECONDS),
             signal,
             run.sourceBounds,
+            loopEnd,
           );
         })
         .then((result) => (result?.success ? target : null));

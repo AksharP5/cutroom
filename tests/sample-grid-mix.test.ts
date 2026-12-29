@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wavHeader } from "../src/server/hyperframes/rampAudio";
 
 const readSample = (sourceIndex: number) => 6000 + (sourceIndex % 8191);
 const ntsc = [30_000, 1001] as const;
@@ -677,6 +678,46 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
       const pcm = await mixed(dir, "fractional", ntsc, 75, clips);
       expect(pcm.subarray(0, 112_112).some(Boolean)).toBe(false);
       expect(pcm.subarray(112_112).some(Boolean)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "a slowed loop matches two complete repeats and a partial one through the final sample",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "slowed-loop-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "");
+      const source = Buffer.alloc(24_000 * 4);
+      for (let i = 0; i < 24_000; i++) {
+        source.writeInt16LE(readSample(i), i * 4);
+        source.writeInt16LE(readSample(i), i * 4 + 2);
+      }
+      await writeFile(
+        join(dir, "source.wav"),
+        Buffer.concat([wavHeader(24_000), source]),
+      );
+      // Half speed for 2 s plays [0.1, 0.5) twice, then [0.1, 0.3).
+      const cycle = source.subarray(4800 * 4);
+      await writeFile(
+        join(dir, "expanded.wav"),
+        Buffer.concat([
+          wavHeader(48_000),
+          cycle,
+          cycle,
+          cycle.subarray(0, 9600 * 4),
+        ]),
+      );
+      const timing = 'data-duration="2" data-playback-rate="0.5"';
+      const clips =
+        audio("looped", "0", timing + " loop", "0.1") +
+        audio("expanded", "2", timing, "0", "expanded.wav");
+      const mix = await mixed(dir, "loop", [30, 1], 120, clips);
+      expect(mix.subarray(95_904, 96_000).some(Boolean)).toBe(true);
+      expect(mix.subarray(0, 96_000)).toEqual(mix.subarray(96_000, 192_000));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
