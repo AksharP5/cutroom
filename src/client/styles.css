@@ -1690,7 +1690,26 @@ option {
   border-bottom: var(--stroke-hair) solid var(--line-subtle);
   text-align: left;
 }
+.markdown table:has(.chat-timecode) {
+  display: block;
+  overflow-x: auto;
+
+  & th {
+    vertical-align: bottom;
+  }
+  & td {
+    vertical-align: top;
+  }
+  & :is(td, th):last-child {
+    padding-right: 0;
+  }
+  & td:not(.chat-timecode) {
+    min-width: 9ch;
+  }
+}
 .markdown .chat-timecode {
+  width: 1%;
+  white-space: nowrap;
   font-size: var(--type-2xs);
 }
 
