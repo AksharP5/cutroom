@@ -1,5 +1,6 @@
 import { canAddVersion } from "../../shared/timeline/versions";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { flushSync } from "react-dom";
 import {
   FolderOpen,
@@ -8,6 +9,7 @@ import {
   Waveform,
 } from "@phosphor-icons/react";
 import { z } from "zod";
+import { useShallow } from "zustand/react/shallow";
 import {
   MEDIA_TRASH,
   MediaImportResultSchema,
@@ -136,7 +138,7 @@ function focusMediaRow(element: HTMLElement | null | undefined) {
   element?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// Every row selects one number, so a timeline edit only renders the rows whose counts changed.
+// Count once per edit. In nested compositions a new file can change which path a clip uses.
 const usedMediaByTimeline = new WeakMap<
   TimelineView,
   {
@@ -145,10 +147,10 @@ const usedMediaByTimeline = new WeakMap<
   }
 >();
 
-function usedMediaCount(view: TimelineView, name: string) {
+function usedMediaCounts(view: TimelineView) {
   const files = useWorkspace.getState().fileChanges;
   const cached = usedMediaByTimeline.get(view);
-  if (cached?.files === files) return cached.counts.get(name) ?? 0;
+  if (cached?.files === files) return cached.counts;
 
   const counts = new Map<string, number>();
   // A cut repeats a few sources across hundreds of clips; each is resolved once.
@@ -168,7 +170,7 @@ function usedMediaCount(view: TimelineView, name: string) {
     }
   }
   usedMediaByTimeline.set(view, { files, counts });
-  return counts.get(name) ?? 0;
+  return counts;
 }
 
 /** Keep a small still for each row without retaining a player for every file visited. */
@@ -197,20 +199,17 @@ function VideoFrameThumbnail({ url }: { url: string }) {
 }
 
 /** One row: a thumbnail, the file name, and its length read from the file itself. */
-function MediaRow({
+const MediaRow = memo(function MediaRow({
   projectId,
   projectPath,
   path,
   kind,
   offline,
+  changed,
+  uses,
   tabbable,
-  onFocus,
   renaming,
-  onRename,
-  onRenameCommit,
-  onRenameCancel,
-  onRemove,
-  onRelink,
+  actions,
 }: {
   projectId: string;
   /** The project's folder on disk, for the desktop's file manager. */
@@ -218,23 +217,19 @@ function MediaRow({
   path: string;
   kind: (typeof mediaKinds)[number]["kind"];
   offline: boolean;
+  changed: string | null | undefined;
+  uses: number;
   /** One row is in the tab order; the arrow keys move between rows. */
   tabbable: boolean;
-  onFocus(): void;
   renaming: boolean;
-  onRename(): void;
-  /** The new name without its extension; `key` when Enter asked for it. */
-  onRenameCommit(stem: string, by: "key" | "blur"): Promise<boolean>;
-  onRenameCancel(): void;
-  onRemove(): void;
-  /** Asks for the file to put back; only while this one is offline. */
-  onRelink(): void;
+  actions: RefObject<{
+    setFocused(path: string): void;
+    setRenaming(path: string | undefined): void;
+    rename(path: string, stem: string, by: "key" | "blur"): Promise<boolean>;
+    remove(path: string): Promise<void>;
+    findMissing(path: string): void;
+  }>;
 }) {
-  const uses = useTimeline((state) =>
-    state.projectId === projectId && state.view
-      ? usedMediaCount(state.view, path)
-      : 0,
-  );
   const [audioDuration, setAudioDuration] = useState<number | null>(null);
   // How much of the file's editing copy is made, while it is being made. The row redraws only
   // when its own whole percent changes.
@@ -244,10 +239,11 @@ function MediaRow({
   });
   // Fetch metadata only for rows that have been on screen.
   const row = useRef<HTMLLIElement>(null);
-  const [seen, setSeen] = useState(false);
+  const [seenVersion, setSeenVersion] = useState<string>();
+  const seen = changed !== undefined && seenVersion === changed;
   useEffect(() => {
     const element = row.current;
-    if (!element || seen) return;
+    if (!element || kind === "image" || seen || !changed || offline) return;
     // Start the first screen immediately. While scrolling, skip rows that
     // leave again before their metadata would arrive.
     let initial = true;
@@ -255,8 +251,8 @@ function MediaRow({
     const observer = new IntersectionObserver((entries) => {
       clearTimeout(pending);
       if (entries.at(-1)?.isIntersecting) {
-        if (initial) setSeen(true);
-        else pending = window.setTimeout(() => setSeen(true), 90);
+        if (initial) setSeenVersion(changed);
+        else pending = window.setTimeout(() => setSeenVersion(changed), 90);
       }
       initial = false;
     });
@@ -265,8 +261,7 @@ function MediaRow({
       clearTimeout(pending);
       observer.disconnect();
     };
-  }, [seen]);
-  const changed = useWorkspace((state) => state.fileChanges[path]);
+  }, [kind, seen, changed, offline]);
   // The file left this name, by a rename or a move, before the list read it again: asking for
   // it now would only show a broken picture until the row goes.
   const gone = offline || changed === null;
@@ -363,7 +358,7 @@ function MediaRow({
   };
   // The source viewer needs a timeline: its playhead counts the timeline's frames.
   const open = () => {
-    if (offline) return onRelink();
+    if (offline) return actions.current.findMissing(path);
     const timeline = useTimeline.getState();
     if (!timeline.view || isNavigatingComposition(projectId)) return;
     if (placeable) {
@@ -426,7 +421,8 @@ function MediaRow({
       ref={row}
       tabIndex={tabbable ? 0 : -1}
       onFocus={(event) => {
-        if (event.target === event.currentTarget) onFocus();
+        if (event.target === event.currentTarget)
+          actions.current.setFocused(path);
       }}
       draggable={placeable && !renaming}
       onDragStart={(event) => {
@@ -451,7 +447,10 @@ function MediaRow({
             [
               ...(offline
                 ? [
-                    { label: "Find missing file…", run: onRelink },
+                    {
+                      label: "Find missing file…",
+                      run: () => actions.current.findMissing(path),
+                    },
                     "separator" as const,
                   ]
                 : []),
@@ -589,8 +588,8 @@ function MediaRow({
                   },
                 ]
               : []),
-            { label: "Rename", run: onRename },
-            { label: "Remove", run: onRemove },
+            { label: "Rename", run: () => actions.current.setRenaming(path) },
+            { label: "Remove", run: () => void actions.current.remove(path) },
             ...(reveal.length ? ["separator" as const, ...reveal] : []),
           ],
           event.currentTarget,
@@ -619,12 +618,12 @@ function MediaRow({
       {renaming && !gone ? (
         <RenameField
           name={fileName(path)}
-          onCommit={onRenameCommit}
+          onCommit={(stem, by) => actions.current.rename(path, stem, by)}
           onCancel={() => {
             // Focus moves first: the row takes the keys back as the field closes.
             if (row.current?.contains(document.activeElement))
               focusByKeyboard(row.current);
-            onRenameCancel();
+            actions.current.setRenaming(undefined);
           }}
         />
       ) : (
@@ -653,7 +652,7 @@ function MediaRow({
       </span>
     </li>
   );
-}
+});
 
 export function MediaPanel({
   projectId,
@@ -733,7 +732,6 @@ export function MediaPanel({
   const changes = useRef(Promise.resolve());
   const pendingRename = useRef<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const panel = useRef<HTMLElement>(null);
   // Its panel key lands on the list's current file, or on Import while there is none.
   // A hidden Media shows first, so its key always lands on a visible row.
   const reveal = (tab: "media" | "library") =>
@@ -754,7 +752,7 @@ export function MediaPanel({
     viewActiveWindowSelectionMediaPoolClips: () => {
       reveal("media");
       focusMediaRow(
-        panel.current?.querySelector<HTMLElement>('.media-row[tabindex="0"]') ??
+        list.current?.querySelector<HTMLElement>('.media-row[tabindex="0"]') ??
           search.current ??
           importButton.current,
       );
@@ -929,6 +927,11 @@ export function MediaPanel({
     )
       return;
     focusNext.current = undefined;
+    if (showing !== "media") {
+      // A keyboard rename or removal finished after the owner switched tabs.
+      setFocused(path ?? undefined);
+      return;
+    }
     const row =
       path === null
         ? null
@@ -936,7 +939,7 @@ export function MediaPanel({
             `[data-path="${CSS.escape(path)}"]`,
           );
     focusMediaRow(row ?? search.current ?? importButton.current);
-  }, [media]);
+  }, [media, showing]);
 
   const failed = (error: unknown) =>
     setMessage(error instanceof Error ? error.message : String(error));
@@ -1180,6 +1183,47 @@ export function MediaPanel({
     };
   }, [desktop, cutroomUrl]);
 
+  // Rows keep their thumbnails and metadata between tabs. Menu actions use the
+  // current listing and composition even when the row itself hasn't changed.
+  const actions = { setFocused, setRenaming, rename, remove, findMissing };
+  const rowActions = useRef(actions);
+  rowActions.current = actions;
+  const fileChanges = useWorkspace((state) => state.fileChanges);
+  const counts = useTimeline(
+    useShallow((state) =>
+      state.projectId === projectId && state.view
+        ? usedMediaCounts(state.view)
+        : null,
+    ),
+  );
+  const rows = useMemo(
+    () =>
+      visibleMedia?.map(({ path, kind }) => (
+        <MediaRow
+          key={path}
+          projectId={projectId}
+          projectPath={projectPath}
+          path={path}
+          kind={kind}
+          offline={offline.has(path)}
+          changed={fileChanges[path]}
+          uses={counts?.get(path) ?? 0}
+          tabbable={path === tabbable}
+          renaming={path === renaming}
+          actions={rowActions}
+        />
+      )),
+    [
+      projectId,
+      projectPath,
+      visibleMedia,
+      offline,
+      fileChanges,
+      counts,
+      tabbable,
+      renaming,
+    ],
+  );
   const takeFiles = useRef(importFiles);
   takeFiles.current = importFiles;
   useEffect(() => {
@@ -1203,7 +1247,6 @@ export function MediaPanel({
 
   return (
     <section
-      ref={panel}
       className="media-panel"
       aria-label="Media"
       data-dragging={dragging || undefined}
@@ -1409,15 +1452,19 @@ export function MediaPanel({
             />
           </div>
         )}
-        {showing === "library" ? null : showing === "compositions" &&
-          compositions ? (
+        {showing === "compositions" && compositions && (
           <CompositionList projectId={projectId} paths={compositions} />
-        ) : query.trim() && visibleMedia?.length === 0 ? (
-          <div className="media-empty" role="status">
+        )}
+        {query.trim() && visibleMedia?.length === 0 ? (
+          <div
+            className="media-empty"
+            role="status"
+            hidden={showing !== "media"}
+          >
             No matching media
           </div>
         ) : media?.length === 0 ? (
-          <div className="media-invite">
+          <div className="media-invite" hidden={showing !== "media"}>
             {!importing && (
               <>
                 <span>Drop footage here.</span>
@@ -1435,6 +1482,7 @@ export function MediaPanel({
         ) : (
           <ul
             className="media-list"
+            hidden={showing !== "media"}
             ref={list}
             onKeyDown={(event) => {
               if (
@@ -1482,26 +1530,7 @@ export function MediaPanel({
               focusMediaRow(rows[next]);
             }}
           >
-            {visibleMedia?.map(({ path, kind }) => (
-              <MediaRow
-                key={path}
-                projectId={projectId}
-                projectPath={projectPath}
-                path={path}
-                kind={kind}
-                offline={offline.has(path)}
-                tabbable={path === tabbable}
-                onFocus={() => {
-                  setFocused(path);
-                }}
-                renaming={path === renaming}
-                onRename={() => setRenaming(path)}
-                onRenameCommit={(stem, by) => rename(path, stem, by)}
-                onRenameCancel={() => setRenaming(undefined)}
-                onRemove={() => void remove(path)}
-                onRelink={() => findMissing(path)}
-              />
-            ))}
+            {rows}
           </ul>
         )}
       </div>
