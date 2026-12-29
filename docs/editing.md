@@ -880,7 +880,7 @@ Each shot keeps its colour grade through the dissolve. The viewer and rendered e
 
 - A roll moves the transition with the cut. A trim that leaves less room shortens it.
 - A razor elsewhere in either clip keeps it on the piece that still meets the cut, and adds none at the razor.
-- Moving either clip away, a trim that opens a gap, or deleting either clip removes it.
+- Moving either clip away, a trim that opens a gap, or deleting either clip removes it. Ripple deleting a shot between two matching transitions leaves a hard cut.
 - Its edges own their fades: change the transition instead.
 - Each side of an audio crossfade uses an equal-power curve by default. A clip with its own automation keeps it and uses a linear fade instead.
 
