@@ -357,7 +357,15 @@ describe("agent conversations", () => {
       attachments: [],
       skills: [],
     });
-    await service.send(id, turn("First"));
+    const routes = createAgentRoutes(service);
+    const path = `/agents/sessions/${id}`;
+    const sent = await routes.request(`${path}/turns`, {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify(turn("First")),
+    });
+    expect(sent.status).toBe(202);
+    expect(await sent.json()).toEqual({ id });
     await review.act(
       project,
       note.id,
@@ -370,7 +378,12 @@ describe("agent conversations", () => {
       attachments: [{ path: attachment }],
       context: "Selected at frame 25",
     });
-    const withRemoved = await service.queueFollowUp(id, turn("Remove this"));
+    const queued = await routes.request(`${path}/follow-ups`, {
+      method: "POST",
+      body: JSON.stringify(turn("Remove this")),
+    });
+    const withRemoved = agentSessionSchema.parse(await queued.json());
+    expect(withRemoved.messages.map(({ text }) => text)).toEqual(["First"]);
     const deleted = withRemoved.queuedTurns?.find(
       ({ turn }) => turn.text === "Remove this",
     );

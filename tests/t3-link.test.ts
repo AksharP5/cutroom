@@ -242,13 +242,23 @@ test("a linked chat mirrors T3 and sends review context while a local run owns t
         const secondSubscriber = service.subscribe(session.id, () => {});
         try {
           expect(shows).toBe(showsAfterLink + 1);
-          const response = await service.queueFollowUp(session.id, {
-            text: "new message",
-            context: "Playhead: 1",
-            skills: [],
-            attachments: [{ path: join(project.path, "index.html") }],
+          const response = await api.request(
+            `/agents/sessions/${session.id}/follow-ups`,
+            {
+              method: "POST",
+              headers: { Prefer: "return=minimal" },
+              body: JSON.stringify({
+                text: "new message",
+                context: "Playhead: 1",
+                skills: [],
+                attachments: [{ path: join(project.path, "index.html") }],
+              }),
+            },
+          );
+          expect(await response.json()).toEqual({
+            id: session.id,
+            queued: true,
           });
-          expect(response).toHaveProperty("queued", true);
           // The user's words come first, then the project T3 Code is asked to work on.
           expect(sent).toStartWith(
             `new message\n\n<cutroom-context>\nFrom Cutroom, project ${project.name} at ${project.path}.`,
