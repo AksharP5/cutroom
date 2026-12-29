@@ -155,6 +155,16 @@ export function editAnchors(
       return [];
     }),
   );
+  const [command] = commands;
+  if (commands.length === 1 && command?.type === "setRange")
+    return {
+      clips: [],
+      destinations,
+      marks: {
+        in: command.in === undefined ? undefined : before.range.in,
+        out: command.out === undefined ? undefined : before.range.out,
+      },
+    };
   const rangeEdit = commands.some(changesNeighborTiming)
     ? { before, commands, changed: new Map<string, Clip | undefined>() }
     : undefined;
@@ -226,6 +236,12 @@ export function anchorsChanged(
     "clipboards" | "composition" | "frameSize"
   >,
 ) {
+  const { marks } = anchors;
+  if (marks)
+    return (
+      (marks.in !== undefined && marks.in !== timeline.range.in) ||
+      (marks.out !== undefined && marks.out !== timeline.range.out)
+    );
   const range = anchors.rangeEdit;
   if (anchors.markers?.some((target) => markerChanged(timeline, target)))
     return true;

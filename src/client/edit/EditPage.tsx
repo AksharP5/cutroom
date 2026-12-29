@@ -61,7 +61,7 @@ import {
   InspectorToggle,
   useTimingEdit,
 } from "./inspector/Inspector";
-import { matchFrame, stepWithHud } from "./keys";
+import { markCommands, matchFrame, stepWithHud } from "./keys";
 import {
   keyAt,
   keyframeFrames,
@@ -619,9 +619,9 @@ export function EditPage({
   ) => {
     const { frame, range: marks } = playing();
     if (sourceShown) return markSource(range(frame, marks));
-    void editTimeline(projectId, label, (timeline) => [
-      { type: "setRange", ...range(frame, timeline.range) },
-    ]);
+    void editTimeline(projectId, label, ({ range: current }) =>
+      markCommands(current, range(frame, current)),
+    );
   };
   /** Where Up and Down stop: the timeline's clip boundaries, or a source's marks. */
   const jump = (to: (stops: number[], frame: number) => number) => {

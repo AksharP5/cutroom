@@ -12,11 +12,13 @@ import type {
 } from "../src/shared/timeline/schema";
 import {
   editKeys,
+  markCommands,
   matchFrame,
   editedPlayhead,
   selectedScenes,
 } from "../src/client/edit/keys";
 import { countingIds } from "./clip-ids";
+import { anchorsChanged, editAnchors } from "../src/client/edit/anchors";
 
 const clip = (
   id: string,
@@ -111,6 +113,24 @@ const apply = (timeline: Timeline, commands: ReturnType<typeof press>) =>
   );
 const starts = (timeline: Timeline) =>
   Object.fromEntries(timeline.clips.map((item) => [item.id, item.start]));
+
+test("marking In preserves a newer Out unless the gesture also clears it", () => {
+  const seen = apply(sequence(), [{ type: "setRange", in: 20, out: 100 }]);
+  const outside = apply(seen, [{ type: "setRange", out: 130 }]);
+  const mark = markCommands(seen.range, { in: 45, out: 100 });
+  const retry = editAnchors(seen, apply(seen, mark), mark);
+  expect(anchorsChanged(retry, outside)).toBe(false);
+  expect(apply(outside, mark).range).toEqual({ in: 45, out: 130 });
+  expect(
+    anchorsChanged(retry, apply(seen, [{ type: "setRange", in: 25 }])),
+  ).toBe(true);
+
+  const cross = markCommands(seen.range, { in: 115, out: null });
+  expect(apply(seen, cross).range).toEqual({ in: 115, out: null });
+  expect(
+    anchorsChanged(editAnchors(seen, apply(seen, cross), cross), outside),
+  ).toBe(true);
+});
 
 test("Q and W ripple trim the first clip under the playhead, following sync lock", () => {
   const timeline = sequence(musicOff);
