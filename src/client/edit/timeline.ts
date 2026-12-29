@@ -1703,7 +1703,9 @@ async function send(edit: Edit) {
   // Someone else's edit got there first: a refusal to try again, not a failure.
   const changed = new TimelineError(
     "unsupported",
-    `An agent changed those clips first.${edit.gesture ? "" : " Press it again."}`,
+    edit.anchors.marks
+      ? "The In/Out range changed. Set the mark again."
+      : `An agent changed those clips first.${edit.gesture ? "" : " Press it again."}`,
   );
   for (const retry of [false, true]) {
     const base =

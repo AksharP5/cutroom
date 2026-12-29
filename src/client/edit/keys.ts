@@ -52,6 +52,21 @@ export function stepWithHud(
     showHudAction(player, { kind: "step", from, to, framesPerUnit, unit });
 }
 
+/** Omit the untouched point so a retry preserves a newer mark from another editor. */
+export function markCommands(
+  current: Timeline["range"],
+  next: Timeline["range"],
+): CommandInput[] {
+  if (current.in === next.in && current.out === next.out) return [];
+  return [
+    {
+      type: "setRange",
+      ...(current.in !== next.in && { in: next.in }),
+      ...(current.out !== next.out && { out: next.out }),
+    },
+  ];
+}
+
 /** What an editing key acts on, read when the key is pressed. */
 export interface EditTarget {
   /** Selected clip ids; clips on locked tracks are never selected. */
