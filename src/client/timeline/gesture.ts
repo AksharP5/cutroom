@@ -1417,16 +1417,25 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
         sameKindNamedIds,
         sameKindNamedIdSet,
       } = moveCache;
-      const edges = new Array<number>(carried.length * 2);
-      for (let i = 0; i < carried.length; i++) {
-        const clip = carried[i]!;
-        edges[i * 2] = clip.start + travel;
-        edges[i * 2 + 1] = clipEnd(clip) + travel;
-      }
-      const hit = snap(edges, targets, input.reach, input.snapped);
-      const targetBy = Math.round(travel + (hit?.by ?? 0));
-      const by = Math.max(floor, targetBy);
       const trackBy = input.track === null ? 0 : input.track - grabbed.track;
+      // A pixel of drift at Fit can move a shot by seconds. On a track change,
+      // keep its time until a sideways drag starts. Ctrl bypasses this snap too.
+      const vertical =
+        trackBy !== 0 &&
+        Math.abs(travel) < (input.reach * DRAG_THRESHOLD) / SNAP_PX;
+      const frames = vertical ? 0 : Math.round(travel);
+      let hit: ReturnType<typeof snap> = null;
+      if (frames !== 0 && input.reach > 0) {
+        const edges = new Array<number>(carried.length * 2);
+        for (let i = 0; i < carried.length; i++) {
+          const clip = carried[i]!;
+          edges[i * 2] = clip.start + travel;
+          edges[i * 2 + 1] = clipEnd(clip) + travel;
+        }
+        hit = snap(edges, targets, input.reach, input.snapped);
+      }
+      const targetBy = hit ? Math.round(travel + hit.by) : frames;
+      const by = Math.max(floor, targetBy);
       const snapped = hit && by === targetBy ? hit.at : null;
       if (!by && !trackBy) return still("Move", snapped);
       const create = input.create ?? emptyTracks;
