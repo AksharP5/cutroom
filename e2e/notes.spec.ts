@@ -190,6 +190,65 @@ test("an Undo pressed before a note saves takes back the note, even when an earl
   ).toHaveCount(0);
 });
 
+test("Undo finishes a pending note in its own project after switching away", async ({
+  page,
+  request,
+}) => {
+  const second = await openProject(page, request, "Second edit");
+  const saved = await request.post(`${second.base}/annotations`, {
+    data: { kind: "comment", body: "Keep this note", time: 0 },
+  });
+  expect(saved.ok()).toBe(true);
+  const first = await openProject(page, request, "First edit");
+  const saving = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`**${first.base}/annotations`, async (route) => {
+    saving.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await page.keyboard.press("c");
+    const spot = await first.at(0.3, 0.4);
+    await page.mouse.click(spot.x, spot.y);
+    const field = page.getByLabel("What should change?");
+    await field.fill("Undo before leaving");
+    await field.press("Enter");
+    await saving.promise;
+    await expect(page.locator(".edit-note-pin")).toHaveCount(1);
+    await page.getByRole("button", { name: /^Select/ }).click();
+    const undone = page.waitForResponse(`**${first.base}/history/undo`);
+    await page.keyboard.press("Control+z");
+    await page.evaluate((id) => {
+      location.hash = `project/${id}`;
+    }, second.id);
+    await expect(
+      page.getByRole("button", { name: "Open review note Keep this note" }),
+    ).toBeVisible();
+    release.resolve();
+    expect((await undone).ok()).toBe(true);
+    expect(await first.notes()).toEqual([]);
+    expect((await second.notes()).map((note) => note.body)).toEqual([
+      "Keep this note",
+    ]);
+    await page.evaluate((id) => {
+      location.hash = `project/${id}`;
+    }, first.id);
+    await expect(
+      page
+        .frameLocator("iframe[title='Composition preview']")
+        .locator("#headline"),
+    ).toHaveText("First edit");
+    await expect(page.locator(".edit-note-pin")).toHaveCount(0);
+    await page.keyboard.press("Control+Shift+z");
+    await expect(
+      page.getByRole("button", { name: "Note 1", exact: true }),
+    ).toHaveAttribute("title", "Undo before leaving");
+  } finally {
+    release.resolve();
+  }
+});
+
 test("a comment pins where you click, takes every key while you type, and stays put through a resize", async ({
   page,
   request,
