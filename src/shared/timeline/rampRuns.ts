@@ -11,8 +11,14 @@ import {
 import type { PlacedMedia } from "./piece.ts";
 import type { Fps } from "./schema.ts";
 
-/** The most stereo 16-bit frames a WAV can hold. */
-export const MAX_WAV_FRAMES = Math.floor((0xffffffff - 36) / 4);
+/** Prepared previews are stereo 16-bit PCM with a standard WAV header. */
+export const WAV_HEADER_BYTES = 44;
+export const RAMP_FRAME_BYTES = 4;
+export const MAX_WAV_FRAMES = Math.floor(
+  (0xffffffff - (WAV_HEADER_BYTES - 8)) / RAMP_FRAME_BYTES,
+);
+export const rampWavBytes = (frames: number) =>
+  WAV_HEADER_BYTES + frames * RAMP_FRAME_BYTES;
 
 /** The source curve at the first kept sample. Moving by whole samples preserves it. */
 export type RampRun = {

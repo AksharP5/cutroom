@@ -165,6 +165,8 @@ try {
       task.ramp.run,
       task.ramp.frames,
       abort.signal,
+      undefined,
+      (progress) => void emit({ type: "progress", progress }),
     );
     if (!result?.success)
       throw new Error(result?.stderr || "Could not prepare ramp audio.");

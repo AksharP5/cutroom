@@ -21,14 +21,11 @@ import {
   placedMedia,
   startAtPlayed,
 } from "../../shared/timeline/placedMedia";
-import { documentRampRuns } from "../../shared/timeline/rampRuns";
+import { documentRampRuns, rampWavBytes } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import { projectPath } from "../projects/store";
-import type { MediaService } from "../media/service";
+import type { GrowingRamp, MediaService } from "../media/service";
 import { wavHeader } from "./rampAudio";
-
-const WAV_HEADER_BYTES = 44;
-const WAV_FRAME_BYTES = 4;
 
 type Edit = { from: number; to: number; text: string };
 type RampAsset = { path: string; run: RampRun; frames: number };
@@ -354,17 +351,26 @@ export async function prepareRampPreview(
  * streamed. A single HTTP range is honoured, as a browser asks for when it seeks.
  */
 export async function rampSliceResponse(
-  file: string,
+  file:
+    | string
+    | GrowingRamp
+    | { frames: number; prepare: () => Promise<string | GrowingRamp> },
   from: number,
   to: number,
   range: string | undefined,
+  signal = new AbortController().signal,
+  head = false,
 ) {
-  const run = Bun.file(file);
-  const data = WAV_HEADER_BYTES + from * WAV_FRAME_BYTES;
-  if (to <= from || WAV_HEADER_BYTES + to * WAV_FRAME_BYTES > run.size)
+  const sourceFile = typeof file === "string" ? Bun.file(file) : file;
+  const data = rampWavBytes(from);
+  const covered =
+    "frames" in sourceFile
+      ? sourceFile.frames >= to
+      : rampWavBytes(to) <= sourceFile.size;
+  if (to <= from || !covered)
     throw new HttpError(404, "The ramp audio run does not cover this clip.");
   const header = wavHeader(to - from);
-  const size = header.length + (to - from) * WAV_FRAME_BYTES;
+  const size = rampWavBytes(to - from);
   const asked = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
   let first = 0;
   let last = size - 1;
@@ -379,33 +385,12 @@ export async function rampSliceResponse(
         headers: { "Content-Range": `bytes */${size}` },
       });
   }
-  let pending: Uint8Array | null =
+  let pending =
     first < header.length
       ? header.subarray(first, Math.min(header.length, last + 1))
       : null;
-  const reader =
-    last >= header.length
-      ? run
-          .slice(
-            data + Math.max(0, first - header.length),
-            data + last + 1 - header.length,
-          )
-          .stream()
-          .getReader()
-      : null;
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (pending) {
-        controller.enqueue(pending);
-        pending = null;
-        return;
-      }
-      const next = await reader?.read();
-      if (!next || next.done) controller.close();
-      else controller.enqueue(next.value);
-    },
-    cancel: () => reader?.cancel(),
-  });
+  let position = data + Math.max(0, first - header.length);
+  const end = data + Math.max(0, last + 1 - header.length);
   const headers = new Headers({
     "Content-Type": "audio/wav",
     "Accept-Ranges": "bytes",
@@ -413,8 +398,57 @@ export async function rampSliceResponse(
   });
   if (asked && (asked[1] || asked[2]))
     headers.set("Content-Range", `bytes ${first}-${last}/${size}`);
-  return new Response(body, {
-    status: headers.has("Content-Range") ? 206 : 200,
-    headers,
-  });
+  const options = { status: headers.has("Content-Range") ? 206 : 200, headers };
+  // A metadata probe or a discarded seek should not start a full stretch.
+  if (head || position === end)
+    return new Response(head ? null : pending, options);
+  signal.throwIfAborted();
+  const prepared =
+    "prepare" in sourceFile ? await sourceFile.prepare() : sourceFile;
+  const run = typeof prepared === "string" ? Bun.file(prepared) : prepared;
+  const reader =
+    "slice" in run ? run.slice(position, end).stream().getReader() : null;
+  const stop = new AbortController();
+  const active = AbortSignal.any([signal, stop.signal]);
+  let held = false;
+  const source: UnderlyingDefaultSource<Uint8Array> = {
+    async pull(controller) {
+      if (pending) {
+        controller.enqueue(pending);
+        pending = null;
+        return;
+      }
+      if ("frames" in run && position < end) {
+        // Opening another page can release this document's pins before the final read.
+        if (!held) {
+          run.hold(active);
+          held = true;
+        }
+        try {
+          const bytes = await run.read(
+            position,
+            Math.min(end, position + 1024 * 1024),
+            active,
+          );
+          if (!bytes.length) throw new Error("The ramp audio ended early.");
+          position += bytes.length;
+          controller.enqueue(bytes);
+          if (position === end) stop.abort();
+        } catch (error) {
+          stop.abort();
+          throw error;
+        }
+        return;
+      }
+      const next = await reader?.read();
+      if (!next || next.done) controller.close();
+      else controller.enqueue(next.value);
+    },
+    cancel() {
+      stop.abort();
+      return reader?.cancel();
+    },
+  };
+  const body = new ReadableStream(source, { highWaterMark: 0 });
+  return new Response(body, options);
 }

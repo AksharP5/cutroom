@@ -5,13 +5,14 @@ import { dirname, join } from "node:path";
 import { MAX_PLAYBACK_RATE } from "@hyperframes/parsers/media-duration";
 import {
   MAX_WAV_FRAMES,
+  RAMP_FRAME_BYTES,
+  WAV_HEADER_BYTES,
   runSourceTime,
 } from "../../shared/timeline/rampRuns.ts";
 import type { RampRun } from "../../shared/timeline/rampRuns.ts";
 
 const SAMPLE_RATE = 48_000;
 const CHANNELS = 2;
-const FRAME_BYTES = CHANNELS * 2;
 const BLOCK = SAMPLE_RATE * 0.03;
 const INTERVAL = SAMPLE_RATE * 0.005;
 const IO_FRAMES = INTERVAL * 8;
@@ -61,11 +62,11 @@ async function pcmData(file: FileHandle) {
   throw new Error("Decoded ramp audio has no PCM data.");
 }
 
-export function wavHeader(frames: number, frameBytes = FRAME_BYTES) {
+export function wavHeader(frames: number, frameBytes = RAMP_FRAME_BYTES) {
   const bytes = frames * frameBytes;
-  const header = Buffer.alloc(44);
+  const header = Buffer.alloc(WAV_HEADER_BYTES);
   header.write("RIFF", 0);
-  header.writeUInt32LE(bytes + 36, 4);
+  header.writeUInt32LE(bytes + header.length - 8, 4);
   header.write("WAVEfmt ", 8);
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20);
@@ -93,6 +94,7 @@ async function stretchAudio(
   sourceAt: (frame: number) => number,
   signal?: AbortSignal,
   repeatUntil?: number,
+  progress?: (fraction: number) => void,
 ) {
   const createStretch =
     require("./vendor/signalsmith-stretch.cjs") as (options: {
@@ -136,7 +138,7 @@ async function stretchAudio(
   try {
     const pcm = reader
       ? await pcmData(reader)
-      : { offset: 0, bytes: 0, frameBytes: FRAME_BYTES };
+      : { offset: 0, bytes: 0, frameBytes: RAMP_FRAME_BYTES };
     const { frameBytes } = pcm;
     const sourceBytes =
       repeatUntil === undefined
@@ -208,11 +210,18 @@ async function stretchAudio(
           rightIn[index] = readSample(at + sampleBytes) / scale;
         }
       };
+      let nextUpdate = SAMPLE_RATE;
       const collect = async (offset: number, count: number) => {
         // Drop the processor's startup samples. The flush supplies the matching tail.
         if (bytes + count * frameBytes > output.length) {
           await writer.writeFile(output.subarray(0, bytes));
           bytes = 0;
+          // Only complete PCM on disk is safe to play. Report about a second at a time.
+          const written = offset - outputLatency;
+          if (progress && written >= nextUpdate) {
+            progress(written / frames);
+            nextUpdate = written + SAMPLE_RATE;
+          }
         }
         for (
           let index = Math.max(0, outputLatency - offset);
@@ -267,8 +276,15 @@ export async function prepareStretch<
   sourceAt: (frame: number) => number,
   decode: Decode<Result>,
   signal?: AbortSignal,
-  sourceBounds?: RampRun["sourceBounds"],
-  loopEnd?: number,
+  {
+    sourceBounds,
+    loopEnd,
+    progress,
+  }: {
+    sourceBounds?: RampRun["sourceBounds"];
+    loopEnd?: number;
+    progress?: (fraction: number) => void;
+  } = {},
 ): Promise<Result | undefined> {
   const begin = Math.max(
     Math.round(sourceAt(0) * SAMPLE_RATE),
@@ -292,7 +308,16 @@ export async function prepareStretch<
   try {
     const readEnd = Math.min(end, loopEnd ?? Infinity);
     if (readEnd <= origin) {
-      await stretchAudio(null, origin, destination, frames, sourceAt, signal);
+      await stretchAudio(
+        null,
+        origin,
+        destination,
+        frames,
+        sourceAt,
+        signal,
+        undefined,
+        progress,
+      );
       return { success: true, outputPath: destination } as Result;
     }
     const source = join(directory, "source.wav");
@@ -310,6 +335,7 @@ export async function prepareStretch<
         sourceAt,
         signal,
         readEnd < end ? end : undefined,
+        progress,
       );
     return { ...result, outputPath: destination };
   } finally {
@@ -329,6 +355,7 @@ export const prepareRampRun = <
   frames: number,
   decode: Decode<Result>,
   signal?: AbortSignal,
+  progress?: (fraction: number) => void,
 ) =>
   prepareStretch(
     destination,
@@ -336,7 +363,7 @@ export const prepareRampRun = <
     (frame) => runSourceTime(run, frame),
     decode,
     signal,
-    run.sourceBounds,
+    { sourceBounds: run.sourceBounds, progress },
   );
 
 /** Copy run samples `[from, to)` into a WAV of the same format, a block at a time. */

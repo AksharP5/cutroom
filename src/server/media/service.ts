@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import {
   lstat,
   mkdtemp,
@@ -24,7 +25,7 @@ import type { JobState } from "../../shared/jobs";
 import type { Project } from "../../shared/project";
 import { isMatroska, needsSoundTime } from "./input";
 import { projectPath } from "../projects/store";
-import { projectStatePath } from "../projects/path";
+import { isMissing, projectStatePath } from "../projects/path";
 import {
   mediaArtifacts,
   mediaCacheFolder,
@@ -45,7 +46,7 @@ import type {
   Pieces,
   RampTask,
 } from "./protocol";
-import { runKey } from "../../shared/timeline/rampRuns";
+import { rampWavBytes, runKey } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import {
   fragmentsStart,
@@ -112,6 +113,12 @@ type FilmWork = {
   /** Sheets asked for: when first, and when last polled, by `performance.now()`. */
   asked: Map<number, { at: number; polledAt: number }>;
 };
+export type GrowingRamp = {
+  frames: number;
+  hold: (until: AbortSignal) => void;
+  read: (from: number, to: number, signal: AbortSignal) => Promise<Uint8Array>;
+};
+
 type MediaJob = {
   kind: MediaKind;
   sequence: number;
@@ -123,6 +130,13 @@ type MediaJob = {
   film?: FilmWork;
   /** The PCM worker appends samples in playback order until this file is published. */
   partialPcm?: string;
+  partialRamp?: {
+    path: string;
+    verify: () => Promise<void>;
+    checked?: Promise<void>;
+  };
+  rampChanges?: EventTarget;
+  rampReady?: Promise<boolean>;
   ready?: ReturnType<typeof Promise.withResolvers<boolean>>;
   /** A ramp run an export waits for: it goes ahead of the background passes. */
   foreground?: boolean;
@@ -205,7 +219,8 @@ export const canKeepSound = (
   format: "m4a" | "wav" | null | undefined,
 ) => format === null || (format === "wav" && isMkvRecording(path));
 export type RampPins = { hold(file: string): void; release(): void };
-const RUNS = "ramp-runs";
+const RUNS = ".cutroom/cache/ramp-runs";
+const rampPath = (key: string) => `${RUNS}/${key}.wav`;
 const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
 /** Room previews past the budget leave on the disk, for saves, history and an export. */
 const DISK_ROOM = 5 * 2 ** 30;
@@ -339,16 +354,15 @@ export function createMediaService(
   };
   /** The project's run folder, made if missing; refused if it or a folder above it is a link. */
   const runFolder = async (project: Project) => {
-    const path = `.cutroom/cache/${RUNS}`;
     await mkdirWithinProjectAsync(
       project.path,
-      await projectStatePath(project, path, true),
+      await projectStatePath(project, RUNS, true),
     );
-    return projectStatePath(project, path);
+    return projectStatePath(project, RUNS);
   };
   const covers = async (file: string, frames: number) => {
     const info = await lstat(file).catch(() => null);
-    return !!info?.isFile() && info.size >= 44 + frames * 4;
+    return !!info?.isFile() && info.size >= rampWavBytes(frames);
   };
   /** Remove the least recently used ramp runs until the project is under its budget. */
   const trimRuns = (runs: string) => {
@@ -751,7 +765,7 @@ export function createMediaService(
     path: string,
     requested: MediaKind | { completedProbe: string },
     time = 0,
-    ramp?: RampTask & { foreground?: boolean },
+    ramp?: RampTask & { foreground?: boolean; expectedKey?: string },
     pins?: RampPins,
   ): Promise<MediaResult> => {
     const kind = typeof requested === "string" ? requested : "probe";
@@ -832,6 +846,8 @@ export function createMediaService(
     const key = mediaCacheKey(kind, identity, variant);
     if (typeof requested !== "string" && key !== requested.completedProbe)
       throw new HttpError(409, "The source changed during its probe.");
+    if (ramp?.expectedKey && key !== ramp.expectedKey)
+      throw new HttpError(404, "The ramp audio is no longer prepared.");
     const cachePath = mediaCacheFolder(kind);
     const cache = await projectStatePath(project, cachePath, true);
     await mkdirWithinProjectAsync(project.path, cache);
@@ -949,6 +965,12 @@ export function createMediaService(
         let scratch: string | undefined;
         let failure: string | undefined;
         let cleanupFailure: string | undefined;
+        const verify = async () => {
+          if ((await fingerprint(source)) !== identity)
+            throw new Error(
+              "The source media changed during preview generation. Request it again.",
+            );
+        };
         try {
           const made = (scratch = await mkdtemp(
             join(cache, `.media-${ownerMark()}-`),
@@ -960,6 +982,11 @@ export function createMediaService(
               basename(made),
               mediaArtifacts.pcm,
             );
+          if (kind === "ramp")
+            job.partialRamp = {
+              path: join(cachePath, basename(made), mediaArtifacts.ramp),
+              verify,
+            };
           // A strip runs a worker per sheet, several at once; cancelling stops them all.
           const cancels = new Set<() => void>();
           job.cancel = () => {
@@ -1000,11 +1027,14 @@ export function createMediaService(
                 if (
                   event.type === "progress" &&
                   machine.state.status === "running"
-                )
+                ) {
                   machine.transition({
                     status: "running",
                     progress: event.progress,
                   });
+                  if (job.partialRamp) job.partialRamp.checked = undefined;
+                  job.rampChanges?.dispatchEvent(new Event("change"));
+                }
               },
             );
             cancels.add(worker.cancel);
@@ -1096,10 +1126,7 @@ export function createMediaService(
             );
           } else await work();
           if (machine.state.status !== "running") return;
-          if ((await fingerprint(source)) !== identity)
-            throw new Error(
-              "The source media changed during preview generation. Request it again.",
-            );
+          await verify();
           if (machine.state.status !== "running") return;
           if (kind === "ramp") {
             // Resolved again: the folder may have been replaced while the run was made.
@@ -1148,6 +1175,7 @@ export function createMediaService(
             });
           else machine.transition({ status: "done", progress: 1 });
           job.ready?.resolve(machine.state.status === "done");
+          job.rampChanges?.dispatchEvent(new Event("change"));
           if (job.film) films.delete(filmKey(project, key));
           if (machine.state.status === "failed")
             job.retryAt = Date.now() + (options.failureTtlMs ?? 30_000);
@@ -1214,6 +1242,83 @@ export function createMediaService(
         return null;
       throw error;
     });
+  /** Pins for the ramp runs and sound copies one document or export uses, released together. */
+  const rampPins = (): RampPins => {
+    const held = new Set<string>();
+    // Once released, a late request from the same document or export pins nothing.
+    let released = false;
+    return {
+      hold(file) {
+        if (released || held.has(file)) return;
+        held.add(file);
+        pinned.set(file, (pinned.get(file) ?? 0) + 1);
+      },
+      release() {
+        released = true;
+        for (const file of held) {
+          const count = (pinned.get(file) ?? 1) - 1;
+          if (count) pinned.set(file, count);
+          else pinned.delete(file);
+        }
+        held.clear();
+      },
+    };
+  };
+  const streamRamp = (
+    job: MediaJob,
+    project: Project,
+    key: string,
+    frames: number,
+    finished: Promise<boolean>,
+  ): GrowingRamp => {
+    const changes = (job.rampChanges ??= new EventTarget());
+    return {
+      frames,
+      hold(until) {
+        until.throwIfAborted();
+        const pins = rampPins();
+        pins.hold(join(project.path, rampPath(key)));
+        until.addEventListener("abort", pins.release, { once: true });
+      },
+      async read(from, to, signal) {
+        for (;;) {
+          signal.throwIfAborted();
+          const { status, progress } = job.machine.state;
+          if (status !== "running" && status !== "queued") break;
+          const available = rampWavBytes(Math.round(progress * frames));
+          const partial = job.partialRamp;
+          if (!partial || available <= from) {
+            await once(changes, "change", { signal });
+            continue;
+          }
+          // Share one source check per published block across listeners. The file can
+          // change after the URL was planned but before FFmpeg opens the recording.
+          await (partial.checked ??= partial.verify());
+          signal.throwIfAborted();
+          try {
+            const path = await projectStatePath(project, partial.path);
+            const bytes = await Bun.file(path)
+              .slice(from, Math.min(to, available))
+              .bytes();
+            if (bytes.length) return bytes;
+          } catch (error) {
+            if (
+              !isMissing(error) &&
+              !(error instanceof HttpError && error.status === 404)
+            )
+              throw error;
+          }
+          // Publication can rename the working file between resolving and reading it.
+          break;
+        }
+        if (!(await finished))
+          throw new HttpError(404, "The ramp audio could not be prepared.");
+        signal.throwIfAborted();
+        const path = await projectStatePath(project, rampPath(key));
+        return Bun.file(path).slice(from, to).bytes();
+      },
+    };
+  };
   /**
    * A ramp run of a source file, built once per key. Holding it in `pins` first keeps it
    * from being evicted while the document or export that asked for it is open. An export, or
@@ -1227,23 +1332,34 @@ export function createMediaService(
     frames: number,
     pins?: RampPins,
     foreground = false,
+    expectedKey?: string,
   ) => {
-    const ramp = { run, frames, foreground };
+    const ramp = { run, frames, foreground, expectedKey };
     const result = await request(project, path, "ramp", 0, ramp, pins);
-    const building =
-      result.state.status === "queued" || result.state.status === "running"
-        ? result.job?.ready?.promise
-        : undefined;
-    return {
-      key: result.key,
-      available: Boolean(result.artifact),
-      pending: building
-        ?.then(async (made) => {
+    const job = result.job;
+    let pending: Promise<boolean> | undefined;
+    if (
+      job?.ready &&
+      (result.state.status === "queued" || result.state.status === "running")
+    ) {
+      // All ranges of the same run share one final coverage check, including abandoned seeks.
+      pending = job.rampReady ??= job.ready.promise
+        .then(async (made) => {
           if (!made) return false;
           const built = join(await runFolder(project), `${result.key}.wav`);
           return covers(built, frames);
         })
-        .catch(() => false),
+        .catch(() => false);
+    }
+    return {
+      key: result.key,
+      available: Boolean(result.artifact),
+      pending,
+      ...(pending &&
+        foreground &&
+        job && {
+          progressive: streamRamp(job, project, result.key, frames, pending),
+        }),
     };
   };
   const probeFormat = async ({ artifact }: MediaResult) => {
@@ -1296,32 +1412,11 @@ export function createMediaService(
       return running.size > 0 || performance.now() - lastFinished < ms;
     },
     rampRunFile(project: Project, key: string) {
-      return projectStatePath(project, `.cutroom/cache/${RUNS}/${key}.wav`);
+      return projectStatePath(project, rampPath(key));
     },
     /** Whether a run file holds `frames` settled samples. */
     rampRunCovers: covers,
-    /** Pins for the ramp runs and sound copies one document or export uses, released together. */
-    rampPins(): RampPins {
-      const held = new Set<string>();
-      // Once released, a late request from the same document or export pins nothing.
-      let released = false;
-      return {
-        hold(file) {
-          if (released || held.has(file)) return;
-          held.add(file);
-          pinned.set(file, (pinned.get(file) ?? 0) + 1);
-        },
-        release() {
-          released = true;
-          for (const file of held) {
-            const count = (pinned.get(file) ?? 1) - 1;
-            if (count) pinned.set(file, count);
-            else pinned.delete(file);
-          }
-          held.clear();
-        },
-      };
-    },
+    rampPins,
     /**
      * The requested piece's presentation times, with its neighbours at either boundary, and
      * whether the piece is made yet.
@@ -1559,6 +1654,7 @@ export function createMediaService(
           progress: job.machine.state.progress,
         });
         job.ready?.resolve(false);
+        job.rampChanges?.dispatchEvent(new Event("change"));
         if (!job.work) continue;
         for (const piece of [...job.work.waiters.keys()])
           settle(

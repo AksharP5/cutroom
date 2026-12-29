@@ -499,7 +499,17 @@ test.skipIf(!tools)(
       );
       const whole = await readFile(file);
       await truncate(file, 44);
-      const served = await fetch(new URL(src, api.base));
+      const url = new URL(src, api.base);
+      // A browser can probe many clips before playing any of them.
+      const head = await fetch(url, { method: "HEAD" });
+      expect(head.headers.get("content-length")).toBe(String(whole.length));
+      const header = await fetch(url, { headers: { Range: "bytes=0-43" } });
+      expect(header.status).toBe(206);
+      expect(Buffer.from(await header.arrayBuffer())).toEqual(
+        whole.subarray(0, 44),
+      );
+      expect(Bun.file(file).size).toBe(44);
+      const served = await fetch(url);
       expect(served.status).toBe(200);
       const [, from, to] = /-(\d+)-(\d+)\.wav$/.exec(src)!.map(Number);
       expect((await served.arrayBuffer()).byteLength).toBe(
