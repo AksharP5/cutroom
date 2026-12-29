@@ -3883,6 +3883,8 @@ function installPreviewBridge(
     const beneath = nearBeneath(time);
     if (!moving) keepSpareSounds(beneath, time);
     for (const audio of rootMedia("audio")) {
+      // A moving playhead can park a sound, but only a resting one can bring it back.
+      if (moving && parked.has(audio)) continue;
       if (
         audioRun &&
         (audio === audioRun.owner || audioRun.followers.has(audio))
@@ -3890,7 +3892,7 @@ function installPreviewBridge(
         continue;
       if (audio.hasAttribute("data-cutroom-version-owner")) continue;
       const clip = win.__hf?.clipWindow?.(audio);
-      const under = beneath.get(clipId(audio)!);
+      const under = beneath.size ? beneath.get(clipId(audio)!) : undefined;
       const near = !clip || nearPlayhead(clip.start, clip.end, time) || !!under;
       if (!near) park(audio);
       // A moving playhead loads nothing new; it rests or plays soon enough.
@@ -4393,6 +4395,24 @@ function installPreviewBridge(
       "*",
     );
   };
+  // A paused seek checks the picture before and after several asynchronous waits. Reuse only
+  // the list of elements. Their visibility, grading, parking and readiness can all change in place.
+  let videoList: HTMLVideoElement[] | undefined;
+  const forgetVideos = () => {
+    videoTree.disconnect();
+    videoList = undefined;
+  };
+  const videoTree = new MutationObserver(forgetVideos);
+  const documentVideos = () => {
+    // A scene can replace a video and seek again before the observer callback runs.
+    if (videoList && !videoTree.takeRecords().length) return videoList;
+    const videos = Array.from(document.querySelectorAll("video"));
+    if (!retired) {
+      videoTree.observe(document, { childList: true, subtree: true });
+      videoList = videos;
+    }
+    return videos;
+  };
   const waitingFor = (video: HTMLVideoElement) =>
     video.seeking || video.readyState < 2
       ? pictureTarget(video, mediaTime.get.call(video))
@@ -4412,7 +4432,7 @@ function installPreviewBridge(
         (!showingStill(video) && waitingFor(video) === null)
       )
         unmade.delete(video);
-    for (const video of document.querySelectorAll("video")) {
+    for (const video of documentVideos()) {
       if (video.preload === "none" || unmade.has(video)) continue;
       if (showingStill(video)) {
         unmade.add(video);
@@ -4512,10 +4532,10 @@ function installPreviewBridge(
       ...pendingVideos,
     ]);
     for (const video of hidden) video.removeAttribute("data-cutroom-held");
-    const videos = Array.from(document.querySelectorAll("video")).filter(
+    const videos = documentVideos().filter(
       (video) =>
-        (!pipelineActive || !drawnByPipeline(video)) &&
         !parked.has(video) &&
+        (!pipelineActive || !drawnByPipeline(video)) &&
         !offline.has(video) &&
         (video.hasAttribute("data-hf-color-grading-source-hidden") ||
           !!win.__hf?.colorGrading?.isGraded(video)) === graded &&
@@ -4997,7 +5017,7 @@ function installPreviewBridge(
           pending = false;
           // Cuts from the same file share one pending job and one poll per pass.
           const checked = new Set<string>();
-          for (const video of document.querySelectorAll("video")) {
+          for (const video of documentVideos()) {
             const path = scrubPath(video);
             if (!path || checked.has(path)) continue;
             checked.add(path);
@@ -5081,7 +5101,7 @@ function installPreviewBridge(
           // file from its start, which takes seconds deep into a long recording.
           let moved = false;
           if (found)
-            for (const video of document.querySelectorAll("video")) {
+            for (const video of documentVideos()) {
               if (
                 scrubPath(video) !== path ||
                 !video.paused ||
@@ -5908,6 +5928,7 @@ function installPreviewBridge(
     boxMutations.disconnect();
     boxResize.disconnect();
     pipelineMedia.disconnect();
+    forgetVideos();
     // The parent compositor can still show this document while retiring its iframe.
     // Release decoding resources without erasing the last painted picture.
     for (const frame of editFrames) frame.close();
@@ -8216,8 +8237,7 @@ function installPreviewBridge(
             // A moving playhead answers once proxies show its frame. If no newer seek
             // arrives meanwhile, the sources then seek and their exact frames replace them.
             const version = ++pictureVersion;
-            for (const video of document.querySelectorAll("video"))
-              deferSeeks(video);
+            for (const video of documentVideos()) deferSeeks(video);
             deferring = true;
             try {
               seekRuntime(data.time);
