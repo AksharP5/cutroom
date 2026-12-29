@@ -1101,6 +1101,17 @@ export function connectPreview(
       );
     },
     clock: () => clock,
+    canResume: (time) =>
+      active &&
+      state.ready &&
+      !state.error &&
+      !state.playing &&
+      !buffering &&
+      !frameError &&
+      !editPicture() &&
+      playbackRequest === null &&
+      !frame.hasAttribute("data-seek-pending") &&
+      state.time === time,
     status: () => ({
       buffering,
       seeking: frame.hasAttribute("data-seek-pending"),

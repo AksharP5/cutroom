@@ -101,6 +101,8 @@ export interface RuntimePlayer {
   /** Continuous playback time paired with the instant it was observed in the preview. */
   clock(): PlaybackClock | null;
   status?(): { buffering: boolean; seeking: boolean; runtimeTime: number };
+  /** The exact paused frame is ready to play without seeking again. */
+  canResume?(seconds: number): boolean;
   /** Runs playback on from `clock` at 1x, waiting for no media, until called with null. */
   followClock?(clock: PlaybackClock | null): void;
   /** False once the runtime stops by itself at the end of the composition. */
@@ -235,12 +237,12 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     if (!held) show(frame);
   }
 
-  function restart(frame: number) {
+  function restart(frame: number, resume = false) {
     waitingSince = 0;
     retried = false;
     origin = { frame, at: performance.now() };
     set({ frame });
-    show(frame);
+    if (!resume) show(frame);
     if (get().state.kind === "playing") player?.play();
   }
 
@@ -322,7 +324,13 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     cancelAnimationFrame(tick);
     const speed = velocity(next);
     const settles = !speed && previous.kind === "playing" && player?.settle;
-    if (!settles) player?.pause();
+    const resume =
+      previous.kind === "stopped" &&
+      next.kind === "playing" &&
+      !get().held &&
+      !get().loadingFrame &&
+      player?.canResume?.(frameTime(frame, get().fps));
+    if (!settles && !resume) player?.pause();
     // Record subscribes while Play waits. Report the start and the end of the wait together.
     set({ state: next, frame, held: false, momentary: false, starting: false });
     if (!speed) {
@@ -352,7 +360,7 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
         : speed > 0
           ? first
           : end - 1;
-    restart(start);
+    restart(start, resume && start === frame);
     if (player) tick = requestAnimationFrame(advance);
   }
 
