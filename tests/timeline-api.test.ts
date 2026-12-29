@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -824,6 +824,47 @@ test("the entry document reads its live tree and a scene file its template", asy
     );
   } finally {
     await fixture.close();
+  }
+});
+
+test("an edit cannot use the revision of a duplicate timeline or another project's identical copy", async () => {
+  const { store, project, request, close } = await timelineFixture();
+  try {
+    const base = `/projects/${project.id}`;
+    const other = await store.create({ name: "Alternate project" });
+    await copyFile(
+      join(project.path, "index.html"),
+      join(other.path, "index.html"),
+    );
+    await request(`${base}/timelines/duplicate`, "POST", { name: "Alternate" });
+    const read = async (path: string) =>
+      TimelineViewSchema.parse(await (await request(path)).json());
+    const original = await read(`${base}/timeline`);
+    const alternate = await read(`${base}/timeline?composition=Alternate.html`);
+    const otherBase = `/projects/${other.id}`;
+    const remove = (
+      path: string,
+      expectedRevision: string,
+      composition?: string,
+    ) =>
+      request(`${path}/commands`, "POST", {
+        composition,
+        expectedRevision,
+        commands: [{ type: "remove", clipIds: ["caption"] }],
+      });
+
+    // Forgetting composition defaults to index.html, where the same clip still exists.
+    expect((await remove(base, alternate.revision)).status).toBe(409);
+    expect((await remove(otherBase, original.revision)).status).toBe(409);
+    expect(
+      (await remove(base, alternate.revision, alternate.composition)).status,
+    ).toBe(200);
+    for (const path of [base, otherBase])
+      expect(
+        (await read(`${path}/timeline`)).timeline.clips.map((clip) => clip.id),
+      ).toContain("caption");
+  } finally {
+    await close();
   }
 });
 

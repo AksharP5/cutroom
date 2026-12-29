@@ -393,6 +393,8 @@ export function createTranscriptService(
         const { sourceFile } = stored;
         const source = await readSource(project, sourceFile);
         const expectedRevision = revisionOf(
+          project,
+          sourceFile,
           source.version,
           document.timelines[sourceFile] ?? emptyTimelineSettings(),
         );
@@ -1025,6 +1027,8 @@ export function createTranscriptService(
                   ({ timeline }) => ({
                     timeline,
                     revision: revisionOf(
+                      project,
+                      sourceFile,
                       version,
                       document.timelines[sourceFile] ?? emptyTimelineSettings(),
                     ),

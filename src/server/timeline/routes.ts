@@ -520,7 +520,7 @@ export function createTimelineRoutes(
       facts,
       footageScenes,
       parsed,
-      revision: revisionOf(source.version, settings),
+      revision: revisionOf(project, composition, source.version, settings),
     };
   };
 
@@ -680,11 +680,10 @@ export function createTimelineRoutes(
   ) => {
     const { composition } = batch;
     const current = known ?? (await read(project, composition));
+    const revisionMismatch =
+      "The timeline changed or the revision belongs to another timeline. Check the project and composition, then read it again.";
     if (current.revision !== batch.expectedRevision)
-      throw new HttpError(
-        409,
-        "The timeline changed since it was read. Read it again before editing.",
-      );
+      throw new HttpError(409, revisionMismatch);
     const format = batch.commands.find(
       (command) => command.type === "setFormat",
     );
@@ -1581,14 +1580,13 @@ export function createTimelineRoutes(
         const { timelines } = document;
         if (
           revisionOf(
+            project,
+            composition,
             current.source.version,
             timelines[composition] ?? emptyTimelineSettings(),
           ) !== batch.expectedRevision
         )
-          throw new HttpError(
-            409,
-            "The timeline changed since it was read. Read it again before editing.",
-          );
+          throw new HttpError(409, revisionMismatch);
         if (attachment) {
           await existingScript(project, attachment, document.transcripts);
           document.transcripts.push(attachment);
@@ -1661,6 +1659,8 @@ export function createTimelineRoutes(
           composition,
           ...(rippleCuts.length > 0 && { rippleCuts }),
           revision: revisionOf(
+            project,
+            composition,
             fileContentVersion(html),
             timelines[composition] ?? emptyTimelineSettings(),
           ),
@@ -1830,6 +1830,8 @@ export function createTimelineRoutes(
     return c.json({
       source: source.version,
       timeline: revisionOf(
+        project,
+        composition,
         source.version,
         document.timelines[composition] ?? emptyTimelineSettings(),
       ),

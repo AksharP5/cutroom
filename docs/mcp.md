@@ -163,7 +163,7 @@ When `timeline_edit` moves a clip, it moves the start times of the page's GSAP a
 
 Each edit reply ends with a sentence saying what the edit did, such as "Extended still.png by 1 s", which the agent panel shows as the call's row. An optional `label`, up to 120 characters, follows it as `Agent label: "..."` and names the edit in history. Without one, the edit is named from its commands, such as "Moved 15 frames right".
 
-Timeline edits use frames at the composition's fps. Pass the `revision` from `timeline_read` as `expectedRevision`; each edit returns the next revision and what changed, so you can keep editing without reading again:
+Timeline edits use frames at the composition's fps. Pass the `revision` from `timeline_read` as `expectedRevision` with the same `projectId` and `composition`. A duplicate needs its own read, even when all its clips match. Each edit returns the next revision and what changed, so you can keep editing without reading again.
 
 ```json
 {

@@ -2032,7 +2032,7 @@ export const CommandBatchSchema = z.object({
     .string()
     .min(1)
     .describe(
-      "Revision from the last timeline read; stale revisions are refused",
+      "Revision from the last read or edit of this project and composition. Stale or mismatched revisions are refused.",
     ),
   label: z
     .string()
