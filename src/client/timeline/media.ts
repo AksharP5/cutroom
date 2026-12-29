@@ -387,12 +387,27 @@ export function createTimelineMedia(
 
   const frameUrl = (src: string, time: number) =>
     route("frame", src, `&time=${time}`);
+  let lastPeak:
+    | { src: string; level: number; chunk: number; url: string | null }
+    | undefined;
   const peakUrl = (src: string, level: number, chunk: number) => {
+    if (
+      lastPeak?.src === src &&
+      lastPeak.level === level &&
+      lastPeak.chunk === chunk
+    )
+      return lastPeak.url;
     const seconds = peakLevels[level]! / mediaSettings.peakSampleRate;
     // Half a bucket inside each end, so rounding cannot widen the range by one.
     const start = (chunk * PEAK_CHUNK + 0.5) * seconds;
     const end = ((chunk + 1) * PEAK_CHUNK - 0.5) * seconds;
-    return route("peaks", src, `&level=${level}&start=${start}&end=${end}`);
+    const url = route(
+      "peaks",
+      src,
+      `&level=${level}&start=${start}&end=${end}`,
+    );
+    lastPeak = { src, level, chunk, url };
+    return url;
   };
 
   return {
@@ -518,6 +533,7 @@ export function createTimelineMedia(
       requestFrames([]);
       requestScenes([]);
       firstPeaks.clear();
+      lastPeak = undefined;
       paths.clear();
       for (const held of [films, pictures, stills, scenes, frames, peaks])
         held.clear();
