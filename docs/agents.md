@@ -33,7 +33,7 @@ To read the first selected clip mid-turn, run `hyperframes preview --context --j
 
 For titles that stay editable on the timeline, see [Animated titles](mcp.md#animated-titles). Ask for [versions](mcp.md#versions) to compare alternatives on one clip.
 
-Chat history is kept in Cutroom's data folder, and resumed chats reuse the provider's session. Unsent text and attachments are saved in browser storage for each project.
+Chat history is kept in Cutroom's data folder, and resumed chats reuse the provider's session. Unsent text and attachments are saved in browser storage for each project. Closing another window on the same project leaves your draft alone unless you edited it there too.
 
 If a run needs approval or an answer, the chat shows the request. Stopping a run cancels its pending questions. Closing the window leaves a run going, and the chat shows where it is when you reopen it. A run that needs an answer waits for you.
 

@@ -50,6 +50,46 @@ test("inspect and remove a draft image without losing the message", async ({
   await expect(draft).toHaveValue(text);
 });
 
+test("an idle window cannot overwrite a newer agent draft and its attachment", async ({
+  page,
+  request,
+  context,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Shared draft" },
+      })
+    ).json(),
+  );
+  await writeFile(join(project.path, "shot.png"), Buffer.from(png, "base64"));
+  await page.goto(`/#project/${project.id}`);
+  const draft = page.getByLabel("Message your agent");
+  await expect(draft).toHaveValue("");
+  const second = await context.newPage();
+  try {
+    await second.goto(page.url());
+    const text = "Hold on this frame for the title.";
+    await second.getByLabel("Message your agent").fill(text);
+    await second.getByRole("button", { name: "Attach a file" }).click();
+    await second.getByRole("button", { name: /^shot\.png / }).click();
+    await second
+      .getByRole("button", { name: "Attach file", exact: true })
+      .click();
+    await expect(
+      second.getByRole("button", { name: "Preview shot.png" }),
+    ).toBeVisible();
+    await second.goto("about:blank");
+    await page.reload();
+    await expect(draft).toHaveValue(text);
+    await expect(
+      page.getByRole("button", { name: "Preview shot.png" }),
+    ).toBeVisible();
+  } finally {
+    await second.close();
+  }
+});
+
 test("a sent review frame appears in chat and opens at full size", async ({
   page,
   request,
