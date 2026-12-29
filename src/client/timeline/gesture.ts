@@ -16,6 +16,10 @@ import {
 import { CommandSchema } from "../../shared/timeline/schema";
 import { clipFades, shiftGain, volumePoints } from "../../shared/timeline/mix";
 import {
+  framesAfterOut,
+  framesBeforeIn,
+} from "../../shared/timeline/clipTiming";
+import {
   limitSpeedPoint,
   speedLevel,
   speedPoints,
@@ -741,6 +745,8 @@ interface DragCache {
     clip: Clip;
     from: number;
     members: readonly Clip[];
+    min: number;
+    max: number;
     bounded: BoundedState;
   };
   roll?: {
@@ -1482,9 +1488,22 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
       let trimCache = cache.trim;
       if (!trimCache) {
         const clip = findPrimary(intent.clipId);
+        const start = intent.edge === "start";
+        const from = start ? clip.start : clipEnd(clip);
+        let min = intent.ripple && start ? -Infinity : 0;
+        let max = Infinity;
+        // Reuse the first refused frame beyond the source. A refusal on a following
+        // track can clear farther along the drag, so keep trying inside the source.
+        if (intent.ripple && !clip.loop && !clip.versionSilent) {
+          if (start)
+            min = from - Math.max(0, framesBeforeIn(clip, timeline.fps)) - 1;
+          else max = from + Math.max(0, framesAfterOut(clip, timeline.fps)) + 1;
+        }
         trimCache = {
           clip,
-          from: intent.edge === "start" ? clip.start : clipEnd(clip),
+          from,
+          min,
+          max,
           members: intent.alone
             ? sameKindAt(timeline, clip, intent.edge)
             : [clip],
@@ -1503,7 +1522,8 @@ export function dragPreview(drag: Drag, input: DragInput): Preview {
           ripple: intent.ripple,
           ...(intent.alone && { linked: false }),
         }));
-      const wanted = Math.max(0, Math.round(from + travel + (hit?.by ?? 0)));
+      const frame = Math.round(from + travel + (hit?.by ?? 0));
+      const wanted = Math.max(trimCache.min, Math.min(trimCache.max, frame));
       // An edge stops at its media or a neighbour. A ripple that would take a whole clip off
       // another track isn't clamped: the edit shows as refused while held and on release.
       const resolved = resolveBounded(

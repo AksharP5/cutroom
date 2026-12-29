@@ -1015,6 +1015,33 @@ test("Select resizes an edge up to its neighbour and its source; Trim ripples it
   ).toMatchObject({ snap: { frame: 250, name: "Marker 1" }, delta: 50 });
 });
 
+test("a ripple drag left of frame zero brings back footage up to the start of media", () => {
+  const timeline = applyAll(sequence(), [
+    CommandSchema.parse({
+      type: "trim",
+      clipId: "a",
+      edge: "start",
+      to: 15,
+      ripple: true,
+    }),
+  ]);
+  const pull = (ripple: boolean) =>
+    dragPreview(
+      drag(
+        { kind: "trim", clipId: "a", edge: "start", ripple },
+        ["a"],
+        1,
+        timeline,
+      ),
+      { frame: -30, track: 0, reach: 0 },
+    );
+  const restored = pull(true);
+  expect(restored).toMatchObject({ delta: -15, limit: "Start of media" });
+  expect(committed(timeline, restored)).toEqual(places(sequence()));
+  expect(restored.shown.markers[0]!.frame).toBe(250);
+  expect(pull(false).commands).toEqual([]);
+});
+
 test("linked trims name the blocking partner track, and a snap back to the original edge holds", () => {
   // V1 is clear after a, while A1 has a neighbour at 120: trimming a names A1, not V1.
   const base = sequence();

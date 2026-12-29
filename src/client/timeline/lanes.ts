@@ -1883,7 +1883,7 @@ export function useLaneGestures(options: LaneGestureOptions) {
           : clipEnd(edge);
       const row = rowOf(edge.track);
       placeReadout(
-        { x: frame * ppf, y: (row?.top ?? 0) + nameStrip() + 2 },
+        { x: Math.max(0, frame) * ppf, y: (row?.top ?? 0) + nameStrip() + 2 },
         { gap: READOUT_GAP, flip: READOUT_FLIP, line: null },
       );
       return;

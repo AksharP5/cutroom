@@ -231,7 +231,7 @@ function trimEditPoint(
       [],
     );
   const to = (point.mode === "start" ? clip.start : clipEnd(clip)) + by;
-  if (to < 0)
+  if (to < 0 && !(point.mode === "start" && trim !== undefined))
     throw new TimelineError(
       "out_of_bounds",
       "The trim would start before the timeline.",
