@@ -117,6 +117,51 @@ test("a slow attachment stays in the picker and Cancel keeps it out of the next 
   }
 });
 
+test("a follow-up accepted after reopening its project does not return as a draft", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Queued edit" },
+      })
+    ).json(),
+  );
+  await writeFile(join(project.path, "shot.png"), Buffer.from(png, "base64"));
+  const turn = agentTurn(project.id);
+  const running = turn.session([turn.ask, turn.plan], "running");
+  await playSession(page, [running]);
+  const path = `**/api/cutroom/agents/sessions/${running.id}/follow-ups`;
+  const accepted = Promise.withResolvers<void>();
+  await page.route(path, async (route) => {
+    await accepted.promise;
+    await route.fulfill({ status: 202, json: { id: running.id } });
+  });
+
+  await page.goto(`/#project/${project.id}`);
+  const draft = page.getByLabel("Message your agent");
+  const text = "Hold on this frame.";
+  await draft.fill(text);
+  await page.getByRole("button", { name: "Attach a file" }).click();
+  await page.getByRole("button", { name: /^shot\.png / }).click();
+  await page.getByRole("button", { name: "Attach file", exact: true }).click();
+  const queued = page.waitForRequest(path);
+  await page.getByRole("button", { name: "Queue follow-up" }).click();
+  await queued;
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.locator(`.home-project[data-project="${project.id}"]`).click();
+  await expect(draft).toHaveValue(text);
+  const preview = page.getByRole("button", { name: "Preview shot.png" });
+  await expect(preview).toBeVisible();
+  accepted.resolve();
+  await expect(draft).toHaveValue("");
+  await expect(preview).toHaveCount(0);
+  await page.reload();
+  await expect(draft).toHaveValue("");
+  await expect(preview).toHaveCount(0);
+});
+
 test("an idle window cannot overwrite a newer agent draft and its attachment", async ({
   page,
   request,
