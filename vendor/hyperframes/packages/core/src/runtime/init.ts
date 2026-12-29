@@ -3305,12 +3305,9 @@ export function initSandboxRuntimeModular(): void {
     return needsCapture;
   };
 
-  const timedVisibilityAt = (timingRevision?: number) => {
-    const compositionDuration = getSafeTimelineDurationSeconds(
-      state.capturedTimeline,
-      0,
-      timingRevision,
-    );
+  const timedVisibilityAt = (
+    compositionDuration = getSafeTimelineDurationSeconds(state.capturedTimeline),
+  ) => {
     return (node: Element, time: number) =>
       isRuntimeElementVisibleAt(node, {
         currentTime: time,
@@ -3369,21 +3366,23 @@ export function initSandboxRuntimeModular(): void {
   // A film without a fixed end or a clip timed from this source needs its length before playback.
   let referenceRevision = -1;
   const timingTargets = new Set<string>();
-  const canWaitForSection = (el: HTMLMediaElement) => {
-    if (!sectionWindow(el)) return false;
-    const root = resolveRootCompositionElement();
-    if ((parseStrictFiniteTimingNumber(root?.getAttribute("data-duration")) ?? 0) <= 0)
-      return false;
-    if (!el.id) return true;
+  const timingReferences = () => {
     if (referenceRevision !== compositionTimingRevision) {
       timingTargets.clear();
-      for (const node of document.querySelectorAll("[data-start]")) {
+      for (const node of queryForTransport("[data-start]")) {
         const value = parseStartExpression(node.getAttribute("data-start"));
         if (value && value.kind !== "absolute") timingTargets.add(value.refId);
       }
       referenceRevision = compositionTimingRevision;
     }
-    return !timingTargets.has(el.id);
+    return timingTargets;
+  };
+  const canWaitForSection = (el: HTMLMediaElement) => {
+    if (!sectionWindow(el)) return false;
+    const root = resolveRootCompositionElement();
+    if ((parseStrictFiniteTimingNumber(root?.getAttribute("data-duration")) ?? 0) <= 0)
+      return false;
+    return !el.id || !timingReferences().has(el.id);
   };
   const preloadStart = (el: HTMLMediaElement) =>
     sectionWindow(el)?.start ?? resolveAbsoluteMediaStartSeconds(el);
@@ -3404,6 +3403,12 @@ export function initSandboxRuntimeModular(): void {
   // A clip's first visible style pass is slow; playing, each hidden clip gets it once just before its start.
   const clipsNeverStyledVisible = new Set<StylableElement>();
   const clipsStyledVisible = new WeakSet<Element>();
+  let nextStyleStart = -Infinity;
+  const queueFirstStyle = (el: StylableElement) => {
+    if (clipsStyledVisible.has(el) || clipsNeverStyledVisible.has(el) || !el.isConnected) return;
+    clipsNeverStyledVisible.add(el);
+    nextStyleStart = -Infinity;
+  };
   let neverStyledStarts = { revision: -1, starts: new WeakMap<StylableElement, number>() };
   const neverStyledStart = (el: StylableElement, revision: number): number => {
     if (neverStyledStarts.revision !== revision)
@@ -3417,11 +3422,17 @@ export function initSandboxRuntimeModular(): void {
   };
   const styleClipsDueVisibleOnce = (t: number, revision: number) => {
     if (clipsNeverStyledVisible.size === 0 || !clock.isPlaying()) return;
+    // Until the first pending clip draws near, only a new clip or retiming can change what's due.
+    const through = t + LOOKAHEAD_SECONDS;
+    if (neverStyledStarts.revision === revision && nextStyleStart > through) return;
+    nextStyleStart = Infinity;
     const clips: StylableElement[] = [];
     for (const el of clipsNeverStyledVisible) {
       const start = neverStyledStart(el, revision);
-      if (!(start <= t + LOOKAHEAD_SECONDS) && el.isConnected && el.hasAttribute(CLIP_HIDDEN_ATTR))
+      if (!(start <= through) && el.isConnected && el.hasAttribute(CLIP_HIDDEN_ATTR)) {
+        if (start < nextStyleStart) nextStyleStart = start;
         continue;
+      }
       clipsNeverStyledVisible.delete(el);
       if (el.isConnected && el.hasAttribute(CLIP_HIDDEN_ATTR) && start > t) clips.push(el);
     }
@@ -3694,8 +3705,9 @@ export function initSandboxRuntimeModular(): void {
   };
   const PREFETCH_SETTLED_EVENTS = ["canplay", "suspend", "error"];
   const endPrefetch = (el: HTMLMediaElement) => {
+    if (!prefetching.delete(el)) return false;
     for (const type of PREFETCH_SETTLED_EVENTS) el.removeEventListener(type, onPrefetchSettled);
-    return prefetching.delete(el);
+    return true;
   };
   const onPrefetchSettled = (event: Event) => {
     const el = event.currentTarget as HTMLMediaElement;
@@ -3727,27 +3739,47 @@ export function initSandboxRuntimeModular(): void {
   };
   const armNextOnTrack = (el: HTMLMediaElement) => {
     const track = parseAuthoredTrack(el, Number.NaN);
-    const clips = buildRuntimeMediaCache(
-      Array.from(metadataBoundMedia).filter(
-        (m) =>
-          m.isConnected && parseAuthoredTrack(m, Number.NaN) === track && hostOf(m) === hostOf(el),
-      ),
-    ).mediaClips;
-    const end = clips.find((clip) => clip.el === el)?.end ?? Number.NaN;
-    let next: (typeof clips)[number] | undefined;
-    for (const clip of clips)
+    if (!Number.isFinite(track) || !el.isConnected) return;
+    // A reload can change this clip's end before its durationchange event arrives.
+    const end = buildRuntimeMediaCache([el]).mediaClips[0]?.end;
+    if (end === undefined || !Number.isFinite(end)) return;
+    const from = end - instantTolerance(end);
+    const host = hostOf(el);
+    const onTrack = (m: HTMLMediaElement) =>
+      m.isConnected && parseAuthoredTrack(m, Number.NaN) === track && hostOf(m) === host;
+    // A relative start can depend on a reloaded clip's length too. Read it fresh in that case.
+    const revision = renderCaptureSeekStarted ? undefined : readCompositionTimingRevision();
+    const indexed =
+      revision !== undefined && compositionTimingObserver !== null && timingReferences().size === 0;
+    const clips = indexed
+      ? resolveMediaClipIndex(revision).byStart
+      : buildRuntimeMediaCache(Array.from(metadataBoundMedia).filter(onTrack)).mediaClips;
+    const peers = new Set<HTMLMediaElement>();
+    let earliest = Infinity;
+    for (const clip of clips) {
+      if (indexed && clip.start > earliest) break;
       if (
-        clip.el !== el &&
-        clip.start >= end - instantTolerance(end) &&
-        !(next && next.start <= clip.start)
+        clip.start < from ||
+        clip.start > earliest ||
+        clip.el === el ||
+        (indexed && (!metadataBoundMedia.has(clip.el) || !onTrack(clip.el)))
       )
-        next = clip;
-    if (!next || !inPreloadWindow(next.el)) return;
-    armedBy.set(next.el, el);
-    if (mediaNearPlayhead.get(next.el) !== true) {
-      mediaNearPlayhead.set(next.el, true);
-      removeWaitingForSlot(next.el);
-      startPrefetch(next.el);
+        continue;
+      if (clip.start < earliest) peers.clear();
+      earliest = clip.start;
+      peers.add(clip.el);
+    }
+    // Simultaneous starts retain the order in which metadata listeners were bound.
+    const next =
+      peers.size <= 1
+        ? peers.values().next().value
+        : Array.from(metadataBoundMedia).find((m) => peers.has(m));
+    if (!next || !inPreloadWindow(next)) return;
+    armedBy.set(next, el);
+    if (mediaNearPlayhead.get(next) !== true) {
+      mediaNearPlayhead.set(next, true);
+      removeWaitingForSlot(next);
+      startPrefetch(next);
     }
   };
   let bufferingFor: HTMLMediaElement[] = [];
@@ -4043,6 +4075,12 @@ export function initSandboxRuntimeModular(): void {
     };
   };
 
+  // A forced sync (pause, play, jump) still visits clips near either side of the cut.
+  // Remember only hidden Studio media whose length cannot change when a decoder unloads.
+  const idleMedia = new WeakMap<
+    Element,
+    { el: HTMLMediaElement; revision: number; start: number; end: number }
+  >();
   const applyTimedElementVisibility = (
     currentTime: number,
     visibilityNodes: Element[],
@@ -4057,7 +4095,24 @@ export function initSandboxRuntimeModular(): void {
     let decidedTimedClip = false;
     // The clips on screen take the line first, wherever they stand in the page.
     const decideAfterThoseOnScreen: (() => void)[] = [];
-    const visibleAt = timedVisibilityAt(timingRevision);
+    const reuseIdle =
+      studioPreview &&
+      !playerFrame &&
+      loadsAhead &&
+      !renderCaptureSeekStarted &&
+      !seekOwnsMedia &&
+      loopStartSeconds === null &&
+      state.canonicalFps >= 1 &&
+      compositionTimingObserver !== null &&
+      rootComp !== null &&
+      parseStartExpression(rootComp.getAttribute("data-start"))?.kind !== "reference";
+    const revision = reuseIdle ? readCompositionTimingRevision() : undefined;
+    const compositionDuration = getSafeTimelineDurationSeconds(
+      state.capturedTimeline,
+      0,
+      revision ?? timingRevision,
+    );
+    const visibleAt = timedVisibilityAt(compositionDuration);
     const unchanged =
       playedFromSeconds === undefined || timingRevision === undefined
         ? null
@@ -4070,9 +4125,39 @@ export function initSandboxRuntimeModular(): void {
     }
     const hiddenLeaves: StylableElement[] = [];
     for (const rawNode of visibilityNodes) {
+      const idle = reuseIdle && idleMedia.get(rawNode);
+      if (idle && idle.revision === revision) {
+        const { el, start, end } = idle;
+        // The film's last frame can stay visible past its nominal end.
+        if (
+          (currentTime + VISIBILITY_REACH_SECONDS < start ||
+            end + VISIBILITY_REACH_SECONDS < Math.min(currentTime, compositionDuration)) &&
+          mediaNearPlayhead.get(el) === false &&
+          !armedBy.has(el) &&
+          !armedFrom.has(el) &&
+          audioRun?.owner !== el &&
+          !el.hasAttribute("data-hidden") &&
+          !isDiscoveryStamped(el) &&
+          el.style.visibility === "hidden"
+        ) {
+          if (unchanged) continue;
+          if (
+            el.hasAttribute(CLIP_HIDDEN_ATTR) &&
+            !el.hasAttribute(STUDIO_PREVIEW_UPCOMING_ATTR) &&
+            !el.hasAttribute(PAINTS_EARLY_ATTR) &&
+            el.style.getPropertyPriority("visibility") === "important" &&
+            (timedClipInFlow.get(el) === false || el.style.display === "none") &&
+            !colorGradingRuntime?.isGraded(el)
+          ) {
+            queueFirstStyle(el);
+            continue;
+          }
+        }
+      }
       if (!isStylableElement(rawNode)) continue;
 
       if (rawNode.hasAttribute("data-hidden")) {
+        idleMedia.delete(rawNode);
         if (!dataHiddenDisplayNodes.has(rawNode)) {
           dataHiddenDisplayNodes.add(rawNode);
           if (nodeAffectsAudio(rawNode)) hiddenAudioDirty = true;
@@ -4088,6 +4173,7 @@ export function initSandboxRuntimeModular(): void {
       if (!hasClipWindow) continue;
 
       if (unchanged?.(rawNode)) continue;
+      idleMedia.delete(rawNode);
 
       // Descendants must not override a hidden ancestor clip. CSS visibility can
       // otherwise leak child pixels through inactive scenes because a descendant
@@ -4141,13 +4227,7 @@ export function initSandboxRuntimeModular(): void {
         }
       }
       rawNode.toggleAttribute(CLIP_HIDDEN_ATTR, !isRuntimeStamped && !isVisibleNow);
-      if (
-        !isRuntimeStamped &&
-        !isVisibleNow &&
-        !clipsStyledVisible.has(rawNode) &&
-        rawNode.isConnected
-      )
-        clipsNeverStyledVisible.add(rawNode);
+      if (!isRuntimeStamped && !isVisibleNow) queueFirstStyle(rawNode);
       const upcoming =
         (hiddenImagesSkipped || mediaDeferred) &&
         !isVisibleNow &&
@@ -4171,6 +4251,20 @@ export function initSandboxRuntimeModular(): void {
         const asksForTheLine = stays && !isVisibleNow && mediaNearPlayhead.get(rawNode) !== true;
         if (asksForTheLine && isChromium()) decideAfterThoseOnScreen.push(decide);
         else decide();
+        if (
+          revision !== undefined &&
+          !isVisibleNow &&
+          !isRuntimeStamped &&
+          !stays &&
+          mediaNearPlayhead.get(rawNode) === false &&
+          rawNode.parentElement === rootComp &&
+          lengthIsAuthored(rawNode) &&
+          parseStartExpression(rawNode.getAttribute("data-start"))?.kind === "absolute"
+        ) {
+          const start = resolveAbsoluteMediaStartSeconds(rawNode);
+          const end = start + (resolveDurationForElement(rawNode) ?? Number.NaN);
+          idleMedia.set(rawNode, { el: rawNode, revision, start, end });
+        }
       }
       if (isMediaElement(rawNode)) {
         standInCaptureStill(rawNode, isVisibleNow);
@@ -6044,7 +6138,7 @@ export function initSandboxRuntimeModular(): void {
     withTimingResolver(() => {
       const revision = readCompositionTimingRevision();
       const duration = getSafeTimelineDurationSeconds(state.capturedTimeline, 0, revision);
-      const visibleAt = timedVisibilityAt(revision);
+      const visibleAt = timedVisibilityAt(duration);
       const root = resolveRootCompositionElement();
       const margin = 2 * instantTolerance(Math.abs(time));
       const near = clipWindows(revision)
