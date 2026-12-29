@@ -37,7 +37,7 @@ const recipe = {
   frame: "media-v7",
   thumbnail: "media-v2",
   scrub: "media-v7",
-  proxy: "media-v8",
+  proxy: "media-v9",
   pieces: "media-v12",
   ramp: "ramp-run-v6",
   pcm: "pcm-v3",
