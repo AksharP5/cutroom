@@ -14,7 +14,10 @@ import { readHistorySkips } from "../src/server/projects/historySkips";
 import { createProjectStore } from "../src/server/projects/store";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { AGENT_HEADER, AGENT_NAME_HEADER } from "../src/shared/review";
-import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import {
+  EDITOR_HISTORY_HEADER,
+  TimelineViewSchema,
+} from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 
@@ -991,6 +994,53 @@ test.each([0, 1, 2, 3, 7])(
     }
   },
 );
+
+test("the editor revalidates Undo for its author, including Skip without a new entry", async () => {
+  const { fixture, project, agent, edit } = await projectWithHistory();
+  const path = `/api/cutroom/projects/${project.id}/history`;
+  const headers = { [EDITOR_HISTORY_HEADER]: "1" };
+  try {
+    const older = await edit([{ type: "setClip", clipId: "t0", opacity: 0.3 }]);
+    const latest = await edit([
+      { type: "setClip", clipId: "t1", opacity: 0.6 },
+    ]);
+    const other = await edit(
+      [{ type: "setClip", clipId: "t2", opacity: 0.7 }],
+      agent,
+    );
+    const response = await fixture.app.request(path, { headers });
+    const entries = [older, latest, other].map((id) => ({ id, undone: false }));
+    const before = await response.json();
+    expect(before.entries).toEqual(entries);
+    expect(before.nextUndo.id).toBe(latest);
+    const etag = response.headers.get("etag")!;
+    const refresh = (who?: Record<string, string>) =>
+      fixture.app.request(path, {
+        headers: { ...headers, "if-none-match": etag, ...who },
+      });
+    expect((await refresh()).status).toBe(304);
+    const agentRead = await refresh({ [AGENT_HEADER]: agent });
+    expect((await agentRead.json()).nextUndo.id).toBe(other);
+
+    const skipped = await fixture.app.request(path + "/undo", {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ entryId: latest, skip: true }),
+    });
+    const { history } = await skipped.json();
+    expect(history.nextUndo.id).toBe(older);
+    expect(history.entries).toEqual([
+      entries[0],
+      { ...entries[1], skipped: true },
+      entries[2],
+    ]);
+    expect(await (await refresh()).json()).toEqual(history);
+    const full = await (await fixture.app.request(path)).json();
+    expect(full.entries[0].files).not.toHaveLength(0);
+  } finally {
+    await fixture.close();
+  }
+});
 
 test("history names the owner for agents and says You only to the owner", async () => {
   const { fixture, project, agent, edit, step } = await projectWithHistory();

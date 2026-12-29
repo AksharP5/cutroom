@@ -2,6 +2,7 @@ import { ImportScriptSchema } from "../../shared/transcriptInput";
 import { importWords } from "../transcript/import";
 import {
   EDIT_HISTORY_HEADER,
+  EDITOR_HISTORY_HEADER,
   EDIT_SUMMARY_HEADER,
   TAB_ORIGIN_HEADER,
   TabOriginSchema,
@@ -914,6 +915,8 @@ export function createProjectRoutes(
     }
     return c.json(view);
   });
+  const editorHistory = (c: Context) =>
+    c.req.header(EDITOR_HISTORY_HEADER) === "1" ? "editor" : undefined;
   api.get("/projects/:id/history", async (c) => {
     const project = await store.get(c.req.param("id"));
     const { who } = historyActor(reviews, c, project);
@@ -926,7 +929,10 @@ export function createProjectRoutes(
             limit: limit === undefined ? undefined : Number(limit),
             before,
           });
-    return c.json(await historySummary(project, history?.list(), who, page));
+    const view = page ?? editorHistory(c);
+    const summary = await historySummary(project, history?.list(), who, view);
+    c.header("vary", EDITOR_HISTORY_HEADER);
+    return view === "editor" ? revalidatedJson(c, summary) : c.json(summary);
   });
   for (const direction of ["undo", "redo"] as const) {
     api.post(`/projects/:id/history/${direction}`, async (c) => {
@@ -984,7 +990,12 @@ export function createProjectRoutes(
         const history = await store.history(project);
         return c.json({
           ...result,
-          history: await historySummary(project, history.list(), actor.who),
+          history: await historySummary(
+            project,
+            history.list(),
+            actor.who,
+            editorHistory(c),
+          ),
         });
       }
       if (!composition || !timelineSnapshot || !result.entry)
@@ -1011,7 +1022,12 @@ export function createProjectRoutes(
               input.captionTimes,
             ),
           }),
-        history: await historySummary(project, history.list(), actor.who),
+        history: await historySummary(
+          project,
+          history.list(),
+          actor.who,
+          editorHistory(c),
+        ),
       });
       if (
         activeView &&

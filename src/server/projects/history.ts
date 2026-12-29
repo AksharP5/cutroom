@@ -161,7 +161,7 @@ export function historyCandidate(
   who: HistoryWho,
   skipped?: ReadonlySet<string>,
 ) {
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  let byId: Map<string, Entry> | undefined;
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i]!;
     if (entry.restoredTo) return;
@@ -183,6 +183,7 @@ export function historyCandidate(
         (isOwner(who) && entry.replay !== undefined)) &&
       belongsTo(entry, who)
     ) {
+      byId ??= new Map(entries.map((item) => [item.id, item]));
       const original = byId.get(entry.undoes);
       if (
         original?.undone &&
@@ -198,8 +199,9 @@ export async function historySummary(
   project: Project,
   entries: readonly Entry[] | undefined,
   who: HistoryWho,
-  page?: z.output<typeof HistoryPageSchema>,
+  view?: z.output<typeof HistoryPageSchema> | "editor",
 ) {
+  const page = view === "editor" ? undefined : view;
   if (!entries)
     return {
       historyUnavailable: HISTORY_UNAVAILABLE,
@@ -222,7 +224,31 @@ export async function historySummary(
   const skipped = isOwner(who) ? await readHistorySkips(project) : undefined;
   const undo = historyCandidate(entries, "undo", who, skipped);
   const redo = historyCandidate(entries, "redo", who, skipped);
+  const controls = {
+    canUndo: !!undo,
+    canRedo: !!redo,
+    nextUndo: undo ? { id: undo.id, label: undo.label } : null,
+    nextRedo: redo
+      ? {
+          id: redo.id,
+          label:
+            entries.find(({ id }) => id === redo.undoes)?.label ?? redo.label,
+        }
+      : null,
+  };
+  // A press queued behind other Undos can reach an older edit beyond any one page.
+  if (view === "editor")
+    return {
+      ...controls,
+      entries: entries.map(({ id, undone, undoes }) => ({
+        id,
+        undone,
+        undoes,
+        ...(skipped?.has(id) && { skipped: true }),
+      })),
+    };
   return {
+    ...controls,
     entries: entries.slice(start, end).map((entry) => {
       const { who: author, requestId: _requestId, ...details } = entry;
       const display = { kind: author.kind, name: authorName(author, who) };
@@ -254,16 +280,6 @@ export async function historySummary(
       };
     }),
     ...(page && { nextBefore: start > 0 ? entries[start]!.id : null }),
-    canUndo: !!undo,
-    canRedo: !!redo,
-    nextUndo: undo ? { id: undo.id, label: undo.label } : null,
-    nextRedo: redo
-      ? {
-          id: redo.id,
-          label:
-            entries.find(({ id }) => id === redo.undoes)?.label ?? redo.label,
-        }
-      : null,
   };
 }
 
