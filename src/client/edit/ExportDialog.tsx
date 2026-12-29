@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
+import type { z } from "zod";
 import {
   angleNames,
   availableAngles,
@@ -61,6 +62,7 @@ import {
   useExport,
 } from "./export";
 import type { ExportJob } from "./export";
+import { PictureCheckSchema } from "../../shared/pictureCheck";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { stemProblem } from "../../shared/timeline/loudness";
 import { sceneName } from "../../shared/timeline/scene";
@@ -497,6 +499,69 @@ function CaptionsCheck({ projectId }: { projectId: string }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** Points out what reads as a mistake on screen, while there is still time to fix it. */
+function PictureCheck({
+  projectId,
+  range,
+  onSeek,
+}: {
+  projectId: string;
+  range: { start: number; end: number };
+  onSeek(frame: number): void;
+}) {
+  const composition = useTimeline((state) => state.composition);
+  const view = useTimeline((state) => state.view);
+  const [check, setCheck] = useState<z.infer<typeof PictureCheckSchema> | null>(
+    null,
+  );
+  const revision = view?.revision;
+  useEffect(() => {
+    const request = new AbortController();
+    fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/picture-check?${new URLSearchParams({ composition })}`,
+      { signal: request.signal },
+    )
+      .then(async (response) => {
+        if (response.ok)
+          setCheck(PictureCheckSchema.parse(await response.json()));
+      })
+      .catch(() => {
+        // Without an answer there is nothing to point out, and the export itself still works.
+      });
+    return () => request.abort();
+  }, [projectId, composition, revision]);
+  if (!view || !check || check.revision !== revision) return null;
+  const problems = check.problems.filter(
+    ({ from, to }) => from < range.end && to > range.start,
+  );
+  if (!problems.length) return null;
+  return (
+    <details className="export-hint export-crops export-picture" role="status">
+      <summary>
+        {problems.length === 1
+          ? "1 thing to check on screen"
+          : `${problems.length} things to check on screen`}
+      </summary>
+      <ul>
+        {problems.map(({ code, frame, clipIds, message }) => (
+          <li key={`${code} ${frame} ${clipIds.join(" ")} ${message}`}>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => onSeek(frame)}
+            >
+              <TimecodeText
+                timecode={formatTimecode(frame, view.timeline.fps)}
+              />
+            </button>
+            {message}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -1591,7 +1656,16 @@ function ExportDialog({
                   </div>
                 </div>
                 {(video || forResolve) && (
-                  <CaptionsCheck projectId={projectId} />
+                  <>
+                    <CaptionsCheck projectId={projectId} />
+                    {visible && frames && (
+                      <PictureCheck
+                        projectId={projectId}
+                        range={frames}
+                        onSeek={onSeek}
+                      />
+                    )}
+                  </>
                 )}
                 {failure && (
                   <div>

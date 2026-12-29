@@ -351,6 +351,24 @@
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
+.export-picture ul {
+  max-height: 12lh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+.export-picture li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
+}
+.export-picture li > button {
+  padding: 0;
+}
 .export-path {
   margin-bottom: var(--space-3);
   overflow-wrap: anywhere;

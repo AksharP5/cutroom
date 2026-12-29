@@ -23,6 +23,25 @@ export function registerExportTools(
     openWorldHint: false,
   };
   server.registerTool(
+    "timeline_check",
+    {
+      description:
+        "Look over a finished edit for mistakes on screen, without changing anything. Draws a frame for every title and graphic, with whatever shares the screen, and reports problems: text_cut_off, text that runs past an edge of the frame; text_overlap, two pieces of text on top of each other; and empty_picture, a stretch where nothing is on any video track. Each has the clipIds, the timeline frames from up to to, a frame that shows it and a message. Use it before export_start, and after adding or moving titles, captions or scenes; look at a reported frame with timeline_view before fixing it, since a pause on black or a word running off the edge can be on purpose. Text that only moves across the edge inside a scene is left out. checkedFrames below neededFrames means a long timeline was sampled. Takes about a second for ten titles. project_lint checks the source instead, and timeline_joins the sound of the cuts.",
+      inputSchema: {
+        projectId: z.string().describe("Project ID returned by projects_list"),
+        composition: z
+          .string()
+          .default("index.html")
+          .describe("Composition source path"),
+      },
+      annotations: { ...edit, readOnlyHint: true },
+    },
+    ({ projectId, composition }) =>
+      request(
+        `/projects/${encodeURIComponent(projectId)}/picture-check?${new URLSearchParams({ composition })}`,
+      ),
+  );
+  server.registerTool(
     "export_start",
     {
       description:

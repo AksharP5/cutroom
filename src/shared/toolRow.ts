@@ -443,6 +443,11 @@ const cutroomTools: Record<string, CutroomTool> = {
     kind: "project",
     object: () => "how the cuts sound",
   },
+  timeline_check: {
+    verb: ["Checked", "Checking", "Check"],
+    kind: "frame",
+    object: () => "the picture",
+  },
   timeline_view: {
     verb: ["Rendered", "Rendering", "Render"],
     kind: "frame",
