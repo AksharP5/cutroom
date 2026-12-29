@@ -50,6 +50,73 @@ test("inspect and remove a draft image without losing the message", async ({
   await expect(draft).toHaveValue(text);
 });
 
+test("a slow attachment stays in the picker and Cancel keeps it out of the next draft", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Cancel an attachment" },
+      })
+    ).json(),
+  );
+  await writeFile(join(project.path, "first.txt"), "First");
+  await writeFile(join(project.path, "second.txt"), "Second");
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const path = `/api/cutroom/projects/${project.id}/attachments/import`;
+  await page.route(
+    path,
+    async (route) => {
+      pending.resolve();
+      await release.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.goto(`/#project/${project.id}`);
+  const dialog = page.getByRole("dialog", { name: "Attach a file" });
+  const picker = page.getByRole("button", { name: "Attach a file" });
+  const attach = dialog.getByRole("button", {
+    name: "Attach file",
+    exact: true,
+  });
+  try {
+    await picker.click();
+    await dialog.getByRole("button", { name: /^first\.txt / }).click();
+    await attach.click();
+    await pending.promise;
+    await expect(dialog.getByRole("status")).toHaveText("Attaching…");
+    await expect(attach).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await picker.click();
+    await dialog.getByRole("button", { name: /^second\.txt / }).click();
+    const response = page.waitForResponse(path);
+    release.resolve();
+    await (await response).finished();
+
+    await page.route(
+      path,
+      (route) =>
+        route.fulfill({ status: 409, json: { error: "File is busy." } }),
+      { times: 1 },
+    );
+    await attach.click();
+    await expect(dialog.getByRole("alert")).toContainText("File is busy.");
+    await expect(attach).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("button", { name: "Remove second.txt" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Remove first.txt" }),
+    ).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+});
+
 test("an idle window cannot overwrite a newer agent draft and its attachment", async ({
   page,
   request,

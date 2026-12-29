@@ -1756,23 +1756,24 @@ export function App() {
           }}
           onSelect={async (path) => {
             if (picker === "file") {
-              setPicker(null);
               const pending = attachmentResolve.current;
-              attachmentResolve.current = null;
               if (!pending) return;
-              void api(
+              const attachment = await api(
                 `/projects/${pending.projectId}/attachments/import`,
                 z.object({ path: z.string() }),
-                json("POST", { path }),
+                {
+                  ...json("POST", { path }),
+                  signal: projectRequests.current.signal,
+                },
+              );
+              if (
+                attachmentResolve.current !== pending ||
+                activeProjectId.current !== pending.projectId
               )
-                .then((attachment) => pending.resolve(attachment.path))
-                .catch((error: unknown) => {
-                  pending.resolve(null);
-                  if (activeProjectId.current === pending.projectId)
-                    showToast(
-                      error instanceof Error ? error.message : String(error),
-                    );
-                });
+                return;
+              attachmentResolve.current = null;
+              pending.resolve(attachment.path);
+              setPicker(null);
               return;
             }
             const operation = {};

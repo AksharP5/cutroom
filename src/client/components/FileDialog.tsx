@@ -90,6 +90,7 @@ export function FileDialog({
   onClose: () => void;
 }) {
   const pathField = useRef<HTMLInputElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
   const [request, setRequest] = useState<FolderRequest>({ path: initialPath });
   const [result, setResult] = useState<FolderResult | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
@@ -129,11 +130,16 @@ export function FileDialog({
   }
 
   useEffect(() => {
+    if (!error) return;
+    if (kind === "file") {
+      focusByKeyboard(confirm.current);
+      return;
+    }
     const field = pathField.current;
-    if (!error || !field) return;
+    if (!field) return;
     field.focus();
     field.scrollLeft = field.scrollWidth;
-  }, [error]);
+  }, [error, kind]);
 
   function browse(path: string) {
     setError(null);
@@ -274,7 +280,7 @@ export function FileDialog({
       <footer className="modal-actions">
         {opening && (
           <span className="quiet-label" role="status">
-            Opening…
+            {kind === "file" ? "Attaching…" : "Opening…"}
           </span>
         )}
         <button className="secondary-button" onClick={closeModal}>
@@ -282,6 +288,7 @@ export function FileDialog({
         </button>
         <button
           className="primary-button"
+          ref={confirm}
           disabled={!choice || opening}
           onClick={() => choice && void choose(choice)}
         >
