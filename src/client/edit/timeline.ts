@@ -2450,8 +2450,7 @@ export function stepHistory(
         // tab must not become the target of a keypress already in the queue.
         const unseenUndo =
           step === "undo" &&
-          priorStep &&
-          !editPending &&
+          (priorStep || editPending) &&
           queued !== null &&
           !committedHere.has(queued) &&
           !observed.entries.some(({ id }) => id === queued);

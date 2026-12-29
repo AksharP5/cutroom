@@ -774,6 +774,44 @@ test("X never lifts an agent's piece over the same frames as the editor's refuse
   ]);
 });
 
+for (const [clipId, outcome] of [
+  ["shot-2", "refused"],
+  ["shot-3", "retried"],
+] as const)
+  test(`Undo queued behind a ${outcome} save leaves another window's new edit alone`, async ({
+    page,
+    request,
+  }) => {
+    const { timeline, read, agent, hold } = await open(
+      page,
+      request,
+      "Two windows",
+    );
+    const clips = async () => (await read()).timeline.clips;
+    const before = await clips();
+    const release = await hold();
+    let newer: typeof before;
+    try {
+      await timeline.locator('[data-clip="shot-2"]').click();
+      await page.keyboard.press("Alt+d");
+      await page.keyboard.press("Control+z");
+      await page.keyboard.press("Control+z");
+      newer = await agent([{ type: "setClip", clipId, text: "Other window" }]);
+    } finally {
+      release();
+    }
+    await expect(page.locator(".toast")).toContainText(
+      "The next history action changed",
+    );
+    expect(await clips()).toEqual(newer);
+
+    // Once the change is visible, a fresh press can take it back.
+    await page.keyboard.press("Control+z");
+    await expect.poll(clips).toEqual(before);
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(clips).toEqual(newer);
+  });
+
 test("Alt+D and then X act on the editor's piece while an agent cuts elsewhere", async ({
   page,
   request,
