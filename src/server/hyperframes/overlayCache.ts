@@ -20,6 +20,7 @@ import { sourceReferences } from "../projects/edited.ts";
 import { projectPath, projectStatePath } from "../projects/path.ts";
 import { capturedFrames } from "./holdProRes.ts";
 import { APP_STATE_DIR, previewTimingPolicy } from "./previewTimingPolicy.ts";
+import { selfContained } from "./selfContained.ts";
 import { restoreSourcePart, saveSourcePart } from "./sourcePartCache.ts";
 
 const maxBytes = 10_000_000_000;
@@ -49,6 +50,19 @@ type TrackedFile = {
   absolute: string;
   version: string;
 };
+
+/** Files Cutroom and HyperFrames write in a project, which no scene draws from. */
+const appFiles = new Set([
+  APP_STATE_DIR,
+  MEDIA_TRASH,
+  ".git",
+  ".hyperframes",
+  ".thumbnails",
+  "cutroom.json",
+  "node_modules",
+  // Where Cutroom saves exports, the last one included.
+  "renders",
+]);
 
 /** Shared per-export lookup context so static project assets are resolved and statted once. */
 export type OverlayCacheBatch = {
@@ -83,6 +97,10 @@ function localOverlay(input: Overlay) {
   )!;
   const root = children(body)[0]!;
   const host = children(root)[0]!;
+  // The other clips were taken out of this page, and each left its line break behind.
+  root.childNodes = root.childNodes.filter(
+    (node) => !defaultTreeAdapter.isTextNode(node) || node.value.trim(),
+  );
   const start = host.attrs.find(({ name }) => name === "data-start")!;
   const origin = Math.round(
     (Number(start.value) * input.fps.num) / input.fps.den,
@@ -140,7 +158,7 @@ async function overlayKey(input: Overlay, batch?: OverlayCacheBatch) {
     hash.update(JSON.stringify([path, version, sources[absolute]]));
     return true;
   };
-  const timing = previewTimingPolicy(projectDir);
+  const timing = previewTimingPolicy(projectDir, selfContained);
   const pending = new Map([[entryFile, html]]);
   const seen = new Set([entryFile]);
   for (const [owner, source] of pending) {
@@ -177,18 +195,7 @@ async function overlayKey(input: Overlay, batch?: OverlayCacheBatch) {
         a.name.localeCompare(b.name),
       )) {
         const path = join(dir, entry.name);
-        if (
-          [
-            entryFile,
-            APP_STATE_DIR,
-            MEDIA_TRASH,
-            ".git",
-            "node_modules",
-            // Where Cutroom saves exports, the last one included.
-            "renders",
-          ].includes(path)
-        )
-          continue;
+        if (path === entryFile || appFiles.has(path)) continue;
         if (entry.isSymbolicLink())
           throw new Error("Cannot track linked scene assets.");
         if (entry.isDirectory()) await visit(path);
