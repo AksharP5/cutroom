@@ -714,6 +714,41 @@ test.skipIf(!Bun.which("ffmpeg"))(
   60_000,
 );
 
+test("a cut keeps the last audible sample of a Hold at 29.97 fps", () => {
+  const points = [
+    { t: 0, v: 1, ease: "hold" },
+    { t: 1.001, v: 0 },
+  ];
+  const lane = JSON.stringify({
+    version: 1,
+    lanes: [{ target: "volume", points }],
+  });
+  const source = html.replace("<audio ", `<audio data-automation='${lane}' `);
+  // The mute starts at sample 48048. Frame 3 removes 4805 samples and frame
+  // 20 removes 32032, although its timestamp rounds to 0.667333 seconds.
+  for (const [frame, mute] of [
+    [3, 43243],
+    [20, 16016],
+  ] as const) {
+    const cut = edited(source, [
+      { type: "split", clipIds: ["music"], at: frame },
+    ]);
+    const right = cut.timeline.clips.find((clip) => clip.id === "music-2")!;
+    const volume = parseAutomation(right.automation!).lanes[0]!;
+    expect(sampleAutomationLane(volume, (mute - 1) / 48_000)).toBe(1);
+    expect(sampleAutomationLane(volume, mute / 48_000)).toBe(0);
+  }
+  const joined = edited(source, [
+    { type: "split", clipIds: ["music"], at: 1, ids: { music: ["mid"] } },
+    { type: "split", clipIds: ["mid"], at: 2, ids: { mid: ["tail"] } },
+    { type: "join", from: "music", to: "mid" },
+    { type: "join", from: "music", to: "tail" },
+  ]);
+  expect(
+    joined.timeline.clips.find((clip) => clip.id === "music")!.automation,
+  ).toBe(lane);
+});
+
 test("splitting a fade preserves an editable Hold through its last sample", () => {
   // The volume rises at frame 15 and drops at frame 30, exactly at the fade knee.
   const points = [
