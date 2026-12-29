@@ -817,7 +817,8 @@ export const ScriptPanel = memo(function ScriptPanel({
   const shownNotice =
     stillCut && lastCut?.at.length
       ? `Also cut at ${lastCut.at.join(", ")}. ${notice}`.trim()
-      : notice;
+      : notice ||
+        (active?.firstPassOnly ? "Some loops show only their first pass." : "");
   const activeCaptions = captions.find(
     (item) => item.transcriptId === active?.id,
   );
@@ -953,7 +954,16 @@ export const ScriptPanel = memo(function ScriptPanel({
     (point: ScriptWord) => {
       const plays = byId.get(point.id);
       if (!plays || !sameSourceWord(plays[0]!, point)) return;
-      return plays.find((word) => word.clipId === point.clipId) ?? plays[0];
+      if (plays.length === 1) return plays[0];
+      return (
+        plays.find(
+          (word) =>
+            word.clipId === point.clipId &&
+            word.timelineStart === point.timelineStart,
+        ) ??
+        plays.find((word) => word.clipId === point.clipId) ??
+        plays[0]
+      );
     },
     [byId],
   );

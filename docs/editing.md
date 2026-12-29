@@ -663,6 +663,10 @@ Script shows the length of each pause you can shorten, such as **[0.74 s]**, bet
 
 Script checks the waveform before offering pauses in a recording you can hear. It skips gaps with sound above −40 dBFS in the middle, ignoring audio already cut out. It allows up to 120 ms beside each word for timing errors and always checks at least the middle third. The label gives the time between words, including those edges. When the file has no audible track or the waveform is unavailable, Script uses word times alone.
 
+Script shows repeated words in a loop, including those in a partial last pass. If the recording's length is unknown or its loops could add over 200,000 words, Script shows just the first pass of the affected clips and says so.
+
+Changing where the recording starts changes what repeats. Script refuses a Cut, Restore or Tighten that would change a loop. Use a separate timeline clip for each repeat to edit the words.
+
 Some clips can't be cut in two, such as a framed video the page animates. Tighten leaves the pauses under one as they are, shortens the rest and says how many it left: "Left 3 pauses as they were, because Card can't be cut there." The button's count includes them. A pause that goes also moves everything after it. When that moves a clip whose animation keeps its old time, Script says so after a cut, a restore or a tighten.
 
 With no words selected, check **Opening** or **Ending** to include the time before the first word or after the last one. When space is tight, these labels shorten to **Start** and **End**. Hover over either to see its duration. The button adds each checked pause to its count. Both start off: these stretches can contain titles or other picture. The retained time sits next to the words. The trim stays within the chosen file’s span.
