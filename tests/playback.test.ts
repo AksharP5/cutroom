@@ -201,6 +201,47 @@ test("a looped shuttle wraps inside the in and out range", () => {
   expect(state().frame).toBe(30);
 });
 
+test("Loop plays the remaining timeline when a cut removes the whole marked range", () => {
+  const { elapse, seeks } = open(thirty, 10);
+  const range = { in: 240, out: 270 };
+  transport.setTimeline({ fps: thirty, duration: 300, range });
+  transport.seek(249);
+  transport.toggleLoop();
+  transport.setTimeline({ fps: thirty, duration: 120, range });
+  transport.dispatch({ type: "toggle" });
+  expect(state().frame).toBe(0);
+  elapse(0.5);
+  expect(state().frame).toBe(15);
+  elapse(3.5);
+  expect(state().frame).toBe(0);
+  expect(seeks.at(-1)).toBe(0);
+
+  // Undo makes the original marks playable again.
+  transport.setTimeline({ fps: thirty, duration: 300, range });
+  elapse(1 / 30);
+  expect(state().frame).toBe(240);
+});
+
+test("turning Loop on outside the marks enters the range in playback order", () => {
+  const { elapse } = open(thirty, 10);
+  transport.setTimeline({
+    fps: thirty,
+    duration: 300,
+    range: { in: 30, out: 60 },
+  });
+  transport.dispatch({ type: "toggle" });
+  transport.toggleLoop();
+  elapse(1 / 30);
+  expect(state().frame).toBe(30);
+
+  transport.toggleLoop();
+  transport.seek(90);
+  transport.dispatch({ type: "shuttle", dir: "reverse", fast: false });
+  transport.toggleLoop();
+  elapse(1 / 30);
+  expect(state().frame).toBe(59);
+});
+
 test("suspending a reloading document parks the frame and resumes the latest playback intent on attach", () => {
   const previous = open(thirty, 12);
   transport.seek(101);

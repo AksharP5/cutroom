@@ -215,9 +215,13 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     const { loop, range, duration, span } = get();
     if (around) return around;
     if (span) return { first: span.first, end: Math.min(span.end, duration) };
-    return loop
-      ? { first: range.in ?? 0, end: Math.min(range.out ?? duration, duration) }
-      : { first: 0, end: duration };
+    if (loop) {
+      const first = range.in ?? 0;
+      const end = Math.min(range.out ?? duration, duration);
+      // A ripple can leave both marks past the end. Keep them for Undo.
+      if (first < end) return { first, end };
+    }
+    return { first: 0, end: duration };
   }
 
   function park(frame: number, held: Hold = false, seeks = get().seeks) {
@@ -260,12 +264,9 @@ export function createTransport({ holdForwardOnClockCorrection = false } = {}) {
     const loops = get().loop || get().span !== null;
     // Loop repeats Play Around; otherwise one pass returns the playhead.
     if (frame >= end && around && !get().loop) return park(clamp(around.back));
-    if (frame >= end) {
-      if (loops) restart(first);
-      else return park(end - 1);
-    } else if (frame < first) {
-      if (loops) restart(end - 1);
-      else return park(first);
+    if (frame >= end || frame < first) {
+      if (!loops) return park(frame >= end ? end - 1 : first);
+      restart(speed > 0 ? first : end - 1);
     } else if (frame !== previousFrame) {
       set({ frame });
       if (state.kind !== "playing") show(frame);
