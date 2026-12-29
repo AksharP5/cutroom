@@ -88,6 +88,8 @@ import {
   TIMELINE_SAVE_ECHO_HEADER,
   TabOriginSchema,
   CommandBatchSchema,
+  CommandSchema,
+  MAX_BATCH_COMMANDS,
   CLIPBOARD_HISTORY,
   CLIPBOARD_PROJECTS,
   CopyClipsSchema,
@@ -457,6 +459,14 @@ function rippleDiff(
 
 /** Who History names for the stylesheets Cutroom rewrites after an upgrade. */
 const GENERATED_STYLES: HistoryWho = { kind: "outside", name: "Cutroom" };
+
+// Each restored edge can carry one optional join, bounded together by the Script service.
+const ScriptEditSchema = CommandBatchSchema.extend({
+  commands: z
+    .array(CommandSchema)
+    .min(1)
+    .max(2 * MAX_BATCH_COMMANDS),
+});
 
 const TimelineEditSchema = CommandBatchSchema.extend({
   transcript: AttachmentSchema.optional(),
@@ -1678,14 +1688,15 @@ export function createTimelineRoutes(
     const current = await read(project, composition);
     const batch =
       typeof edits === "function"
-        ? {
+        ? CommandBatchSchema.parse({
+            composition,
             expectedRevision: current.revision,
             commands: edits(current.parsed.timeline),
-          }
-        : edits;
+          })
+        : ScriptEditSchema.parse({ ...edits, composition });
     const prepared = await prepareEdit(
       project,
-      CommandBatchSchema.parse({ ...batch, composition }),
+      batch,
       ripples,
       undefined,
       current,

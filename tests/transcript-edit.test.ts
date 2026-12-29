@@ -2253,6 +2253,48 @@ test("a cut mark leaves out words on a locked track the ripple does not touch", 
   }
 });
 
+test("restoring 501 scattered fillers rejoins linked clips in one Undo step", async () => {
+  const { fixture, service, project, index, lanes } = await offsetProject(
+    "Repeated fillers",
+    '<html><body><main data-composition-id="main" data-fps="30" data-duration="502"><video id="take" src="footage.mp4" muted style="position:absolute;inset:0" data-start="0" data-duration="502" data-track-index="0" data-media-start="0" data-link="lk-1"></video><audio id="speech" src="footage.mp4" data-start="0" data-duration="502" data-track-index="1" data-media-start="0" data-link="lk-1"></audio></main></body></html>',
+  );
+  try {
+    const words = Array.from({ length: 1_003 }, (_, i) => ({
+      id: `w${i}`,
+      text: i % 2 ? "um" : "keep",
+      start: i / 2,
+      end: i / 2 + 0.4,
+    }));
+    const transcript = await service.importTranscript(project, {
+      sourceFile: "index.html",
+      mediaPath: "footage.mp4",
+      language: "en",
+      words,
+    });
+    const wordIds = words
+      .filter(({ text }) => text === "um")
+      .map(({ id }) => id);
+    const edit = (action: "cut" | "restore") =>
+      service.cutWords(project, transcript.id, { action, wordIds });
+    const original = await lanes();
+    const { value: trimmed } = await edit("cut");
+    expect(trimmed.clips).toHaveLength(502);
+    const cut = await readFile(index, "utf8");
+    const { value } = await edit("restore");
+    expect(value.words.some((word) => word.cut)).toBe(false);
+    expect(await lanes()).toEqual(original);
+    const undo = await fixture.request(
+      `/projects/${project.id}/history/undo`,
+      "POST",
+    );
+    expect(undo.status).toBe(200);
+    expect(await readFile(index, "utf8")).toBe(cut);
+  } finally {
+    await service.dispose();
+    await fixture.close();
+  }
+}, 15_000);
+
 /** A take of 30 one-second words on V1/A1, linked and placed as Cutroom places footage, with `extra` clips after it. */
 async function wordsProject(
   name: string,

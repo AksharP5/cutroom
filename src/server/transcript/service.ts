@@ -529,10 +529,22 @@ export function createTranscriptService(
             422,
             `Cutting these words takes ${removed.length} separate cuts, and one Script edit makes at most ${MAX_REMOVE_RANGES}. Select fewer words at once.`,
           );
-        if (commands.length > MAX_BATCH_COMMANDS)
+        // A ripple trim and the attempt to rejoin the piece it reaches restore one edge.
+        const count = commands.reduce((edits, command, index) => {
+          const previous = commands[index - 1];
+          return command.type === "join" &&
+            command.skipUnsupportedSource &&
+            previous?.type === "trim" &&
+            previous.ripple &&
+            previous.edge === "end" &&
+            previous.clipId === command.from
+            ? edits
+            : edits + 1;
+        }, 0);
+        if (count > MAX_BATCH_COMMANDS)
           throw new HttpError(
             422,
-            `Restoring these words takes ${commands.length} timeline edits, and one Script edit makes at most ${MAX_BATCH_COMMANDS}. Select fewer words at once.`,
+            `Restoring these words takes ${count} timeline edits, and one Script edit makes at most ${MAX_BATCH_COMMANDS}. Select fewer words at once.`,
           );
         // Captions follow their words, so the cut may take a piece of them whole, though their
         // track leaves auto-select off; the edit places them again in the same undo step.
