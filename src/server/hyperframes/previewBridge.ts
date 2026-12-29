@@ -4594,14 +4594,9 @@ function installPreviewBridge(
   /** The timeline time of each playing video's picture, which can be ahead of the playhead's. */
   const picturesAt = (time: number) =>
     [...document.querySelectorAll("video")].flatMap((video) => {
+      if (video.paused || video.seeking || video.readyState < 2) return [];
       const expected = expectedMediaTime(video, time);
-      if (
-        expected === null ||
-        video.paused ||
-        video.seeking ||
-        video.readyState < 2 ||
-        getComputedStyle(video).visibility !== "visible"
-      )
+      if (expected === null || getComputedStyle(video).visibility !== "visible")
         return [];
       try {
         const frame = new VideoFrame(video);
