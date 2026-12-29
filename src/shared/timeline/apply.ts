@@ -2675,11 +2675,25 @@ function run(
                 [added],
                 added,
                 mode === "overwrite",
+                copies,
               )
-            : { tracks, track: soundTrack, replace: mode === "overwrite" };
+            : {
+                tracks,
+                track: soundTrack,
+                replaceOn: mode === "overwrite" ? soundTrack : undefined,
+                preserve: undefined,
+              };
         tracks = routed.tracks;
-        if (routed.replace)
-          next = clearRange(next, routed.track, at, end, fps, mint);
+        if (routed.replaceOn !== undefined)
+          next = clearRange(
+            next,
+            routed.replaceOn,
+            at,
+            end,
+            fps,
+            mint,
+            routed.preserve,
+          );
         onCreate(audioId, { insert: { ...input, kind: "audio", id: audioId } });
         audio = [
           {
@@ -2785,6 +2799,7 @@ function run(
             first.partners,
             first.clip,
             false,
+            copies,
           );
           for (const { clip } of linked)
             base.push({ ...clip, track: routed.track });
@@ -2797,16 +2812,18 @@ function run(
             partners,
             clip,
             true,
+            copies,
           );
           tracks = routed.tracks;
-          if (routed.replace)
+          if (routed.replaceOn !== undefined)
             next = clearRange(
               next,
-              routed.track,
+              routed.replaceOn,
               clip.start,
               clipEnd(clip),
               fps,
               mint,
+              routed.preserve,
             );
           placed.push({ ...clip, track: routed.track });
         }
@@ -4525,6 +4542,7 @@ function routePictureSound(
   pictures: readonly Clip[],
   sound: Clip,
   overwrite: boolean,
+  copies: ReadonlyMap<string, string>,
 ) {
   const { clips } = before;
   let { tracks } = current;
@@ -4547,21 +4565,49 @@ function routePictureSound(
           .flatMap((clip) => clip.link ?? [])
       : [],
   );
-  const partnerTracks = new Set(
-    clips
-      .filter(
-        (clip) =>
-          isAudioKind(clip.kind) &&
-          clip.link !== null &&
-          overwrittenLinks.has(clip.link),
-      )
-      .map((clip) => clip.track),
+  const partners = clips.filter(
+    (clip) =>
+      isAudioKind(clip.kind) &&
+      clip.link !== null &&
+      overwrittenLinks.has(clip.link),
   );
+  const partnerTracks = new Set(partners.map((clip) => clip.track));
   if (partnerTracks.size > 1)
     throw new TimelineError(
       "unsupported",
       "The overwritten pictures have sound on different tracks. Overwrite one linked pair at a time.",
     );
+  const partner = tracks.find((candidate) =>
+    partnerTracks.has(candidate.index),
+  );
+  const preserve = new Set<string>();
+  if (partner) {
+    if (partner.locked)
+      throw new TimelineError(
+        "locked",
+        `Track ${partner.index} is locked.`,
+        undefined,
+        partner.index,
+      );
+    // An L- or J-cut can reach the next voice on the same track. Replace
+    // only the original partners, including pieces split earlier in this paste.
+    const replaceable = new Set(partners.map((clip) => clip.id));
+    for (const clip of current.clips)
+      if (
+        clip.track === partner.index &&
+        clip.start < end &&
+        clipEnd(clip) > at &&
+        !replaceable.has(copies.get(clip.id) ?? clip.id)
+      )
+        preserve.add(clip.id);
+    if (!preserve.size)
+      return {
+        tracks,
+        track: partner.index,
+        replaceOn: partner.index,
+        preserve,
+      };
+  }
   // Classify from the input: an overwrite can remove the original picture entirely.
   const existing = [...clips, ...current.clips];
   const pictureLinks = new Set(
@@ -4569,27 +4615,22 @@ function routePictureSound(
       .filter((clip) => clip.kind === "video" && clip.link !== null)
       .map((clip) => clip.link),
   );
-  const partner = tracks.find((candidate) =>
-    partnerTracks.has(candidate.index),
+  let destination = tracks.find(
+    (candidate) =>
+      candidate.kind === "audio" &&
+      !candidate.locked &&
+      existing.every(
+        (clip) =>
+          clip.track !== candidate.index ||
+          (clip.link !== null && pictureLinks.has(clip.link)),
+      ) &&
+      !current.clips.some(
+        (clip) =>
+          clip.track === candidate.index &&
+          clip.start < end &&
+          clipEnd(clip) > at,
+      ),
   );
-  let destination =
-    partner ??
-    tracks.find(
-      (candidate) =>
-        candidate.kind === "audio" &&
-        !candidate.locked &&
-        existing.every(
-          (clip) =>
-            clip.track !== candidate.index ||
-            (clip.link !== null && pictureLinks.has(clip.link)),
-        ) &&
-        !current.clips.some(
-          (clip) =>
-            clip.track === candidate.index &&
-            clip.start < end &&
-            clipEnd(clip) > at,
-        ),
-    );
   if (!destination) {
     destination = newTrack(
       Math.max(
@@ -4603,7 +4644,8 @@ function routePictureSound(
   return {
     tracks,
     track: destination.index,
-    replace: partner !== undefined,
+    replaceOn: partner?.index,
+    preserve,
   };
 }
 

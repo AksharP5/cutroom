@@ -3556,6 +3556,104 @@ test("linked paste needs room for the whole J-cut sound span and skips locked or
   );
 });
 
+test("a linked paste keeps the next shot's sound where an L-cut overlaps it", () => {
+  const state = timeline(
+    [
+      clip("camera", 0, 0, 30, { link: "source" }),
+      clip("screen", 1, 0, 30, { link: "source" }),
+      clip("mic", 2, 0, 60, { kind: "audio", link: "source" }),
+      clip("outgoing", 0, 120, 30, { link: "out" }),
+      clip("out-mic", 2, 120, 30, { kind: "audio", link: "out" }),
+      clip("next", 0, 150, 60, { link: "next" }),
+      clip("voice", 2, 150, 60, { kind: "audio", link: "next" }),
+    ],
+    [{ index: 3, kind: "audio", locked: true }],
+  );
+  const pasted = applyAll(
+    state,
+    [CommandSchema.parse({ type: "paste", clipboardId: "take", at: 120 })],
+    {
+      clipboards: new Map([["take", copyClips(state, ["camera"])]]),
+      newId: countingIds,
+    },
+  );
+  expect(pasted.clips.filter((clip) => clip.link === "next")).toEqual(
+    state.clips.filter((clip) => clip.link === "next"),
+  );
+  expect(positions(pasted)).toEqual({
+    camera: [0, 0, 30],
+    "camera-2": [0, 120, 30],
+    next: [0, 150, 60],
+    screen: [1, 0, 30],
+    "screen-2": [1, 120, 30],
+    mic: [2, 0, 60],
+    voice: [2, 150, 60],
+    "mic-2": [4, 120, 60],
+  });
+});
+
+test("video overwrite cuts unrelated sound on the partner track only when explicitly targeted", () => {
+  const state = timeline([
+    clip("outgoing", 0, 120, 30, { link: "pair" }),
+    clip("out-mic", 1, 120, 30, { kind: "audio", link: "pair" }),
+    clip("voice", 1, 150, 60, { kind: "audio" }),
+  ]);
+  const command = {
+    type: "insert",
+    mode: "overwrite",
+    track: 0,
+    at: 120,
+    clip: { kind: "video", id: "shot", src: "shot.mp4", duration: 60 },
+    linkedAudio: { id: "mic" },
+  } satisfies CommandInput;
+  expect(positions(run(state, command))).toEqual({
+    shot: [0, 120, 60],
+    voice: [1, 150, 60],
+    mic: [2, 120, 60],
+  });
+  expect(
+    positions(run(state, { ...command, linkedAudio: { id: "mic", track: 1 } })),
+  ).toEqual({
+    shot: [0, 120, 60],
+    mic: [1, 120, 60],
+    voice: [1, 180, 30],
+  });
+  expect(
+    failure(() =>
+      run(state, { type: "setTrack", index: 1, locked: true }, command),
+    ),
+  ).toBe("locked");
+});
+
+test("pasting across a gap replaces both parts of the same linked take", () => {
+  const source = [
+    clip("one", 0, 0, 30, { link: "one" }),
+    clip("two", 0, 60, 30, { link: "two" }),
+    clip("a", 1, 0, 30, { kind: "audio", link: "one" }),
+    clip("b", 1, 60, 30, { kind: "audio", link: "two" }),
+  ];
+  const state = timeline([
+    clip("outgoing", 0, 0, 240, { link: "pair" }),
+    clip("out-mic", 1, 0, 240, { kind: "audio", link: "pair" }),
+  ]);
+  const pasted = applyAll(
+    state,
+    [CommandSchema.parse({ type: "paste", clipboardId: "take", at: 120 })],
+    { clipboards: new Map([["take", source]]), newId: countingIds },
+  );
+  expect(
+    pasted.clips
+      .filter((clip) => clip.kind === "audio")
+      .map((clip) => [clip.track, clip.start, clip.duration]),
+  ).toEqual([
+    [1, 0, 120],
+    [1, 120, 30],
+    [1, 150, 30],
+    [1, 180, 30],
+    [1, 210, 30],
+  ]);
+});
+
 test("appended voices share a free track unless their audio overlaps", () => {
   const state = timeline(
     [clip("music", 1, 0, 120, { kind: "audio" })],
