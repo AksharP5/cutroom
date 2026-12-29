@@ -253,7 +253,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "a background proxy gives way to a pass waiting for a shared worker, and the server keeps answering",
+  "the proxy encoder gives way to waiting work and live readers without stalling the server",
   async () => {
     const child = Bun.spawn(
       [

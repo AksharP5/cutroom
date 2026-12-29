@@ -383,8 +383,9 @@ try {
     } else if (task.kind === "proxy") {
       const step = task.proxy;
       if (!step) throw new Error("The editing proxy step is missing.");
-      // The video plays from its source meanwhile, so the editor goes first.
-      if (!makesProxy(video)) setPriority(19);
+      // Even several viewers waiting for video must leave the editor responsive.
+      // A video that already plays from its source can wait behind all of them.
+      setPriority(makesProxy(video) ? 12 : 19);
       const { pieces } = step;
       const sound = pieces.audio === "aac";
       const directory = join(task.directory, "pieces");
