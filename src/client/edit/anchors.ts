@@ -85,13 +85,21 @@ function occupants(timeline: Timeline, { track, ranges }: Destination) {
   });
 }
 
-function changedClips(
-  before: Timeline,
-  after: ReadonlyMap<string, Clip>,
-  targets?: ReadonlySet<string>,
-) {
-  return before.clips.filter(
-    (clip) => targets?.has(clip.id) || !sameClip(clip, after.get(clip.id)),
+/** These edits can change time outside their named clips and overwrite destinations. */
+function changesNeighborTiming(command: CommandInput) {
+  return (
+    command.type === "removeRange" ||
+    command.type === "removeRanges" ||
+    ("ripple" in command && command.ripple) ||
+    command.type === "closeGap" ||
+    command.type === "closeGaps" ||
+    command.type === "setPlaybackRate" ||
+    (command.type === "setTiming" && command.playbackRate !== undefined) ||
+    (command.type === "setSpeed" && command.speed !== undefined) ||
+    (command.type === "freeze" && command.mode !== "replace") ||
+    (command.type === "insert" && command.mode === "insert") ||
+    (command.type === "paste" &&
+      (command.mode === "insert" || command.mode === "restore"))
   );
 }
 
@@ -102,35 +110,30 @@ export function editAnchors(
   commands: readonly CommandInput[],
 ) {
   const destinations: (Destination & { clips: Clip[] })[] = [];
-  if (
-    !commands.some(
-      ({ type }) =>
-        type === "setTransition" ||
-        type === "setTransitions" ||
-        type === "paste" ||
-        type === "remove" ||
-        type === "removeRange" ||
-        type === "trim" ||
-        type === "trimPlayhead" ||
-        type === "roll" ||
-        type === "slide" ||
-        type === "slip" ||
-        type === "swap" ||
-        type === "join" ||
-        type === "setTiming" ||
-        type === "setPlaybackRate" ||
-        type === "setSpeed" ||
-        type === "insert" ||
-        type === "split" ||
-        type === "freeze" ||
-        type === "move" ||
-        type === "pasteGrade" ||
-        type === "setScene" ||
-        type === "setClipsEnabled" ||
-        type === "setClips" ||
-        type === "setClip",
-    )
-  )
+  // A no-op on the original clip can overwrite a newer value on retry.
+  const targets = new Set(
+    commands.flatMap((command) => {
+      if ("clipId" in command && command.clipId) return [command.clipId];
+      if ("clipIds" in command) return command.clipIds ?? [];
+      if (
+        command.type === "roll" ||
+        command.type === "swap" ||
+        command.type === "join" ||
+        command.type === "setTransition"
+      )
+        return [command.from, command.to];
+      if (command.type === "setTransitions")
+        return [
+          ...command.cuts.flatMap(({ from, to }) => [from, to]),
+          ...(command.fades ?? []).map(({ clipId }) => clipId),
+        ];
+      return [];
+    }),
+  );
+  const rangeEdit = commands.some(changesNeighborTiming)
+    ? { before, commands, changed: new Map<string, Clip | undefined>() }
+    : undefined;
+  if (!rangeEdit && !targets.size && before.clips === after.clips)
     return { clips: [], destinations };
   const clips = new Map(after.clips.map((clip) => [clip.id, clip]));
   const placed: Clip[] = [];
@@ -175,40 +178,16 @@ export function editAnchors(
       clips: occupants(before, destination),
     });
   }
-  const targets = new Set(
-    commands.flatMap((command) => {
-      if (command.type === "split" || command.type === "trimPlayhead")
-        return command.clipIds ?? [];
-      if (
-        command.type === "roll" ||
-        command.type === "swap" ||
-        command.type === "join"
-      )
-        return [command.from, command.to];
-      // A grade write can replace an existing wheel even if it looked unchanged
-      // when the command was built. A retry must still check the intended clip.
-      if (command.type === "setClip" && command.grade !== undefined)
-        return [command.clipId];
-      if (
-        command.type === "pasteGrade" ||
-        (command.type === "setClips" && command.grade !== undefined)
-      )
-        return command.clipIds;
-      if (command.type === "setTransitions")
-        return command.cuts.flatMap(({ from, to }) => [from, to]);
-      return [];
-    }),
-  );
+  const anchored = before.clips.filter((clip) => {
+    const next = clips.get(clip.id);
+    if (sameClip(clip, next)) return targets.has(clip.id);
+    rangeEdit?.changed.set(clip.id, next);
+    return true;
+  });
   return {
-    clips: changedClips(before, clips, targets),
+    clips: anchored,
     destinations,
-    ...(commands.some(({ type }) => type === "removeRange") && {
-      rangeEdit: {
-        before,
-        commands: commands.map((command) => CommandSchema.parse(command)),
-        changedIds: new Set(changedClips(before, clips).map(({ id }) => id)),
-      },
-    }),
+    ...(rangeEdit && { rangeEdit }),
   };
 }
 
@@ -216,7 +195,22 @@ export function editAnchors(
 export function anchorsChanged(
   anchors: ReturnType<typeof editAnchors>,
   timeline: Timeline,
+  options?: Pick<
+    NonNullable<Parameters<typeof applyAll>[2]>,
+    "clipboards" | "composition" | "frameSize"
+  >,
 ) {
+  const range = anchors.rangeEdit;
+  if (!range && !anchors.clips.length && !anchors.destinations.length)
+    return false;
+  // History reads can bring just a new marker in a fresh copy of the timeline.
+  if (
+    range?.before === timeline ||
+    (range &&
+      range.before.clips.length === timeline.clips.length &&
+      sameValue({ ...range.before, markers: timeline.markers }, timeline))
+  )
+    return false;
   const clips = new Map(timeline.clips.map((clip) => [clip.id, clip]));
   if (anchors.clips.some((seen) => !sameClip(seen, clips.get(seen.id))))
     return true;
@@ -228,23 +222,28 @@ export function anchorsChanged(
     )
   )
     return true;
-  const range = anchors.rangeEdit;
-  if (!range || range.before === timeline) return false;
+  if (!range) return false;
   if (
     range.commands.some(({ type }) => type === "setRange") &&
     !sameValue(range.before.range, timeline.range)
   )
     return true;
-  // A marked edit has no list of targets in its command. Recheck everything it
-  // would touch, including clips on newly occupied tracks and ripple followers.
+  // A retry can reach new clips, or move the same ones farther if a gap grew.
   try {
-    const result = applyAll(timeline, range.commands);
-    const after = new Map(result.clips.map((clip) => [clip.id, clip]));
-    const changed = changedClips(timeline, after);
-    return (
-      changed.length !== range.changedIds.size ||
-      changed.some(({ id }) => !range.changedIds.has(id))
+    const result = applyAll(
+      timeline,
+      range.commands.map((command) => CommandSchema.parse(command)),
+      options,
     );
+    const after = new Map(result.clips.map((clip) => [clip.id, clip]));
+    return timeline.clips.some((clip) => {
+      const expected = range.changed.has(clip.id)
+        ? range.changed.get(clip.id)
+        : clip;
+      return expected
+        ? !sameClip(expected, after.get(clip.id))
+        : after.has(clip.id);
+    });
   } catch (error) {
     if (error instanceof TimelineError) return true;
     throw error;

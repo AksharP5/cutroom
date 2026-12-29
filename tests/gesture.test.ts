@@ -1598,6 +1598,122 @@ test("a queued ripple delete survives a read of the same dissolve", () => {
   expect(anchorsChanged(anchors, withDissolve(16))).toBe(true);
 });
 
+test("a pending ripple cannot cut a voiceover added on another track", () => {
+  const before = sequence();
+  const withVoice = (syncLock: boolean) =>
+    normalizeTimeline({
+      ...before,
+      tracks: before.tracks.map((track) =>
+        track.index === 2 ? { ...track, syncLock } : track,
+      ),
+      clips: [
+        ...before.clips,
+        clip("voice", 2, 150, 90, { kind: "voiceover", src: "voice.wav" }),
+      ],
+    });
+  for (const edit of [
+    { type: "remove", clipIds: ["b"] },
+    { type: "trim", clipId: "b", edge: "end", to: 140 },
+    { type: "trimPlayhead", clipIds: ["b"], edge: "end", at: 140 },
+  ]) {
+    const commands = [CommandSchema.parse({ ...edit, ripple: true })];
+    const anchors = editAnchors(before, applyAll(before, commands), commands);
+    expect(anchorsChanged(anchors, withVoice(true))).toBe(true);
+    expect(anchorsChanged(anchors, withVoice(false))).toBe(false);
+  }
+});
+
+test("replaying a slip or keyframe edit respects changes on its own clip", () => {
+  const base = sequence();
+  const before = applyAll(base, [
+    CommandSchema.parse({
+      type: "setKeyframe",
+      clipId: "b",
+      property: "opacity",
+      frame: 20,
+      value: 0.8,
+    }),
+  ]);
+  const changed = (id: string) =>
+    applyAll(before, [
+      CommandSchema.parse({
+        type: "setKeyframe",
+        clipId: id,
+        property: "opacity",
+        frame: 20,
+        value: 0.2,
+      }),
+    ]);
+  for (const edit of [
+    { type: "removeKeyframe", clipId: "b", property: "opacity", frame: 20 },
+    {
+      type: "setKeyframe",
+      clipId: "b",
+      property: "opacity",
+      frame: 20,
+      value: 0.8,
+    },
+    { type: "slipClips", clipIds: ["b"], by: -1 },
+  ]) {
+    const commands = [CommandSchema.parse(edit)];
+    const anchors = editAnchors(before, applyAll(before, commands), commands);
+    expect(anchorsChanged(anchors, changed("b"))).toBe(true);
+    expect(anchorsChanged(anchors, changed("c"))).toBe(false);
+  }
+});
+
+test("a queued gap close keeps the length the editor saw", () => {
+  const before = sequence();
+  const wider = applyAll(before, [
+    CommandSchema.parse({ type: "trim", clipId: "b", edge: "end", to: 180 }),
+  ]);
+  for (const edit of [
+    { type: "closeGap", track: 0, at: 200 },
+    { type: "closeGaps" },
+  ]) {
+    const commands = [CommandSchema.parse(edit)];
+    const anchors = editAnchors(before, applyAll(before, commands), commands);
+    // The same clip follows the gap, but would now move by 120 frames instead of 100.
+    expect(anchorsChanged(anchors, wider)).toBe(true);
+    expect(anchorsChanged(anchors, { ...before, markers: [] })).toBe(false);
+  }
+});
+
+test("retiming or inserting cannot cut a voiceover saved in another window", () => {
+  const before = sequence();
+  const voice = clip("voice", 2, 140, 90, {
+    kind: "voiceover",
+    src: "voice.wav",
+  });
+  const recording = normalizeTimeline({
+    ...before,
+    clips: [...before.clips, voice],
+  });
+  const options = { clipboards: new Map([["copy", [clip("copy", 0, 0, 30)]]]) };
+  for (const edit of [
+    { type: "setSpeed", clipId: "b", speed: 2 },
+    { type: "setTiming", clipId: "b", playbackRate: 2 },
+    { type: "setPlaybackRate", clipIds: ["b"], playbackRate: 2 },
+    { type: "freeze", clipId: "b", at: 150 },
+    { type: "paste", clipboardId: "copy", mode: "insert", at: 150 },
+    {
+      type: "insert",
+      at: 150,
+      track: 0,
+      mode: "insert",
+      clip: { kind: "title", text: "Title", duration: 90 },
+    },
+  ]) {
+    const commands = [CommandSchema.parse(edit)];
+    const after = applyAll(before, commands, options);
+    const anchors = editAnchors(before, after, commands);
+    expect(anchorsChanged(anchors, recording, options)).toBe(true);
+    expect(anchorsChanged(anchors, structuredClone(before), options)).toBe(
+      false,
+    );
+  }
+});
+
 test("a marked edit checks newly occupied tracks, ripple followers, and the marks it clears", () => {
   const before = { ...sequence(), range: { in: 105, out: 150 } };
   const planned = (ripple: boolean) => {
