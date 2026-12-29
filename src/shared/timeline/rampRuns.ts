@@ -4,6 +4,8 @@ import {
   AUDIO_SAMPLE_RATE,
   fraction,
   resolvePiece,
+  sourceAt,
+  sourceSeconds,
   stretchGroup,
 } from "./piece.ts";
 import type { PlacedMedia } from "./piece.ts";
@@ -21,6 +23,8 @@ export type RampRun = {
   phase: [numerator: string, denominator: string];
   /** The first kept sample relative to the sample containing curve zero. */
   first: number;
+  /** Kept source samples, when rounding the output edges could pull in sound across the cut. */
+  sourceBounds?: [start: number, end: number];
 };
 
 /**
@@ -70,7 +74,13 @@ export function documentRampRuns({
   >;
 }) {
   const rate = BigInt(AUDIO_SAMPLE_RATE);
-  type Member = { key: string; start: bigint; end: bigint };
+  type Member = {
+    key: string;
+    start: bigint;
+    end: bigint;
+    sourceStart: number;
+    sourceEnd: number;
+  };
   const families = new Map<
     string,
     { src: string; run: Omit<RampRun, "first">; members: Member[] }
@@ -101,7 +111,17 @@ export function documentRampRuns({
       },
       members: [],
     };
-    entry.members.push({ key, start: start - base, end: end - base });
+    entry.members.push({
+      key,
+      start: start - base,
+      end: end - base,
+      sourceStart: Math.round(
+        sourceSeconds(sourceAt(piece, piece.played.start)) * AUDIO_SAMPLE_RATE,
+      ),
+      sourceEnd: Math.round(
+        sourceSeconds(sourceAt(piece, piece.played.end)) * AUDIO_SAMPLE_RATE,
+      ),
+    });
     families.set(family, entry);
   }
   const runs = new Map<string, (RunSlice & { src: string }) | null>();
@@ -114,11 +134,17 @@ export function documentRampRuns({
       while (members[next]?.start === end) end = members[next++]!.end;
       const whole: RampRun = { ...run, first: Number(first) };
       const frames = Number(end - first);
+      const { sourceStart } = members[index]!;
+      const { sourceEnd } = members[next - 1]!;
+      const startSample = runSourceTime(whole, 0) * AUDIO_SAMPLE_RATE;
+      const endSample = runSourceTime(whole, frames) * AUDIO_SAMPLE_RATE;
+      if (
+        Math.round(startSample) < sourceStart ||
+        Math.round(endSample) > sourceEnd
+      )
+        whole.sourceBounds = [sourceStart, sourceEnd];
       const fits =
-        frames <= MAX_WAV_FRAMES &&
-        (runSourceTime(whole, frames) - runSourceTime(whole, 0)) *
-          AUDIO_SAMPLE_RATE <=
-          MAX_WAV_FRAMES;
+        frames <= MAX_WAV_FRAMES && endSample - startSample <= MAX_WAV_FRAMES;
       for (; index < next; index++) {
         const member = members[index]!;
         runs.set(
