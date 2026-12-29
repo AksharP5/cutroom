@@ -196,6 +196,8 @@ import { clipStems, stemProblem } from "../../shared/timeline/loudness";
 import {
   applyTrackMix,
   compositionScope,
+  compositionSize,
+  drawsOutsideClips,
   mixCompositionInstances,
   parseComposition,
   mediaSources,
@@ -248,6 +250,13 @@ import {
 } from "../media/routes";
 import { mediaHeader } from "../media/header";
 import { convertHeicUploads } from "../media/heic";
+import {
+  emptyPicture,
+  framesToCheck,
+  readTextProblems,
+  textProblems,
+} from "./pictureCheck";
+import type { PictureCheckSchema } from "../../shared/pictureCheck";
 import type { MediaService, SoundChecks, RampPins } from "../media/service";
 
 export interface FileChange {
@@ -2262,6 +2271,78 @@ export function createHyperframesApi(
       );
     },
   };
+
+  api.get("/projects/:id/picture-check", async (c) => {
+    const id = c.req.param("id");
+    const composition = canonicalProjectPath(
+      c.req.query("composition") ?? "index.html",
+    );
+    const resolved = await resolveProject(id);
+    if (!resolved) return c.notFound();
+    const project = await store.get(id);
+    const read = async () => {
+      const [source, document] = await Promise.all([
+        readSource(project, composition),
+        store.document(project),
+      ]);
+      const settings =
+        document.timelines[composition] ?? emptyTimelineSettings();
+      return {
+        source,
+        settings,
+        revision: revisionOf(project, composition, source.version, settings),
+      };
+    };
+    const { source, settings, revision } = await read();
+    const { parsed } = await readTimeline(
+      project,
+      composition,
+      source.content,
+      settings,
+    );
+    const { timeline } = parsed;
+    const size = compositionSize(parsed.root);
+    const url = new URL(c.req.url);
+    url.search = "";
+    url.searchParams.set("hf-capture", "1");
+    await previewComposition(url, id, composition);
+    const { needed, checked } = framesToCheck(timeline);
+    const clipIds = timeline.clips.map((clip) => clip.id);
+    const frames: Parameters<typeof textProblems>[1] = [];
+    for (const frame of checked) {
+      const seekTime = frameTime(frame, timeline.fps);
+      const found = await thumbnails.onPage(
+        {
+          project: resolved,
+          compPath: composition,
+          previewUrl: isolatedPreview(id, url.href),
+          seekTime,
+          ...size,
+          outputWidth: size.width,
+          outputHeight: size.height,
+          signal: c.req.raw.signal,
+        },
+        (page) => readTextProblems(page, seekTime, clipIds),
+      );
+      // The caller left, or the server is closing.
+      if (!found) return c.body(null, 503);
+      frames.push({ frame, found });
+    }
+    if ((await read()).revision !== revision)
+      throw new HttpError(
+        409,
+        "The timeline changed while its picture was checked. Check it again.",
+      );
+    return c.json({
+      revision,
+      checkedFrames: checked.length,
+      neededFrames: needed,
+      problems: [
+        ...(drawsOutsideClips(parsed) ? [] : emptyPicture(timeline)),
+        ...textProblems(timeline, frames),
+      ].sort((a, b) => a.from - b.from),
+    } satisfies z.infer<typeof PictureCheckSchema>);
+  });
 
   api.get("/projects/:id/isolated-preview", async (c) => {
     const id = c.req.param("id");

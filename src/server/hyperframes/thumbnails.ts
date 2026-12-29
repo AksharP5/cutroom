@@ -22,6 +22,20 @@ type ThumbnailOptions = Parameters<
   mounted?: boolean;
 };
 
+type PageOptions = Pick<
+  ThumbnailOptions,
+  | "project"
+  | "compPath"
+  | "previewUrl"
+  | "seekTime"
+  | "width"
+  | "height"
+  | "outputWidth"
+  | "outputHeight"
+  | "signal"
+  | "mounted"
+>;
+
 interface PreviewWindow extends DiagnosticWindow {
   __cutroomSeekFrame?: (time: number) => Promise<void>;
   __renderReady?: boolean;
@@ -98,152 +112,104 @@ export function createThumbnailRenderer() {
     return started;
   };
 
-  return {
-    async capture(options: ThumbnailOptions): Promise<Buffer | null> {
+  /** Reads the composition at `seekTime` once its page is loaded, seeked and painted. */
+  const onPage = async <T>(
+    options: PageOptions,
+    read: (page: Page) => Promise<T>,
+  ): Promise<T | null> => {
+    if (closing || options.signal.aborted) return null;
+    capturing++;
+    const viewport = JSON.stringify([
+      options.width,
+      options.height,
+      thumbnailDeviceScaleFactor(options),
+      options.mounted,
+    ]);
+    let page: Page | undefined;
+    let loaded: LoadedPage | undefined;
+    const abort = () => {
+      void page?.close().catch(() => {});
+    };
+    options.signal.addEventListener("abort", abort, { once: true });
+    try {
+      // Take the idle page before any await so concurrent captures never share it.
+      const candidate = takeIdle();
+      if (candidate) {
+        page = candidate.page;
+        const reusable =
+          candidate.previewUrl === options.previewUrl &&
+          candidate.viewport === viewport &&
+          candidate.signature ===
+            (await createProjectSignatureAsync(options.project.dir));
+        if (reusable) loaded = candidate;
+        else {
+          page = undefined;
+          await candidate.page.close().catch(() => {});
+        }
+      }
       if (closing || options.signal.aborted) return null;
-      capturing++;
-      const viewport = JSON.stringify([
-        options.width,
-        options.height,
-        thumbnailDeviceScaleFactor(options),
-        options.mounted,
-      ]);
-      let page: Page | undefined;
-      let loaded: LoadedPage | undefined;
-      const abort = () => {
-        void page?.close().catch(() => {});
-      };
-      options.signal.addEventListener("abort", abort, { once: true });
-      try {
-        // Take the idle page before any await so concurrent captures never share it.
-        const candidate = takeIdle();
-        if (candidate) {
-          page = candidate.page;
-          const reusable =
-            candidate.previewUrl === options.previewUrl &&
-            candidate.viewport === viewport &&
-            candidate.signature ===
-              (await createProjectSignatureAsync(options.project.dir));
-          if (reusable) loaded = candidate;
-          else {
-            page = undefined;
-            await candidate.page.close().catch(() => {});
-          }
-        }
+      if (!page) {
+        const { browser: instance } = await getBrowser();
         if (closing || options.signal.aborted) return null;
-        if (!page) {
-          const { browser: instance } = await getBrowser();
-          if (closing || options.signal.aborted) return null;
-          // Headless tabs share one window and pause animation frames in all but the newest,
-          // so a kept page and a concurrent capture each need their own window.
-          page = await instance.newPage({ type: "window" });
-          const assets = new URL(options.previewUrl);
-          const prefix = assets.pathname.match(
-            /^\/api\/isolated\/[\w-]+\//,
-          )?.[0];
-          if (!prefix)
-            throw new Error("Frame capture requires an isolated preview URL.");
-          assets.pathname = prefix;
-          await isolateCapturePage(page, assets.href);
-          await page.setViewport({
-            width: options.width,
-            height: options.height,
-            deviceScaleFactor: thumbnailDeviceScaleFactor(options),
-          });
-          const response = await page.goto(options.previewUrl, {
-            // Seek, fonts, and paint below own visual readiness. Background requests
-            // must not hold this capture and every note behind it in the shared queue.
-            waitUntil: "load",
-            timeout: 20_000,
-          });
-          // A timeline renamed or removed as the capture started never becomes ready; waiting
-          // for it would hold every capture behind it.
-          if (response && response.status() >= 400)
-            throw new Error(
-              `${options.compPath} could not be previewed (${response.status()}).`,
-            );
-        }
-        const seeked = await page.evaluate(
-          async (time: number, composition: string) => {
-            const preview = window as PreviewWindow;
-            // Load can precede authored scripts, sub-compositions, and buildReady.
-            // Ready scenes avoid a separate polling/protocol setup altogether.
-            const ready = () =>
-              Boolean(preview.__cutroomReadDiagnostics?.().length) ||
-              typeof preview.__hfStartupError === "string" ||
-              (preview.__renderReady === true &&
-                typeof preview.__cutroomSeekFrame === "function");
-            if (!ready()) {
-              await new Promise<void>((resolve, reject) => {
-                let frame = 0;
-                const timeout = setTimeout(() => {
-                  cancelAnimationFrame(frame);
-                  reject(
-                    new Error(
-                      `HyperFrames readiness for "${composition}" did not complete within 20 s.`,
-                    ),
-                  );
-                }, 20_000);
-                const check = () => {
-                  if (!ready()) {
-                    frame = requestAnimationFrame(check);
-                    return;
-                  }
-                  clearTimeout(timeout);
-                  resolve();
-                };
-                frame = requestAnimationFrame(check);
-              });
-            }
-            const diagnostics = preview.__cutroomReadDiagnostics?.() ?? [];
-            if (diagnostics.length)
-              throw new Error(
-                diagnostics
-                  .map(({ file, message }) => `${file}: ${message}`)
-                  .join("\n"),
-              );
-            if (typeof preview.__hfStartupError === "string")
-              throw new Error(preview.__hfStartupError);
-            document.body.style.margin = "0";
-            document.body.style.overflow = "hidden";
-            document.querySelectorAll("audio,video").forEach((media) => {
-              if (media instanceof HTMLMediaElement) media.muted = true;
-            });
-            // A failed seek answers with its message, so the caller's error carries no page stack.
-            const failure = await preview.__cutroomSeekFrame?.(time).then(
-              () => null,
-              (error: unknown) =>
-                error instanceof Error ? error.message : String(error),
-            );
-            if (failure) return { failure };
-            await document.fonts.ready;
-            // The preview route stamps the signature it compiled this document from.
-            return {
-              signature: document
-                .querySelector('meta[name="hyperframes-project-signature"]')
-                ?.getAttribute("content"),
-            };
-          },
-          options.seekTime,
-          options.compPath,
-        );
-        if ("failure" in seeked) throw new Error(seeked.failure);
-        const { signature } = seeked;
-        // The motion script wraps seeking and exposes a re-apply hook, so a loaded page keeps it.
-        const content = loaded
-          ? null
-          : await studioMotionScript(options.project.dir, options.compPath);
-        if (content) await page.addScriptTag({ content });
-        if (options.mounted && !loaded)
-          await page.addStyleTag({
-            content: "html, body { background: transparent !important; }",
-          });
-        await page.evaluate(async () => {
-          const preview = window as PreviewWindow;
-          await new Promise<void>((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        // Headless tabs share one window and pause animation frames in all but the newest,
+        // so a kept page and a concurrent capture each need their own window.
+        page = await instance.newPage({ type: "window" });
+        const assets = new URL(options.previewUrl);
+        const prefix = assets.pathname.match(/^\/api\/isolated\/[\w-]+\//)?.[0];
+        if (!prefix)
+          throw new Error("Frame capture requires an isolated preview URL.");
+        assets.pathname = prefix;
+        await isolateCapturePage(page, assets.href);
+        await page.setViewport({
+          width: options.width,
+          height: options.height,
+          deviceScaleFactor: thumbnailDeviceScaleFactor(options),
+        });
+        const response = await page.goto(options.previewUrl, {
+          // Seek, fonts, and paint below own visual readiness. Background requests
+          // must not hold this capture and every note behind it in the shared queue.
+          waitUntil: "load",
+          timeout: 20_000,
+        });
+        // A timeline renamed or removed as the capture started never becomes ready; waiting
+        // for it would hold every capture behind it.
+        if (response && response.status() >= 400)
+          throw new Error(
+            `${options.compPath} could not be previewed (${response.status()}).`,
           );
-          preview.__hfStudioMotionApply?.();
+      }
+      const seeked = await page.evaluate(
+        async (time: number, composition: string) => {
+          const preview = window as PreviewWindow;
+          // Load can precede authored scripts, sub-compositions, and buildReady.
+          // Ready scenes avoid a separate polling/protocol setup altogether.
+          const ready = () =>
+            Boolean(preview.__cutroomReadDiagnostics?.().length) ||
+            typeof preview.__hfStartupError === "string" ||
+            (preview.__renderReady === true &&
+              typeof preview.__cutroomSeekFrame === "function");
+          if (!ready()) {
+            await new Promise<void>((resolve, reject) => {
+              let frame = 0;
+              const timeout = setTimeout(() => {
+                cancelAnimationFrame(frame);
+                reject(
+                  new Error(
+                    `HyperFrames readiness for "${composition}" did not complete within 20 s.`,
+                  ),
+                );
+              }, 20_000);
+              const check = () => {
+                if (!ready()) {
+                  frame = requestAnimationFrame(check);
+                  return;
+                }
+                clearTimeout(timeout);
+                resolve();
+              };
+              frame = requestAnimationFrame(check);
+            });
+          }
           const diagnostics = preview.__cutroomReadDiagnostics?.() ?? [];
           if (diagnostics.length)
             throw new Error(
@@ -251,7 +217,83 @@ export function createThumbnailRenderer() {
                 .map(({ file, message }) => `${file}: ${message}`)
                 .join("\n"),
             );
+          if (typeof preview.__hfStartupError === "string")
+            throw new Error(preview.__hfStartupError);
+          document.body.style.margin = "0";
+          document.body.style.overflow = "hidden";
+          document.querySelectorAll("audio,video").forEach((media) => {
+            if (media instanceof HTMLMediaElement) media.muted = true;
+          });
+          // A failed seek answers with its message, so the caller's error carries no page stack.
+          const failure = await preview.__cutroomSeekFrame?.(time).then(
+            () => null,
+            (error: unknown) =>
+              error instanceof Error ? error.message : String(error),
+          );
+          if (failure) return { failure };
+          await document.fonts.ready;
+          // The preview route stamps the signature it compiled this document from.
+          return {
+            signature: document
+              .querySelector('meta[name="hyperframes-project-signature"]')
+              ?.getAttribute("content"),
+          };
+        },
+        options.seekTime,
+        options.compPath,
+      );
+      if ("failure" in seeked) throw new Error(seeked.failure);
+      const { signature } = seeked;
+      // The motion script wraps seeking and exposes a re-apply hook, so a loaded page keeps it.
+      const content = loaded
+        ? null
+        : await studioMotionScript(options.project.dir, options.compPath);
+      if (content) await page.addScriptTag({ content });
+      if (options.mounted && !loaded)
+        await page.addStyleTag({
+          content: "html, body { background: transparent !important; }",
         });
+      await page.evaluate(async () => {
+        const preview = window as PreviewWindow;
+        await new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        );
+        preview.__hfStudioMotionApply?.();
+        const diagnostics = preview.__cutroomReadDiagnostics?.() ?? [];
+        if (diagnostics.length)
+          throw new Error(
+            diagnostics
+              .map(({ file, message }) => `${file}: ${message}`)
+              .join("\n"),
+          );
+      });
+      if (closing || options.signal.aborted) return null;
+      const result = await read(page);
+      // The route stamps the signature before the compiler reads the files, so an edit
+      // landing mid-build leaves a stale stamp. Keep the page only if the files still match it.
+      loaded ??=
+        signature &&
+        signature === (await createProjectSignatureAsync(options.project.dir))
+          ? { page, previewUrl: options.previewUrl, viewport, signature }
+          : undefined;
+      return result;
+    } catch (error) {
+      loaded = undefined;
+      if (closing || options.signal.aborted) return null;
+      throw error;
+    } finally {
+      options.signal.removeEventListener("abort", abort);
+      // Failures, diagnostics, and cancellation discard the page instead of keeping it.
+      if (loaded && !closing && !options.signal.aborted) keepIdle(loaded);
+      else await page?.close().catch(() => {});
+      capturing--;
+    }
+  };
+
+  return {
+    onPage,
+    capture: (options: ThumbnailOptions): Promise<Buffer | null> =>
+      onPage(options, async (page) => {
         const clip = options.selector
           ? await page.evaluate(
               getElementScreenshotClip,
@@ -259,7 +301,6 @@ export function createThumbnailRenderer() {
               options.selectorIndex,
             )
           : undefined;
-        if (closing || options.signal.aborted) return null;
         const image = await page.screenshot(
           options.format === "png"
             ? {
@@ -269,26 +310,8 @@ export function createThumbnailRenderer() {
               }
             : { type: "jpeg", quality: 80, ...(clip ? { clip } : {}) },
         );
-        // The route stamps the signature before the compiler reads the files, so an edit
-        // landing mid-build leaves a stale stamp. Keep the page only if the files still match it.
-        loaded ??=
-          signature &&
-          signature === (await createProjectSignatureAsync(options.project.dir))
-            ? { page, previewUrl: options.previewUrl, viewport, signature }
-            : undefined;
         return Buffer.from(image);
-      } catch (error) {
-        loaded = undefined;
-        if (closing || options.signal.aborted) return null;
-        throw error;
-      } finally {
-        options.signal.removeEventListener("abort", abort);
-        // Failures, diagnostics, and cancellation discard the page instead of keeping it.
-        if (loaded && !closing && !options.signal.aborted) keepIdle(loaded);
-        else await page?.close().catch(() => {});
-        capturing--;
-      }
-    },
+      }),
     /** Closes the browser unless a capture is using it; the next capture starts another. */
     async release() {
       if (closing || capturing || !browser) return releasing;
