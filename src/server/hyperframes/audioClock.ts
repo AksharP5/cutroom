@@ -140,7 +140,7 @@ export function sampleGridAudio(
   const runs: ReturnType<typeof documentRampRuns> = audios.some(
     ({ playbackRate }) => typeof playbackRate === "object",
   )
-    ? documentRampRuns(placement)
+    ? documentRampRuns({ ...placement, includeRampLoops: true })
     : new Map();
   const staticAudio =
     beforeProbe &&
@@ -164,7 +164,9 @@ export function sampleGridAudio(
       !original || Math.abs(audio.mediaStart - original.mediaStart) <= 1e-6;
     const offset = sourceSampleOffset(piece);
     const slice =
-      authored && !audio.loop && !measuredEnd ? runs.get(key) : undefined;
+      authored && !measuredEnd && !!item.loop === !!audio.loop
+        ? runs.get(key)
+        : undefined;
     const mediaStart =
       offset !== null && audio.playbackRate === 1 && authored
         ? Number(piece.samples.start + offset) / AUDIO_SAMPLE_RATE
@@ -198,7 +200,7 @@ export function sampleGridAudio(
             from: slice.from,
             to: slice.to,
             frames: slice.frames,
-            file: runFiles[runId(slice)],
+            ...(audio.loop ? { loop: true } : { file: runFiles[runId(slice)] }),
           },
         }),
       },
