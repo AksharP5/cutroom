@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { audioGainToDb, MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { TimelineViewSettingsInput } from "../src/shared/timeline/view";
@@ -31,6 +31,97 @@ async function createHeightProject(
   expect(response.ok()).toBe(true);
   return project;
 }
+
+function videoTracks(length: number) {
+  return Array.from(
+    { length },
+    (_, i) =>
+      `<div id="take-${i}" class="clip" data-start="0" data-duration="18" data-track-index="${i}">Take ${i}</div>`,
+  ).join("");
+}
+
+async function openShortTimeline(page: Page, projectId: string) {
+  await page.goto("/");
+  await page.addStyleTag({
+    content:
+      ".tl-scroll { height: 268px !important; scrollbar-width: none !important; }",
+  });
+  await page.evaluate((id) => {
+    location.hash = `project/${id}`;
+  }, projectId);
+}
+
+test("shrinking a tall track reveals the lower tracks before release, including after scrolling", async ({
+  page,
+  request,
+}) => {
+  const project = await createHeightProject(request, videoTracks(16), {
+    density: "normal",
+    heights: { 12: 200 },
+  });
+  await openShortTimeline(page, project.id);
+  const grip = page.getByRole("separator", { name: "Height V13" });
+  await expect(grip).toHaveAttribute("aria-valuenow", "200");
+  const scroll = page.locator(".tl-scroll");
+  await scroll.evaluate((el) => {
+    el.scrollTop = 130;
+  });
+  const box = (await grip.boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 2 - 140, { steps: 8 });
+  await expect(grip).toHaveAttribute("aria-valuenow", "60");
+  await expect(
+    page.getByRole("separator", { name: "Height V8" }),
+  ).toBeInViewport();
+  await expect(page.locator('[data-clip="take-7"]')).toBeInViewport();
+
+  await scroll.evaluate((el) => {
+    el.scrollTop = 218;
+  });
+  const revealed = page.locator('[data-clip="take-3"]');
+  await expect(revealed).toBeInViewport();
+  const preview = await revealed.boundingBox();
+  await page.mouse.up();
+  await expect.poll(() => revealed.boundingBox()).toEqual(preview);
+});
+
+test("a track resize finishes even if its handle scrolls out of the timeline", async ({
+  page,
+  request,
+}) => {
+  const project = await createHeightProject(request, videoTracks(40), {
+    density: "compact",
+  });
+  await openShortTimeline(page, project.id);
+  const grip = page.getByRole("separator", { name: "Height V40" });
+  await expect(grip).toHaveAttribute("aria-valuenow", "32");
+  const box = (await grip.boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 162);
+  await expect(grip).toHaveAttribute("aria-valuenow", "192");
+  await page.locator(".tl-scroll").evaluate((el) => {
+    el.scrollTop = 562;
+  });
+  await expect(grip).toHaveCount(0);
+  await expect(page.locator('[data-clip="take-27"]')).toBeInViewport();
+  await page.mouse.move(box.x + 60, box.y + 166);
+  await page.mouse.up();
+  await expect(page.locator(".tl-grid[data-resizing]")).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await request.get(
+              `/api/cutroom/projects/${project.id}/timeline-view`,
+            )
+          ).json()
+        ).heights["39"],
+    )
+    .toBe(196);
+});
 
 test("compact track labels stay in place when the handle is released", async ({
   page,

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { PointerEvent, RefObject } from "react";
 import { MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT } from "../../shared/timeline/view";
 import type { TimelineViewSettings } from "../../shared/timeline/view";
@@ -28,6 +28,22 @@ export function setRowHeight(
   };
 }
 
+function resizeTargets(root: HTMLElement) {
+  const rows = new Map<number, HTMLElement[]>();
+  for (const element of root.querySelectorAll<HTMLElement>("[data-row]")) {
+    const track = Number(element.dataset.row);
+    const group = rows.get(track);
+    if (group) group.push(element);
+    else rows.set(track, [element]);
+  }
+  return {
+    rows,
+    under: root.querySelectorAll<HTMLElement>("[data-under]"),
+    dividers: root.querySelectorAll<HTMLElement>(".tl-divider"),
+    containers: root.querySelectorAll<HTMLElement>(".tl-lanes, .tl-heads"),
+  };
+}
+
 /** A height drag moves row containers, never the individual clips they hold. */
 export function useTrackResize(options: {
   root: RefObject<HTMLDivElement | null>;
@@ -36,27 +52,39 @@ export function useTrackResize(options: {
   tracks: readonly Track[];
   settings: TimelineViewSettings;
   resizeMix(element: HTMLElement, height: number): void;
+  reserve(height: number | null): void;
   draw(layout: RowLayout): void;
   save(settings: TimelineViewSettings): void;
 }) {
   const latest = useRef(options);
   latest.current = options;
-  const active = useRef<{ row: Row; y: number; height: number } | null>(null);
+  const active = useRef<{
+    row: Row;
+    pointerId: number;
+    y: number;
+    height: number;
+    targets?: ReturnType<typeof resizeTargets>;
+  } | null>(null);
+  // Scrolling during a drag can mount a different set of rows.
+  useLayoutEffect(() => {
+    if (active.current) active.current.targets = undefined;
+  });
   const queued = useRef(0);
   function show(layout: RowLayout) {
     const root = latest.current.root.current;
-    if (!root) return;
+    const drag = active.current;
+    if (!root || !drag) return;
+    const targets = (drag.targets ??= resizeTargets(root));
     for (const row of layout.rows) {
-      for (const element of root.querySelectorAll<HTMLElement>(
-        `[data-row="${row.track.index}"]`,
-      )) {
+      const group = targets.rows.get(row.track.index);
+      if (!group) continue;
+      for (const element of group) {
         element.style.top = `${row.top}px`;
         const lane = element.classList.contains("tl-row");
         const height = `${row.height + (lane ? 0 : latest.current.sizes.seam)}px`;
-        if (element.style.height !== height) {
-          element.style.height = height;
-          if (lane) latest.current.resizeMix(element, row.height);
-        }
+        if (element.style.height === height) continue;
+        element.style.height = height;
+        if (lane) latest.current.resizeMix(element, row.height);
         if (element.dataset.labels) {
           const labels = rowLabels(row);
           if (labels !== element.dataset.labels)
@@ -78,13 +106,11 @@ export function useTrackResize(options: {
     const { under, seam } = latest.current.sizes;
     const over = layout.rows.find((row) => row.track.index === under?.track);
     if (over)
-      for (const element of root.querySelectorAll<HTMLElement>("[data-under]"))
+      for (const element of targets.under)
         element.style.top = `${over.top + over.height + seam}px`;
-    for (const element of root.querySelectorAll<HTMLElement>(".tl-divider"))
+    for (const element of targets.dividers)
       element.style.top = `${layout.dividerTop}px`;
-    for (const element of root.querySelectorAll<HTMLElement>(
-      ".tl-lanes, .tl-heads",
-    ))
+    for (const element of targets.containers)
       element.style.minHeight = `${layout.height}px`;
     latest.current.draw(layout);
   }
@@ -100,14 +126,16 @@ export function useTrackResize(options: {
       }),
     );
   }
-  function finish(commit: boolean) {
+  function finish(commit: boolean, pointerId?: number) {
     const drag = active.current;
-    if (!drag) return;
+    if (!drag || (pointerId !== undefined && drag.pointerId !== pointerId))
+      return;
     cancelAnimationFrame(queued.current);
     if (!commit) show(latest.current.layout);
     else if (queued.current) preview();
     queued.current = 0;
     active.current = null;
+    latest.current.reserve(null);
     delete latest.current.root.current?.dataset.resizing;
     if (commit && drag.height !== drag.row.height)
       latest.current.save({
@@ -138,16 +166,25 @@ export function useTrackResize(options: {
   }, []);
   return {
     start(event: PointerEvent<HTMLElement>, row: Row) {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || active.current) return;
+      // A vertical scroll can unmount the grip before the pointer is released.
+      const heads = event.currentTarget.closest<HTMLElement>(".tl-heads");
+      if (!heads) return;
       event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      active.current = { row, y: event.clientY, height: row.height };
+      heads.setPointerCapture(event.pointerId);
+      active.current = {
+        row,
+        pointerId: event.pointerId,
+        y: event.clientY,
+        height: row.height,
+      };
+      latest.current.reserve(row.height);
       if (latest.current.root.current)
         latest.current.root.current.dataset.resizing = "";
     },
     move(event: PointerEvent<HTMLElement>) {
       const drag = active.current;
-      if (!drag) return;
+      if (drag?.pointerId !== event.pointerId) return;
       const height = Math.max(
         MIN_TRACK_HEIGHT,
         Math.min(
@@ -158,6 +195,10 @@ export function useTrackResize(options: {
       if (height === drag.height) return;
       drag.height = height;
       queued.current ||= requestAnimationFrame(preview);
+    },
+    refresh() {
+      const drag = active.current;
+      if (drag && drag.height !== drag.row.height && !queued.current) preview();
     },
     finish,
   };
