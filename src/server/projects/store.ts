@@ -978,7 +978,9 @@ export async function createProjectStore(options: {
           if (taken)
             throw new HttpError(
               409,
-              `That folder is already on the list as "${taken.name}". Remove that one from the list first to use it for "${project.name}".`,
+              taken.name === project.name
+                ? `Another project uses this folder. Find “${basename(project.path)}” in its new location.`
+                : `This folder belongs to “${taken.name}”. Choose the folder you moved.`,
             );
           return relocate(project, path);
         });

@@ -86,7 +86,7 @@ export function FileDialog({
   kind: "file" | "directory";
   title?: string;
   action?: string;
-  onSelect: (path: string) => void;
+  onSelect: (path: string) => void | Promise<void>;
   onClose: () => void;
 }) {
   const pathField = useRef<HTMLInputElement>(null);
@@ -94,6 +94,8 @@ export function FileDialog({
   const [result, setResult] = useState<FolderResult | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Each Go starts a fresh read, even when retrying the same path.
   const current = result?.request === request ? result : null;
@@ -114,7 +116,27 @@ export function FileDialog({
         : selected
       : null;
 
+  async function choose(path: string) {
+    setOpening(true);
+    setError(null);
+    try {
+      await onSelect(path);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  useEffect(() => {
+    const field = pathField.current;
+    if (!error || !field) return;
+    field.focus();
+    field.scrollLeft = field.scrollWidth;
+  }, [error]);
+
   function browse(path: string) {
+    setError(null);
     setDraft(null);
     setSelected(null);
     setRequest({ path });
@@ -143,6 +165,7 @@ export function FileDialog({
     <Modal title={title} onClose={onClose} wide initialFocus={pathField}>
       <form
         className="file-location"
+        inert={opening}
         onSubmit={(event) => {
           event.preventDefault();
           browse(input);
@@ -166,6 +189,7 @@ export function FileDialog({
           value={input}
           onFocus={(event) => event.currentTarget.select()}
           onChange={(event) => {
+            setError(null);
             setDraft(event.target.value);
             setSelected(null);
           }}
@@ -178,7 +202,8 @@ export function FileDialog({
         className="file-list"
         role="group"
         aria-label="Files and folders"
-        aria-busy={!current}
+        aria-busy={!current || opening}
+        inert={opening}
         onFocus={(event) => {
           const row = event.target;
           if (!(row instanceof HTMLButtonElement) || row.tabIndex === 0) return;
@@ -191,6 +216,11 @@ export function FileDialog({
         }}
         onKeyDown={navigateFiles}
       >
+        {error && (
+          <p className="inline-error" role="alert">
+            {error}
+          </p>
+        )}
         {editing ? (
           <p className="quiet-message">Press Enter to browse this folder.</p>
         ) : !current ? (
@@ -223,7 +253,9 @@ export function FileDialog({
                   browse(entry.path);
                   if (event.detail === 0) focusByKeyboard(pathField.current);
                 }}
-                onDoubleClick={() => !entry.directory && onSelect(entry.path)}
+                onDoubleClick={() =>
+                  !entry.directory && void choose(entry.path)
+                }
               >
                 {entry.directory ? <Folder size={18} /> : <File size={18} />}
                 <span>{entry.name}</span>
@@ -240,13 +272,18 @@ export function FileDialog({
         ))}
       </div>
       <footer className="modal-actions">
+        {opening && (
+          <span className="quiet-label" role="status">
+            Opening…
+          </span>
+        )}
         <button className="secondary-button" onClick={closeModal}>
           Cancel
         </button>
         <button
           className="primary-button"
-          disabled={!choice}
-          onClick={() => choice && onSelect(choice)}
+          disabled={!choice || opening}
+          onClick={() => choice && void choose(choice)}
         >
           <FolderOpen />
           {action}

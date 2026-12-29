@@ -1722,14 +1722,14 @@ export function App() {
           title={lost ? `Choose the ${lost.name} folder` : undefined}
           initialPath={project?.path ?? status?.projectsDir ?? "/home"}
           onClose={() => {
+            if (picker === "directory") projectOpening.current = null;
             setPicker(null);
             attachmentResolve.current?.resolve(null);
             attachmentResolve.current = null;
           }}
-          onSelect={(path) => {
-            const kind = picker;
-            setPicker(null);
-            if (kind === "file") {
+          onSelect={async (path) => {
+            if (picker === "file") {
+              setPicker(null);
               const pending = attachmentResolve.current;
               attachmentResolve.current = null;
               if (!pending) return;
@@ -1750,28 +1750,23 @@ export function App() {
             }
             const operation = {};
             projectOpening.current = operation;
-            void api(
-              lost
-                ? `/projects/${encodeURIComponent(lost.id)}/relocate`
-                : "/projects/import",
-              ProjectSchema,
-              json("POST", { path }),
-            )
-              .then(async (imported) => {
-                setLost(null);
-                await loadProjects();
-                if (projectOpening.current === operation) openProject(imported);
-              })
-              .catch((error: unknown) => {
-                if (projectOpening.current === operation)
-                  showToast(
-                    error instanceof Error ? error.message : String(error),
-                  );
-              })
-              .finally(() => {
-                if (projectOpening.current === operation)
-                  projectOpening.current = null;
-              });
+            try {
+              const imported = await api(
+                lost
+                  ? `/projects/${encodeURIComponent(lost.id)}/relocate`
+                  : "/projects/import",
+                ProjectSchema,
+                json("POST", { path }),
+              );
+              await loadProjects();
+              if (projectOpening.current !== operation) return;
+              setPicker(null);
+              setLost(null);
+              openProject(imported);
+            } finally {
+              if (projectOpening.current === operation)
+                projectOpening.current = null;
+            }
           }}
         />
       )}
