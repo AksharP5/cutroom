@@ -207,7 +207,8 @@ async function refreshDesktopDatabase(applicationsDir: string) {
 
 export async function stageInstallVersion(
   options: { installRoot: string } & (
-    { source: string } | { unpackedUpdate: string; expectedVersion: string }
+    | { source: string }
+    | { unpackedUpdate: string; expectedVersion: string; retryFailed?: boolean }
   ),
 ) {
   if (process.platform !== "linux")
@@ -235,13 +236,23 @@ export async function stageInstallVersion(
     if (isMissing(error)) return undefined;
     throw error;
   });
+  let failed: string | undefined;
   if (installed) {
     if (!installed.isDirectory())
       throw new Error(`Refusing to reuse an unmanaged install: ${destination}`);
     const marker = await readInstallManifest(destination);
     if (marker.version !== manifest.version)
       throw new Error(`Installed version does not match ${manifest.version}.`);
-    return { version: manifest.version, installed: destination };
+    if (!update || !options.retryFailed)
+      return { version: manifest.version, installed: destination };
+    if (
+      (await realpath(join(installRoot, "current"))) ===
+      (await realpath(destination))
+    )
+      throw new Error("Cannot replace the running version of Cutroom.");
+    // The verified retry can repair a bad copy. Keep the old one in the
+    // updater's private staging folder until the fresh package is in place.
+    failed = join(dirname(source), `.failed-${randomUUID()}`);
   }
   // The updater already unpacked into a private directory on the install drive.
   // A manual install must leave the user's portable copy in place.
@@ -252,7 +263,13 @@ export async function stageInstallVersion(
     await writeFile(join(stage, INSTALL_MARKER), JSON.stringify(manifest), {
       flag: update ? "wx" : "w",
     });
-    await rename(stage, destination);
+    if (failed) await rename(destination, failed);
+    try {
+      await rename(stage, destination);
+    } catch (error) {
+      if (failed) await rename(failed, destination);
+      throw error;
+    }
   } catch (error) {
     if (!update) await rm(stage, { recursive: true, force: true });
     throw error;

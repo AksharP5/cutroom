@@ -755,6 +755,16 @@ test("Check now offers a version that failed to open, while background checks sk
     await updater.init();
     return updater;
   };
+  // A rollback leaves the failed version on disk. Only the verified
+  // download exits 1 here, so reusing this old copy would skip the rollback.
+  await stageInstallVersion({
+    source: await createFakePackage(
+      join(root, "previous-attempt"),
+      "0.1.3",
+      "#!/bin/sh\nexit 0\n",
+    ),
+    installRoot,
+  });
   await writeFile(join(installRoot, FAILED_MARKER), "0.1.3\n");
 
   const afterFailure = await reopen();
