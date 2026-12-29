@@ -1,4 +1,5 @@
 import { mediaSettings, peakLevels } from "../../shared/media";
+import { wrapSource } from "../../shared/timeline/piece";
 import { clipEnd } from "../../shared/timeline/apply";
 import type {
   AgentMark,
@@ -899,6 +900,37 @@ export const sourceSecondsPerPixel = (
   playbackRate: number,
 ) => (fps.den / fps.num / ppf) * playbackRate;
 
+type DrawnSource = Pick<Clip, "mediaStart" | "sourceDuration" | "loop">;
+
+// The floating-point remainder of an exact lap can sit just short of the end.
+function loopOffset(offset: number, length: number) {
+  const at = wrapSource(offset, 0, length);
+  return length - at < 1e-9 ? 0 : at;
+}
+
+/** A waveform column or viewport can straddle the source end. Read each side of the loop once. */
+export function waveRanges(
+  clip: DrawnSource,
+  from: number,
+  to: number,
+): [number, number][] {
+  const end = clip.sourceDuration;
+  const start = clip.mediaStart ?? 0;
+  if (!clip.loop || end === null || end <= start || to <= end)
+    return [[from, to]];
+  const length = end - start;
+  const span = to - from;
+  if (span >= length) return [[start, end]];
+  const first = start + loopOffset(from - start, length);
+  const last = first + span;
+  return last - end > 1e-9
+    ? [
+        [first, end],
+        [start, start + (last - end)],
+      ]
+    : [[first, Math.min(last, end)]];
+}
+
 /**
  * The waveform level to draw at a zoom: the coarsest whose buckets are no longer than one pixel,
  * so every pixel column has a minimum and maximum of its own. The finest level when even its
@@ -935,7 +967,7 @@ export function* filmTileOffsets(width: number, from: number, to: number) {
 
 /** The source seconds of the frame a tile shows when its left edge is `x` pixels into a clip. */
 export function tileTime(
-  clip: Pick<Clip, "mediaStart">,
+  clip: DrawnSource,
   x: number,
   secondsPerPixel: number,
   step: number,
@@ -944,7 +976,10 @@ export function tileTime(
   const mediaStart = clip.mediaStart ?? 0;
   // An offset a hair under a step, from the division, belongs to that step.
   const offset = sourceAt ? sourceAt(x) - mediaStart : x * secondsPerPixel;
-  return mediaStart + Math.floor(offset / step + 1e-6) * step;
+  const length =
+    clip.loop && clip.sourceDuration ? clip.sourceDuration - mediaStart : 0;
+  const at = length > 0 ? loopOffset(offset, length) : offset;
+  return mediaStart + Math.floor(at / step + 1e-6) * step;
 }
 
 /** Frames of the labelled ruler ticks that fall in a range. */
