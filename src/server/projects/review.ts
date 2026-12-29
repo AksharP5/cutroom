@@ -148,17 +148,6 @@ function writableLedger({ targets, edits, movements }: Ledger): Ledger {
   };
 }
 
-async function atomicWrite(path: string, raw: string, origin?: string) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, raw, { mode: 0o600, flag: "wx" });
-    await rename(temporary, path);
-    rememberTimelineWrite(path, () => fileContentVersion(raw), origin);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
 /** Who changed a sent note's content, and how: "by undo", "outside Cutroom", and so on. */
 type Cause = { actor: ReviewActor; how: string };
 
@@ -233,7 +222,10 @@ export function createReviewService(store: ProjectStore) {
     store.track(async () => {
       const pending = (queues.get(project.id) ?? Promise.resolve())
         .catch(() => undefined)
-        .then(work);
+        .then(() => {
+          store.assertCurrentFolder(project);
+          return work();
+        });
       queues.set(project.id, pending);
       try {
         return await pending;
@@ -266,12 +258,31 @@ export function createReviewService(store: ProjectStore) {
       throw error;
     });
 
+  async function atomicWrite(
+    project: Project,
+    path: string,
+    raw: string,
+    origin?: string,
+  ) {
+    store.assertCurrentFolder(project);
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, raw, { mode: 0o600, flag: "wx" });
+      store.assertCurrentFolder(project);
+      await rename(temporary, path);
+      rememberTimelineWrite(path, () => fileContentVersion(raw), origin);
+    } finally {
+      await rm(temporary, { force: true });
+    }
+  }
+
   /** Writes the ledger, when it changed, before review.json, so a rerun finds moved rows already there. */
   const writeState = async (
     project: Project,
     state: ReviewFile,
     origin?: string,
   ) => {
+    store.assertCurrentFolder(project);
     const known = snapshots.get(project.path);
     const writeLedger = known?.state.ledger !== state.ledger;
     const raw =
@@ -293,6 +304,7 @@ export function createReviewService(store: ProjectStore) {
       ledgerRaw =
         JSON.stringify({ schemaVersion: 1, ledger: state.ledger }) + "\n";
       await atomicWrite(
+        project,
         await projectStatePath(project, REVIEW_LEDGER_PATH, true),
         ledgerRaw,
         origin,
@@ -300,6 +312,7 @@ export function createReviewService(store: ProjectStore) {
     }
     if (writeItems)
       await atomicWrite(
+        project,
         await projectStatePath(project, REVIEW_STATE_PATH, true),
         raw,
         origin,
@@ -376,7 +389,8 @@ export function createReviewService(store: ProjectStore) {
       ".cutroom/review.v1.json",
       true,
     );
-    if ((await readOptional(backup)) === null) await atomicWrite(backup, raw);
+    if ((await readOptional(backup)) === null)
+      await atomicWrite(project, backup, raw);
     // An older build rewrote the files. The previous snapshot cannot skip either migration write.
     snapshots.delete(project.path);
     await writeState(project, state);

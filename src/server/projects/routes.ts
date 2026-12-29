@@ -9,14 +9,14 @@ import {
 import { projectMutationGuard } from "./authorization";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { statSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute } from "node:path";
 import { mkdirWithinProjectAsync } from "@hyperframes/core/safe-path";
 import { z } from "zod";
 import { formatValidationError } from "../../shared/validationError";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { historyActor } from "./historyActor";
-import { readId, sameFolder } from "../history/historyId";
+import { readId } from "../history/historyId";
 import { createTimelineRoutes } from "../timeline/routes";
 import { sourceWithCurrentStyles } from "../timeline/read";
 import { captureTimelineWrite } from "../timeline/watch";
@@ -520,17 +520,10 @@ export function createProjectRoutes(
   );
   api.put("/projects/:id/source", async (c) => {
     const project = await store.get(c.req.param("id"));
-    const folder = statSync(project.path, { throwIfNoEntry: false });
     let historyId: string | null;
     const checkFolder = () => {
-      const current = statSync(project.path, { throwIfNoEntry: false });
-      if (
-        !folder ||
-        !current ||
-        current.dev !== folder.dev ||
-        !sameFolder(current, folder) ||
-        (historyId && historyId !== readId(project.path))
-      )
+      store.assertCurrentFolder(project);
+      if (historyId && historyId !== readId(project.path))
         throw new ProjectFolderChangedError();
     };
     const body = parseInput(SourceWriteSchema, await c.req.json());

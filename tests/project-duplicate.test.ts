@@ -15,6 +15,7 @@ import {
   readFile,
   readdir,
   readlink,
+  rename,
   rm,
   stat,
   symlink,
@@ -617,6 +618,28 @@ describe.each(disks)("on $base", ({ base, clones }) => {
       (await request(`/duplicates/${mine.id}/cancel`, "POST", undefined, agent))
         .status,
     ).toBe(403);
+  });
+
+  test("a duplicate cannot publish a replacement that arrived during the checkpoint", async () => {
+    const original = await runtime.projects.create({ name: "Original" });
+    const ledger = await runtime.projects.history(original);
+    const checkpoint = ledger.checkpoint;
+    ledger.checkpoint = async (...args) => {
+      ledger.checkpoint = checkpoint;
+      const result = await checkpoint(...args);
+      await rename(original.path, join(root, "moved"));
+      await mkdir(original.path);
+      await writeFile(join(original.path, "index.html"), "different project");
+      return result;
+    };
+
+    const response = await request(
+      `/projects/${original.id}/duplicate`,
+      "POST",
+    );
+    expect(response.status).toBe(409);
+    expect(await listed()).toEqual([original.id]);
+    expect(await staging()).toEqual([]);
   });
 
   test("a same-size, same-mtime rewrite before copying fails the duplicate and leaves nothing behind", async () => {

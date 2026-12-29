@@ -111,6 +111,58 @@ test("a sweep interrupted by replacement never files the new project's bytes as 
   }
 });
 
+test("an Undo already requested cannot undo a new project at the same path", async () => {
+  const { app, project, replace, sources, request, close } = await projects();
+  try {
+    const base = `/projects/${project.id}`;
+    // Leave Undo reading its request while a fresh lookup edits the new folder.
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          replace();
+          const saved = await request(`${base}/source`, "PUT", {
+            expectedVersion: fileContentVersion("replacement"),
+            content: "replacement edited",
+          });
+          expect(saved.status).toBe(200);
+          controller.enqueue(new TextEncoder().encode("{}"));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const stale = await app.request(`/api/cutroom${base}/history/undo`, {
+      method: "POST",
+      body,
+    });
+    expect(stale.status).toBe(409);
+    expect(sources()).toEqual(["original", "replacement edited"]);
+    expect((await request(`${base}/history/undo`, "POST", {})).status).toBe(
+      200,
+    );
+    expect(sources()).toEqual(["original", "replacement"]);
+  } finally {
+    await close();
+  }
+});
+
+test("a waiting review cannot list notes added to a replacement folder", async () => {
+  const { store, request, review, project, replace, close } = await projects();
+  try {
+    const first = await store.get(project.id);
+    replace();
+    const note = await request(`/projects/${project.id}/review`, "POST", {
+      body: "Note from the second project",
+    });
+    expect(note.ok).toBe(true);
+    const current = await store.get(project.id);
+    expect(await review.list(current)).toHaveLength(1);
+    await expect(review.list(first)).rejects.toMatchObject({ status: 409 });
+  } finally {
+    await close();
+  }
+});
+
 test("a queued save cannot edit an identical file in a replacement folder", async () => {
   const { store, request, project, replace, sources, close } = await projects();
   try {
