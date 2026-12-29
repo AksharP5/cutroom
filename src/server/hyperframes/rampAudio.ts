@@ -14,6 +14,7 @@ const CHANNELS = 2;
 const FRAME_BYTES = CHANNELS * 2;
 const BLOCK = SAMPLE_RATE * 0.03;
 const INTERVAL = SAMPLE_RATE * 0.005;
+const IO_FRAMES = INTERVAL * 8;
 type Stretch = {
   HEAP8: Int8Array;
   _configure(
@@ -146,7 +147,22 @@ async function stretchAudio(
     const quantize = (sample: number) =>
       Math.max(-scale, Math.min(scale - 1, Math.round(sample * scale)));
     const input = Buffer.alloc(capacity * frameBytes);
-    const output = Buffer.alloc(Math.max(INTERVAL, outputLatency) * frameBytes);
+    // The stretcher works in 5 ms steps. Buffer the PCM so a step rarely needs a file operation.
+    const chunk = Buffer.alloc(IO_FRAMES * frameBytes);
+    let chunkStart = 0;
+    let chunkEnd = 0;
+    const output = Buffer.alloc(
+      Math.max(IO_FRAMES, outputLatency) * frameBytes,
+    );
+    let bytes = 0;
+    const readSample = (at: number) =>
+      sampleBytes === 2
+        ? input.readInt16LE(at)
+        : input.readIntLE(at, sampleBytes);
+    const writeSample = (at: number, sample: number) =>
+      sampleBytes === 2
+        ? output.writeInt16LE(sample, at)
+        : output.writeIntLE(sample, at, sampleBytes);
     const writer = await open(destination, "w");
     try {
       await writer.writeFile(wavHeader(frames, frameBytes));
@@ -165,40 +181,48 @@ async function stretchAudio(
         let copied = 0;
         while (reader && pcm.bytes && copied < length) {
           const at = (position + copied) % pcm.bytes;
-          const { bytesRead } = await reader.read(
+          if (at < chunkStart || at >= chunkEnd) {
+            const { bytesRead } = await reader.read(
+              chunk,
+              0,
+              Math.min(chunk.length, pcm.bytes - at),
+              pcm.offset + at,
+            );
+            if (!bytesRead) break;
+            chunkStart = at;
+            chunkEnd = at + bytesRead;
+          }
+          const size = Math.min(length - copied, chunkEnd - at);
+          chunk.copy(
             input,
             silent * frameBytes + copied,
-            Math.min(length - copied, pcm.bytes - at),
-            pcm.offset + at,
+            at - chunkStart,
+            at - chunkStart + size,
           );
-          if (!bytesRead) break;
-          copied += bytesRead;
+          copied += size;
         }
         input.fill(0, silent * frameBytes + copied, count * frameBytes);
         for (let index = 0; index < count; index++) {
           const at = index * frameBytes;
-          leftIn[index] = input.readIntLE(at, sampleBytes) / scale;
-          rightIn[index] =
-            input.readIntLE(at + sampleBytes, sampleBytes) / scale;
+          leftIn[index] = readSample(at) / scale;
+          rightIn[index] = readSample(at + sampleBytes) / scale;
         }
       };
       const collect = async (offset: number, count: number) => {
         // Drop the processor's startup samples. The flush supplies the matching tail.
-        let bytes = 0;
+        if (bytes + count * frameBytes > output.length) {
+          await writer.writeFile(output.subarray(0, bytes));
+          bytes = 0;
+        }
         for (
           let index = Math.max(0, outputLatency - offset);
           index < count;
           index++
         ) {
-          output.writeIntLE(quantize(leftOut[index]!), bytes, sampleBytes);
-          output.writeIntLE(
-            quantize(rightOut[index]!),
-            bytes + sampleBytes,
-            sampleBytes,
-          );
+          writeSample(bytes, quantize(leftOut[index]!));
+          writeSample(bytes + sampleBytes, quantize(rightOut[index]!));
           bytes += frameBytes;
         }
-        if (bytes) await writer.writeFile(output.subarray(0, bytes));
       };
 
       const first = Math.min(INTERVAL, frames);
@@ -215,6 +239,7 @@ async function stretchAudio(
       signal?.throwIfAborted();
       stretch._flush(outputLatency);
       await collect(frames, outputLatency);
+      if (bytes) await writer.writeFile(output.subarray(0, bytes));
     } finally {
       await writer.close();
     }
