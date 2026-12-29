@@ -5300,6 +5300,47 @@ test("Paste Attributes retimes a long linked interview and replaces its correcti
   );
 });
 
+test("Reset speed restores a whole interview, including a ramp on the linked audio", () => {
+  const shots = Array.from({ length: 1_002 }, (_, index) =>
+    talk(`shot-${index}`, index * 24, 24, 0).map((clip) => ({
+      ...clip,
+      playbackRate: 1.25,
+    })),
+  );
+  const state = run(
+    { ...timeline(shots.flat(), avTracks), duration: shots.length * 24 },
+    {
+      type: "setSpeed",
+      clipId: "shot-0-sound",
+      linked: false,
+      points: [
+        { frame: 0, speed: 0.5 },
+        { frame: 20, speed: 1.5 },
+      ],
+    },
+  );
+  const commands = editKeys.clipResetRetime.commands(state, {
+    selection: new Set(shots.map(([picture]) => picture!.id)),
+    frame: 0,
+  });
+  const batch = CommandBatchSchema.parse({
+    expectedRevision: "before",
+    commands,
+  });
+  const restored = applyAll(state, batch.commands);
+  expect(
+    restored.clips.every((c) => c.playbackRate === 1 && !c.automation),
+  ).toBe(true);
+  // The ramp keeps its timeline duration. The other shots take a full second again.
+  expect(restored.duration).toBe(24 + 1_001 * 30);
+  expect(restored.clips.filter((c) => c.link === "lk-shot-1001")).toMatchObject(
+    [
+      { id: "shot-1001", start: 30_024, duration: 30 },
+      { id: "shot-1001-sound", start: 30_024, duration: 30 },
+    ],
+  );
+});
+
 test("setting several speeds keeps ripple warnings when a shot has no linked sound", () => {
   const state = timeline([
     clip("first", 0, 0, 30, { link: "first" }),
