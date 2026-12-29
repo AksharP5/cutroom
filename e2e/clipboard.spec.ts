@@ -6,6 +6,7 @@ import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import { expect, test } from "./fixtures";
+import { seekFrame } from "./position-helpers";
 
 test("clipboard keys overwrite, lift and insert linked clips, each edit undoing once", async ({
   page,
@@ -173,11 +174,7 @@ test("clipboard keys overwrite, lift and insert linked clips, each edit undoing 
   expect(await read()).toEqual(before);
 });
 
-async function delayedPaste(
-  page: Page,
-  request: APIRequestContext,
-  whileWaiting: (timeline: Locator) => Promise<void>,
-) {
+async function openClipboard(page: Page, request: APIRequestContext) {
   const project = ProjectSchema.parse(
     await (
       await request.post("/api/cutroom/projects", {
@@ -192,16 +189,25 @@ async function delayedPaste(
     <div id="last" class="clip" data-start="1" data-duration="3" data-track-index="0">Last</div>
   </main></body></html>`,
   );
+  const api = `/api/cutroom/projects/${project.id}`;
   const spans = async () =>
     TimelineViewSchema.parse(
-      await (
-        await request.get(`/api/cutroom/projects/${project.id}/timeline`)
-      ).json(),
+      await (await request.get(`${api}/timeline`)).json(),
     )
       .timeline.clips.map(({ start, duration }) => [start, duration])
       .toSorted((a, b) => a[0]! - b[0]!);
   await page.goto(`/#project/${project.id}`);
   const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.locator("[data-clip]")).toHaveCount(2);
+  return { api, timeline, spans };
+}
+
+async function delayedPaste(
+  page: Page,
+  request: APIRequestContext,
+  whileWaiting: (timeline: Locator) => Promise<void>,
+) {
+  const { timeline, spans } = await openClipboard(page, request);
   const copy = Promise.withResolvers<void>();
   await page.route("**/timeline/copy", async (route) => {
     await copy.promise;
@@ -263,6 +269,74 @@ test("a paste waiting for its copy leaves a later seek and selection in place", 
     page.getByRole("button", { name: /^Current time/ }),
   ).toContainText("00:00:00:00");
 });
+
+for (const moved of [true, false]) {
+  test(
+    moved
+      ? "a queued overwrite protects a destination another editor changed"
+      : "queued inserts keep their order when another editor adds a marker",
+    async ({ page, request }) => {
+      const { api, timeline, spans } = await openClipboard(page, request);
+      await timeline.locator('[data-clip="first"]').click();
+      await seekFrame(page, 60);
+      const { revision } = TimelineViewSchema.parse(
+        await (await request.get(`${api}/timeline`)).json(),
+      );
+      // The fresh read for Copy discovers an outside edit after the Paste presses.
+      const gate = Promise.withResolvers<void>();
+      await page.route(`**${api}/timeline`, async (route) => {
+        await gate.promise;
+        await route.continue();
+      });
+      try {
+        await page.keyboard.press("Control+c");
+        if (moved) await page.keyboard.press("Control+v");
+        else {
+          await page.keyboard.press("Control+Shift+v");
+          await page.keyboard.press("Control+Shift+v");
+        }
+        const changed = await request.post(`${api}/commands`, {
+          data: {
+            expectedRevision: revision,
+            commands: [
+              moved
+                ? { type: "move", clipIds: ["last"], by: 30 }
+                : { type: "setMarker", frame: 0, name: "Intro" },
+            ],
+          },
+        });
+        expect(changed.ok(), await changed.text()).toBe(true);
+      } finally {
+        gate.resolve();
+      }
+      if (moved) {
+        await expect(
+          page.locator(".viewer-hud[data-visible][data-refusal]"),
+        ).toContainText("An agent changed those clips first");
+        await expect.poll(spans).toEqual([
+          [0, 30],
+          [60, 90],
+        ]);
+        return;
+      }
+      await expect.poll(spans).toEqual([
+        [0, 30],
+        [30, 30],
+        [60, 30],
+        [90, 30],
+        [120, 60],
+      ]);
+      await page.keyboard.press("Control+z");
+      await expect.poll(spans).toEqual([
+        [0, 30],
+        [30, 30],
+        [60, 30],
+        [90, 60],
+      ]);
+      await expect(timeline.locator(".tl-marker")).toHaveCount(1);
+    },
+  );
+}
 
 test("Paste Insert explains how to leave a restricted clip out of the ripple", async ({
   page,

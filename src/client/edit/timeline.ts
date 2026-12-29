@@ -575,6 +575,8 @@ type OnEditApplied = (
   timeline: Timeline,
   commands: readonly Command[],
   origins: ReadonlyMap<string, ClipOrigin>,
+  /** The same edit on the timeline at the press, before any outside changes. */
+  projected: Timeline,
 ) => void;
 
 /** A held key can edit the same targets repeatedly before saving on release. */
@@ -2154,7 +2156,7 @@ export async function editTimeline(
         view.composition,
         seamsOf(from, named.timeline, commands),
       );
-      group.onApply?.(named.timeline, commands, named.origins);
+      group.onApply?.(named.timeline, commands, named.origins, named.timeline);
       return await group.result;
     }
     const anchors = editAnchors(from, named.timeline, commands);
@@ -2251,7 +2253,7 @@ export async function editTimeline(
         view.composition,
         seamsOf(view.timeline, timeline, commands),
       );
-    onApply?.(timeline, commands, named.origins);
+    onApply?.(timeline, commands, named.origins, named.timeline);
     let report = "";
     let noticed = false;
     let fix: NoticeFix = {};
@@ -2881,7 +2883,11 @@ export function copyKeyframes(
 }
 
 /** The last cut or paste, from its press until its edit is on screen or refused. */
-let clipboardEditing: { projectId: string; made: Promise<void> } | null = null;
+let clipboardEditing: {
+  projectId: string;
+  made: Promise<void>;
+  batch: { composition: string; expected: Timeline | undefined };
+} | null = null;
 
 /** Clipboard keys serialize copy/cut/paste, including a paste pressed before copy has answered. */
 export function clipboardEdit(
@@ -2897,17 +2903,27 @@ export function clipboardEdit(
   const afterEnd = !!seen?.duration && at === seen.duration;
   const playheadCommand = transport.commandId;
   const made = Promise.withResolvers<void>();
+  const batch =
+    clipboardEditing?.projectId === projectId &&
+    clipboardEditing.batch.composition === composition
+      ? clipboardEditing.batch
+      : { composition, expected: seen };
   if (action !== "copy") {
-    const editing = { projectId, made: made.promise };
+    const editing = { projectId, made: made.promise, batch };
     clipboardEditing = editing;
     void made.promise.then(() => {
       if (clipboardEditing === editing) clipboardEditing = null;
     });
   }
-  const edit: typeof editTimeline = (...args) => {
+  let projected: Timeline | undefined;
+  const edit: typeof editTimeline = async (...args) => {
     const saved = editTimeline(...args);
     made.resolve();
-    return saved;
+    const accepted = await saved;
+    // Carry earlier cuts and pastes into later presses, without treating a
+    // different editor's changes as part of the destination the user saw.
+    if (accepted && projected) batch.expected = projected;
+    return accepted;
   };
   clipboardTask = clipboardTask
     .then(async () => {
@@ -2935,8 +2951,10 @@ export function clipboardEdit(
             projectId,
             action === "cut" ? "Cut clips" : "Ripple cut clips",
             () => [remove],
-            seen,
-            undefined,
+            batch.expected,
+            (_timeline, _commands, _origins, result) => {
+              projected = result;
+            },
             undefined,
             { epoch, target: { selection: selection.ids, frame: at } },
           );
@@ -3123,8 +3141,9 @@ export function clipboardEdit(
             mode: action,
           },
         ],
-        undefined,
-        (timeline, _commands, origins) => {
+        afterEnd ? undefined : batch.expected,
+        (timeline, _commands, origins, result) => {
+          if (!afterEnd) projected = result;
           // The playhead stays at the end, so another paste goes after this one.
           if (followEnd) saved = transport.follow(timeline.duration);
           if (epoch !== currentRefusalEpoch()) return;
