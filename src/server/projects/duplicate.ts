@@ -8,6 +8,7 @@ import {
   mkdir,
   open,
   readdir,
+  readFile,
   readlink,
   realpath,
   rename,
@@ -36,10 +37,12 @@ import {
   readMatteManifest,
 } from "../matte/manifest";
 import {
+  mediaArtifacts,
   mediaFingerprint,
   playbackCacheEntry,
   playbackCaches,
 } from "../media/cacheKeys";
+import { FilmstripSchema } from "../media/protocol";
 import { projectMutationGuard } from "./authorization";
 import { projectStatePath, unavailableProjectFile } from "./path";
 import { onCopyQueue, stagedName, tryCloneFile } from "./mediaImport";
@@ -256,11 +259,7 @@ type Carried = {
   files: FileEntry[];
 };
 
-/**
- * The original's finished playback entries, a probe, piece plan, editing proxy and picture
- * index, for each file in the copy, with their folders made in the stage. `copyLarge` copies
- * their files, so the copy plays at once instead of encoding them again.
- */
+/** Complete playback and timeline entries for unchanged media. `copyLarge` copies their files. */
 async function findCache(root: string, stage: string, entries: Entry[]) {
   const found: Carried[] = [];
   // The media service refuses a linked `.cutroom`, so the copy's must be a real folder.
@@ -270,16 +269,20 @@ async function findCache(root: string, stage: string, entries: Entry[]) {
     )
   )
     return found;
-  const folders = new Map<string, Promise<string | null>>();
+  // Check the directory once, instead of opening a missing folder for every recipe of every file.
+  const folders = new Map<
+    string,
+    Promise<{ path: string; keys: Set<string> } | null>
+  >();
   const resolve = (folder: string) => {
     let resolved = folders.get(folder);
     if (!resolved) {
-      resolved = projectStatePath({ path: root }, folder).catch(
-        (error: unknown) => {
+      resolved = projectStatePath({ path: root }, folder)
+        .then(async (path) => ({ path, keys: new Set(await readdir(path)) }))
+        .catch((error: unknown) => {
           if (unavailableProjectFile(error)) return null;
           throw error;
-        },
-      );
+        });
       folders.set(folder, resolved);
     }
     return resolved;
@@ -289,10 +292,10 @@ async function findCache(root: string, stage: string, entries: Entry[]) {
     for (const cache of playbackCaches) {
       const entry = playbackCacheEntry(cache, join(root, file.path), file.info);
       const from = await resolve(entry.folder);
-      if (!from) continue;
+      if (!from?.keys.has(entry.key)) continue;
       const folder = `${entry.folder}/${entry.key}`;
       const files = await entryFiles(
-        join(from, entry.key),
+        join(from.path, entry.key),
         folder,
         entry.files,
       );
@@ -326,6 +329,27 @@ async function entryFiles(from: string, folder: string, names: string[]) {
       );
       if (!info?.isFile()) return null;
       files.push(fileEntry(`${folder}/${name}`, info));
+      if (name !== mediaArtifacts.filmstrip) continue;
+      // The layout arrives last. Omit the strip if any sheet has since disappeared.
+      try {
+        const raw = await readFile(join(pinned, name), {
+          encoding: "utf8",
+          flag: fileFlags,
+        });
+        const layout = FilmstripSchema.safeParse(JSON.parse(raw));
+        if (!layout.success) return null;
+        for (const [index, sheet] of layout.data.sheets.entries()) {
+          if (sheet.index !== index) return null;
+          names.push(`sprite-${index}.jpg`);
+        }
+      } catch (error) {
+        if (
+          error instanceof SyntaxError ||
+          hasCode(error, "ENOENT", "ENOTDIR", "ELOOP")
+        )
+          return null;
+        throw error;
+      }
     }
     return files;
   } finally {
