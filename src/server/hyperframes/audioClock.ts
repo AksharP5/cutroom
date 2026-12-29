@@ -178,7 +178,7 @@ export function sampleGridAudio(
             from: slice.from,
             to: slice.to,
             frames: slice.frames,
-            file: runFiles[runId(slice.src, slice.run)],
+            file: runFiles[runId(slice)],
           },
         }),
       },
