@@ -85,16 +85,6 @@ function occupants(timeline: Timeline, { track, ranges }: Destination) {
   });
 }
 
-function changedClips(
-  before: Timeline,
-  after: ReadonlyMap<string, Clip>,
-  targets?: ReadonlySet<string>,
-) {
-  return before.clips.filter(
-    (clip) => targets?.has(clip.id) || !sameClip(clip, after.get(clip.id)),
-  );
-}
-
 /** Changed clips and the occupancy of overwrite destinations, including empty ranges. */
 export function editAnchors(
   before: Timeline,
@@ -110,6 +100,7 @@ export function editAnchors(
         type === "paste" ||
         type === "remove" ||
         type === "removeRange" ||
+        type === "removeRanges" ||
         type === "trim" ||
         type === "trimPlayhead" ||
         type === "roll" ||
@@ -199,16 +190,28 @@ export function editAnchors(
       return [];
     }),
   );
-  return {
-    clips: changedClips(before, clips, targets),
-    destinations,
-    ...(commands.some(({ type }) => type === "removeRange") && {
-      rangeEdit: {
+  // A ripple can also cut clips on tracks that were empty when the edit started.
+  const rangeEdit = commands.some(
+    (command) =>
+      command.type === "removeRange" ||
+      command.type === "removeRanges" ||
+      ("ripple" in command && command.ripple),
+  )
+    ? {
         before,
         commands: commands.map((command) => CommandSchema.parse(command)),
-        changedIds: new Set(changedClips(before, clips).map(({ id }) => id)),
-      },
-    }),
+        changedIds: new Set<string>(),
+      }
+    : undefined;
+  const anchored = before.clips.filter((clip) => {
+    if (sameClip(clip, clips.get(clip.id))) return targets.has(clip.id);
+    rangeEdit?.changedIds.add(clip.id);
+    return true;
+  });
+  return {
+    clips: anchored,
+    destinations,
+    ...(rangeEdit && { rangeEdit }),
   };
 }
 
@@ -217,6 +220,13 @@ export function anchorsChanged(
   anchors: ReturnType<typeof editAnchors>,
   timeline: Timeline,
 ) {
+  const range = anchors.rangeEdit;
+  if (
+    range?.before.clips === timeline.clips &&
+    range.before.tracks === timeline.tracks &&
+    range.before.range === timeline.range
+  )
+    return false;
   const clips = new Map(timeline.clips.map((clip) => [clip.id, clip]));
   if (anchors.clips.some((seen) => !sameClip(seen, clips.get(seen.id))))
     return true;
@@ -228,23 +238,20 @@ export function anchorsChanged(
     )
   )
     return true;
-  const range = anchors.rangeEdit;
-  if (!range || range.before === timeline) return false;
+  if (!range) return false;
   if (
     range.commands.some(({ type }) => type === "setRange") &&
     !sameValue(range.before.range, timeline.range)
   )
     return true;
-  // A marked edit has no list of targets in its command. Recheck everything it
-  // would touch, including clips on newly occupied tracks and ripple followers.
+  // Check the clips this edit would reach now, including any new ripple followers.
   try {
     const result = applyAll(timeline, range.commands);
     const after = new Map(result.clips.map((clip) => [clip.id, clip]));
-    const changed = changedClips(timeline, after);
-    return (
-      changed.length !== range.changedIds.size ||
-      changed.some(({ id }) => !range.changedIds.has(id))
-    );
+    return timeline.clips.some((clip) => {
+      const changed = !sameClip(clip, after.get(clip.id));
+      return changed !== range.changedIds.has(clip.id);
+    });
   } catch (error) {
     if (error instanceof TimelineError) return true;
     throw error;

@@ -1598,6 +1598,31 @@ test("a queued ripple delete survives a read of the same dissolve", () => {
   expect(anchorsChanged(anchors, withDissolve(16))).toBe(true);
 });
 
+test("a pending ripple cannot cut a voiceover added on another track", () => {
+  const before = sequence();
+  const withVoice = (syncLock: boolean) =>
+    normalizeTimeline({
+      ...before,
+      tracks: before.tracks.map((track) =>
+        track.index === 2 ? { ...track, syncLock } : track,
+      ),
+      clips: [
+        ...before.clips,
+        clip("voice", 2, 150, 90, { kind: "voiceover", src: "voice.wav" }),
+      ],
+    });
+  for (const edit of [
+    { type: "remove", clipIds: ["b"] },
+    { type: "trim", clipId: "b", edge: "end", to: 140 },
+    { type: "trimPlayhead", clipIds: ["b"], edge: "end", at: 140 },
+  ]) {
+    const commands = [CommandSchema.parse({ ...edit, ripple: true })];
+    const anchors = editAnchors(before, applyAll(before, commands), commands);
+    expect(anchorsChanged(anchors, withVoice(true))).toBe(true);
+    expect(anchorsChanged(anchors, withVoice(false))).toBe(false);
+  }
+});
+
 test("a marked edit checks newly occupied tracks, ripple followers, and the marks it clears", () => {
   const before = { ...sequence(), range: { in: 105, out: 150 } };
   const planned = (ripple: boolean) => {
