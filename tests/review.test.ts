@@ -1024,6 +1024,45 @@ describe("review round 2 regressions", () => {
     expect(Object.keys(await queue.status())).toEqual(["Make it warmer"]);
   });
 
+  test("a delayed owner decision cannot apply to a new result or question", async () => {
+    const { project, note, request, fetchRaw, items } = await setup();
+    const id = await note("Fix the title");
+    const base = `/projects/${project.id}/review/${id}`;
+    const outside = async (action: object) =>
+      ReviewItemSchema.parse(await request(`${base}/agent`, "POST", action))
+        .review;
+    const owner = (action: object) => fetchRaw(`${base}/human`, "POST", action);
+
+    const original = await outside({ type: "complete", note: "Raised it" });
+    await outside({ type: "reject", note: "Try a different font" });
+    const updated = await outside({
+      type: "complete",
+      note: "Changed the font",
+    });
+    expect(
+      (await owner({ type: "accept", expectedReview: original })).status,
+    ).toBe(409);
+    expect((await items())[0]?.review).toEqual(updated);
+    expect(
+      (
+        await owner({
+          type: "reject",
+          note: "Which size?",
+          expectedReview: updated,
+        })
+      ).status,
+    ).toBe(200);
+
+    const question = await outside({ type: "block", question: "How large?" });
+    await outside({ type: "reply", note: "32 px" });
+    const next = await outside({ type: "block", question: "Which color?" });
+    expect(
+      (await owner({ type: "reply", note: "32 px", expectedReview: question }))
+        .status,
+    ).toBe(409);
+    expect((await items())[0]?.review).toEqual(next);
+  });
+
   test("the owner can return a stuck claim to the queue", async () => {
     const queue = await setup();
     const id = await queue.note("Trim the end");

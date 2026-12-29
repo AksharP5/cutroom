@@ -1301,7 +1301,10 @@ export function App() {
                       await api(
                         `/projects/${projectId}/review/${item.id}/human`,
                         ReviewItemSchema,
-                        json("POST", action),
+                        json("POST", {
+                          ...action,
+                          expectedReview: item.review,
+                        }),
                       );
                       await refreshDocument();
                     }}

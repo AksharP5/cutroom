@@ -24,6 +24,7 @@ import {
   unfinishedStatuses,
 } from "../../shared/review";
 import type {
+  Review,
   ReviewAction,
   ReviewActor,
   ReviewAddSchema,
@@ -1448,6 +1449,7 @@ export function createReviewService(store: ProjectStore) {
       id: string,
       action: ReviewAction,
       actor: ReviewActor,
+      expectedReview?: Review,
     ) {
       const stamped =
         action.type === "complete" && action.revision === undefined
@@ -1458,10 +1460,15 @@ export function createReviewService(store: ProjectStore) {
           : action;
       const items = await update(project, (items, document) => {
         const {
-          review: _review,
+          review,
           instructions: _instructions,
           ...request
         } = find(items, id);
+        if (expectedReview && !sameContent(review, expectedReview))
+          throw new HttpError(
+            409,
+            "This note changed. Check the latest version before trying again.",
+          );
         const found = document.annotations.find(
           (annotation) => annotation.id === id,
         );

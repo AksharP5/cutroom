@@ -126,14 +126,16 @@ export const ReviewActionSchema = z.discriminatedUnion("type", [
   reviewActions.reply,
   reviewActions.restore,
 ]);
-export const HumanReviewActionSchema = z.discriminatedUnion("type", [
-  reviewActions.accept,
-  reviewActions.reject,
-  reviewActions.reply,
-  reviewActions.restore,
-  reviewActions.release,
-  reviewActions.withdraw.omit({ replacedBy: true }),
-]);
+export const HumanReviewActionSchema = z
+  .discriminatedUnion("type", [
+    reviewActions.accept,
+    reviewActions.reject,
+    reviewActions.reply,
+    reviewActions.restore,
+    reviewActions.release,
+    reviewActions.withdraw.omit({ replacedBy: true }),
+  ])
+  .and(z.object({ expectedReview: ReviewSchema.optional() }));
 /** Everything an MCP client may ask for; the transition table decides what its role allows. */
 export const AgentReviewActionSchema = z.discriminatedUnion("type", [
   reviewActions.claim,
