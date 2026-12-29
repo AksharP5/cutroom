@@ -2887,6 +2887,11 @@ export function Viewer({
             gen === handoff.confirmed?.gen &&
             gen !== candidate?.gen;
           const size = gen === handoff.confirmed?.gen ? handoff.confirmed : fit;
+          // At a cut Chromium can crop a video to the unscaled iframe. Enlarge the
+          // page in whole steps to keep clip coordinates exact, then scale down.
+          const scaleX = width / size.width;
+          const scaleY = height / size.height;
+          const pageZoom = Math.ceil(Math.max(1, scaleX, scaleY));
           return (
             <iframe
               key={gen}
@@ -2906,7 +2911,8 @@ export function Viewer({
                     : undefined,
                 width: size.width,
                 height: size.height,
-                transform: `scale(${width / size.width}, ${height / size.height})`,
+                zoom: pageZoom,
+                transform: `scale(${scaleX / pageZoom}, ${scaleY / pageZoom})`,
               }}
               onLoad={(event) => {
                 transition({
