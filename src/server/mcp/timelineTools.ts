@@ -748,9 +748,10 @@ export function registerTimelineTools(
   server.registerTool(
     "timeline_view",
     {
-      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. A width up to 960, or 540 for upright video, is much quicker and suits most checks: once Cutroom has made a video's smaller editing copy, the picture is read from it, from the same frame, and a last line names those files. Fine detail is softer; pass source: true to read the original files, as larger widths and levels do. Captures work while editing copies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. A clip with its background removed shows the cutout an export draws; until its matte is ready it shows the original picture, and a line after the frame says so. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
+      description: `Render timeline frames as JPEG images, each followed by its frame number and time. Pass expectedRevision to check a particular edit. The whole request fails if the timeline changes during capture. Pass frame for one, or frames for up to ${MAX_VIEW_FRAMES} in one call. width scales each image down, keeping its aspect ratio; omit it for the composition's full size. A few hundred pixels is enough to check layout and timing. A width up to 960, or 540 for upright video, is much quicker and suits most checks: once Cutroom has made a video's smaller editing copy, the picture is read from it, from the same frame, and a last line names those files. Fine detail is softer; pass source: true to read the original files, as larger widths and levels do. Captures work while editing copies are still being made. A clip whose file is missing draws nothing, and a line after the frame names its track and file. A clip with its background removed shows the cutout an export draws; until its matte is ready it shows the original picture, and a line after the frame says so. Composition script and load failures, and a visible video that cannot be decoded, return an error naming the file instead of a misleading frame. levels adds a JSON line after each frame number with the full frame's red, green and blue levels, what the RGB parade shows: {levels: {red: {p1, p50, p99, mean}, green, blue}}, 0 to 255.`,
       inputSchema: {
         ...input,
+        expectedRevision: CommandBatchSchema.shape.expectedRevision.optional(),
         frame: z.number().int().nonnegative().optional(),
         frames: z
           .array(z.number().int().nonnegative())
@@ -780,7 +781,16 @@ export function registerTimelineTools(
       annotations: readOnly,
     },
     async (
-      { projectId, composition, frame, frames, width, source, levels },
+      {
+        projectId,
+        composition,
+        expectedRevision,
+        frame,
+        frames,
+        width,
+        source,
+        levels,
+      },
       extra,
     ): Promise<CallToolResult> => {
       const wanted =
@@ -792,7 +802,12 @@ export function registerTimelineTools(
         };
       const read = await readView(projectId, composition, extra.signal);
       if (!read.ok) return read.failure;
-      const { timeline } = read.view;
+      const { timeline, revision } = read.view;
+      if (expectedRevision !== undefined && expectedRevision !== revision)
+        return failed(
+          409,
+          "This is not the requested timeline revision. Check the project and composition and read again.",
+        );
       const content: CallToolResult["content"] = [];
       const removed = timeline.clips.filter(
         (clip) => clip.enabled && clip.background,
@@ -834,10 +849,13 @@ export function registerTimelineTools(
           }
         }
         const offline = await fetchLocal(
-          `/api/cutroom/projects/${id(projectId)}/timeline/offline?composition=${id(composition)}&frame=${at}`,
+          `/api/cutroom/projects/${id(projectId)}/timeline/offline?composition=${id(composition)}&frame=${at}&expectedRevision=${id(revision)}`,
           { signal: extra.signal },
         );
-        if (!offline.ok) return failedResponse(offline);
+        if (!offline.ok) {
+          await image.body?.cancel();
+          return failedResponse(offline);
+        }
         const missing = OfflinePicturesSchema.parse(await offline.json());
         const jpeg = new Uint8Array(await image.arrayBuffer());
         content.push(
