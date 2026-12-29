@@ -12,7 +12,6 @@ import {
 import type {
   Clip,
   CommandInput,
-  Fps,
   TimelineView,
 } from "../../shared/timeline/schema";
 import { activeVersion, mediaVersions } from "../../shared/timeline/versions";
@@ -45,7 +44,15 @@ const target = {
     .describe("Composition file within the project"),
   clipId: z.string().min(1).max(200),
 };
-const { noteId } = CommandBatchSchema.shape;
+const editTarget = z.object({
+  ...target,
+  noteId: CommandBatchSchema.shape.noteId,
+  expectedRevision: CommandBatchSchema.shape.expectedRevision
+    .optional()
+    .describe(
+      "Pass revision from clip_versions_list, timeline_read or the latest edit to avoid choosing or replacing a version that changed.",
+    ),
+});
 const pick = z
   .union([
     z
@@ -58,17 +65,20 @@ const pick = z
   .describe("The version's number in the list (0 is the first) or its name");
 
 /** A clip's versions as an agent reads them. */
-const listing = (clip: Clip, fps: Fps) => ({
+const listing = (clip: Clip, view: TimelineView) => ({
+  revision: view.revision,
   clipId: clip.id,
   kind: clip.kind,
   start: clip.start,
   duration: clip.duration,
   track: clip.track,
   active: activeVersion(clip),
-  versions: agentVersions(clip.versions ?? [], fps).map((version, index) => ({
-    index,
-    ...version,
-  })),
+  versions: agentVersions(clip.versions ?? [], view.timeline.fps).map(
+    (version, index) => ({
+      index,
+      ...version,
+    }),
+  ),
 });
 
 /**
@@ -112,13 +122,24 @@ export function registerVersionTools(
     openWorldHint: false,
   };
   /** The clip and its view, or the refusal to show the agent. */
-  const find = async (
-    projectId: string,
-    composition: string,
-    clipId: string,
-  ) => {
+  const find = async ({
+    projectId,
+    composition,
+    clipId,
+    expectedRevision,
+  }: z.infer<typeof editTarget>) => {
     const read = await readView(projectId, composition);
     if (!read.ok) return read;
+    if (
+      expectedRevision !== undefined &&
+      read.view.revision !== expectedRevision
+    )
+      return {
+        ok: false as const,
+        failure: refused(
+          "Cutroom returned 409: The revision does not match this timeline. Check the project and composition, then call clip_versions_list again.",
+        ),
+      };
     const clip = read.view.timeline.clips.find(({ id }) => id === clipId);
     if (!clip)
       return {
@@ -141,8 +162,7 @@ export function registerVersionTools(
     {
       description:
         "Give one clip several versions to choose between, for \"give me 5 versions of this\": write each version as its own composition file first (source_write, e.g. compositions/title-orbit.html, each a full scene the clip's length), then call this once with all of them. The owner sees a versions badge on the clip, previews each in the viewer and keeps one; only the active version plays in preview and export. A scene clip takes composition files. A title or text clip becomes a scene clip in its place, with the same track, start, length and name; the reply names its new id. An image clip takes image files. Footage and audio take media of the same kind, with an optional sourceIn in source seconds (default: the clip's In for its own file, else 0). Send linked takes to the picture. Replaces any versions the clip had. One undo step.",
-      inputSchema: {
-        ...target,
+      inputSchema: editTarget.extend({
         versions: VersionsSchema.describe(
           `2 to ${MAX_VERSIONS} versions, each {name, src, sourceIn?}: a short distinct name the owner reads (such as "Card fan"), and the file as this composition writes it, from its folder`,
         ),
@@ -153,12 +173,12 @@ export function registerVersionTools(
           .max(MAX_VERSIONS - 1)
           .default(0)
           .describe("The version to show first"),
-        noteId,
-      },
+      }),
       annotations: edits,
     },
-    async ({ projectId, composition, clipId, versions, active, noteId }) => {
-      const found = await find(projectId, composition, clipId);
+    async (input) => {
+      const { projectId, clipId, versions, active, noteId } = input;
+      const found = await find(input);
       if (!found.ok) return found.failure;
       const { view, clip } = found;
       const label = `Versions of ${clip.label ?? clip.textPreview ?? clip.id}`;
@@ -205,7 +225,7 @@ export function registerVersionTools(
     "clip_versions_list",
     {
       description:
-        "List a clip's versions: each one's index, name and file, and which is active (shown in preview and export). active is -1 and versions empty when the clip has none.",
+        "List a clip's versions: each one's index, name and file, and which is active (shown in preview and export). active is -1 and versions empty when the clip has none. Pass the returned revision as expectedRevision when choosing or replacing versions.",
       inputSchema: target,
       annotations: {
         readOnlyHint: true,
@@ -213,10 +233,10 @@ export function registerVersionTools(
         openWorldHint: false,
       },
     },
-    async ({ projectId, composition, clipId }) => {
-      const found = await find(projectId, composition, clipId);
+    async (input) => {
+      const found = await find(input);
       if (!found.ok) return found.failure;
-      const result = listing(found.clip, found.view.timeline.fps);
+      const result = listing(found.clip, found.view);
       return {
         content: [{ type: "text", text: JSON.stringify(result) }],
         structuredContent: { result },
@@ -232,22 +252,29 @@ export function registerVersionTools(
     [
       "clip_version_keep",
       "keepVersion",
-      "Keep one of a clip's versions and drop the others from the clip, ending the choice. Their files stay in the project. Omit version to keep the active one. One undo step.",
+      "Keep one of a clip's versions and drop the others from the clip, ending the choice. Their files stay in the project. Pass a version name, or a numeric index with expectedRevision from clip_versions_list. Omit version to keep the active one. One undo step.",
     ],
   ] as const)
     server.registerTool(
       name,
       {
         description,
-        inputSchema: {
-          ...target,
+        inputSchema: editTarget.extend({
           version: type === "setVersion" ? pick : pick.optional(),
-          noteId,
-        },
+        }),
         annotations: edits,
       },
-      async ({ projectId, composition, clipId, version, noteId }) => {
-        const found = await find(projectId, composition, clipId);
+      async (input) => {
+        const { projectId, clipId, version, noteId } = input;
+        if (
+          type === "keepVersion" &&
+          typeof version === "number" &&
+          input.expectedRevision === undefined
+        )
+          return refused(
+            "An index can point to a different take after a reorder. Pass the version name or call clip_versions_list and include its revision as expectedRevision.",
+          );
+        const found = await find(input);
         if (!found.ok) return found.failure;
         const { view, clip } = found;
         if (!clip.versions) return refused(`Clip ${clipId} has no versions.`);

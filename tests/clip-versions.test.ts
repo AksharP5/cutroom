@@ -132,7 +132,10 @@ test("an agent gives a title four versions; each edit carries them and only the 
     expect(written).not.toContain(`data-composition-src="${files[1]}"`);
     expect(written).toContain("&quot;Wall \\&quot;A\\&quot; <b>&quot;");
 
-    expect(await result("clip_versions_list", { clipId: id })).toEqual({
+    const listed = await result("clip_versions_list", { clipId: id });
+    const revision = (await read()).revision;
+    expect(listed).toEqual({
+      revision,
       clipId: id,
       kind: "composition",
       start: 30,
@@ -142,8 +145,33 @@ test("an agent gives a title four versions; each edit carries them and only the 
       versions: versions.map((version, index) => ({ index, ...version })),
     });
 
+    // Another edit puts a different take at index 0. Keeping the old choice would discard the rest.
+    await result("clip_versions_set", {
+      clipId: id,
+      expectedRevision: revision,
+      versions: versions.toReversed(),
+    });
+    expect(
+      await refusal("clip_version_keep", { clipId: id, version: 0 }),
+    ).toContain("expectedRevision");
+    expect(
+      await refusal("clip_version_keep", {
+        clipId: id,
+        version: 0,
+        expectedRevision: revision,
+      }),
+    ).toContain("409");
+    expect(
+      (await read()).timeline.clips.find((clip) => clip.id === id)?.versions,
+    ).toEqual(versions.toReversed());
+    await result("history_undo", {});
+
     // Switching by name rewrites the host to mount the other scene, as one undo step.
-    await result("clip_version_show", { clipId: id, version: "Orbit" });
+    await result("clip_version_show", {
+      clipId: id,
+      version: "Orbit",
+      expectedRevision: revision,
+    });
     const shown = await source();
     expect(shown).toContain(`data-composition-src="${files[3]}"`);
     expect(shown).toContain('data-composition-id="line-3"');
