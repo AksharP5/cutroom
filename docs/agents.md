@@ -33,6 +33,8 @@ Cutroom captures the selection when you send or queue a message. If the clip det
 
 To read the first selected clip mid-turn, run `hyperframes preview --context --json --context-fields selection --port 4317` from the project folder. The folder tells Cutroom which video you’re editing, even when project names match. Replace `4317` if you changed Cutroom’s port.
 
+When you select a gap, a cut, a transition, a scene interval or keyframes, `editor.selectedTarget` identifies what you picked. Gaps and scenes use timeline frames from `fromFrame` up to but excluding `toFrame`. Cuts identify the clips and the trim mode. A transition lists the exact cuts to change with `linked: false`, so a separate sound fade stays intact. Keyframes use `clipFrames` grouped by property, counted from the start of the clip.
+
 For titles that stay editable on the timeline, see [Animated titles](mcp.md#animated-titles). Ask for [versions](mcp.md#versions) to compare alternatives on one clip.
 
 Chat history is kept in Cutroom's data folder, and resumed chats reuse the provider's session. Unsent text and attachments are saved in browser storage for each project. Closing another window on the same project leaves your draft alone unless you edited it there too.

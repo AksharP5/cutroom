@@ -1,5 +1,6 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
+import { applyAll } from "../src/shared/timeline/apply";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { emptySelection, gapSelection } from "../src/client/timeline/selection";
@@ -263,6 +264,63 @@ test("a message reads the current playhead and selection only for its own loaded
   }
 });
 
+test("a message distinguishes a gap, a roll, a picture-only dissolve and a keyframe on the same timeline", async () => {
+  const { editorContext } = await import("../src/client/edit/agentContext");
+  const base = parseComposition(
+    `<main data-composition-id="main" data-duration="6" data-fps="30">
+      <img id="a" src="first.png" data-link="one" data-start="1" data-duration="2" data-track-index="0" data-cutroom-keyframes="scale 0 1 1, 0.5 2 2">
+      <img id="b" src="last.png" data-link="two" data-start="3" data-duration="2" data-track-index="0">
+      <audio id="m" src="voice.wav" data-link="one" data-start="1" data-duration="2" data-track-index="1"></audio>
+      <audio id="n" src="voice.wav" data-link="two" data-start="3" data-duration="2" data-track-index="1"></audio>
+    </main>`,
+    emptyTimelineSettings(),
+  );
+  const timeline = applyAll(base.timeline, [
+    {
+      type: "setTransition",
+      from: "a",
+      to: "b",
+      linked: false,
+      transition: { kind: "dissolve", duration: 10, alignment: "center" },
+    },
+  ]);
+  const before = useTimeline.getState();
+  try {
+    useTimeline.setState({
+      projectId: "cut",
+      composition: "alt.html",
+      view: { composition: "alt.html", revision: "v", timeline },
+      linkedSelection: true,
+      selection: gapSelection(timeline, 0, 11)!,
+    });
+    const queued = editorContext("cut");
+    const editPoint = { from: "a", to: "b", mode: "roll" } as const;
+    useTimeline.setState({ selection: { ...emptySelection, editPoint } });
+    expect(editorContext("cut")?.selectedTarget).toEqual({
+      kind: "editPoint",
+      ...editPoint,
+      linked: true,
+    });
+    useTimeline.setState({ selection: { ...emptySelection, transition: "b" } });
+    expect(editorContext("cut")?.selectedTarget).toEqual({
+      kind: "transition",
+      cuts: [{ from: "a", to: "b", linked: false }],
+    });
+    selectKeyframes("a", ["scale:15"]);
+    expect(editorContext("cut")?.selectedTarget).toEqual({
+      kind: "keyframes",
+      clipId: "a",
+      clipFrames: { scale: [15] },
+    });
+    expect(queued).toMatchObject({
+      compositionPath: "alt.html",
+      selectedTarget: { kind: "gap", track: 0, fromFrame: 0, toFrame: 30 },
+    });
+  } finally {
+    useTimeline.setState(before, true);
+  }
+});
+
 test("a refusal names tracks and frames as the timeline does, and leaves clip and file names alone", () => {
   const { timeline } = parseComposition(
     `<main data-composition-id="main" data-duration="10" data-fps="30"><video id="shot" src="shot.mp4" data-start="0" data-duration="5" data-track-index="0"></video><audio id="song" src="Track 1.mp3" data-start="0" data-duration="5" data-track-index="1"></audio></main>`,
@@ -275,4 +333,71 @@ test("a refusal names tracks and frames as the timeline does, and leaves clip an
     humanReason('"frame 30.png" would overlap shot on track 0.', timeline),
   ).toBe("frame 30.png would overlap shot.mp4 on V1.");
   expect(humanReason("Track 1 is locked.", timeline)).toBe("A1 is locked.");
+});
+
+test("a source viewer snapshot keeps media time separate from timeline marks and appends at the end", async () => {
+  const { editorContext } = await import("../src/client/edit/agentContext");
+  const { sourcePlayer, useSource } = await import("../src/client/edit/source");
+  const { useTransport } = await import("../src/client/edit/transport");
+  const { timeline } = parseComposition(
+    '<main data-composition-id="main" data-duration="3" data-fps="30"><div id="intro" data-start="0" data-duration="3">Intro</div></main>',
+    emptyTimelineSettings(),
+  );
+  const before = useTimeline.getState();
+  const playhead = useTransport.getState();
+  const source = useSource.getState();
+  const player = sourcePlayer.use.getState();
+  try {
+    const composition = "compositions/intro.html";
+    useTimeline.setState({
+      projectId: "cut",
+      composition,
+      view: { composition, revision: "v", timeline },
+      selection: emptySelection,
+    });
+    useTransport.setState({
+      fps: timeline.fps,
+      frame: 89,
+      duration: 90,
+      range: { in: 6, out: 36 },
+    });
+    sourcePlayer.use.setState({ frame: 0, fps: timeline.fps });
+    useSource.setState({
+      shown: true,
+      file: {
+        kind: "video",
+        path: "media/Camera B.mp4",
+        start: 1,
+        seconds: 6,
+        hasAudio: true,
+      },
+    });
+    sourcePlayer.use.setState({
+      state: { kind: "scrubbing" },
+      frame: 30,
+      range: { in: 15, out: 45 },
+    });
+    const queued = editorContext("cut");
+    useSource.setState({ shown: false });
+    expect(editorContext("cut")?.sourceViewer).toBeUndefined();
+    expect(queued).toMatchObject({
+      currentTime: 89 / 30,
+      range: { in: 0.2, out: 1.2 },
+      sourceViewer: {
+        currentTime: 2,
+        isPlaying: false,
+        range: { in: 1.5, out: 2.5 },
+        path: "media/Camera B.mp4",
+        src: "../media/Camera%20B.mp4",
+        mediaStart: 1.5,
+        placementFrame: 90,
+        durationFrames: 30,
+      },
+    });
+  } finally {
+    useSource.setState(source, true);
+    sourcePlayer.use.setState(player, true);
+    useTimeline.setState(before, true);
+    useTransport.setState(playhead, true);
+  }
 });

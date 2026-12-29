@@ -27,6 +27,7 @@ export function transitionEdit(timeline: Timeline, to: Clip, linked = true) {
       )
     : [[from, to] as const];
   return {
+    matches,
     transition,
     maxDuration: Math.min(
       ...matches.map(
