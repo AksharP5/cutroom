@@ -447,6 +447,8 @@ else {
     lifetime.abort();
     void (async () => {
       await startup;
+      // Stop a background download before switching the version ready on disk.
+      await updater?.dispose();
       let relaunchPath: string | undefined;
       const restartForUpdate = restart !== undefined;
       const shouldActivate =
@@ -478,7 +480,6 @@ else {
           }
         }
       }
-      await updater?.dispose();
       if (relaunchPath) relaunchExecutable(relaunchPath);
     })()
       .catch((error: unknown) =>

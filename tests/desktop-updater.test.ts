@@ -382,12 +382,14 @@ test("updater downloads, verifies SHA-256, stages without switching yet, activat
     let packed = await packTarball(pkg013Parent, basename(pkg013));
 
     let corruptArchive = true;
+    let unavailable = false;
     const feedServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       fetch(request) {
         const { origin, pathname } = new URL(request.url);
         if (pathname === "/releases/latest") {
+          if (unavailable) return new Response(null, { status: 503 });
           return Response.json({
             tag_name: "v0.1.3",
             draft: false,
@@ -452,6 +454,16 @@ test("updater downloads, verifies SHA-256, stages without switching yet, activat
     expect(await realpath(join(installRoot, "current"))).toBe(
       join(installRoot, "0.1.2"),
     );
+
+    // Restart stays available even if a scheduled check goes offline.
+    unavailable = true;
+    const recheck = updater.checkNow();
+    expect(updater.getState().status).toBe("ready");
+    expect(await recheck).toMatchObject({
+      status: "ready",
+      availableVersion: "0.1.3",
+      error: null,
+    });
 
     // Persisted switch error survives restart until cleared.
     await updater.recordSwitchError("Disk full during switch.");
