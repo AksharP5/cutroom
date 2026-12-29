@@ -2385,41 +2385,49 @@ export function createHyperframesApi(
           if (error instanceof HttpError && error.status === 404) return null;
           throw error;
         });
-      const rebuild = async () => {
+      const plan = () => {
         for (const record of timingDocuments.values()) {
           const asset =
             record.projectId === projectId && record.ramp?.assets.get(rampFile);
           if (!asset) continue;
-          const prepared = await media.rampRun(
-            project,
-            asset.path,
-            asset.run,
-            asset.frames,
-            record.pins,
-            true,
-          );
-          if (
-            prepared.key === rampFile &&
-            (prepared.available || (await prepared.pending))
-          )
-            return media.rampRunFile(project, rampFile);
-          break;
+          return {
+            frames: asset.frames,
+            async prepare() {
+              const prepared = await media.rampRun(
+                project,
+                asset.path,
+                asset.run,
+                asset.frames,
+                record.pins,
+                true,
+                rampFile,
+              );
+              if (prepared.progressive) return prepared.progressive;
+              if (prepared.available || (await prepared.pending))
+                return media.rampRunFile(project, rampFile);
+              throw new HttpError(404, "The ramp audio is no longer prepared.");
+            },
+          };
         }
         throw new HttpError(404, "The ramp audio is no longer prepared.");
       };
       const file =
         present && (await media.rampRunCovers(present, Number(to)))
           ? present
-          : await rebuild();
+          : plan();
       const response = await rampSliceResponse(
         file,
         Number(from),
         Number(to),
         c.req.header("range"),
+        c.req.raw.signal,
+        c.req.method === "HEAD",
       );
       response.headers.set(
         "Cache-Control",
-        "private, max-age=31536000, immutable",
+        typeof file === "string"
+          ? "private, max-age=31536000, immutable"
+          : "no-store",
       );
       isolate(response.headers);
       return response;

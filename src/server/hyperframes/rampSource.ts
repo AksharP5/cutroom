@@ -171,6 +171,7 @@ export async function prepareLocalRun(
   frames: number,
   signal?: AbortSignal,
   timeout?: number,
+  progress?: (fraction: number) => void,
 ) {
   return prepareRampRun(
     output,
@@ -178,6 +179,7 @@ export async function prepareLocalRun(
     frames,
     await localDecoder(source, signal, timeout),
     signal,
+    progress,
   );
 }
 
@@ -270,8 +272,7 @@ export async function sliceLocalRun(
             (path, from, length) =>
               decode(path, from, length, 1, seconds <= MAX_DEEP_SECONDS),
             signal,
-            run.sourceBounds,
-            loopEnd,
+            { sourceBounds: run.sourceBounds, loopEnd },
           );
         })
         .then((result) => (result?.success ? target : null));

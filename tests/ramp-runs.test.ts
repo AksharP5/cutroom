@@ -579,6 +579,68 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
+  "a live seek survives a cancelled reader and a page change, then releases the run",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramp-runs-seek-"));
+    const { run, frames } = runsOf(p6).get("snd")!;
+    // Small enough that publishing evicts the run unless a reader still needs it.
+    const media = createMediaService({ rampRunBytes: frames * 4 });
+    const page = media.rampPins();
+    const next = media.rampPins();
+    try {
+      await indexWav(join(dir, "index.wav"), 10);
+      const job = await media.rampRun(
+        project(dir),
+        "index.wav",
+        run,
+        frames,
+        page,
+        true,
+      );
+      const tail = await rampSliceResponse(
+        job.progressive!,
+        0,
+        frames,
+        "bytes=-1001",
+      );
+      const bytes = tail.arrayBuffer();
+      const other = await rampSliceResponse(
+        job.progressive!,
+        0,
+        frames,
+        "bytes=-2",
+      );
+      const reader = other.body!.getReader();
+      const waiting = reader.read();
+      await reader.cancel();
+      await waiting;
+      page.release();
+      const delivered = Buffer.from(await bytes);
+      expect(await job.pending).toBe(true);
+      const file = await media.rampRunFile(project(dir), job.key);
+      expect(delivered.equals((await readFile(file)).subarray(-1001))).toBe(
+        true,
+      );
+      const later = await media.rampRun(
+        project(dir),
+        "index.wav",
+        { ...run, zero: 1_000_000 },
+        frames,
+        next,
+      );
+      expect(await later.pending).toBe(true);
+      expect(await Bun.file(file).exists()).toBe(false);
+    } finally {
+      page.release();
+      next.release();
+      await media.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
   "the prepared ramp cache separates trims, reuses identical cuts and rebuilds damaged files",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramp-runs-cache-"));
