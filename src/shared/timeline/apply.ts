@@ -2822,7 +2822,7 @@ function run(
           mint,
           new Set(),
           rippleObserver(timeline, own, batch.onRippleCut),
-          gapObserver(timeline, own, batch).report,
+          gapObserver(timeline, own, batch),
           joined,
           batch.canRejoin,
           new Map(),
@@ -3118,7 +3118,7 @@ function run(
               mint,
               fixed,
               report,
-              gap.report,
+              gap,
               joined,
               batch.canRejoin,
               followerLimits(timeline, batch.before ?? timeline),
@@ -4712,7 +4712,6 @@ function gapObserver(
 ) {
   const silenced = new Map<number, number>();
   const report: ReportGap = (index, frames, words) => {
-    if (own.includes(index)) return;
     if (words) silenced.set(index, frames);
     const track = timeline.tracks.find((track) => track.index === index);
     onRippleGap?.(index, track?.name || trackLabel(timeline, index), frames);
@@ -4727,7 +4726,7 @@ function gapObserver(
       `This left ${names.join(", ")} empty for ${Number(seconds.toFixed(1))} s, where cut words would have come back.`,
     );
   };
-  return { report, tell };
+  return { own, report, tell };
 }
 
 /** First range that ends past this frame, or ranges.length. Ends must be sorted. */
@@ -5906,7 +5905,7 @@ function rippleTrim(
             mint,
             fixed,
             report,
-            gap.report,
+            gap,
             joined,
             batch.canRejoin,
             limits,
@@ -5950,18 +5949,6 @@ function assertLinksInStep(
   fps: Fps,
   edit = "trim",
 ) {
-  const pieces = new Map<string, Clip[]>();
-  for (const clip of after) {
-    const origin = copies.get(clip.id) ?? clip.id;
-    const list = pieces.get(origin);
-    if (list) list.push(clip);
-    else pieces.set(origin, [clip]);
-  }
-  const playing = (old: Clip) => {
-    let id = old.id;
-    while (!pieces.has(id) && joined.has(id)) id = joined.get(id)!;
-    return pieces.get(id) ?? [];
-  };
   const frame = secondsOf(frames(1, fps));
   // Where a moment of the old clip's source plays now, less where it played.
   const moved = (old: Clip, clip: Clip) => {
@@ -5978,6 +5965,35 @@ function assertLinksInStep(
     return secondsOf(
       subtract(start, positionAtSource(resolveClip(old, fps), source)),
     );
+  };
+  // If every partner moved equally, no overlap can have drifted. Only build
+  // the piece index for splits, joins or differing offsets.
+  if (!copies.size && !joined.size && before.length === after.length) {
+    const shifts = new Map<string, number>();
+    const together = before.every((old, i) => {
+      if (!old.link || !tracks.has(old.track)) return true;
+      const clip = after[i]!;
+      if (old.id !== clip.id) return false;
+      const by = moved(old, clip);
+      if (by === undefined) return true;
+      const previous = shifts.get(old.link);
+      if (previous !== undefined) return previous === by;
+      shifts.set(old.link, by);
+      return true;
+    });
+    if (together) return;
+  }
+  const pieces = new Map<string, Clip[]>();
+  for (const clip of after) {
+    const origin = copies.get(clip.id) ?? clip.id;
+    const list = pieces.get(origin);
+    if (list) list.push(clip);
+    else pieces.set(origin, [clip]);
+  }
+  const playing = (old: Clip) => {
+    let id = old.id;
+    while (!pieces.has(id) && joined.has(id)) id = joined.get(id)!;
+    return pieces.get(id) ?? [];
   };
   // Each piece with where its frames played before, in frames.
   type Piece = { clip: Clip; by: number; from: number; to: number };
@@ -6529,16 +6545,19 @@ function restoreTime(
       keyframes: openKeyframes(longer, at - clip.start, room),
     };
   });
-  const byId = new Map(restored.map((clip) => [clip.id, clip]));
-  for (const [right, left] of rejoins) {
-    byId.set(
-      left,
-      rejoined(byId.get(left)!, byId.get(right)!, [...byId.values()], fps),
-    );
-    byId.delete(right);
-    joined?.set(right, left);
+  let next = restored;
+  if (rejoins.size) {
+    const byId = new Map(restored.map((clip) => [clip.id, clip]));
+    for (const [right, left] of rejoins) {
+      byId.set(
+        left,
+        rejoined(byId.get(left)!, byId.get(right)!, [...byId.values()], fps),
+      );
+      byId.delete(right);
+      joined?.set(right, left);
+    }
+    next = [...byId.values()];
   }
-  const next = [...byId.values()];
   if (report)
     for (const track of tracks) {
       const own = (clips: Clip[]) =>
@@ -6694,12 +6713,19 @@ function heldBack(
 ) {
   const follows = (clip: Clip) =>
     !fixed.has(clip.id) && tracks.has(clip.track) && !hasRamp(clip);
-  const plans = new Map(
-    clips.map((clip) => [
+  const plans = new Map<Clip, NonNullable<ReturnType<typeof playOn>>>();
+  for (const clip of clips) {
+    const on = playOn(
       clip,
-      playOn(clip, clips, at(clip.track), duration, fps, follows, canRejoin),
-    ]),
-  );
+      clips,
+      at(clip.track),
+      duration,
+      fps,
+      follows,
+      canRejoin,
+    );
+    if (on) plans.set(clip, on);
+  }
   const crosses = (clip: Clip) =>
     clip.start < at(clip.track) && at(clip.track) < clipEnd(clip);
   const held = new Set(
@@ -6717,7 +6743,7 @@ function heldBack(
   const rightOf = new Map<Clip, Clip>();
   const leftOf = new Map<Clip, Clip>();
   for (const [left, on] of plans)
-    if (on?.rejoins) {
+    if (on.rejoins) {
       rightOf.set(left, on.after!.next);
       leftOf.set(on.after!.next, left);
     }
@@ -6901,7 +6927,7 @@ function openTime(
   mint: Minting,
   fixed: ReadonlySet<string>,
   report: ReportCut | undefined,
-  gap: ReportGap,
+  gap: ReturnType<typeof gapObserver>,
   joined: Map<string, string>,
   sourceCanRejoin: Batch["canRejoin"],
   limits: ReturnType<typeof followerLimits>,
@@ -6989,20 +7015,21 @@ function openTime(
       canRejoin,
       taken,
     );
-    for (const track of tracks) {
-      const edge = point(track);
-      const cut = next.filter(
-        (clip) =>
-          held.has(clip.id) &&
-          clip.track === track &&
-          clip.start < edge &&
-          edge < clipEnd(clip),
-      );
-      for (const clip of cut)
-        if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
-      if (cut.length) cutTracks.add(track);
-      next = splitClips(next, cut, edge, fps, mint);
-    }
+    if (held.size)
+      for (const track of tracks) {
+        const edge = point(track);
+        const cut = next.filter(
+          (clip) =>
+            held.has(clip.id) &&
+            clip.track === track &&
+            clip.start < edge &&
+            edge < clipEnd(clip),
+        );
+        for (const clip of cut)
+          if (clip.sourceRestrictions?.split) refuseRippleCut(clip, timeline);
+        if (cut.length) cutTracks.add(track);
+        next = splitClips(next, cut, edge, fps, mint);
+      }
     for (const track of tracks)
       next = restoreTime(
         next,
@@ -7011,23 +7038,25 @@ function openTime(
         step,
         timeline,
         fixed,
-        (index, frames) => {
-          if (!resumedTracks.has(index))
-            empty.set(index, (empty.get(index) ?? 0) + frames);
-        },
+        gap.own.includes(track) || resumedTracks.has(track)
+          ? undefined
+          : (index, frames) =>
+              empty.set(index, (empty.get(index) ?? 0) + frames),
         held,
         joined,
         canRejoin,
       );
-    next = next.map((clip) =>
-      resumed.has(clip.id)
-        ? windowClip(clip, clip.start - step, clipEnd(clip), fps, "trim")
-        : clip,
-    );
+    if (resumed.size)
+      next = next.map((clip) =>
+        resumed.has(clip.id)
+          ? windowClip(clip, clip.start - step, clipEnd(clip), fps, "trim")
+          : clip,
+      );
     opened += step;
   }
   for (const track of cutTracks) report?.(track, 0);
-  for (const [track, frames] of empty) gap(track, frames, silenced.has(track));
+  for (const [track, frames] of empty)
+    gap.report(track, frames, silenced.has(track));
   return next;
 }
 

@@ -860,6 +860,9 @@ export function createTimelineRoutes(
     const allRipples: Ripple[] = [];
     const frameSize = compositionSize(current.parsed.root);
     const shifts = new Map<string, number>();
+    const slides = new Map<string, { from: Clip; to: Clip }>();
+    const addShift = (id: string, delta: number) =>
+      shifts.set(id, canonicalSeconds((shifts.get(id) ?? 0) + delta));
     /** Clips that slipped or changed speed, so what they show didn't only move. */
     const retimed = new Set<string>();
     let last = current.parsed.timeline;
@@ -977,13 +980,41 @@ export function createTimelineRoutes(
               command.type === "keepVersion"
             )
               return;
-            const previous = new Map(
-              before.clips.map((clip) => [clip.id, clip]),
-            );
-            for (const clip of after.clips) {
-              const old = previous.get(clip.id);
+            let previous: Map<string, Clip> | undefined;
+            for (let i = 0; i < after.clips.length; i++) {
+              const clip = after.clips[i]!;
+              let old: Clip | undefined = before.clips[i];
+              if (old?.id !== clip.id) {
+                previous ??= new Map(
+                  before.clips.map((item) => [item.id, item]),
+                );
+                old = previous.get(clip.id);
+              }
               // A command keeps the clips it leaves alone, so only the ones it replaced can move.
               if (!old || (old === clip && before.fps === after.fps)) continue;
+              // Repeated Script ripples move the same recording many times. Its exact
+              // shift is the difference of the two rounded endpoints of the run.
+              if (
+                rippleTakes &&
+                old.mediaStart !== null &&
+                old.mediaStart === clip.mediaStart &&
+                old.playbackRate === 1 &&
+                clip.playbackRate === 1 &&
+                !old.automation &&
+                !clip.automation &&
+                old.duration === clip.duration &&
+                old.start !== clip.start
+              ) {
+                const slide = slides.get(clip.id);
+                if (slide?.to === old) {
+                  slide.to = clip;
+                  continue;
+                }
+                if (!slide) {
+                  slides.set(clip.id, { from: old, to: clip });
+                  continue;
+                }
+              }
               const delta = canonicalSeconds(
                 animationOrigin(clip, after.fps) -
                   animationOrigin(old, before.fps),
@@ -1004,11 +1035,7 @@ export function createTimelineRoutes(
                       hasRamp(clip))))
               )
                 retimed.add(clip.id);
-              if (delta)
-                shifts.set(
-                  clip.id,
-                  canonicalSeconds((shifts.get(clip.id) ?? 0) + delta),
-                );
+              if (delta) addShift(clip.id, delta);
             }
           },
           onNotice: (notice) => notices.add(notice),
@@ -1046,6 +1073,11 @@ export function createTimelineRoutes(
           retired: await usedClipIds(project),
         }),
     );
+    for (const [id, { from, to }] of slides)
+      addShift(
+        id,
+        animationOrigin(to, last.fps) - animationOrigin(from, last.fps),
+      );
     // How far each clip's content moved, so what is timed or animated inside it can move with it.
     const contentShifts = new Map(shifts);
     const splitClipIds = new Set<string>();
