@@ -160,9 +160,9 @@ const committedHere = new Set<string>();
 /** Undo presses waiting behind a note save, Script cut or source edit take the last entry this tab commits first. */
 const awaitingReceipt = new Set<{ projectId: string; entryId?: string }>();
 onCommittedEntry((projectId, entryId) => {
-  if (useTimeline.getState().projectId !== projectId) return;
   for (const press of awaitingReceipt)
     if (press.projectId === projectId) press.entryId = entryId;
+  if (useTimeline.getState().projectId !== projectId) return;
   committedHere.add(entryId);
   unobservedNoteHistory.delete(projectId);
   unobservedTimelineHistory = { projectId, entryId };
@@ -2650,6 +2650,11 @@ export function stepHistory(
         } else {
           await refreshOpenTimeline(projectId, undefined, false);
         }
+        if (replay.removedNotes?.length)
+          dispatchNote(projectId, {
+            type: "landed",
+            ids: new Set(replay.removedNotes),
+          });
         if (useTimeline.getState().projectId !== projectId) return true;
         const redo = {
           label: "Redo",
@@ -2679,10 +2684,6 @@ export function stepHistory(
             : null;
         const first = replay.removedNotes?.[0];
         if (first && replay.notesBefore) {
-          dispatchNote(projectId, {
-            type: "landed",
-            ids: new Set(replay.removedNotes),
-          });
           showToast(
             `Note ${noteNumbers(replay.notesBefore).get(first)} removed ·`,
             redo,
