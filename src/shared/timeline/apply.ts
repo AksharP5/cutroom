@@ -7569,11 +7569,13 @@ export function transitionRoom(
     : to.hasAudio
       ? clipFades(to).fadeOut
       : 0;
+  const beforeIn = framesBeforeIn(to, fps);
+  const afterOut = framesAfterOut(from, fps);
   const before = limit([
     [
-      framesBeforeIn(to, fps),
+      beforeIn,
       () =>
-        `${clipName(to)} has ${count(framesBeforeIn(to, fps))} of media before its in point`,
+        `${clipName(to)} has ${count(beforeIn)} of media before its in point`,
     ],
     [
       from.duration - inSide,
@@ -7586,9 +7588,9 @@ export function transitionRoom(
   ]);
   const after = limit([
     [
-      framesAfterOut(from, fps),
+      afterOut,
       () =>
-        `${clipName(from)} has ${count(framesAfterOut(from, fps))} of media after its out point`,
+        `${clipName(from)} has ${count(afterOut)} of media after its out point`,
     ],
     [
       to.duration - outSide,
@@ -7642,12 +7644,19 @@ export function planBatchTransitions(
   scope: TransitionScope,
   fades = SOUND_FADES,
 ) {
-  const enabled = new Set(
+  const enabled = new Map(
     tracks
       .filter(
         (track) => !track.locked && (scope === "both" || track.kind === scope),
       )
-      .map((track) => track.index),
+      .map((track) => [
+        track.index,
+        {
+          starts: new Set<number>(),
+          ends: new Set<number>(),
+          selectedEnds: new Map<number, Clip>(),
+        },
+      ]),
   );
   const selectedIds =
     scope === "both"
@@ -7661,7 +7670,6 @@ export function planBatchTransitions(
         )
       : selected;
   const second = toFrames(1, fps);
-  const ends = new Map<string, Clip>();
   const cuts: TransitionCut[] = [];
   let skipped = 0;
   let shortened = 0;
@@ -7675,18 +7683,21 @@ export function planBatchTransitions(
     !hasRamp(to) &&
     to.mediaStart !== null &&
     Math.abs(
-      (windowClip(joinedClip(from, to), to.start, clipEnd(to), fps)
+      (sourceAtEdge(from, frames(from.start, fps), frames(to.start, fps), fps)
         .mediaStart ?? NaN) - to.mediaStart,
     ) <= 1e-6;
   for (const to of clips) {
-    if (
-      !enabled.has(to.track) ||
-      !selectedIds.has(to.id) ||
-      !takesTransition(to)
-    )
-      continue;
-    const from = ends.get(`${to.track}:${to.start}`);
-    const end = `${to.track}:${clipEnd(to)}`;
+    const track = enabled.get(to.track);
+    if (!track) continue;
+    const end = clipEnd(to);
+    // An unselected neighbour still closes the sound edge.
+    if (scope !== "video") {
+      track.starts.add(to.start);
+      track.ends.add(end);
+    }
+    if (!selectedIds.has(to.id) || !takesTransition(to)) continue;
+    const ends = track.selectedEnds;
+    const from = ends.get(to.start);
     const sound = isAudioKind(to.kind);
     if (
       !from ||
@@ -7726,20 +7737,11 @@ export function planBatchTransitions(
       fadeIn: 0,
     });
   }
-  const touches = (track: number, frame: number, edge: "start" | "end") =>
-    clips.some(
-      (clip) =>
-        clip.track === track &&
-        (edge === "start" ? clipEnd(clip) : clip.start) === frame,
-    );
   const plannedIn = new Map(cuts.map((cut) => [cut.to, cut.transition]));
   const plannedOut = new Map(cuts.map((cut) => [cut.from, cut.transition]));
   const edgeFades = clips.flatMap((clip) => {
-    if (
-      !enabled.has(clip.track) ||
-      !selectedIds.has(clip.id) ||
-      !isAudioKind(clip.kind)
-    )
+    const track = enabled.get(clip.track);
+    if (!track || !selectedIds.has(clip.id) || !isAudioKind(clip.kind))
       return [];
     // A fade only takes the frames the transition at the clip's other end leaves free.
     const transitionIn = clip.transitionIn ?? plannedIn.get(clip.id);
@@ -7747,11 +7749,11 @@ export function planBatchTransitions(
     const fit = (frames: number, beside: number) =>
       Math.min(frames, clip.duration - beside) || undefined;
     const fadeIn =
-      fades.in && !clip.fadeIn && !touches(clip.track, clip.start, "start")
+      fades.in && !clip.fadeIn && !track.ends.has(clip.start)
         ? fit(fades.in, transitionOut ? framesBefore(transitionOut) : 0)
         : undefined;
     const fadeOut =
-      fades.out && !clip.fadeOut && !touches(clip.track, clipEnd(clip), "end")
+      fades.out && !clip.fadeOut && !track.starts.has(clipEnd(clip))
         ? fit(fades.out, transitionIn ? framesAfter(transitionIn) : 0)
         : undefined;
     return fadeIn || fadeOut ? [{ clipId: clip.id, fadeIn, fadeOut }] : [];

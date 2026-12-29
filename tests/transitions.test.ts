@@ -665,6 +665,46 @@ test("Shift+T on a synced piece fades both of its sounds, while one clip with it
   ]);
 });
 
+test("the nearest cut uses the first playable clip ending there on its own track", () => {
+  const original = page(
+    [
+      `<video id="long" src="talk.mp4" muted data-start="0" data-duration="3" data-media-start="1" data-track-index="0"></video>`,
+      `<video id="short" src="talk.mp4" muted data-start="1" data-duration="2" data-media-start="0" data-track-index="0"></video>`,
+      `<video id="next" src="talk.mp4" muted data-start="3" data-duration="2" data-media-start="7" data-track-index="0"></video>`,
+    ].join("\n"),
+  );
+  const target = { frame: 90, selection: new Set<string>() };
+  expect(
+    addTransition(parse(original).timeline, target, "video").commands,
+  ).toMatchObject([{ type: "setTransition", from: "long", to: "next" }]);
+});
+
+test("only a neighbour on the same audio track prevents a fade at a selection edge", () => {
+  const original = page(
+    ["left", "first", "other", "second", "right"]
+      .map(
+        (id, i) =>
+          `<audio id="${id}" src="talk.mp4" data-start="${i}" data-duration="1" data-media-start="1" data-track-index="${id === "other" ? 1 : 0}"></audio>`,
+      )
+      .join("\n"),
+  );
+  const result = addTransition(
+    parse(original).timeline,
+    { frame: 60, selection: new Set(["first", "second"]) },
+    "audio",
+  );
+  expect(result.commands).toEqual([
+    {
+      type: "setTransitions",
+      cuts: [],
+      fades: [
+        { clipId: "first", fadeOut: 3 },
+        { clipId: "second", fadeIn: 3 },
+      ],
+    },
+  ]);
+});
+
 test("batch fades on more sound clips than one edit's command limit land as one edit", () => {
   const count = MAX_BATCH_COMMANDS + 1;
   const original = page(
