@@ -407,9 +407,11 @@ export function createReviewService(store: ProjectStore) {
   const reconcileState = async (
     project: Project,
     cause = outside,
-    change: (items: ReviewItem[], document: ProjectDocument) => ReviewItem[] = (
-      items,
-    ) => items,
+    change: (
+      items: ReviewItem[],
+      document: ProjectDocument,
+      edits: readonly Entry[],
+    ) => ReviewItem[] = (items) => items,
   ) => {
     // Review state first: an unreadable review.json must always win over an unreadable
     // cutroom.json, or history could run when it should be blocked.
@@ -484,7 +486,7 @@ export function createReviewService(store: ProjectStore) {
     let refusal: { error: unknown } | undefined;
     let next = items;
     try {
-      next = change(items, document);
+      next = change(items, document, state.ledger.edits);
     } catch (error) {
       refusal = { error };
     }
@@ -548,6 +550,24 @@ export function createReviewService(store: ProjectStore) {
 
   const update = (project: Project, change: Parameters<typeof reconcile>[2]) =>
     serialize(project, () => reconcile(project, outside, change));
+
+  const noteRevision = (
+    project: Project,
+    id: string,
+    edits: readonly Entry[],
+  ) => {
+    const history = store.readHistory(project)?.list();
+    if (!history?.length) return;
+    const linked = new Set<string>();
+    for (const edit of edits)
+      if (edit.historyId && edit.noteIds.includes(id))
+        linked.add(edit.historyId);
+
+    // Work outside the review ledger still uses the latest project entry.
+    if (!linked.size) return history.at(-1)?.id;
+    return history.findLast((entry) => !entry.undone && linked.has(entry.id))
+      ?.id;
+  };
 
   /** Changes a draft's content. Submitted notes only change through review actions. */
   const changeDraft = (
@@ -1449,14 +1469,11 @@ export function createReviewService(store: ProjectStore) {
       action: ReviewAction,
       actor: ReviewActor,
     ) {
-      const stamped =
-        action.type === "complete" && action.revision === undefined
-          ? {
-              ...action,
-              revision: store.readHistory(project)?.list().at(-1)?.id,
-            }
-          : action;
-      const items = await update(project, (items, document) => {
+      const items = await update(project, (items, document, edits) => {
+        const stamped =
+          action.type === "complete" && action.revision === undefined
+            ? { ...action, revision: noteRevision(project, id, edits) }
+            : action;
         const {
           review: _review,
           instructions: _instructions,

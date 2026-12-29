@@ -94,7 +94,9 @@ export const reviewActions = {
     revision: z
       .string()
       .optional()
-      .describe("History entry ID for the change. Defaults to the latest."),
+      .describe(
+        "History entry ID for the change. Defaults to the latest active edit linked to this note, or the latest project entry for unlinked work.",
+      ),
   }),
   block: z.object({
     type: z.literal("block"),

@@ -74,7 +74,7 @@ export function registerReviewTools(
     "review_complete",
     {
       description:
-        "Mark a note done with a short note on what changed. The latest history entry is recorded unless you pass one. The owner then accepts or rejects it.",
+        "Mark a note done with a short explanation. Defaults to the latest active edit linked to this note, or the latest project entry for unlinked work. The owner then accepts or rejects it.",
       inputSchema: reviewActions.complete.omit({ type: true }).extend(note),
       annotations,
     },
