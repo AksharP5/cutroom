@@ -147,7 +147,7 @@ import {
 import { canRemoveBackground, editBackground } from "./background";
 import {
   closeKeyframes,
-  moveKeyframe,
+  moveKeyframes,
   recordMove,
   holdKeyframes,
   joinKeyframes,
@@ -613,6 +613,7 @@ const SCENE_INVARIANT_COMMANDS = new Set<Command["type"]>([
   "setKeyframe",
   "removeKeyframe",
   "moveKeyframe",
+  "moveKeyframes",
   "renameVersion",
 ]);
 
@@ -3202,6 +3203,7 @@ function run(
     case "setKeyframe":
     case "removeKeyframe":
     case "moveKeyframe":
+    case "moveKeyframes":
     case "recordMove": {
       const target = find(command.clipId);
       const property =
@@ -3218,7 +3220,12 @@ function run(
         );
       if (property !== "opacity") assertManualPlacement(target);
       const keyframes = tracksOf(target)[property] ?? [];
+      const occupied =
+        command.type === "moveKeyframes"
+          ? new Set(keyframes.map(({ frame }) => frame))
+          : undefined;
       const at = (frame: number) =>
+        occupied?.has(frame) ??
         keyframes.some((keyframe) => keyframe.frame === frame);
       const inside = (frame: number) => {
         if (frame < 0 || frame >= target.duration)
@@ -3243,21 +3250,32 @@ function run(
             command.ease,
           );
         }
-        if (!at(command.frame))
-          throw new TimelineError(
-            "not_found",
-            `${clipName(target)} has no ${property} keyframe at frame ${command.frame}.`,
-          );
+        const moving = new Set(
+          command.type === "moveKeyframes" ? command.frames : [command.frame],
+        );
+        for (const frame of moving)
+          if (!at(frame))
+            throw new TimelineError(
+              "not_found",
+              `${clipName(target)} has no ${property} keyframe at frame ${frame}.`,
+            );
         if (command.type === "removeKeyframe")
           return removeKeyframe(target, property, command.frame);
-        if (command.to === command.frame) return target;
-        inside(command.to);
-        if (at(command.to))
-          throw new TimelineError(
-            "overlap",
-            `${clipName(target)} already has a ${property} keyframe at frame ${command.to}.`,
-          );
-        return moveKeyframe(target, property, command.frame, command.to);
+        const by =
+          command.type === "moveKeyframes"
+            ? command.by
+            : command.to - command.frame;
+        if (!by) return target;
+        for (const frame of moving) {
+          const to = frame + by;
+          inside(to);
+          if (!moving.has(to) && at(to))
+            throw new TimelineError(
+              "overlap",
+              `${clipName(target)} already has a ${property} keyframe at frame ${to}.`,
+            );
+        }
+        return moveKeyframes(target, property, moving, by);
       })();
       if (edited === target) return timeline;
       return {

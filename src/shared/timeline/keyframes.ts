@@ -525,12 +525,12 @@ export function removeKeyframe<P extends KeyframeProperty>(
   };
 }
 
-/** Moves a keyframe to another frame, keeping its value and ease. */
-export function moveKeyframe<P extends KeyframeProperty>(
+/** Shift the selected keys on one track, keeping their values and easing. */
+export function moveKeyframes<P extends KeyframeProperty>(
   clip: Clip,
   property: P,
-  frame: number,
-  to: number,
+  frames: ReadonlySet<number>,
+  by: number,
 ): Clip {
   const track = tracksOf(clip)[property] ?? [];
   return withTrack(
@@ -538,7 +538,9 @@ export function moveKeyframe<P extends KeyframeProperty>(
     property,
     track
       .map((keyframe) =>
-        keyframe.frame === frame ? { ...keyframe, frame: to } : keyframe,
+        frames.has(keyframe.frame)
+          ? { ...keyframe, frame: keyframe.frame + by }
+          : keyframe,
       )
       .sort((a, b) => a.frame - b.frame),
   );

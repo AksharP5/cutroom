@@ -681,6 +681,8 @@ export function editLabel(
         }
         case "recordMove":
           return `${pending ? "Record" : "Recorded"} a move${named ? ` on ${target([command.clipId])}` : ""}`;
+        case "moveKeyframes":
+          return `${pending ? "Move" : "Moved"} ${command.frames.length} ${command.property} keyframes ${span(Math.abs(command.by))} ${command.by < 0 ? "earlier" : "later"}${named ? ` on ${target([command.clipId])}` : ""}`;
         case "setKeyframe":
         case "removeKeyframe":
         case "moveKeyframe": {

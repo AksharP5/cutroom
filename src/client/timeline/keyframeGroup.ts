@@ -115,18 +115,27 @@ export const movePath = (
     value: { x: value.x + by.x, y: value.y + by.y },
   }));
 
-/** Moves the keyframes together, the leading one first so none lands on another still to move. */
-export const moveKeyframes = (
+/** Move each row in one operation, so a key can land on a frame another one is leaving. */
+export function moveKeyframes(
   clip: Clip,
   keys: ReadonlySet<KeyframeKey>,
   by: number,
-): CommandInput[] =>
-  pickKeyframes(clip, keys)
-    .toSorted((a, b) => (by > 0 ? b.frame - a.frame : a.frame - b.frame))
-    .map(({ property, frame }) => ({
-      type: "moveKeyframe",
-      clipId: clip.id,
-      property,
-      frame,
-      to: frame + by,
-    }));
+): CommandInput[] {
+  const rows = new Map<KeyframeProperty, number[]>();
+  const picked = pickKeyframes(clip, keys).sort((a, b) =>
+    by > 0 ? b.frame - a.frame : a.frame - b.frame,
+  );
+  for (const { property, frame } of picked) {
+    const frames = rows.get(property);
+    if (frames) frames.push(frame);
+    else rows.set(property, [frame]);
+  }
+  return Array.from(rows, ([property, frames]): CommandInput => {
+    const clipId = clip.id;
+    if (frames.length === 1) {
+      const frame = frames[0]!;
+      return { type: "moveKeyframe", clipId, property, frame, to: frame + by };
+    }
+    return { type: "moveKeyframes", clipId, property, frames, by };
+  });
+}

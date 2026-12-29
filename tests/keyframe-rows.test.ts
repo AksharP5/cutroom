@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   keyframeShift,
+  keysOf,
   moveKeyframes,
   positionPath,
 } from "../src/client/timeline/keyframeGroup";
@@ -8,6 +9,7 @@ import { trackRows } from "../src/client/timeline/math";
 import type { KeyframeKey } from "../src/client/timeline/selection";
 import { applyAll } from "../src/shared/timeline/apply";
 import {
+  CommandBatchSchema,
   CommandSchema,
   emptyTimelineSettings,
 } from "../src/shared/timeline/schema";
@@ -42,6 +44,61 @@ test("keyframes moved together land where neighbours of the selection stood", ()
     scale: [0, 5, 15],
     opacity: [0, 10, 25],
   });
+});
+
+test("a long move across rows fits in one edit and preserves trimmed keys and curves", () => {
+  const points = Array.from({ length: 501 }, (_, frame) => frame);
+  const position = [-1, ...points].map((frame) => ({
+    frame,
+    value: { x: frame, y: 0 },
+    ease: "hold" as const,
+  }));
+  const opacity = [...points, 510].map((frame) => ({
+    frame,
+    value: 0.5,
+    ease: "ease-out" as const,
+  }));
+  const shot = { ...logo, duration: 510, keyframes: { position, opacity } };
+  const selected = new Set([
+    ...keysOf(shot, "position"),
+    ...keysOf(shot, "opacity"),
+  ]);
+  const batch = CommandBatchSchema.parse({
+    expectedRevision: "before",
+    commands: moveKeyframes(shot, selected, 1),
+  });
+  const moved = applyAll(
+    { ...timeline, duration: shot.duration, clips: [shot] },
+    batch.commands,
+  ).clips[0]!.keyframes!;
+  expect(moved.position?.[0]).toEqual(position[0]);
+  expect(moved.position?.[1]).toEqual({
+    frame: 1,
+    value: { x: 0, y: 0 },
+    ease: "hold",
+  });
+  expect(moved.opacity?.at(-2)).toEqual({
+    frame: 501,
+    value: 0.5,
+    ease: "ease-out",
+  });
+  expect(moved.opacity?.at(-1)).toEqual(opacity.at(-1));
+});
+
+test("a group move refuses missing keys, stationary keys and destinations beyond the clip", () => {
+  const move = (frames: number[], by: number) => () =>
+    applyAll(timeline, [
+      CommandSchema.parse({
+        type: "moveKeyframes",
+        clipId: "logo",
+        property: "scale",
+        frames,
+        by,
+      }),
+    ]);
+  expect(move([0, 11], 1)).toThrow("no scale keyframe at frame 11");
+  expect(move([0, 10], 10)).toThrow("already has a scale keyframe at frame 20");
+  expect(move([10, 20], 40)).toThrow("Frame 60 is outside");
 });
 
 test("a group stops at the clip's ends and beside a keyframe that stays", () => {
