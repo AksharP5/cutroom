@@ -170,7 +170,7 @@ const WorkerEvent = z.discriminatedUnion("type", [
     stage: z.string().optional(),
     stageProgress: ExportStageSchema.optional(),
     /** Titles capturing beside the encode report only their startup, under their own limit. */
-    lane: z.literal("title").optional(),
+    lane: z.string().optional(),
   }),
   z.object({
     type: z.literal("complete"),
@@ -1339,6 +1339,7 @@ export function createRenderWorkers(configuration: {
                       documents: layers,
                       holds: holdLayers,
                       browsers: layerPlan.browsers,
+                      sceneBrowsers: layerPlan.sceneBrowsers,
                       overlap,
                     },
                   captureSource: runs.length ? captureSource : undefined,

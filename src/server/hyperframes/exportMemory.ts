@@ -80,7 +80,14 @@ const windowBytes = 0.5 * GiB;
  * Below about 75 frames each, more browsers only add startup time and memory: a 150-frame range
  * took 16 s with 2, 3 or 6 browsers, and 24 s with one.
  */
-const framesPerBrowser = 75;
+export const framesPerBrowser = 75;
+
+/**
+ * One more browser drawing a scene without video, with its own render worker and encoder. Four of
+ * them drawing 1080x1920 GSAP scenes held 1.7 GB together.
+ */
+const sceneBytes = (pixels: number) =>
+  0.6 * GiB * Math.max(1, pixels / HD_PIXELS);
 
 const tenths = (bytes: number, round: (value: number) => number) =>
   (round((bytes / GiB) * 10) / 10).toFixed(1);
@@ -262,7 +269,7 @@ export function planCaptureBrowsers({
 }
 
 /**
- * Browsers for an export's transparent title layers, and whether they capture while the source
+ * Browsers for an export's transparent title layers, how many draw scenes without video at once, and whether they capture while the source
  * parts encode rather than first. Beside the encode only when that costs them no browsers and the
  * encode none of its encoders: a title long enough to want more browsers than the encoders leave
  * memory for captures faster first, with nothing to encode meanwhile. One 170 s title took 502 s beside the encode and 387 s first.
@@ -279,7 +286,9 @@ export function planTitleCapture({
   pixels: number;
   threads?: number;
   fitsHd?: boolean;
-}): { browsers: number; overlap: boolean } | { refusal: string } {
+}):
+  | { browsers: number; sceneBrowsers: number; overlap: boolean }
+  | { refusal: string } {
   const plan = {
     ...machine,
     available,
@@ -296,13 +305,23 @@ export function planTitleCapture({
     available: available - (reserveBytes - smallestReserveBytes),
     sourcePixels: pixels,
   });
+  const overlap =
+    "overlap" in roomy &&
+    roomy.overlap &&
+    "browsers" in beside &&
+    beside.browsers === first.browsers &&
+    beside.encoders === PARALLEL_ENCODES;
+  const room =
+    available -
+    captureBytes({ ...plan, browsers: 1 }) -
+    (overlap ? PARALLEL_ENCODES * sourceEncoderBytes(pixels) : 0) -
+    reserveBytes;
   return {
     browsers: first.browsers,
-    overlap:
-      "overlap" in roomy &&
-      roomy.overlap &&
-      "browsers" in beside &&
-      beside.browsers === first.browsers &&
-      beside.encoders === PARALLEL_ENCODES,
+    sceneBrowsers: Math.max(
+      first.browsers,
+      Math.min(PARALLEL_ENCODES, 1 + Math.floor(room / sceneBytes(pixels))),
+    ),
+    overlap,
   };
 }
