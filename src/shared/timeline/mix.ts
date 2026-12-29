@@ -13,6 +13,7 @@ import {
 import type { HfAutomationLane } from "@hyperframes/core/audio-automation";
 import { clampFadesToDuration } from "@hyperframes/core/audio-fade";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
+import { AUDIO_SAMPLE_RATE, frames, sampleOf } from "./piece.ts";
 import { TimelineError } from "./errors.ts";
 import type { z } from "zod";
 import type { Clip, Fps, VolumePointSchema } from "./schema.ts";
@@ -23,6 +24,10 @@ export const trackGainWarning = (group: string) =>
   `Track gain does not apply to this clip because it belongs to authored audio group "${group}".`;
 
 const microseconds = (seconds: number) => Math.round(seconds * 1e6) / 1e6;
+// A 48 kHz sample is exactly 125 sixths of a microsecond. Keep that precision
+// so repeated cuts write the same keys as one cut and the pieces still join.
+const audioTime = (seconds: number) =>
+  Math.round(seconds * 6_000_000) / 6_000_000;
 const frameSeconds = (frames: number, fps: Fps) =>
   microseconds((frames * fps.den) / fps.num);
 const AUTOMATION_TICKS = 1_000;
@@ -64,10 +69,14 @@ export function linearRun(
  * where the new start falls inside a segment, the rest of that segment keeps its shape. A negative
  * offset only moves them later.
  */
-function startLaneAt(lane: HfAutomationLane, offset: number): HfAutomationLane {
+function startLaneAt(
+  lane: HfAutomationLane,
+  offset: number,
+  round = microseconds,
+): HfAutomationLane {
   const moved = lane.points.map((point) => ({
     ...point,
-    t: microseconds(point.t - offset),
+    t: round(point.t - offset),
   }));
   const kept = moved.filter((point) => point.t >= 0);
   const crossing = moved.findLast((point) => point.t < 0);
@@ -480,7 +489,10 @@ export function clipFades(clip: Pick<Clip, "fadeIn" | "fadeOut" | "duration">) {
 
 /** Trims keep edge fades; cuts preserve the source envelope across their internal edge. */
 export function windowMix(
-  clip: Pick<Clip, "fadeIn" | "fadeOut" | "duration" | "automation" | "volume">,
+  clip: Pick<
+    Clip,
+    "start" | "fadeIn" | "fadeOut" | "duration" | "automation" | "volume"
+  >,
   from: number,
   duration: number,
   fps: Fps,
@@ -505,10 +517,26 @@ export function windowMix(
     ? parseAutomation(clip.automation)
     : { version: HF_AUDIO_AUTOMATION_VERSION, lanes: [] };
   const volume = automation.lanes.find((lane) => lane.target === VOLUME_TARGET);
+  // A Hold can change by the full gain between two samples. Move it by the
+  // whole samples the mixer took off the front, including the start's rounding.
+  const held =
+    from !== 0 &&
+    volume?.points.some(
+      (point, index, points) =>
+        point.ease === "hold" && index + 1 < points.length,
+    );
+  const volumeOffset = held
+    ? Number(
+        sampleOf(frames(clip.start + from, fps)) -
+          sampleOf(frames(clip.start, fps)),
+      ) / AUDIO_SAMPLE_RATE
+    : offset;
+  const volumeTime = (t: number) =>
+    held ? audioTime(t - volumeOffset) : t - offset;
   // Retain the source ramp beyond a cut so extension cannot hold a partial level.
   const length = Math.max(
     seconds(clip.duration - from),
-    (volume?.points.at(-1)?.t ?? 0) - offset,
+    volumeTime(volume?.points.at(-1)?.t ?? 0),
   );
   const partialIn = fadeIn > 0 && nextIn === 0 && from < fadeIn;
   const partialOut =
@@ -527,7 +555,9 @@ export function windowMix(
   const lanes = automation.lanes.map((lane) =>
     from === 0 || lane.target === RATE_TARGET
       ? lane
-      : startLaneAt(lane, offset),
+      : lane === volume && held
+        ? startLaneAt(lane, volumeOffset, audioTime)
+        : startLaneAt(lane, offset),
   );
   if (partialIn || partialOut) {
     // A shifted key and the fade knee can round to different microseconds
@@ -546,7 +576,7 @@ export function windowMix(
     const times: number[] = [];
     const keys = volume?.points ?? [];
     for (const [index, point] of keys.entries()) {
-      const time = point.t - offset;
+      const time = volumeTime(point.t);
       if (time < 0 || time > length) continue;
       knees.delete(automationFrame(time, fps));
       times.push(time);
@@ -559,7 +589,7 @@ export function windowMix(
     const value = (time: number) => {
       const lane =
         steps.get(time) ??
-        (volume ? sampleAutomationLane(volume, time + offset) : 1);
+        (volume ? sampleAutomationLane(volume, time + volumeOffset) : 1);
       const gain = clip.volume ?? 1;
       return (
         (gain > 0 ? gainedVolume(lane, gain) / gain : lane) * residual(time)
@@ -674,6 +704,7 @@ export function mixFromHead(
   try {
     const cut = windowMix(
       {
+        start: 0,
         fadeIn: Math.round(mix.fadeIn * 1e6),
         fadeOut: Math.round(mix.fadeOut * 1e6),
         duration,
