@@ -600,3 +600,38 @@ test
     }
   },
 );
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "a slowed clip never pulls audio from a silent neighbour or another track",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "isolated-slow-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "");
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.4*gte(t\\,0.5)*cos(2*PI*500*t):s=48000:d=1",
+        join(dir, "source.wav"),
+      ]);
+      // Every pair looks like a razor at 50% speed. Only the last pair's next clip plays.
+      const timing = 'data-duration="1" data-playback-rate="0.5"';
+      const html = ['data-volume="0"', "muted", 'data-track-index="1"']
+        .map(
+          (other, i) =>
+            audio("kept-" + i, String(2 * i), timing, "0") +
+            audio("next-" + i, String(2 * i + 1), timing + " " + other, "0.5"),
+        )
+        .join("");
+      const pcm = await mixed(dir, "separate", [30, 1], 180, html);
+      expect(pcm.subarray(0, 5 * 48_000).some(Boolean)).toBe(false);
+      expect(pcm.subarray(5 * 48_000).some(Boolean)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);

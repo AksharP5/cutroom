@@ -110,6 +110,9 @@ type Media = AuthoredWindow & {
   curve: Curve;
   loop?: boolean;
   global?: boolean;
+  track?: number;
+  audioGroup?: string | null;
+  zeroGain?: boolean;
   /** Plays no sound: muted, or a video marked as having no audio. */
   silent?: boolean;
 };
@@ -133,10 +136,25 @@ type Placement = {
 };
 export type PlacedMedia = Pick<
   Media,
-  "id" | "src" | "stored" | "curve" | "loop"
+  | "id"
+  | "src"
+  | "stored"
+  | "curve"
+  | "loop"
+  | "track"
+  | "audioGroup"
+  | "zeroGain"
 > &
   Omit<Placement, "played"> & { played?: Window };
 export type PlacedElement = (Media | Visual) & Placement;
+
+/** A pitch stretcher can read across a razor, but not into another track or a silenced take. */
+export function stretchGroup(item: PlacedMedia) {
+  const scene = item.path.slice(0, -item.id.length);
+  return [scene, item.track ?? 0, item.audioGroup, item.zeroGain ?? false].join(
+    "\0",
+  );
+}
 
 /** Where an element that starts at `start` ends on its own grid: `data-duration` before `data-end`. */
 export function windowEnd(
