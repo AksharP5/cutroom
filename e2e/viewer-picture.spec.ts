@@ -1046,3 +1046,63 @@ test("a picture held before its source's index arrives moves to export's picture
   expect(delayed).toBeGreaterThan(0);
   await expect(page.locator(".editor-error")).toHaveCount(0);
 });
+
+test("restarting from the last frame uncovers the opening shot during playback", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Restart picture", width: WIDTH, height: HEIGHT },
+      })
+    ).json(),
+  );
+  await source(project.path, "take.mp4", "30", 240);
+  await writeFile(
+    join(project.path, "index.html"),
+    composition(
+      thirty,
+      240,
+      videoTag("opening", "take.mp4", "0", "6") +
+        videoTag("closing", "take.mp4", "6", "2", 'data-media-start="6"'),
+    ),
+  );
+  await page.addInitScript(() => {
+    if (window === window.top)
+      localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await page.keyboard.press("End");
+  await expect.poll(() => shownLabel(page)).toBe(239);
+  // The opening picture can still be decoding when Play takes over from the seek.
+  await page
+    .frameLocator("iframe[data-live]")
+    .locator("#opening")
+    .evaluate((video) => {
+      const runtime = window as Window & {
+        __hfWaitForSeekCompletion?: () => Promise<void>;
+      };
+      const ready = runtime.__hfWaitForSeekCompletion;
+      if (!ready) throw new Error("Missing preview seek callback");
+      const starting = new Promise<void>((resolve) => {
+        video.addEventListener(
+          "play",
+          () => {
+            runtime.__hfWaitForSeekCompletion = ready;
+            resolve();
+          },
+          { once: true },
+        );
+      });
+      runtime.__hfWaitForSeekCompletion = () => starting;
+    });
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: /^Current time/ })).toHaveText(
+    /^00:00:\s*0[1-3]:\s*\d{2}$/,
+  );
+  const frame = await shownLabel(page);
+  expect(frame).toBeGreaterThan(0);
+  expect(frame).toBeLessThan(180);
+});
