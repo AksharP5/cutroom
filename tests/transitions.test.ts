@@ -186,6 +186,51 @@ test("razor, roll and trims keep a transition on its cut; trimming into it short
   );
 });
 
+test("rippling away a shot between matching dissolves leaves a hard cut and keeps the next dissolve", () => {
+  const original = page(
+    ["a", "b", "c", "d"]
+      .flatMap((id, i) => {
+        const attrs = `src="talk.mp4" data-start="${i * 2}" data-duration="2" data-media-start="${i * 3 + 1}" data-link="link-${id}"`;
+        return [
+          `<video id="${id}" muted ${attrs} data-track-index="0"></video>`,
+          `<audio id="s${id}" ${attrs} data-track-index="1"></audio>`,
+        ];
+      })
+      .join("\n"),
+  );
+  const html = edit(original, [
+    dissolve(12),
+    { ...dissolve(12), from: "b", to: "c" },
+    { ...dissolve(12), from: "c", to: "d" },
+  ]);
+  for (const remove of [
+    { type: "remove", clipIds: ["b"], ripple: true },
+    { type: "removeRange", from: 60, to: 120, ripple: true },
+    {
+      type: "removeRanges",
+      ranges: [
+        { from: 60, to: 120 },
+        { from: 210, to: 220 },
+      ],
+      ripple: true,
+    },
+  ] satisfies CommandInput[]) {
+    const after = clips(edit(html, [remove]));
+    for (const prefix of ["", "s"]) {
+      expect(after[prefix + "a"]!.transitionOut).toBeNull();
+      expect(after[prefix + "c"]).toMatchObject({
+        start: 60,
+        transitionIn: null,
+        transitionOut: { duration: 12 },
+      });
+      expect(after[prefix + "d"]).toMatchObject({
+        start: 120,
+        transitionIn: { duration: 12 },
+      });
+    }
+  }
+});
+
 test("linked sound crossfades on a quarter sine, a dip draws on both clips, and the later clip in the source fades", () => {
   const html = edit(shots, [dissolve(30)]);
   const read = clips(html);

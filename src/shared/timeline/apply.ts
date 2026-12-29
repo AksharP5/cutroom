@@ -6256,6 +6256,23 @@ function removeTimes(
   shortening?: RangeShortening,
 ): Clip[] {
   if (!ranges.length) return clips;
+  // Equal-length dissolves on either side of a removed shot belong to
+  // separate cuts. Clear their exposed edges before the ripple brings them together.
+  if (clips.some((clip) => clip.transitionIn || clip.transitionOut)) {
+    const boundaries = new Set(ranges.flat());
+    clips = clips.map((clip) => {
+      if (!tracks.has(clip.track)) return clip;
+      const dropIn = clip.transitionIn && boundaries.has(clip.start);
+      const dropOut = clip.transitionOut && boundaries.has(clipEnd(clip));
+      return dropIn || dropOut
+        ? {
+            ...clip,
+            ...(dropIn && { transitionIn: null }),
+            ...(dropOut && { transitionOut: null }),
+          }
+        : clip;
+    });
+  }
   if (ranges.length === 1) {
     const [from, to] = ranges[0]!;
     return removeTime(
