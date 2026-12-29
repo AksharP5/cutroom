@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   chmod,
   link,
   mkdir,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   symlink,
@@ -367,6 +368,46 @@ test("a rename refuses names that would lose or replace a file", async () => {
   expect(await readFile(at("assets/my clip.mp4"))).toEqual(VIDEO);
   expect(await readFile(at("assets/taken.mp4"), "utf8")).toBe("other");
 });
+
+test.each(["rename", "relink"] as const)(
+  "a %s cannot take another editor's file while preparing the move",
+  async (action) => {
+    const original = at("assets/my clip.mp4");
+    const final = at("assets/final.mp4");
+    const saved = at("assets/saved.mp4");
+    const peer = action === "rename" ? final : original;
+    const ledger = await fixture.store.history(project);
+    // Let the other editor take the new name or replace the old file after
+    // validation, without depending on how fast the project is scanned.
+    const begin = ledger.beginWindow;
+    const gate = spyOn(ledger, "beginWindow").mockImplementation(
+      async (...args) => {
+        const window = await begin(...args);
+        if (action === "relink") await rename(original, saved);
+        await writeFile(peer, "other take", { flag: "wx" });
+        return window;
+      },
+    );
+    try {
+      const move =
+        action === "rename"
+          ? { name: "final.mp4" }
+          : { missing: "assets/final.mp4" };
+      const response = await post(action, {
+        path: "assets/my clip.mp4",
+        ...move,
+      });
+      expect(response.status).toBe(409);
+    } finally {
+      gate.mockRestore();
+    }
+    expect(await readFile(peer, "utf8")).toBe("other take");
+    expect(await readFile(action === "rename" ? original : saved)).toEqual(
+      VIDEO,
+    );
+    expect(ledger.list().some(({ who }) => who.kind === "person")).toBe(false);
+  },
+);
 
 test("a rename that changes only letter case goes through on a disk that ignores it", async () => {
   // Such a disk answers for the new name with the file itself, as a second link to it does here.

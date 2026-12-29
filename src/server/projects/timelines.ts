@@ -230,6 +230,7 @@ async function moveComposition(
   const destination = await projectWritePath(project, path, {
     allowMissing: true,
   });
+  const historyPaths = new Set<string>();
   const { entry } = await store.mutateWithEntry(
     project,
     `Rename ${timelineName(project, source)} to ${timelineName(project, path)}`,
@@ -237,11 +238,11 @@ async function moveComposition(
       // Checked inside the mutation, since a rename replaces whatever file has the name. The
       // same file under another case, on a disk that ignores case, is the timeline itself.
       const [taken, current] = await Promise.all([
-        lstat(destination).catch((error: unknown) => {
+        lstat(destination, { bigint: true }).catch((error: unknown) => {
           if (isMissing(error)) return null;
           throw error;
         }),
-        lstat(absolute),
+        lstat(absolute, { bigint: true }),
       ]);
       if (taken && (taken.ino !== current.ino || taken.dev !== current.dev))
         throw new HttpError(
@@ -253,14 +254,16 @@ async function moveComposition(
       const edits = (
         await referenceEdits(project, new Map([[source, path]]), false)
       ).filter(({ sourceFile }) => sourceFile !== PROJECT_DOCUMENT_PATH);
-      moveFiles([{ absolute, destination }], () =>
+      moveFiles([{ absolute, destination, info: current }], () =>
         store.writeFiles(project, edits),
       );
+      historyPaths.add(source);
+      historyPaths.add(path);
       if (moveDocument(document, source, path))
         await store.writeDocument(project, document);
     },
     who,
-    { moves: new Set([source, path]), category: "timeline" },
+    { moves: historyPaths, category: "timeline" },
   );
   return { composition: path, ...(entry && { historyId: entry.id }) };
 }
