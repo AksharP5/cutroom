@@ -3312,6 +3312,22 @@ test("overwrite keeps the existing audio fallback without a partner and refuses 
   expect(failure(() => run(state, { ...command, at: 0 }))).toBe("unsupported");
 });
 
+test("a marker batch respects explicit IDs, freed numbers and chapter order on a shared frame", () => {
+  const result = run(
+    timeline([]),
+    { type: "setMarker", frame: 60, name: "First" },
+    { type: "setMarker", id: "marker-2", frame: 30, name: "Named" },
+    { type: "setMarker", frame: 30, name: "Next" },
+    { type: "removeMarker", id: "marker-1" },
+    { type: "setMarker", frame: 15, name: "Opening" },
+  );
+  expect(result.markers.map(({ id, name }) => [id, name])).toEqual([
+    ["marker-1", "Opening"],
+    ["marker-2", "Named"],
+    ["marker-3", "Next"],
+  ]);
+});
+
 test("ripple edits move chapters once, keep cut markers at the join and respect both edges of a range", () => {
   const marked = run(
     timeline([clip("shot", 0, 0, 300)]),

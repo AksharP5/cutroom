@@ -271,6 +271,7 @@ interface Batch {
   onRippleShorten?: (clip: Clip) => void;
   rippleTakes: ReadonlySet<string>;
   state?: BatchState;
+  markerIds?: Set<string>;
   /** The timeline as it was before the batch's first command. */
   before?: Timeline;
 }
@@ -3611,15 +3612,18 @@ function run(
       };
     }
     case "setMarker": {
-      const id =
-        command.id ??
-        uniqueName(
-          new Set(timeline.markers.map((marker) => marker.id)),
-          "marker",
-          1,
+      let id = command.id;
+      if (id === undefined) {
+        batch.markerIds ??= new Set(
+          timeline.markers.map((marker) => marker.id),
         );
+        id = uniqueName(batch.markerIds, "marker", 1);
+      } else batch.markerIds?.add(id);
       // Only the given fields change, so an edit never reverts someone else's newer ones.
-      const index = timeline.markers.findIndex((marker) => marker.id === id);
+      const index =
+        command.id === undefined
+          ? -1
+          : timeline.markers.findIndex((marker) => marker.id === id);
       const current = timeline.markers[index] ?? {
         id,
         frame: command.frame,
@@ -3639,12 +3643,20 @@ function run(
         note: command.note ?? current.note,
         color: command.color ?? current.color,
       };
-      const markers = timeline.markers.slice();
-      if (index < 0) markers.push(marker);
-      else markers[index] = marker;
-      return { ...timeline, markers };
+      if (index >= 0)
+        return { ...timeline, markers: timeline.markers.with(index, marker) };
+      // Keep chapters on the same frame in insertion order without sorting the whole ruler.
+      const last = timeline.markers.findLastIndex(
+        (other) => other.frame <= frame,
+      );
+      return {
+        ...timeline,
+        markers: timeline.markers.toSpliced(last + 1, 0, marker),
+      };
     }
     case "removeMarker": {
+      // uniqueName assumes a growing set. A removed marker frees its number.
+      batch.markerIds = undefined;
       if (!timeline.markers.some((marker) => marker.id === command.id))
         throw new TimelineError("not_found", `No marker has id ${command.id}.`);
       return {
