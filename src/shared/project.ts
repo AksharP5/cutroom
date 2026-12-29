@@ -278,9 +278,13 @@ export function transcriptChangesSchema(script: TranscriptView) {
       return { ...edit, words };
     });
 }
+/** The timelines' revisions can change even on a 304 for unchanged words. */
+export const SCRIPT_REVISION_HEADER = "X-Cutroom-Script-Revision";
+
 /** A project's scripts as the timeline plays them, and the compositions whose timeline can't be read. */
 export const TranscriptListSchema = z.object({
   transcripts: z.array(TranscriptViewSchema),
+  revisions: z.record(z.string(), z.string()).optional(),
   unreadable: z.array(z.object({ sourceFile: z.string(), reason: z.string() })),
 });
 /** A HyperFrames library item the project took files from, kept for its license and source. */
@@ -472,6 +476,12 @@ export const ScriptEditFieldsSchema = z.object({
       `For tighten: the seconds of pause to keep, ${TIGHTEN_LEAVE.min} to ${TIGHTEN_LEAVE.max}`,
     ),
   expectedVersion: z.string().optional(),
+  expectedRevision: z
+    .string()
+    .optional()
+    .describe(
+      "Pass the timeline revision from transcripts_list or the preceding transcript_edit to refuse edits after the timeline changed.",
+    ),
   expectedWordsVersion: z
     .string()
     .optional()

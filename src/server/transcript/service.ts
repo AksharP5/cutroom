@@ -392,10 +392,18 @@ export function createTranscriptService(
           );
         const { sourceFile } = stored;
         const source = await readSource(project, sourceFile);
-        if (input.expectedVersion && input.expectedVersion !== source.version)
+        const expectedRevision = revisionOf(
+          source.version,
+          document.timelines[sourceFile] ?? emptyTimelineSettings(),
+        );
+        if (
+          (input.expectedVersion && input.expectedVersion !== source.version) ||
+          (input.expectedRevision !== undefined &&
+            input.expectedRevision !== expectedRevision)
+        )
           throw new HttpError(
             409,
-            "The composition changed. Refresh the script before cutting.",
+            "The composition changed. Check the timeline and select the words again.",
           );
         const parsed = await played(
           project,
@@ -519,10 +527,6 @@ export function createTranscriptService(
           };
         };
         tightened = removed.length;
-        const expectedRevision = revisionOf(
-          source.version,
-          document.timelines[sourceFile] ?? emptyTimelineSettings(),
-        );
         if (!commands.length) return result(timeline, expectedRevision);
         if (removed.length > MAX_REMOVE_RANGES)
           throw new HttpError(
@@ -1004,7 +1008,10 @@ export function createTranscriptService(
     },
     list: async (project: Project, transcriptId?: string) => {
       const document = await store.document(project);
-      const timelines = new Map<string, Promise<Timeline | string>>();
+      const timelines = new Map<
+        string,
+        Promise<{ timeline: Timeline; revision: string } | string>
+      >();
       const views = await Promise.all(
         document.transcripts.map(async (transcript) => {
           const { sourceFile } = transcript;
@@ -1013,9 +1020,15 @@ export function createTranscriptService(
             // A composition the editor can't read either leaves out only its own transcripts,
             // and says why.
             timeline = readSource(project, sourceFile)
-              .then(({ content }) =>
+              .then(({ content, version }) =>
                 played(project, sourceFile, content, document).then(
-                  ({ timeline }) => timeline,
+                  ({ timeline }) => ({
+                    timeline,
+                    revision: revisionOf(
+                      version,
+                      document.timelines[sourceFile] ?? emptyTimelineSettings(),
+                    ),
+                  }),
                 ),
               )
               .catch((error: unknown) => {
@@ -1032,17 +1045,20 @@ export function createTranscriptService(
             (transcriptId && transcript.id !== transcriptId)
           )
             return null;
-          return viewOf(project, transcript, read);
+          return viewOf(project, transcript, read.timeline);
         }),
       );
       const unreadable: TranscriptList["unreadable"] = [];
+      const revisions: Record<string, string> = {};
       for (const [sourceFile, timeline] of timelines) {
         const read = await timeline;
         if (typeof read === "string")
           unreadable.push({ sourceFile, reason: read });
+        else revisions[sourceFile] = read.revision;
       }
       return {
         transcripts: views.filter((view) => view !== null),
+        revisions,
         unreadable,
       } satisfies TranscriptList;
     },

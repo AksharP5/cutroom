@@ -1229,6 +1229,81 @@ test("a pending restore stays on the edited word and rolls back if saving fails"
   expect(downloads).toEqual([]);
 });
 
+test("a selection cannot cut a credit added while the words stay in place", async ({
+  page,
+  request,
+}) => {
+  const list = page.waitForResponse("**/transcripts");
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await waitForPreview(page);
+  const delta = panel.getByRole("button", { name: "delta", exact: true });
+  await delta.click();
+  await expect(delta).toHaveAttribute("aria-pressed", "true");
+
+  const path = new URL("source", (await list).url()).href;
+  const read = async () =>
+    SourceSchema.parse(await (await request.get(path)).json());
+  const source = await read();
+  const credit =
+    '<div id="credit" class="clip" data-start="1.5" data-duration="0.5" data-track-index="1">Credit</div>';
+  const refreshed = page.waitForResponse("**/transcripts");
+  const inserted = await request.put(path, {
+    data: {
+      content: source.content.replace("</main>", `${credit}</main>`),
+      expectedVersion: source.version,
+    },
+  });
+  expect(inserted.ok(), await inserted.text()).toBe(true);
+  expect((await refreshed).status()).toBe(304);
+  const before = await read();
+  await expect(delta).toHaveAttribute("aria-pressed", "true");
+  const refused = page.waitForResponse("**/transcripts/*/cuts");
+  await panel.getByRole("button", { name: "Cut", exact: true }).click();
+  expect((await refused).status()).toBe(409);
+  await expect(panel.getByRole("alert")).toContainText(
+    "The composition changed.",
+  );
+  expect((await read()).content).toBe(before.content);
+  await expect(delta).not.toHaveClass(/word-cut/);
+
+  const india = panel.getByRole("button", { name: "india", exact: true });
+  await india.click({ modifiers: ["Shift"] });
+  await expect(india).toHaveClass(/word-cut/);
+  expect((await read()).content).toContain("Credit");
+});
+
+test("a replacement script cannot turn the selected passage into just its surviving word", async ({
+  page,
+  request,
+}) => {
+  const list = page.waitForResponse("**/transcripts");
+  const panel = await openScript(page, request, (i) => NAMES[i]!, 12, 0.5);
+  await dragWords(page, "delta", "echo");
+  await page.mouse.up();
+  expect(await selectedWords(page)).toEqual(["delta", "echo"]);
+  const replaced = await request.post(`${(await list).url()}/import`, {
+    data: {
+      mediaPath: "speech.webm",
+      replace: true,
+      words: NAMES.map((text, index) => ({
+        id: `w${index}`,
+        text: index === 4 ? "corrected" : text,
+        start: index * 0.5,
+        end: (index + 1) * 0.5,
+      })),
+    },
+  });
+  expect(replaced.ok()).toBe(true);
+  const corrected = panel.getByRole("button", {
+    name: "corrected",
+    exact: true,
+  });
+  await expect(corrected).toBeVisible();
+  expect(await selectedWords(page)).toEqual([]);
+  await corrected.click();
+  expect(await selectedWords(page)).toEqual(["corrected"]);
+});
+
 test("a pending cut cannot follow a reused word ID into a replacement script", async ({
   page,
   request,

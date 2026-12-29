@@ -179,6 +179,7 @@ export function transcriptsReply(
     detail: words ? "words" : "lines",
     transcripts: read.map(({ transcript, words: inRange }) => ({
       ...summary(transcript),
+      revision: list.revisions?.[transcript.sourceFile],
       ...repeatsIn(inRange),
       ...(words
         ? { words: inRange }

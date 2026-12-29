@@ -732,7 +732,10 @@ test("a word stays in place and struck when the waveform finishes before the cut
       const response = await route.fetch();
       const scripts = TranscriptListSchema.parse(await response.json());
       scripts.transcripts[0]!.checkingPauses = true;
-      await route.fulfill({ json: scripts });
+      const headers = response.headers();
+      // Keep the timeline revision, but the changed pause flag invalidates the ETag.
+      delete headers.etag;
+      await route.fulfill({ headers, json: scripts });
     },
     { times: 1 },
   );
