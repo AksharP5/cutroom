@@ -2446,14 +2446,13 @@ export function stepHistory(
         const here = open.projectId === projectId;
         // An edit this press waited behind has saved by now, and its entry is the target.
         const queued = ownNext(confirmedHistory);
-        // A preceding Undo can reveal an older entry, but a new entry from another
+        // A preceding step can reveal an older entry, but a new entry from another
         // tab must not become the target of a keypress already in the queue.
-        const unseenUndo =
-          step === "undo" &&
+        const followQueue =
           (priorStep || editPending) &&
-          queued !== null &&
-          !committedHere.has(queued) &&
-          !observed.entries.some(({ id }) => id === queued);
+          (queued === null ||
+            committedHere.has(queued) ||
+            observed.entries.some(({ id }) => id === queued));
         const target =
           expectedHistoryId ??
           takes?.historyId ??
@@ -2462,7 +2461,7 @@ export function stepHistory(
               ? // A write that made no entry leaves the one this press saw, never one another tab added.
                 (ownWrite.entryId ?? seen)
               : nextId(await readHistory(projectId))
-            : (priorStep || editPending) && !unseenUndo
+            : followQueue
               ? queued
               : seen);
         press.known = true;
@@ -2595,6 +2594,9 @@ export function stepHistory(
             );
           return;
         }
+        // A Redo pressed before this Undo answered can follow its new entry.
+        if (step === "undo" && useTimeline.getState().projectId === projectId)
+          committedHere.add(entry.id);
         // A timeline renamed back or again stays open under its name now.
         const moved = renamedTimeline(entry.files);
         if (moved) timelineRenamed?.(projectId, moved.from, moved.to);
