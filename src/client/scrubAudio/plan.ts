@@ -1,11 +1,7 @@
 import {
   VOLUME_TARGET,
-  gainedVolume,
   gainedVolumePoints,
-  isBentSegment,
   parseAutomation,
-  sampleAutomationLane,
-  volumeSegmentSampleCount,
 } from "@hyperframes/core/audio-automation";
 import { clampFadesToDuration } from "@hyperframes/core/audio-fade";
 import { clampAudioGain } from "@hyperframes/core/audio-gain";
@@ -178,20 +174,11 @@ function laneKnots(
     : undefined;
   if (!lane?.points.length) return [{ t: 0, v: clampAudioGain(volume) }];
   const points = gainedVolumePoints(lane, volume);
-  const knots: Knot[] = points[0]!.t > 0 ? [{ t: 0, v: points[0]!.v }] : [];
-  points.forEach((a, index) => {
-    knots.push({ t: a.t, v: a.v });
-    const b = points[index + 1];
-    if (!b || !isBentSegment(a)) return;
-    const steps = volumeSegmentSampleCount(b.t - a.t);
-    for (let k = 1; k < steps; k++) {
-      const t = a.t + ((b.t - a.t) * k) / steps;
-      knots.push({ t, v: gainedVolume(sampleAutomationLane(lane, t), volume) });
-    }
-  });
-  if (duration > points.at(-1)!.t)
-    knots.push({ t: duration, v: points.at(-1)!.v });
-  return knots;
+  const first = points[0]!;
+  const last = points.at(-1)!;
+  if (first.t > 0) points.unshift({ t: 0, v: first.v });
+  if (duration > last.t) points.push({ t: duration, v: last.v });
+  return points;
 }
 
 /** The clip's element as written for export, its lane times its edge fades, in output samples. */
@@ -212,14 +199,21 @@ function envelope(
     },
     duration,
   );
+  if (lane.length === 1 && !fadeIn && !fadeOut)
+    return [{ at: start, gain: lane[0]!.v * stage }];
+
+  const at = (t: number) => start + t * AUDIO_SAMPLE_RATE;
+  // The mixer already returned ordered linear segments. Reuse those points
+  // unless an edge fade or a trimmed tail still needs a new endpoint.
+  if (!fadeIn && !fadeOut && lane.at(-1)!.t <= duration)
+    return lane.map(({ t, v }) => ({ at: at(t), gain: v * stage }));
+
   const fade: Knot[] = [
     { t: 0, v: fadeIn > 0 ? 0 : 1 },
     { t: fadeIn, v: 1 },
     { t: duration - fadeOut, v: 1 },
     { t: duration, v: fadeOut > 0 ? 0 : 1 },
   ];
-  if (lane.length === 1 && !fadeIn && !fadeOut)
-    return [{ at: start, gain: lane[0]!.v * stage }];
   const value = (t: number) => linear(lane, t) * linear(fade, t) * stage;
   const times = [
     ...new Set(
@@ -229,7 +223,6 @@ function envelope(
     ),
   ].sort((a, b) => a - b);
 
-  const at = (t: number) => start + t * AUDIO_SAMPLE_RATE;
   const points: GainPoint[] = [{ at: at(times[0]!), gain: value(times[0]!) }];
   for (let index = 1; index < times.length; index++) {
     const from = times[index - 1]!;

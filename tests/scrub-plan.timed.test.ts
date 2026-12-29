@@ -170,6 +170,34 @@ test("scrubbing respects track mute, solo and a muted clip on the solo track", (
   ]);
 });
 
+test("a three-frame volume bend plays through its control point before and after a split", () => {
+  const points = [
+    { t: 1.6016, v: 1, viaX: 0.8, viaY: 0.2 },
+    { t: 1.7017, v: 0 },
+  ];
+  const automation = JSON.stringify({
+    version: 1,
+    lanes: [{ target: "volume", points }],
+  });
+  const html = page(
+    "30000/1001",
+    `<audio id="talk" src="talk.wav" data-start="0" data-duration="2.002" data-automation='${automation}'></audio>`,
+  );
+  const split = edited(html, [{ type: "split", clipIds: ["talk"], at: 49 }]);
+  // At 80% of the bend from frame 48 to 51 the gain has dropped just 20%.
+  const sample = 80_721;
+  const original = plan(edited(html, []).timeline);
+  const pieces = plan(split.timeline);
+  expect(gainAt(covering(original, sample).gain, sample)).toBeCloseTo(0.8, 3);
+  let maxChange = 0;
+  for (let i = sampleAt(48, ntsc); i < sampleAt(51, ntsc); i++) {
+    const before = gainAt(covering(original, i).gain, i);
+    const after = gainAt(covering(pieces, i).gain, i);
+    maxChange = Math.max(maxChange, Math.abs(before - after));
+  }
+  expect(maxChange).toBeLessThan(0.0003);
+});
+
 test("a fade's envelope starts silent, reaches the clip's gain at its knee, and ends silent", () => {
   const { timeline } = edited(
     page(

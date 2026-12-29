@@ -61,14 +61,10 @@ import {
   type HfAudioFxChain,
 } from "@hyperframes/core/audio-fx";
 import {
-  gainedVolume,
   gainedVolumePoints,
   HF_AUDIO_AUTOMATION_ATTR,
-  isBentSegment,
-  volumeSegmentSampleCount,
   parseAutomation,
   resolveAutomation,
-  sampleAutomationLane,
   VOLUME_TARGET,
   type HfAutomationLane,
 } from "@hyperframes/core/audio-automation";
@@ -593,17 +589,7 @@ export function volumeLaneKeyframes(
   const first = points[0]!;
   if (first.t > 0) push(0, first.v);
 
-  for (let i = 0; i < points.length; i += 1) {
-    const a = points[i]!;
-    push(a.t, a.v);
-    const b = points[i + 1];
-    if (!b || !isBentSegment(a)) continue;
-    const steps = volumeSegmentSampleCount(b.t - a.t);
-    for (let k = 1; k < steps; k += 1) {
-      const t = a.t + ((b.t - a.t) * k) / steps;
-      push(t, gainedVolume(sampleAutomationLane(lane, t), gain, gainAhead));
-    }
-  }
+  for (const point of points) push(point.t, point.v);
 
   // Hold the last value to the clip's end, so the baker does not ramp away
   // from it toward whatever it would otherwise assume.

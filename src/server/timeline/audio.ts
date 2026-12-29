@@ -3,6 +3,7 @@ import {
   MAX_AUTOMATION_POINTS,
   VOLUME_TARGET,
   isBentSegment,
+  linearRun,
   parseAutomation,
   sampleAutomationLane,
 } from "@hyperframes/core/audio-automation";
@@ -34,11 +35,7 @@ import {
   subtract,
 } from "../../shared/timeline/piece";
 import { clipName } from "../../shared/timeline/labels";
-import {
-  linearRun,
-  volumePointGain,
-  volumePoints,
-} from "../../shared/timeline/mix";
+import { volumePointGain, volumePoints } from "../../shared/timeline/mix";
 import { MAX_BATCH_COMMANDS } from "../../shared/timeline/schema";
 import type {
   Clip,

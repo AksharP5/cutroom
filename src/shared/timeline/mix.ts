@@ -5,6 +5,7 @@ import {
   VOLUME_TARGET,
   gainedVolume,
   isBentSegment,
+  linearRun,
   parseAutomation,
   parseAutomationTarget,
   sampleAutomationLane,
@@ -34,35 +35,6 @@ const AUTOMATION_TICKS = 1_000;
 const automationFrame = (seconds: number, fps: Fps) =>
   Math.round(((seconds * fps.num) / fps.den) * AUTOMATION_TICKS) /
   AUTOMATION_TICKS;
-
-/**
- * Straight runs from `start` to `end` that follow `value` within `tolerance`, ending on `end`.
- * The point at `start` is the caller's.
- */
-export function linearRun(
-  value: (time: number) => number,
-  start: number,
-  end: number,
-  tolerance = 0.0001,
-  depth = 0,
-): HfAutomationLane["points"] {
-  const middle = (start + end) / 2;
-  if (
-    depth < 12 &&
-    [0.25, 0.5, 0.75].some(
-      (fraction) =>
-        Math.abs(
-          value(start + (end - start) * fraction) -
-            (value(start) + (value(end) - value(start)) * fraction),
-        ) > tolerance,
-    )
-  )
-    return [
-      ...linearRun(value, start, middle, tolerance, depth + 1),
-      ...linearRun(value, middle, end, tolerance, depth + 1),
-    ];
-  return [{ t: end, v: value(end) }];
-}
 
 /**
  * A lane on a clip that starts `offset` seconds later in its source: its points move earlier, and
@@ -517,22 +489,22 @@ export function windowMix(
     ? parseAutomation(clip.automation)
     : { version: HF_AUDIO_AUTOMATION_VERSION, lanes: [] };
   const volume = automation.lanes.find((lane) => lane.target === VOLUME_TARGET);
-  // A Hold can change by the full gain between two samples. Move it by the
-  // whole samples the mixer took off the front, including the start's rounding.
-  const held =
+  // Move steep bends and held steps by the whole samples the mixer removed,
+  // including the rounding at the clip's original start.
+  const shaped =
     from !== 0 &&
     volume?.points.some(
       (point, index, points) =>
-        point.ease === "hold" && index + 1 < points.length,
+        isBentSegment(point) && index + 1 < points.length,
     );
-  const volumeOffset = held
+  const volumeOffset = shaped
     ? Number(
         sampleOf(frames(clip.start + from, fps)) -
           sampleOf(frames(clip.start, fps)),
       ) / AUDIO_SAMPLE_RATE
     : offset;
   const volumeTime = (t: number) =>
-    held ? audioTime(t - volumeOffset) : t - offset;
+    shaped ? audioTime(t - volumeOffset) : t - offset;
   // Retain the source ramp beyond a cut so extension cannot hold a partial level.
   const length = Math.max(
     seconds(clip.duration - from),
@@ -555,7 +527,7 @@ export function windowMix(
   const lanes = automation.lanes.map((lane) =>
     from === 0 || lane.target === RATE_TARGET
       ? lane
-      : lane === volume && held
+      : lane === volume && shaped
         ? startLaneAt(lane, volumeOffset, audioTime)
         : startLaneAt(lane, offset),
   );
