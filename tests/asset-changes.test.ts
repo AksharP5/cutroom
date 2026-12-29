@@ -285,6 +285,31 @@ test("view writes under an active agent turn emit no project events, review rows
   }
 });
 
+test("an owner upload queued as a turn ends preserves the agent's last file change", async () => {
+  const f = await setup(
+    document(
+      image + '<img id="logo" src="logo.png" data-start="0" data-duration="5">',
+    ),
+  );
+  try {
+    const logo = `${f.project.path}/logo.png`;
+    await writeFile(logo, "first logo");
+    const turn = await f.review.beginTurn(f.project, {
+      id: "last-change",
+      kind: "message",
+      token: "last-change",
+    });
+    await writeFile(`${f.project.path}/card.png`, "agent title");
+    const upload = f.review.editAssets(f.project, undefined, () =>
+      writeFile(logo, "owner replacement"),
+    );
+    await Promise.all([upload, turn.end()]);
+    expect((await f.read()).agentChanges).toEqual(["title"]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("asset snapshots preserve exclusive turn admission", async () => {
   const f = await setup();
   try {

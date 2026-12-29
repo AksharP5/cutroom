@@ -217,7 +217,7 @@ function find(items: ReviewItem[], id: string) {
  * note's content that could race one (delete, edit, undo, redo), runs in one queue per project.
  */
 export function createReviewService(store: ProjectStore) {
-  const turns = new Map<string, ReviewTurn>();
+  const turns = new Map<string, { turn: ReviewTurn; assets?: AssetSnapshot }>();
   const queues = new Map<string, Promise<unknown>>();
   // An outside claim belongs to one MCP session, and expires on server restart.
   const external: ReviewTurn = {
@@ -401,7 +401,7 @@ export function createReviewService(store: ProjectStore) {
     // cutroom.json, or history could run when it should be blocked.
     const state = await readState(project);
     const document = await store.document(project);
-    const currentTurn = turns.get(project.id)?.id;
+    const currentTurn = turns.get(project.id)?.turn.id;
     const annotations = new Map(
       document.annotations.map(({ status, position, ...content }) => [
         content.id,
@@ -588,9 +588,9 @@ export function createReviewService(store: ProjectStore) {
     const turn =
       projectId === undefined
         ? [...turns.values()].find(
-            (turn) => turn.kind === "message" && turn.token === token,
-          )
-        : turns.get(projectId);
+            ({ turn }) => turn.kind === "message" && turn.token === token,
+          )?.turn
+        : turns.get(projectId)?.turn;
     if (turn?.kind !== "message" || turn.token !== token)
       throw new HttpError(409, "No Cutroom run is active for this project.");
     return turn;
@@ -703,7 +703,6 @@ export function createReviewService(store: ProjectStore) {
     string,
     Awaited<ReturnType<typeof compositionVersions>>
   >;
-  const assetSnapshots = new Map<string, AssetSnapshot>();
   const readAssets = async (project: Project): Promise<AssetSnapshot> => {
     const snapshot: AssetSnapshot = new Map();
     const directories = [""];
@@ -799,13 +798,18 @@ export function createReviewService(store: ProjectStore) {
     );
   };
   const observeAssets = (project: Project) => {
-    const turn = turns.get(project.id);
-    const actor = turn ? { kind: "agent" as const, turn } : undefined;
+    // Only a running conversation can claim direct file writes. Its first scan
+    // establishes the baseline and its last scan catches writes still in flight.
+    const active = turns.get(project.id);
+    if (!active) return Promise.resolve();
     return serialize(project, async () => {
       const after = await readAssets(project);
-      const before = assetSnapshots.get(project.id);
-      if (before) await recordAssets(project, before, after, actor);
-      assetSnapshots.set(project.id, after);
+      if (active.assets)
+        await recordAssets(project, active.assets, after, {
+          kind: "agent",
+          turn: active.turn,
+        });
+      active.assets = after;
     });
   };
 
@@ -1064,19 +1068,17 @@ export function createReviewService(store: ProjectStore) {
         sources?: boolean;
         historyId?: (result: T) => string | undefined;
       } = {},
-    ) =>
-      serialize(project, async () => {
+    ) => {
+      const active = turns.get(project.id);
+      return serialize(project, async () => {
         authorize(token, project.id);
+        if (!active && token === undefined && !options.sources) return work();
         const before = await readAssets(project);
-        const previous = assetSnapshots.get(project.id);
-        const turn = turns.get(project.id);
-        if (previous)
-          await recordAssets(
-            project,
-            previous,
-            before,
-            turn ? { kind: "agent", turn } : undefined,
-          );
+        if (active?.assets)
+          await recordAssets(project, active.assets, before, {
+            kind: "agent",
+            turn: active.turn,
+          });
         const result = await work();
         const after = await readAssets(project);
         await recordAssets(
@@ -1087,9 +1089,10 @@ export function createReviewService(store: ProjectStore) {
           options.sources,
           options.historyId && { id: options.historyId(result) },
         );
-        assetSnapshots.set(project.id, after);
+        if (active) active.assets = after;
         return result;
-      }),
+      });
+    },
     /**
      * Renames a timeline with `work` and moves its review state and view settings to the new path.
      * Unreadable review state refuses first, since the rename could not carry it.
@@ -1645,14 +1648,14 @@ export function createReviewService(store: ProjectStore) {
           409,
           "A conversation in this project is already working. Stop it or wait for it to finish.",
         );
-      const baseline = observeAssets(project);
-      turns.set(project.id, turn);
+      const active = { turn };
+      turns.set(project.id, active);
       let ended = false;
       const end = async () => {
         if (ended) return;
         ended = true;
         const observed = observeAssets(project);
-        if (turns.get(project.id) === turn) turns.delete(project.id);
+        if (turns.get(project.id) === active) turns.delete(project.id);
         try {
           await observed;
         } finally {
@@ -1661,7 +1664,7 @@ export function createReviewService(store: ProjectStore) {
       };
       const human: ReviewActor = { kind: "human" };
       try {
-        await baseline;
+        await observeAssets(project);
         const items = await update(project, (items) =>
           items.map((item) =>
             item.review.status === "open"

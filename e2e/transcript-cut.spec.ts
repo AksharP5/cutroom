@@ -1233,16 +1233,14 @@ test("a Script answer held after the server read it never leaves a word cut that
   await page.keyboard.press("Delete");
   await expect(word("two")).toHaveClass(/word-cut/);
   await read;
-  // The Undo's file change asks the Script again while the late answer is still held.
-  let undone = false;
-  page.on("response", (response) => {
-    if (response.url().endsWith(`${url}/history/undo`)) undone = true;
-  });
-  const asked = page.waitForResponse(
-    (response) => undone && response.url().endsWith(`${url}/captions`),
-  );
-  await page.keyboard.press("Control+z");
-  await asked;
+  // The file change can refresh captions before the Undo response arrives.
+  // Hold the older transcript until both have reached the editor.
+  const [undo] = await Promise.all([
+    page.waitForResponse(`**${url}/history/undo`),
+    page.waitForResponse(`**${url}/captions`),
+    page.keyboard.press("Control+z"),
+  ]);
+  expect(undo.ok()).toBe(true);
   release();
 
   await expect(word("two")).not.toHaveClass(/word-cut/);
