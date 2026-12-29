@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AGENT_HEADER, REVIEW_LEDGER_PATH } from "../src/shared/review";
 import {
+  EDIT_HISTORY_HEADER,
   EDIT_SUMMARY_HEADER,
   TimelineViewSchema,
 } from "../src/shared/timeline/schema";
@@ -167,7 +168,10 @@ test("two claimed notes own their individual edits, and accepting either clears 
     expect(
       (await review.clipChanges(project, "index.html")).agentChanges,
     ).toEqual([]);
-    expect((await edit("headline", notes[0]!.id)).status).toBe(200);
+    const headline = await edit("headline", notes[0]!.id);
+    expect(headline.status).toBe(200);
+    const headlineRevision = headline.headers.get(EDIT_HISTORY_HEADER);
+    expect(headlineRevision).toBeTruthy();
     // Source edits use the same note attribution as timeline commands.
     const source = await (await request(`${base}/source`)).json();
     const saved = await app.request(`/api/cutroom${base}/source`, {
@@ -190,13 +194,20 @@ test("two claimed notes own their individual edits, and accepting either clears 
     expect(
       (await review.clipChanges(project, "index.html")).agentChanges.sort(),
     ).toEqual(["caption", "headline"]);
-    for (const note of notes)
-      await review.act(
-        project,
-        note.id,
-        { type: "complete", note: "Changed its clip" },
-        actor,
-      );
+    const completed = await Promise.all(
+      notes.map((note) =>
+        review.act(
+          project,
+          note.id,
+          { type: "complete", note: "Changed its clip" },
+          actor,
+        ),
+      ),
+    );
+    expect(completed[0]?.review).toMatchObject({
+      status: "done",
+      revision: headlineRevision,
+    });
     await review.act(
       project,
       notes[0]!.id,
