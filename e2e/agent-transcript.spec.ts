@@ -21,6 +21,47 @@ const rows = (page: Page) => page.locator(".chat-step");
 const line = (page: Page, index: number) =>
   rows(page).nth(index).locator("summary");
 
+test("a wide shot list keeps each timecode on one line and scrolls inside the thread", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Shot list");
+  const turn = agentTurn(project.id);
+  const text =
+    "| Source in | Source out | Timeline in | Timeline out | Camera |\n" +
+    "|---|---|---|---|---|\n" +
+    "| 00:02:10:04 | 00:02:17:02 | 00:17:02:01 | 00:17:09:17 | Wide |";
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem("cutroom.leftWidth", "300");
+  });
+  await playSession(page, [
+    turn.session([turn.ask, { ...turn.reply, text }], "idle"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  const chat = page.locator(".chat-messages");
+  const table = chat.getByRole("table");
+  const clocks = table.locator(".chat-timecode > span");
+  await expect(clocks).toHaveCount(4);
+  await page.evaluate(() => document.fonts.ready);
+  const wrapped = await clocks.evaluateAll((items) =>
+    items
+      .filter(
+        (item) =>
+          item.getBoundingClientRect().height >
+          parseFloat(getComputedStyle(item).lineHeight),
+      )
+      .map((item) => item.textContent),
+  );
+  expect(wrapped).toEqual([]);
+  expect(await chat.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(
+    0,
+  );
+  await table.evaluate((box) => (box.scrollLeft = box.scrollWidth));
+  await expect(table.getByRole("cell", { name: "Wide" })).toBeInViewport({
+    ratio: 0.95,
+  });
+});
+
 test("returning from Script follows new replies unless I scrolled up to read", async ({
   page,
   request,
