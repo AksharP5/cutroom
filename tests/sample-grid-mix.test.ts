@@ -635,3 +635,45 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
   },
   60_000,
 );
+
+test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
+  "rounding fractional frames cannot feed the stretcher a sample outside the cut",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fractional-speed-mix-"));
+    try {
+      await writeFile(join(dir, "scene.html"), "");
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.4*(lt(n\\,4800)+gte(n\\,36832)):s=48000:d=1",
+        join(dir, "source.wav"),
+      ]);
+      // 32 frames at 0.625×, 16 at 1.25× and 8 at 2.5× all use 32,032 silent samples.
+      // The start of frame 4 rounds down 0.4 samples and frame 36 rounds up 0.4.
+      const lane = `data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":2.5},{"t":1,"v":2.5},{"t":2,"v":1}]}]}'`;
+      const part = (id: string, start: number, frames: number, rate: string) =>
+        audio(
+          id,
+          seconds(start).toFixed(6),
+          `data-duration="${seconds(frames).toFixed(6)}" ${rate}`,
+          "0.1",
+        );
+      const clips =
+        part("slow", 4, 32, 'data-playback-rate="0.625"') +
+        part("fast", 4, 16, 'data-playback-rate="1.25" data-track-index="1"') +
+        part("in", 44, 8, lane) +
+        part("out", 58, 8, lane) +
+        audio("control", seconds(70).toFixed(6), 'data-duration="0.1"', "0.8");
+      const pcm = await mixed(dir, "fractional", ntsc, 75, clips);
+      expect(pcm.subarray(0, 112_112).some(Boolean)).toBe(false);
+      expect(pcm.subarray(112_112).some(Boolean)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);

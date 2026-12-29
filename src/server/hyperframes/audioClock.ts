@@ -18,6 +18,7 @@ import {
   MAX_WAV_FRAMES,
   runId,
 } from "../../shared/timeline/rampRuns.ts";
+import type { RampRun } from "../../shared/timeline/rampRuns.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 
 export { AUDIO_SAMPLE_RATE };
@@ -85,20 +86,34 @@ function shareStretches(
   }
   const shared = new Map<AudioElement, AudioElement["rampRun"]>();
   for (const { first, end, members } of groups) {
-    const slowed = first.playbackRate < 1;
-    if (slowed || members.length > 1)
-      for (const member of members)
-        shared.set(member, {
-          run: {
-            points: [],
-            zero: Math.round(first.mediaStart * 1e6),
-            phase: ["0", "1"],
-            first: 0,
-          },
-          from: member.samples.start - first.samples.start,
-          to: member.samples.end - first.samples.start,
-          frames: end - first.samples.start,
-        });
+    // Apply the speed before rounding. A fractional frame can add several discarded
+    // samples to a fast clip when the mixer derives its read from the output length.
+    const frames = end - first.samples.start;
+    const duration = members.at(-1)!.end - first.start;
+    const sourceStart = first.mediaStart * AUDIO_SAMPLE_RATE;
+    const sourceEnd = Math.round(
+      sourceStart + duration * first.playbackRate * AUDIO_SAMPLE_RATE,
+    );
+    if (
+      first.playbackRate >= 1 &&
+      members.length === 1 &&
+      Math.round(sourceStart + frames * first.playbackRate) <= sourceEnd
+    )
+      continue;
+    const run: RampRun = {
+      points: [],
+      zero: Math.round(first.mediaStart * 1e6),
+      phase: ["0", "1"],
+      first: 0,
+      sourceBounds: [Math.round(sourceStart), sourceEnd],
+    };
+    for (const member of members)
+      shared.set(member, {
+        run,
+        from: member.samples.start - first.samples.start,
+        to: member.samples.end - first.samples.start,
+        frames,
+      });
   }
   return audios.map((audio) => {
     const rampRun = shared.get(audio);

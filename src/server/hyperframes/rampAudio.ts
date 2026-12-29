@@ -148,8 +148,8 @@ async function stretchAudio(
       const feed = async (start: number, count: number) => {
         signal?.throwIfAborted();
         const absolute = begin + start;
-        // Source before its first sample is silence.
-        const silent = Math.min(count, Math.max(0, -absolute));
+        // If rounding starts the processor before the source In, feed silence up to it.
+        const silent = Math.min(count, Math.max(0, origin - absolute));
         const position = (absolute + silent - origin) * frameBytes;
         const length = Math.max(
           0,
@@ -233,9 +233,16 @@ export async function prepareStretch<
   sourceAt: (frame: number) => number,
   decode: Decode<Result>,
   signal?: AbortSignal,
+  sourceBounds?: RampRun["sourceBounds"],
 ): Promise<Result | undefined> {
-  const begin = Math.round(sourceAt(0) * SAMPLE_RATE);
-  const end = Math.round(sourceAt(frames) * SAMPLE_RATE);
+  const begin = Math.max(
+    Math.round(sourceAt(0) * SAMPLE_RATE),
+    sourceBounds?.[0] ?? -Infinity,
+  );
+  const end = Math.min(
+    Math.round(sourceAt(frames) * SAMPLE_RATE),
+    sourceBounds?.[1] ?? Infinity,
+  );
   if (frames < 1 || frames > MAX_WAV_FRAMES || end - begin > MAX_WAV_FRAMES)
     return;
   // Never feed the stretcher source past a cut. It reads ahead and can blend that sound
@@ -282,6 +289,7 @@ export const prepareRampRun = <
     (frame) => runSourceTime(run, frame),
     decode,
     signal,
+    run.sourceBounds,
   );
 
 /** Copy run samples `[from, to)` into a WAV of the same format, a block at a time. */

@@ -40,6 +40,7 @@ export const RampRunSchema = z.object({
   zero: z.number().int(),
   phase: z.tuple([z.string().regex(/^\d+$/), z.string().regex(/^[1-9]\d*$/)]),
   first: z.number().int(),
+  sourceBounds: z.tuple([z.number().int(), z.number().int()]).optional(),
 }) satisfies z.ZodType<RampRun>;
 /** A run to make, and how many of its samples the file must cover. */
 export const RampTaskSchema = z.object({

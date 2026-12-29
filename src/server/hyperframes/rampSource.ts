@@ -47,6 +47,7 @@ async function localDecoder(
   source: string,
   signal?: AbortSignal,
   timeout?: number,
+  sourceEnd = Infinity,
 ) {
   const probe = clockProbe.parse(
     JSON.parse(
@@ -105,12 +106,16 @@ async function localDecoder(
     playbackRate = 1,
     keepDepth = false,
   ) => {
-    const read = exactAudioRead(start - offset, seconds * playbackRate, {
-      startSeconds: Math.max(0, first),
-      latestStreamLeadSeconds: latest,
-      audioCodec: sound?.codec_name,
-      roundedAudioStartSeconds,
-    });
+    const read = exactAudioRead(
+      start - offset,
+      Math.min(seconds * playbackRate, sourceEnd - start),
+      {
+        startSeconds: Math.max(0, first),
+        latestStreamLeadSeconds: latest,
+        audioCodec: sound?.codec_name,
+        roundedAudioStartSeconds,
+      },
+    );
     const time = (value: number) => String(Number(value.toFixed(6)));
     const filters = [
       read.filter,
@@ -230,7 +235,12 @@ export async function sliceLocalRun(
               signal,
               timeout,
             );
-          const decode = await localDecoder(source, signal, timeout);
+          const decode = await localDecoder(
+            source,
+            signal,
+            timeout,
+            run.sourceBounds && run.sourceBounds[1] / AUDIO_SAMPLE_RATE,
+          );
           const start = run.zero / 1e6;
           const seconds = frames / AUDIO_SAMPLE_RATE;
           if (constant >= 1)
@@ -243,6 +253,7 @@ export async function sliceLocalRun(
             (path, from, length) =>
               decode(path, from, length, 1, seconds <= MAX_DEEP_SECONDS),
             signal,
+            run.sourceBounds,
           );
         })
         .then((result) => (result?.success ? target : null));
