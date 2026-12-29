@@ -27,10 +27,16 @@ const seconds = (frame: number | null, fps: Fps) =>
   frame === null ? null : frameTime(frame, fps);
 
 /** What the agent is told about the editor with each message: the open composition, the clips selected in it, and the In and Out marks. */
-export function editorContext(): EditorContext {
+export function editorContext(projectId: string): EditorContext | null {
+  const {
+    projectId: open,
+    view,
+    composition,
+    selection,
+  } = useTimeline.getState();
+  if (open !== projectId || view?.composition !== composition) return null;
   const { frame, fps, duration, state, range } = useTransport.getState();
-  const { view, composition, selection } = useTimeline.getState();
-  const clips = view
+  const clips = selection.ids.size
     ? view.timeline.clips
         .filter((clip) => selection.ids.has(clip.id))
         .map((clip) => describe(clip, view, selection.part))
@@ -40,6 +46,7 @@ export function editorContext(): EditorContext {
     duration: frameTime(duration, fps),
     isPlaying: state.kind !== "stopped",
     compositionPath: composition,
+    revision: view.revision,
     selectedElementIds: clips.map((clip) => clip.id),
     selectedClips: clips,
     ...(selection.part?.clip === NO_CLIP && {

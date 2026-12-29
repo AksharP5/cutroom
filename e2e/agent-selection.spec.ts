@@ -1,9 +1,11 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { routeEvents, snapshotEvent } from "./event-stream";
 import { expect, test } from "./fixtures";
 import { ProjectSchema } from "../src/shared/project";
+import { agentTurnSchema } from "../src/shared/agent";
 import type { AgentSession } from "../src/shared/agent";
+import { agentTurn, playSession } from "./agent-turn";
 
 test("A message carries the selected clip and open composition, and the selection route names it", async ({
   page,
@@ -91,6 +93,59 @@ test("A message carries the selected clip and open composition, and the selectio
   await page.keyboard.press("Escape");
   await expect.poll(published).toBeNull();
 });
+
+for (const width of [80, 190]) {
+  test(`a queued edit keeps all 550 selected clips with ${width}-character IDs`, async ({
+    page,
+    request,
+  }) => {
+    const project = ProjectSchema.parse(
+      await (
+        await request.post("/api/cutroom/projects", {
+          data: { name: "Large selection" },
+        })
+      ).json(),
+    );
+    const ids = Array.from({ length: 550 }, (_, i) =>
+      `part-${i}`.padEnd(width, "x"),
+    );
+    await writeFile(
+      join(project.path, "index.html"),
+      `<main data-composition-id="main" data-duration="609" data-fps="30" data-width="640" data-height="360">
+      ${ids.map((id, i) => `<div id="${id}" class="clip" data-start="${i === 0 ? 0 : i + 59}" data-duration="${i === 0 ? 60 : 1}" data-track-index="0">Title ${i}</div>`).join("")}
+      </main>`,
+    );
+    const turn = agentTurn(project.id);
+    const session = turn.session([turn.ask, turn.plan], "running");
+    await playSession(page, [session]);
+    const path = `**/api/cutroom/agents/sessions/${session.id}/follow-ups`;
+    await page.route(path, (route) =>
+      route.fulfill({ status: 202, json: session }),
+    );
+    await page.goto(`/#project/${project.id}`);
+    await page.locator(`[data-clip="${ids[0]}"]`).click();
+    await page.keyboard.press("Control+a");
+    await page
+      .getByLabel("Message your agent")
+      .fill("Change these titles together");
+    const queued = page.waitForRequest(path);
+    await page.getByRole("button", { name: "Queue follow-up" }).click();
+    const { context } = agentTurnSchema.parse((await queued).postDataJSON());
+    const { editor } = JSON.parse(context!);
+    expect(editor.selectedClipCount).toBe(ids.length);
+    if (width === 80) expect(editor.selectedElementIds).toEqual(ids);
+    else {
+      expect(editor.selectedElementIdsFile).toMatch(
+        /^\.cutroom\/attachments\/selection-[a-f0-9]+\.json$/,
+      );
+      const saved = await readFile(
+        join(project.path, editor.selectedElementIdsFile),
+        "utf8",
+      );
+      expect(JSON.parse(saved)).toEqual(ids);
+    }
+  });
+}
 
 test("choosing a native skill sends the selected installation when names match", async ({
   page,

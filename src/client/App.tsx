@@ -21,6 +21,7 @@ import {
 } from "@phosphor-icons/react";
 import { flushSync } from "react-dom";
 import { z } from "zod";
+import { AGENT_CONTEXT_LIMIT } from "../shared/agent";
 import { ListedProjectSchema, ProjectSchema } from "../shared/project";
 import type { ListedProject, Project } from "../shared/project";
 import {
@@ -30,11 +31,7 @@ import {
   ReviewItemSchema,
   type Notebook,
 } from "../shared/review";
-import type {
-  EditorContext,
-  EditorMode,
-  EditorReviewDraft,
-} from "../shared/editor";
+import type { EditorMode, EditorReviewDraft } from "../shared/editor";
 import type { DesktopUpdateState } from "../desktop/updater";
 import { WorkStatusSchema, updateWaitReason } from "../shared/activeWork";
 import { ApiError, api, json, subscribeProjectEvents } from "./api";
@@ -54,6 +51,7 @@ import { ContextMenuHost, revealAction } from "./components/ContextMenu";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { saveReviewNote, toReviewStatuses } from "./review";
+import { editorContext } from "./edit/agentContext";
 import { EditorToolsContext } from "./edit/editorTools";
 import { findInScript } from "./components/scriptKeys";
 import { ScriptPanel } from "./components/ScriptPanel";
@@ -468,7 +466,6 @@ export function App() {
     projectId: string;
     resolve: (path: string | null) => void;
   } | null>(null);
-  const context = useRef<EditorContext | null>(null);
   const documentRequest = useRef(0);
   const projectListRequest = useRef(0);
   const projectOpening = useRef<object | null>(null);
@@ -659,7 +656,6 @@ export function App() {
     attachmentResolve.current?.resolve(null);
     attachmentResolve.current = null;
     setPicker((current) => (current === "directory" ? current : null));
-    context.current = null;
     let told = false;
     /** Leaves a project whose folder is gone and asks where it went, or says so once over unsaved work. */
     const askIfGone = async () => {
@@ -854,9 +850,6 @@ export function App() {
     setProjectId(null);
     clearToasts();
   }
-  const onContext = useCallback((value: EditorContext) => {
-    context.current = value;
-  }, []);
   /** Shows a note in the Review panel, as a click on its timeline pin does. */
   const openReview = useCallback((id: string) => {
     useWorkspace.setState({ left: true, leftPanel: "review" });
@@ -960,15 +953,32 @@ export function App() {
     [],
   );
   // The server adds the review queue digest to each message.
-  function getContext() {
-    return JSON.stringify(
-      {
-        project: project ? { name: project.name, path: project.path } : null,
-        editor: context.current,
-      },
-      null,
-      2,
+  async function getContext() {
+    const origin = project ? { name: project.name, path: project.path } : null;
+    const editor = project ? editorContext(project.id) : null;
+    const full = JSON.stringify({ project: origin, editor });
+    if (!project || !editor || full.length <= AGENT_CONTEXT_LIMIT) return full;
+
+    const { selectedElementIds, selectedClips: _, ...position } = editor;
+    const selection = {
+      ...position,
+      selectedClipCount: selectedElementIds.length,
+    };
+    const compact = JSON.stringify({
+      project: origin,
+      editor: { ...selection, selectedElementIds },
+    });
+    if (compact.length <= AGENT_CONTEXT_LIMIT) return compact;
+
+    const { path } = await api(
+      `/projects/${project.id}/attachments/selection`,
+      z.object({ path: z.string() }),
+      json("POST", { selectedElementIds }),
     );
+    return JSON.stringify({
+      project: origin,
+      editor: { ...selection, selectedElementIdsFile: path },
+    });
   }
 
   const readyVersion =
@@ -1401,7 +1411,6 @@ export function App() {
                     projectId={project.id}
                     projectName={project.name}
                     notes={projectDocument.items}
-                    onContext={onContext}
                     onSaveNote={saveNote}
                     onOpenNote={openReview}
                     projectPath={project.path}

@@ -1,6 +1,6 @@
 import { projectMutationGuard } from "./projects/authorization";
 import type { ReviewService } from "./projects/review";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, watch } from "node:fs";
 import {
   copyFile,
@@ -38,8 +38,20 @@ import type { MatteService } from "./matte/service";
 import type { createHyperframesApi } from "./hyperframes/api";
 import type { createVariableRoutes } from "./projects/variables";
 import { timelineWriteStatus } from "./timeline/watch";
+import type { Project } from "../shared/project";
+import { ClipSchema } from "../shared/timeline/schema";
+import { writeFileAtomically } from "./atomicWrite";
 import { projectOutputs } from "./hyperframes/renders";
 import { ffmpegReady } from "./ffmpeg";
+
+async function attachmentPath(project: Project, name: string) {
+  for (const folder of [".cutroom", ".cutroom/attachments"])
+    await mkdirWithinProjectAsync(
+      project.path,
+      await projectPath(project, folder, true),
+    );
+  return projectPath(project, `.cutroom/attachments/${name}`, true);
+}
 
 export function createWorkspaceRoutes(options: {
   projects: ProjectStore;
@@ -154,17 +166,28 @@ export function createWorkspaceRoutes(options: {
         .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     )
       throw new HttpError(400, "The attachment must be a PNG image.");
-    const cutroom = await projectPath(project, ".cutroom", true);
-    await mkdirWithinProjectAsync(project.path, cutroom);
-    const directory = await projectPath(project, ".cutroom/attachments", true);
-    await mkdirWithinProjectAsync(project.path, directory);
-    const path = await projectPath(
-      project,
-      `.cutroom/attachments/${randomUUID()}.png`,
-      true,
-    );
+    const path = await attachmentPath(project, `${randomUUID()}.png`);
     await writeFile(path, bytes, { flag: "wx" });
     return c.json({ path }, 201);
+  });
+  app.post("/projects/:id/attachments/selection", async (c) => {
+    const { selectedElementIds } = z
+      .object({
+        selectedElementIds: z.array(ClipSchema.shape.id).min(1),
+      })
+      .parse(await c.req.json());
+    const project = await options.projects.get(c.req.param("id"));
+    const body = JSON.stringify(selectedElementIds);
+    // Repeated sends can share a list. A later selection must never change a queued turn.
+    const id = createHash("sha256").update(body).digest("hex");
+    const name = `selection-${id}.json`;
+    const path = await attachmentPath(project, name);
+    const file = Bun.file(path);
+    if (await file.exists()) {
+      if ((await file.text()) !== body)
+        throw new HttpError(409, "The saved clip selection has changed.");
+    } else await writeFileAtomically(path, body);
+    return c.json({ path: `.cutroom/attachments/${name}` });
   });
   app.post("/projects/:id/attachments/import", async (c) => {
     const input = z
@@ -184,16 +207,7 @@ export function createWorkspaceRoutes(options: {
         400,
         "Attachments outside the project must be smaller than 50 MB. Add larger media to the project folder first.",
       );
-    for (const folder of [".cutroom", ".cutroom/attachments"])
-      await mkdirWithinProjectAsync(
-        project.path,
-        await projectPath(project, folder, true),
-      );
-    const folder = await projectPath(
-      project,
-      `.cutroom/attachments/${randomUUID()}`,
-      true,
-    );
+    const folder = await attachmentPath(project, randomUUID());
     await mkdir(folder);
     const path = join(folder, basename(source));
     await copyFile(source, path, constants.COPYFILE_EXCL);
