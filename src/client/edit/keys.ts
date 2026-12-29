@@ -431,16 +431,6 @@ const razor = (timeline: Timeline, target: EditTarget): CommandInput[] => {
   ];
 };
 
-/** The clip that ends where `to` starts on its track: the other side of its cut. */
-const outgoing = (timeline: Timeline, to: Clip) =>
-  timeline.clips.find(
-    (clip) =>
-      clip.track === to.track &&
-      clipEnd(clip) === to.start &&
-      clip.id !== to.id &&
-      takesTransition(clip),
-  );
-
 const removeSelection =
   (ripple: boolean) =>
   (timeline: Timeline, target: EditTarget, note?: Note): CommandInput[] => {
@@ -732,14 +722,28 @@ export function addTransition(
   }
   const tracks = new Map(
     timeline.tracks
-      .filter((track) => track.autoSelect && !track.locked)
-      .map((track) => [track.index, track]),
+      .filter(
+        (track) =>
+          track.autoSelect &&
+          !track.locked &&
+          (scope === "both" || track.kind === scope),
+      )
+      .map((track) => [
+        track.index,
+        { kind: track.kind, ends: new Map<number, Clip>() },
+      ]),
   );
+  // An authored overlap can put more than one clip at an edge. Keep the first.
+  for (const clip of timeline.clips) {
+    const track = tracks.get(clip.track);
+    if (!track || !takesTransition(clip)) continue;
+    const end = clipEnd(clip);
+    if (!track.ends.has(end)) track.ends.set(end, clip);
+  }
   const cuts = timeline.clips.flatMap((to) => {
     const track = tracks.get(to.track);
-    const from = track && takesTransition(to) && outgoing(timeline, to);
-    if (!track || !from) return [];
-    if (scope !== "both" && track.kind !== scope) return [];
+    const from = track?.ends.get(to.start);
+    if (!track || !from || !takesTransition(to)) return [];
     if (
       target.selection.size &&
       !target.selection.has(from.id) &&
