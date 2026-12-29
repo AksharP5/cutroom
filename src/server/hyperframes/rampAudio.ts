@@ -81,8 +81,8 @@ export function wavHeader(frames: number, frameBytes = FRAME_BYTES) {
 /**
  * Stretch `frames` output samples whose source sample at output sample `j` is `sourceAt(j)`
  * (absolute source seconds). `pcm` holds the source from `origin`, a whole source sample. Source
- * before 0 or past what was decoded is silence. The stretcher reads and writes in fixed blocks, and
- * the output keeps the source's 16 or 24 bits.
+ * before In or past Out is silence. A loop repeats the decoded cycle until `repeatUntil` on
+ * the source clock. The output keeps the source's 16 or 24 bits.
  */
 async function stretchAudio(
   pcmPath: string | null,
@@ -91,6 +91,7 @@ async function stretchAudio(
   frames: number,
   sourceAt: (frame: number) => number,
   signal?: AbortSignal,
+  repeatUntil?: number,
 ) {
   const createStretch =
     require("./vendor/signalsmith-stretch.cjs") as (options: {
@@ -136,6 +137,10 @@ async function stretchAudio(
       ? await pcmData(reader)
       : { offset: 0, bytes: 0, frameBytes: FRAME_BYTES };
     const { frameBytes } = pcm;
+    const sourceBytes =
+      repeatUntil === undefined
+        ? pcm.bytes
+        : (repeatUntil - origin) * frameBytes;
     const sampleBytes = frameBytes / CHANNELS;
     const scale = 2 ** (sampleBytes * 8 - 1);
     const quantize = (sample: number) =>
@@ -153,19 +158,23 @@ async function stretchAudio(
         const position = (absolute + silent - origin) * frameBytes;
         const length = Math.max(
           0,
-          Math.min((count - silent) * frameBytes, pcm.bytes - position),
+          Math.min((count - silent) * frameBytes, sourceBytes - position),
         );
         input.fill(0, 0, silent * frameBytes);
-        const { bytesRead } =
-          reader && length
-            ? await reader.read(
-                input,
-                silent * frameBytes,
-                length,
-                pcm.offset + position,
-              )
-            : { bytesRead: 0 };
-        input.fill(0, silent * frameBytes + bytesRead, count * frameBytes);
+        // Loop only the decoded In-to-end cycle, and stop even a partial repeat at Out.
+        let copied = 0;
+        while (reader && pcm.bytes && copied < length) {
+          const at = (position + copied) % pcm.bytes;
+          const { bytesRead } = await reader.read(
+            input,
+            silent * frameBytes + copied,
+            Math.min(length - copied, pcm.bytes - at),
+            pcm.offset + at,
+          );
+          if (!bytesRead) break;
+          copied += bytesRead;
+        }
+        input.fill(0, silent * frameBytes + copied, count * frameBytes);
         for (let index = 0; index < count; index++) {
           const at = index * frameBytes;
           leftIn[index] = input.readIntLE(at, sampleBytes) / scale;
@@ -222,8 +231,8 @@ type Decode<Result> = (
 
 /**
  * Decode on HyperFrames' source clock, then stretch once before clip and bus effects. `sourceAt`
- * gives the absolute source seconds at each of `frames` output samples. Undefined when the
- * output or its source would not fit in a WAV.
+ * gives the absolute source seconds at each of `frames` output samples. The source bounds and
+ * loop end count 48 kHz samples. Undefined when the output or its source would not fit in a WAV.
  */
 export async function prepareStretch<
   Result extends { success: boolean; outputPath: string },
@@ -234,6 +243,7 @@ export async function prepareStretch<
   decode: Decode<Result>,
   signal?: AbortSignal,
   sourceBounds?: RampRun["sourceBounds"],
+  loopEnd?: number,
 ): Promise<Result | undefined> {
   const begin = Math.max(
     Math.round(sourceAt(0) * SAMPLE_RATE),
@@ -251,8 +261,8 @@ export async function prepareStretch<
   const origin = Math.max(0, begin);
   const directory = await mkdtemp(join(dirname(destination), ".audio-ramp-"));
   try {
-    // A run that lies wholly before the source starts is silence.
-    if (end <= origin) {
+    const readEnd = Math.min(end, loopEnd ?? Infinity);
+    if (readEnd <= origin) {
       await stretchAudio(null, origin, destination, frames, sourceAt, signal);
       return { success: true, outputPath: destination } as Result;
     }
@@ -260,10 +270,18 @@ export async function prepareStretch<
     const result = await decode(
       source,
       origin / SAMPLE_RATE,
-      (end - origin) / SAMPLE_RATE,
+      (readEnd - origin) / SAMPLE_RATE,
     );
     if (result.success)
-      await stretchAudio(source, origin, destination, frames, sourceAt, signal);
+      await stretchAudio(
+        source,
+        origin,
+        destination,
+        frames,
+        sourceAt,
+        signal,
+        readEnd < end ? end : undefined,
+      );
     return { ...result, outputPath: destination };
   } finally {
     await rm(directory, { recursive: true, force: true });

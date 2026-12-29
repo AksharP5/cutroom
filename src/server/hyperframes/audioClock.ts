@@ -20,6 +20,7 @@ import {
 } from "../../shared/timeline/rampRuns.ts";
 import type { RampRun } from "../../shared/timeline/rampRuns.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
+import type { LocalRun } from "./rampSource.ts";
 
 export { AUDIO_SAMPLE_RATE };
 export const audioFrameSample = (frame: number, fps: Fps) =>
@@ -54,7 +55,7 @@ function shareStretches(
       (audio): audio is Sped =>
         typeof audio.playbackRate === "number" &&
         audio.playbackRate !== 1 &&
-        !audio.loop &&
+        (!audio.loop || audio.playbackRate < 1) &&
         !audio.rampRun &&
         audio.samples !== undefined,
     )
@@ -65,26 +66,29 @@ function shareStretches(
     const { start, end } = piece.samples;
     const item = placed.get(audioKey(piece));
     const lane = item?.kind === "media" ? stretchGroup(item) : audioKey(piece);
-    const group = groups.find(
-      ({ first, end: joint, lane: other }) =>
-        joint === start &&
-        lane === other &&
-        first.src === piece.src &&
-        first.playbackRate === piece.playbackRate &&
-        end - first.samples.start <= MAX_WAV_FRAMES &&
-        Math.abs(
-          first.mediaStart +
-            ((start - first.samples.start) / AUDIO_SAMPLE_RATE) *
-              first.playbackRate -
-            piece.mediaStart,
-        ) <= CUT_ROUNDING,
-    );
+    const group =
+      !piece.loop &&
+      groups.find(
+        ({ first, end: joint, lane: other }) =>
+          !first.loop &&
+          joint === start &&
+          lane === other &&
+          first.src === piece.src &&
+          first.playbackRate === piece.playbackRate &&
+          end - first.samples.start <= MAX_WAV_FRAMES &&
+          Math.abs(
+            first.mediaStart +
+              ((start - first.samples.start) / AUDIO_SAMPLE_RATE) *
+                first.playbackRate -
+              piece.mediaStart,
+          ) <= CUT_ROUNDING,
+      );
     if (group) {
       group.members.push(piece);
       group.end = end;
     } else groups.push({ first: piece, end, lane, members: [piece] });
   }
-  const shared = new Map<AudioElement, AudioElement["rampRun"]>();
+  const shared = new Map<AudioElement, LocalRun>();
   for (const { first, end, members } of groups) {
     // Apply the speed before rounding. A fractional frame can add several discarded
     // samples to a fast clip when the mixer derives its read from the output length.
@@ -110,6 +114,7 @@ function shareStretches(
     for (const member of members)
       shared.set(member, {
         run,
+        ...(first.loop && { loop: true }),
         from: member.samples.start - first.samples.start,
         to: member.samples.end - first.samples.start,
         frames,
