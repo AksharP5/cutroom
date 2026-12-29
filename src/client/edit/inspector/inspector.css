@@ -1228,9 +1228,12 @@ details.inspector-section:not([open]) {
   font-size: var(--type-2xs);
   white-space: nowrap;
 }
-.inspector-color-scope ~ *,
-.inspector-color-scope ~ * :is(input, button, [tabindex], [role="group"]) {
-  scroll-margin-top: calc(var(--size-field) + var(--space-3));
+/* A bare ~ * makes Chromium search every preceding sibling of every timeline clip. */
+.inspector-color-scope ~ :where(.inspector-color > *) {
+  &,
+  & :is(input, button, [tabindex], [role="group"]) {
+    scroll-margin-top: calc(var(--size-field) + var(--space-3));
+  }
 }
 .inspector-color-scope .inspector-segments {
   flex: 1;
