@@ -19,6 +19,7 @@ import {
   keysOf,
   pickKeyframes,
   removeKeyframes,
+  setKeyframeEase,
 } from "./keyframeGroup";
 import { spanBox } from "./math";
 import type { FrameRange } from "./math";
@@ -299,13 +300,7 @@ export const KeyframeRows = memo(function KeyframeRows({
               run: () =>
                 onEdit(
                   `Set keyframe to ${label.toLowerCase()}`,
-                  keyframes.map(({ property, frame }) => ({
-                    type: "setKeyframe",
-                    clipId: clip.id,
-                    property,
-                    frame,
-                    ease,
-                  })),
+                  setKeyframeEase(clip.id, keyframes, ease),
                 ),
             })),
             {

@@ -284,6 +284,15 @@ test("keyframe commands refuse frames outside the clip and values of another pro
   ).toThrow("not an opacity value");
   expect(
     run({
+      type: "setKeyframe",
+      clipId: "a",
+      property: "crop",
+      frame: 5,
+      value: { x: 3 },
+    }),
+  ).toThrow("not a crop value");
+  expect(
+    run({
       type: "moveKeyframe",
       clipId: "a",
       property: "opacity",

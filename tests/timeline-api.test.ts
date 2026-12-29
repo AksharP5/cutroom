@@ -280,6 +280,30 @@ test("a command batch is atomic, one undo step, and refuses stale revisions", as
     expect(await fixture.files()).toEqual(original);
     expect(await history()).toHaveLength(0);
 
+    for (const [point, status] of [
+      [{ frame: 30, value: { left: 20 } }, 422],
+      [
+        { frame: 30, clipId: "caption", property: "scale", value: { x: 2 } },
+        400,
+      ],
+    ] as const) {
+      const rejected = await post({
+        expectedRevision: read.revision,
+        commands: [
+          { type: "setClip", clipId: "caption", opacity: 0.5 },
+          {
+            type: "setKeyframes",
+            clipId: "headline",
+            property: "position",
+            points: [{ frame: 0, value: { x: 5 } }, point],
+          },
+        ],
+      });
+      expect(rejected.status).toBe(status);
+      expect(await fixture.files()).toEqual(original);
+      expect(await history()).toHaveLength(0);
+    }
+
     const edited = await post({
       expectedRevision: read.revision,
       label: "Tighten intro",

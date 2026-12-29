@@ -1067,6 +1067,33 @@ const clipAttributes = {
     ),
 };
 
+const keyframePoint = z.strictObject({
+  frame: keyframeFrame.describe(
+    "Clip-local frame, 0 is the clip's first frame; inside the clip",
+  ),
+  value: z
+    .union([
+      z.number(),
+      z.strictObject({ x: z.number(), y: z.number() }).partial(),
+      CropSchema.partial().strict(),
+    ])
+    .optional()
+    .describe(
+      "position and scale take {x, y}; crop takes {top, right, bottom, left}; rotation and opacity take a number. Omitted fields, or an omitted value, keep what the clip shows at that frame",
+    ),
+  ease: KeyframeEaseSchema.optional().describe(
+    "The motion from this keyframe to the next: a named ease, or a custom curve as the four numbers of a CSS cubic-bezier, [x1, y1, x2, y2], where a y below 0 or above 1 overshoots; omitted keeps the keyframe's ease, linear for a new one",
+  ),
+});
+const keyframeFrames = z
+  .array(keyframeFrame)
+  .min(2)
+  .max(MAX_KEYFRAMES)
+  .refine(
+    (frames) => new Set(frames).size === frames.length,
+    "Give each keyframe once.",
+  );
+
 export const CommandSchema = z.discriminatedUnion("type", [
   SetFormatSchema,
   z
@@ -1489,25 +1516,28 @@ export const CommandSchema = z.discriminatedUnion("type", [
       type: z.literal("setKeyframe"),
       clipId,
       property: z.enum(KEYFRAME_PROPERTIES),
-      frame: keyframeFrame.describe(
-        "Clip-local frame, 0 is the clip's first frame; inside the clip",
-      ),
-      value: z
-        .union([
-          z.number(),
-          z.strictObject({ x: z.number(), y: z.number() }).partial(),
-          CropSchema.partial().strict(),
-        ])
-        .optional()
-        .describe(
-          "position and scale take {x, y}; crop takes {top, right, bottom, left}; rotation and opacity take a number. Omitted fields, or an omitted value, keep what the clip shows at that frame",
-        ),
-      ease: KeyframeEaseSchema.optional().describe(
-        "The motion from this keyframe to the next: a named ease, or a custom curve as the four numbers of a CSS cubic-bezier, [x1, y1, x2, y2], where a y below 0 or above 1 overshoots; omitted keeps the keyframe's ease, linear for a new one",
-      ),
+      ...keyframePoint.shape,
     })
     .describe(
       "Add a keyframe on a clip's position, scale, rotation, crop or opacity, or change the one at that frame. The first keyframe turns the property's static value into keyframes. Keyframing scale or rotation on a clip with a static position keyframes the position too, at the same frame, so the two cannot drift. Values are in the static fields' units, and hold before the first keyframe and after the last.",
+    ),
+  z
+    .strictObject({
+      type: z.literal("setKeyframes"),
+      clipId,
+      property: z.enum(KEYFRAME_PROPERTIES),
+      points: z
+        .array(keyframePoint)
+        .min(2)
+        .max(MAX_KEYFRAMES)
+        .refine(
+          (points) =>
+            new Set(points.map(({ frame }) => frame)).size === points.length,
+          "Give each keyframe once.",
+        ),
+    })
+    .describe(
+      "Add or change several keyframes on one property in the order given. Each point follows setKeyframe rules, with a distinct clip-local frame. Other keyframes stay in place.",
     ),
   z
     .object({
@@ -1518,6 +1548,16 @@ export const CommandSchema = z.discriminatedUnion("type", [
     })
     .describe(
       "Remove one keyframe. Removing a property's last keyframe leaves its value as the static value.",
+    ),
+  z
+    .strictObject({
+      type: z.literal("removeKeyframes"),
+      clipId,
+      property: z.enum(KEYFRAME_PROPERTIES),
+      frames: keyframeFrames,
+    })
+    .describe(
+      "Remove several existing keyframes on one property. If none remain, the last frame listed sets the static value.",
     ),
   z
     .object({
@@ -1535,14 +1575,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       type: z.literal("moveKeyframes"),
       clipId,
       property: z.enum(KEYFRAME_PROPERTIES),
-      frames: z
-        .array(keyframeFrame)
-        .min(2)
-        .max(MAX_KEYFRAMES)
-        .refine(
-          (frames) => new Set(frames).size === frames.length,
-          "Give each keyframe once.",
-        ),
+      frames: keyframeFrames,
       by: z.number().int(),
     })
     .refine(
