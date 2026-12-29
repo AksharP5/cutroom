@@ -94,7 +94,9 @@ for (const kind of [
       await write(original.content.replace("</main>", `${setup}</main>`));
       await page.goto(`/#project/${project.id}`);
       await expect(
-        page.getByRole("button", { name: project.name, exact: true }),
+        page
+          .locator(".project-switcher")
+          .getByText(project.name, { exact: true }),
       ).toBeVisible();
       const view = CallToolResultSchema.parse(
         await client.callTool({
