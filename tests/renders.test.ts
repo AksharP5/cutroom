@@ -162,6 +162,44 @@ test("legacy package layers are protected without hiding ordinary MOV exports in
   }
 });
 
+test("the open editor sees quick Resolve exports only for its project", async () => {
+  const f = await projectFixture();
+  const editor = createHyperframesApi(f.store, f.review);
+  try {
+    const project = await f.store.create({ name: "Interview" });
+    const other = await f.store.create({ name: "Interview" });
+    await writeFile(
+      join(project.path, "index.html"),
+      '<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="2"></main>',
+    );
+    const events: string[] = [];
+    const unrelated: string[] = [];
+    const stop = editor.subscribeExports(project.id, (job) =>
+      events.push(job.status),
+    );
+    const stopOther = editor.subscribeExports(other.id, (job) =>
+      unrelated.push(job.status),
+    );
+    try {
+      const response = await editor.request(`/projects/${project.id}/export`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ format: "resolve", directory: f.directory }),
+      });
+      expect(response.ok, await response.text()).toBe(true);
+      expect(events[0]).toBe("rendering");
+      expect(events.at(-1)).toBe("complete");
+      expect(unrelated).toEqual([]);
+    } finally {
+      stop();
+      stopOther();
+    }
+  } finally {
+    await editor.dispose();
+    await f.close();
+  }
+});
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a damaged render index cannot cost the editor a finished movie or package",
   async () => {

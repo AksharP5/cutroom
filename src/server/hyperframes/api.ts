@@ -4003,34 +4003,42 @@ export function createHyperframesApi(
       listener: (job: ReturnType<typeof snapshot> | ResolveExportJob) => void,
     ) {
       let current = renders.active(projectId);
-      const notify = (job: NonNullable<ReturnType<typeof renders.get>>) => {
+      let packageJob = resolveJobs.active(projectId)?.state;
+      let timer: ReturnType<typeof setInterval> | undefined;
+      const sample = () => {
+        if (packageJob) listener(packageJob);
+        if (current) listener(snapshot(current));
+      };
+      // Deliver starts and finishes immediately, sampling progress only while busy.
+      const follow = () => {
+        if (current || packageJob) {
+          timer ??= setInterval(sample, 500);
+        } else {
+          clearInterval(timer);
+          timer = undefined;
+        }
+      };
+      const stopRenders = renders.subscribe((job) => {
         if (job.projectId !== projectId) return;
         if (job.status === "rendering") current = job;
         else if (current === job) current = undefined;
+        follow();
         listener(snapshot(job));
-      };
-      const stop = renders.subscribe(notify);
+      });
+      const stopPackages = resolveJobs.subscribe((job) => {
+        if (job.projectId !== projectId) return;
+        packageJob = job.status === "rendering" ? job : undefined;
+        follow();
+        listener(job);
+      });
       openWindows++;
-      if (current) notify(current);
-      let packageJob: ResolveExportJob | undefined;
-      const followPackage = () => {
-        const running = resolveJobs.active(projectId)?.state;
-        if (running) packageJob = running;
-        if (!packageJob) return;
-        listener(packageJob);
-        if (packageJob.status !== "rendering") packageJob = undefined;
-      };
-      followPackage();
-      // Share progress with the project connection rather than consuming another HTTP slot per tab.
-      const timer = setInterval(() => {
-        followPackage();
-        if (!current) return;
-        listener(snapshot(current));
-      }, 500);
+      follow();
+      sample();
       return () => {
         openWindows--;
         clearInterval(timer);
-        stop();
+        stopPackages();
+        stopRenders();
       };
     },
     async subscribe(projectId: string, listener: (change: FileChange) => void) {
