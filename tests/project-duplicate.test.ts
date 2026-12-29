@@ -28,6 +28,7 @@ import { createApp } from "../src/server/app";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createRenderIndex } from "../src/server/hyperframes/renders";
 import { matteSource } from "../src/server/matte/manifest";
+import { createMediaService } from "../src/server/media/service";
 import { copyName } from "../src/server/projects/duplicate";
 import { onCopyQueue } from "../src/server/projects/mediaImport";
 import { MatteStatusSchema } from "../src/shared/matte";
@@ -412,6 +413,61 @@ describe.each(disks)("on $base", ({ base, clones }) => {
       expect(await readFile(join(copy.path, file))).toEqual(mask);
       expect(await readFile(join(original.path, manifest), "utf8")).toBe(text);
     },
+  );
+
+  test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+    "a duplicate opens with the original waveform and pictures but rebuilds a strip missing a sheet",
+    async () => {
+      const original = await runtime.projects.create({ name: "Interview" });
+      const file = "assets/take.mp4";
+      expect(
+        await Bun.spawn([
+          ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i"],
+          "color=red:s=160x90:r=2:d=104",
+          ...["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:d=104"],
+          ...["-c:v", "libx264", "-g", "4", join(original.path, file)],
+        ]).exited,
+      ).toBe(0);
+      const media = createMediaService();
+      try {
+        const kinds = ["filmstrip", "thumbnail", "peaks"] as const;
+        const [strip, thumbnail, peaks] = await Promise.all(
+          kinds.map(async (kind) => {
+            for (;;) {
+              const result = await media.request(original, file, kind);
+              if (result.state.status === "failed")
+                throw new Error(result.state.error);
+              if (result.artifact) return result;
+              await Bun.sleep(20);
+            }
+          }),
+        );
+        const copy = await copyOf(await duplicate(original));
+        const [copied, picture, wave] = await Promise.all(
+          kinds.map((kind) => media.request(copy, file, kind)),
+        );
+        expect(copied.artifact).toBeDefined();
+        expect(copied.metadata?.sheets).toHaveLength(2);
+        expect(await readFile(picture.artifact!)).toEqual(
+          await readFile(thumbnail.artifact!),
+        );
+        expect(await readFile(wave.artifact!)).toEqual(
+          await readFile(peaks.artifact!),
+        );
+        const last = (await media.sprite(original, strip.key, 1))!;
+        const saved = (await media.sprite(copy, copied.key, 1))!;
+        expect(await readFile(saved)).toEqual(await readFile(last));
+        await rm(last);
+        const missing = await copyOf(await duplicate(original));
+        expect(
+          (await media.request(missing, file, "filmstrip")).artifact,
+        ).toBeUndefined();
+        expect(await exists(saved)).toBe(true);
+      } finally {
+        await media.dispose();
+      }
+    },
+    30_000,
   );
 
   test.skipIf(!Bun.which("ffmpeg"))(

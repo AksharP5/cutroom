@@ -91,23 +91,25 @@ export function pictureIndexKey(revision: string) {
     .digest("hex");
 }
 
-/**
- * The entries that let a byte-identical copy of a video play at once: its probe, piece plan,
- * editing proxy and picture index. Each depends on nothing but the file.
- */
+/** Finished playback and timeline entries a byte-identical copy can keep, by recipe and clock. */
 export const playbackCaches = [
-  "probe",
-  "pieces",
-  "proxy",
-  "picture-index",
-] as const satisfies (MediaKind | "picture-index")[];
+  ["probe"],
+  ["pieces"],
+  ["proxy"],
+  ["picture-index"],
+  ["thumbnail"],
+  ["filmstrip"],
+  ["peaks"],
+  ["peaks", "media-time"],
+  ["peaks", "recording-clock"],
+] as const satisfies [MediaKind | "picture-index", string?][];
 
 /**
  * Where the file at `path` keeps its `cache` entry: `folder/key`, relative to the project, and
  * the files that make it complete. Each of those files is written whole and renamed into place.
  */
 export function playbackCacheEntry(
-  cache: (typeof playbackCaches)[number],
+  [cache, variant]: (typeof playbackCaches)[number],
   path: string,
   info: BigIntStats,
 ) {
@@ -119,7 +121,7 @@ export function playbackCacheEntry(
     };
   return {
     folder: mediaCacheFolder(cache),
-    key: mediaCacheKey(cache, mediaFingerprint(path, info)),
+    key: mediaCacheKey(cache, mediaFingerprint(path, info), variant),
     files:
       cache === "pieces"
         ? [mediaArtifacts.pieces, proxySamplesFile]
