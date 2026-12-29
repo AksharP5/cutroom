@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createMediaService } from "../../src/server/media/service";
 import { projectFixture } from "../project-fixture";
@@ -35,14 +35,19 @@ if (task.kind === "probe") {
   await write("probe.json", JSON.stringify({ duration: 12, video: { width: 160, height: 90, pixelAspect: 1, fps: 30, duration: 12, codec, alpha: false, hdr: false } }));
 } else if (task.kind === "pieces") {
   await write("pieces.json", JSON.stringify({ timeBase: "1/30", start: 0, audio: null, videoStart: 0, cuts: [4, 8], starts: [4, 8], end: 12 }));
+  await write("samples.f64", new Float64Array([0, 1, 2, 3, 0, 4, 8]));
 } else if (task.kind === "proxy" && task.proxy.step === "encode") {
   await wait("piece");
   for (let index = task.proxy.first; index < task.proxy.end; index++) {
     if (index > task.proxy.first) await wait("rest");
-    await write("piece-" + index, "fixture");
+    await write("pieces/" + index + ".mp4", "fixture");
     console.log(JSON.stringify({ type: "piece", index }));
   }
 } else if (task.kind === "proxy") {
+  if (task.source.endsWith("third.mp4")) {
+    await wait("join");
+    throw new Error("Could not join the pieces.");
+  }
   await write("proxy.mp4", "fixture");
 } else if (task.kind === "scrub") {
   await wait("scrub");
@@ -94,6 +99,32 @@ try {
   await writeFile(`${release}-scrub`, "go");
   await writeFile(`${release}-rest`, "go");
   assert.ok((await until("long.mp4", "proxy", (r) => !!r.artifact)).artifact);
+  // A recent playlist read must not hold the encoder once its requested piece is ready.
+  await rm(`${release}-rest`);
+  const first = async (name: string) => {
+    await until(name, "proxy", (r) => !!r.pieces);
+    await media.proxyPoll(project, name);
+    const piece = await media.proxyPiece(
+      project,
+      name,
+      0,
+      AbortSignal.timeout(5000),
+    );
+    assert.equal(await piece?.text(), "fixture");
+  };
+  await writeFile(join(project.path, "third.mp4"), "source");
+  await first("other.mp4");
+  await first("third.mp4");
+  assert.equal((await media.proxySamples(project, "third.mp4", 0))?.made, true);
+  await writeFile(`${release}-rest`, "go");
+  // While the second recording joins its pieces, the first can finish encoding.
+  await until("other.mp4", "proxy", (r) => !!r.artifact);
+  await writeFile(`${release}-join`, "go");
+  await until("third.mp4", "proxy", (r) => r.state.status === "failed");
+  assert.equal(
+    (await media.proxySamples(project, "third.mp4", 0))?.made,
+    false,
+  );
   console.log("passed");
 } finally {
   await media.dispose();

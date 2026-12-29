@@ -89,6 +89,7 @@ type ProxyWork = {
   directory: string;
   encoder?: "nvenc" | "x264";
   done: Set<number>;
+  encodedSeconds: number;
   /** Requests waiting for a piece, by index; `first` waits for any. */
   waiters: Map<
     number | "first",
@@ -271,6 +272,7 @@ export function createMediaService(
   const filmKey = (project: Project, key: string) => `${project.id}\0${key}`;
   const films = new Map<string, FilmWork>();
   const cpus = availableParallelism();
+  const viewerLimit = cpus >= 4 ? 4 : 1;
   const thumbnailLimit = cpus >= 4 ? 2 : 1;
   const sheetLimit =
     process.platform === "win32" ? Math.max(1, Math.floor(cpus / 4)) : cpus;
@@ -408,13 +410,14 @@ export function createMediaService(
   // An export waits on its ramp runs before it can start, as the preview waits on a probe.
   const rank = (job: MediaJob) => (job.foreground ? 1 : priority[job.kind]);
   const pump = () => {
-    // A proxy the preview waits on goes before the others, the latest asked first.
+    // Live readers take turns. With only playlist polls, serve the newest request first.
     const askedAt = (job: MediaJob) =>
-      job.work && wanted(job) ? job.work.askedAt : -1;
+      job.work && !job.work.waiting && wanted(job) ? job.work.askedAt : -1;
     queue.sort(
       (a, b) =>
         Number(!!a.spare) - Number(!!b.spare) ||
         rank(a) - rank(b) ||
+        Number(!!b.work?.waiting) - Number(!!a.work?.waiting) ||
         askedAt(b) - askedAt(a) ||
         (a.kind === "frame"
           ? b.sequence - a.sequence
@@ -425,6 +428,11 @@ export function createMediaService(
       const regular = active.filter(
         (job) => job.kind !== "filmstrip" && !framed(job.kind) && !job.spare,
       );
+      // Live encodes can overlap on a multicore host. They share the proxy slot
+      // so a probe or a sound request can still start immediately.
+      const encoding = regular.filter(
+        ({ work }) => work && work.done.size <= work.pieces.cuts.length,
+      ).length;
       const strips = [...active, ...queue].some(
         (job) => job.kind === "filmstrip",
       );
@@ -442,19 +450,19 @@ export function createMediaService(
         if (job.spare)
           return !resume && !active.length && queue.every(({ spare }) => spare);
         if (framed(job.kind)) return frames < FRAME_WORKERS;
-        if (regular.length >= SHARED_WORKERS) return false;
+        if (regular.length >= SHARED_WORKERS + Math.max(0, encoding - 1))
+          return false;
         // A shuttle needs its audio before it lets the paused previews resume.
         if (resume && job.kind === "pcm")
           return !regular.some(
             (other) => background(other.kind) && other.kind !== "scrub",
           );
-        // One editing proxy can use the worker reserved by the ordinary background passes. One
-        // that would give way at once stays queued for the pass it gives way to: started, it
-        // would requeue itself and pump again, forever, without letting the server answer.
-        if (job.kind === "proxy")
-          return (
-            !regular.some((other) => other.kind === "proxy") && !givesWay(job)
-          );
+        // Starting a job that would immediately give way just requeues it and
+        // pumps again, starving the event loop.
+        if (job.kind === "proxy") {
+          const limit = job.work?.waiting ? viewerLimit : 1;
+          return encoding < limit && !givesWay(job);
+        }
         return (
           job.foreground ||
           !background(job.kind) ||
@@ -523,14 +531,23 @@ export function createMediaService(
     const work = job.work!;
     work.askedAt = sequence++;
     if (piece !== undefined) {
-      // A piece the current run makes next, or the one after, is on its way.
-      if (onItsWay(work, piece)) return;
+      // Repeated seeks must not keep interrupting a piece another reader still needs.
+      if (
+        onItsWay(work, piece) ||
+        (work.run &&
+          (work.waiters.has("first") || work.waiters.has(work.run.next)))
+      )
+        return;
       work.run?.stop();
     }
-    if (!running.has(job))
-      for (const other of running.keys())
-        if (other.kind === "proxy" && !wanted(other)) other.work?.run?.stop();
     pump();
+    if (running.has(job)) return;
+    for (const other of running.keys()) {
+      if (other.work?.run && givesWay(other)) {
+        other.work.run.stop();
+        break;
+      }
+    }
   };
   /** A piece cut from a finished proxy, for a preview that started on its pieces. */
   const extract = async (
@@ -585,19 +602,19 @@ export function createMediaService(
       signal?.removeEventListener("abort", abort);
     }
   };
-  /**
-   * A proxy nobody waits on is background work: after its piece it gives way to a proxy the
-   * preview waits on, and to the short jobs (peaks, plans) the shared slots hold back.
-   */
-  const givesWay = (job: MediaJob) =>
-    job.spare
-      ? queue.some((other) => !other.spare)
-      : !wanted(job) &&
-        queue.some((other) =>
-          other.kind === "proxy"
-            ? wanted(other)
-            : !background(other.kind) && !framed(other.kind),
-        );
+  const waitingReader = () =>
+    queue.some((job) => !job.spare && job.work?.waiting);
+  /** A waiting piece goes before a recent playlist poll, which goes before background work. */
+  const givesWay = (job: MediaJob, rotate = false) => {
+    if (job.spare) return queue.some((other) => !other.spare);
+    if (job.work?.waiting && !rotate) return false;
+    if (wanted(job)) return waitingReader();
+    return queue.some((other) =>
+      other.kind === "proxy"
+        ? !other.spare && wanted(other)
+        : !background(other.kind) && !framed(other.kind),
+    );
+  };
   const runProxy = async (
     job: MediaJob,
     work: ProxyWork,
@@ -611,6 +628,17 @@ export function createMediaService(
     const { machine } = job;
     const { pieces } = work;
     const spans = pieceSpans(pieces);
+    // Build eight seconds of buffer per viewer first. Longer turns after that keep
+    // FFmpeg running between consecutive requests, without blocking a cold seek.
+    const opening = !work.done.size;
+    const deadline = performance.now() + 1800;
+    let stopped = false;
+    const shouldYield = () => {
+      const turnOver = opening
+        ? work.done.size >= 2
+        : work.done.size + 2 < spans.length && performance.now() >= deadline;
+      return givesWay(job, stopped || turnOver);
+    };
     const task = (proxy: MediaTask["proxy"]) =>
       startMediaWorker(
         {
@@ -628,6 +656,7 @@ export function createMediaService(
         (event) => {
           if (event.type !== "piece") return;
           work.done.add(event.index);
+          work.encodedSeconds += spans[event.index]!.length;
           work.cursor = event.index + 1;
           if (work.run) work.run.next = event.index + 1;
           settle(work, event.index);
@@ -635,17 +664,15 @@ export function createMediaService(
           if (machine.state.status === "running")
             machine.transition({
               status: "running",
-              progress:
-                (0.99 *
-                  [...work.done].reduce(
-                    (sum, index) => sum + spans[index]!.length,
-                    0,
-                  )) /
-                pieces.end,
+              progress: (0.99 * work.encodedSeconds) / pieces.end,
             });
           const next = wantedPiece(work);
-          if (givesWay(job) || (next !== undefined && !onItsWay(work, next)))
-            work.run?.stop();
+          if (
+            work.run &&
+            work.run.next < work.run.end &&
+            (shouldYield() || (next !== undefined && !onItsWay(work, next)))
+          )
+            work.run.stop();
         },
       );
     let failure: string | undefined;
@@ -662,7 +689,8 @@ export function createMediaService(
       }
       while (work.done.size < spans.length) {
         if (machine.state.status !== "running") return;
-        if (givesWay(job)) {
+        if (shouldYield()) {
+          job.sequence = sequence++;
           queue.push(job);
           return;
         }
@@ -678,8 +706,10 @@ export function createMediaService(
         let end = first + 1;
         while (end < spans.length && end - first < piecesPerRun && missing(end))
           end++;
+        if (opening && waitingReader())
+          end = Math.min(end, first + 2 - work.done.size);
+        stopped = false;
         const worker = task({ step: "encode", pieces, first, end });
-        let stopped = false;
         work.run = {
           next: first,
           end,
@@ -698,6 +728,7 @@ export function createMediaService(
           if (work.encoder !== "nvenc") throw error;
           work.encoder = "x264";
           work.done.clear();
+          work.encodedSeconds = 0;
           await removeDirectory(work.directory);
           await mkdirWithinProjectAsync(context.project, work.directory);
         } finally {
@@ -706,6 +737,8 @@ export function createMediaService(
         }
       }
       if (machine.state.status !== "running") return;
+      // Joining the completed pieces no longer needs the video encoder.
+      pump();
       const joining = task({ step: "join", pieces });
       job.cancel = joining.cancel;
       try {
@@ -749,6 +782,7 @@ export function createMediaService(
                   ? machine.state.error
                   : "The editing proxy was cancelled.",
               );
+        if (ended) work.done.clear();
         for (const piece of [...work.waiters.keys()])
           settle(work, piece, ended);
         if (machine.state.status === "failed")
@@ -1188,6 +1222,7 @@ export function createMediaService(
         pieces,
         directory: join(cache, `.pieces-${ownerMark()}-${key}`),
         done: new Set(),
+        encodedSeconds: 0,
         waiters: new Map(),
         waiting: 0,
         polledAt: -Infinity,
@@ -1622,6 +1657,7 @@ export function createMediaService(
           ) {
             const next = wantedPiece(work);
             if (next !== undefined) demand(job, next);
+            else if (givesWay(job)) work.run?.stop();
           }
         }
       }
