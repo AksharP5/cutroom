@@ -242,6 +242,31 @@ const markdownComponents: Components = {
   },
 };
 
+const MarkdownPart = memo(function MarkdownPart({ text }: { text: string }) {
+  return (
+    <Markdown remarkPlugins={markdownPlugins} components={markdownComponents}>
+      {text}
+    </Markdown>
+  );
+});
+
+function renderMarkdown(text: string) {
+  // Only split before unindented prose or a heading. Fences and HTML can
+  // span blank lines, and later definitions can change links or footnotes.
+  // Group short paragraphs to avoid starting a parser for each one.
+  const parts = [];
+  let start = 0;
+  for (const { index } of text.matchAll(/\n\n(?=[\p{L}#])/gu)) {
+    if (index - start < 1024) continue;
+    const part = text.slice(start, index);
+    if (!part.trim() || /```|~~~|<|\[/.test(part)) break;
+    parts.push(<MarkdownPart key={parts.length} text={part} />, "\n");
+    start = index + 2;
+  }
+  parts.push(<MarkdownPart key={parts.length} text={text.slice(start)} />);
+  return parts;
+}
+
 const Message = memo(function Message({
   message,
   provider,
@@ -264,12 +289,7 @@ const Message = memo(function Message({
       </div>
       <div className="markdown">
         <MessageComplete.Provider value={message.status !== "streaming"}>
-          <Markdown
-            remarkPlugins={markdownPlugins}
-            components={markdownComponents}
-          >
-            {message.text}
-          </Markdown>
+          {renderMarkdown(message.text)}
         </MessageComplete.Provider>
       </div>
       <FailureDetail detail={message.detail} />

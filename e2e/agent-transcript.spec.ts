@@ -230,6 +230,40 @@ test("the chat composer queues a follow-up during work and lets you resume it af
   await expect(chat.getByText(text)).toBeVisible();
 });
 
+test("a correction to a long shot list keeps focus on the code below it", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, "Shot list");
+  const turn = agentTurn(project.id);
+  const rows = "| 00:00:02:12 | Hold the opening shot. |\n".repeat(32);
+  const report =
+    "| Start | Note |\n|---|---|\n" +
+    rows +
+    "\nKeep the cuts above.\n\n```text\nLeave room tone";
+  const corrected =
+    report.replace("Hold the opening shot.", "Recheck the outside camera.") +
+    " after the cut.\n```";
+  const stream = await playSession(page, [
+    turn.session(
+      [turn.ask, { ...turn.reply, status: "streaming", text: report }],
+      "running",
+    ),
+    turn.session([turn.ask, { ...turn.reply, text: corrected }], "idle"),
+  ]);
+  await page.goto(`/#project/${project.id}`);
+  const chat = page.getByRole("complementary", { name: "Agent chat" });
+  const copy = chat.getByRole("button", { name: "Copy code" });
+  await copy.focus();
+  await expect(copy).toBeFocused();
+  await stream.advance();
+  await expect(chat.getByText("Recheck the outside camera.")).toBeAttached();
+  await expect(chat.locator("pre code")).toHaveText(
+    "Leave room tone after the cut.",
+  );
+  await expect(copy).toBeFocused();
+});
+
 test("a finished reply shows the turn time and its code can be copied with the keyboard", async ({
   page,
   request,
