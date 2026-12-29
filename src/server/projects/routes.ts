@@ -158,22 +158,26 @@ export function createProjectRoutes(
   api.use("/projects/:id/*", projectMutationGuard(reviews));
   api.use("/projects", projectMutationGuard(reviews));
   api.get("/projects", async (c) => c.json({ projects: await store.list() }));
-  api.post("/projects", async (c) =>
-    c.json(
-      await store.create(parseInput(CreateProjectSchema, await c.req.json())),
-      201,
-    ),
-  );
+  const listed = (project: Project) => ({
+    ...project,
+    folderHint: store.folderHint(project.id),
+  });
+  api.post("/projects", async (c) => {
+    const project = await store.create(
+      parseInput(CreateProjectSchema, await c.req.json()),
+    );
+    return c.json(listed(project), 201);
+  });
   api.post("/projects/import", async (c) => {
     const project = await store.importProject(
       parseInput(ImportProjectSchema, await c.req.json()),
     );
     void sweepLeftovers(project);
-    return c.json(project);
+    return c.json(listed(project));
   });
   api.get("/projects/:id", async (c) => {
     const project = await store.get(c.req.param("id"));
-    return c.json({ ...project, folderHint: store.folderHint(project.id) });
+    return c.json(listed(project));
   });
   api.patch("/projects/:id", async (c) => {
     const { name } = parseInput(RenameProjectSchema, await c.req.json());
@@ -185,7 +189,7 @@ export function createProjectRoutes(
     const { path } = parseInput(RelocateProjectSchema, await c.req.json());
     const project = await store.relocate(c.req.param("id"), path);
     void sweepLeftovers(project);
-    return c.json(project);
+    return c.json(listed(project));
   });
   // Removing only forgets the registry entry and requires direct access.
   api.delete("/projects/:id", async (c) => {
