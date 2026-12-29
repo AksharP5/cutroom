@@ -1,7 +1,7 @@
 // Modified by Cutroom for on-demand editing proxies and frame-accurate still requests.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { HeldReason } from "./previewTrouble";
-import { wallClearInterval, wallSetInterval, wallSetTimeout } from "./wallClock";
+import { wallClearInterval, wallClearTimeout, wallSetInterval, wallSetTimeout } from "./wallClock";
 import { runtimeLoad } from "./runtimeLoad";
 import { seekMediaElement, browserReadyState } from "./mediaClock";
 import { postRuntimeMessage } from "./bridge";
@@ -45,7 +45,7 @@ import {
   noteCopy,
   setCopyReportingLevel,
 } from "./previewCopies";
-import { waitForServedProxy } from "./proxyWait";
+import { playsProxyPlaylist, waitForServedProxy } from "./proxyWait";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
 import {
   isHeavyForPreview,
@@ -641,7 +641,12 @@ function showStill(
 ): void {
   const { originalSrc, variant, forThisSource } = job;
   const at = sourceTimeAtPlayhead(el);
-  if (!forThisSource() || at === undefined || pagePoster(el) !== null) return;
+  if (
+    at === undefined ||
+    (!forThisSource() && el.getAttribute("src") !== copySrc) ||
+    pagePoster(el) !== null
+  )
+    return;
   const previous = stillOwners.get(el);
   if (
     previous?.owner === forThisSource &&
@@ -661,11 +666,12 @@ function showStill(
       const image = new Image();
       image.src = still;
       await image.decode();
+      const current = sourceTimeAtPlayhead(el);
       if (
         stillOwners.get(el) !== request ||
         (!forThisSource() && el.getAttribute("src") !== copySrc) ||
         pagePoster(el) !== null ||
-        (!isPreviewPlaying() && forThisSource() && sourceTimeAtPlayhead(el) !== at)
+        (!isPreviewPlaying() && (forThisSource() || current !== undefined) && current !== at)
       )
         return;
       putUpStill(el, still);
@@ -974,8 +980,26 @@ async function makeCopy(el: HTMLMediaElement, job: CopyJob, scale: number | null
   } finally {
     releaseFullTurn?.();
   }
-  if (stillsWhenDue.get(el) === still) stillsWhenDue.delete(el);
+  const playlist = served && playsProxyPlaylist(el, proxiedSrc);
+  // Starting a playlist here can delay the frame's load event until its first
+  // segment arrives. Let the editor show the still first, even on a cached playlist.
+  if (playlist && live() && document.readyState !== "complete") {
+    await new Promise<void>((resolve) => {
+      const proceed = () => {
+        wallClearTimeout(timer);
+        window.removeEventListener("load", proceed);
+        resolve();
+      };
+      const timer = wallSetTimeout(proceed, HOLD_CAP_MS);
+      window.addEventListener("load", proceed);
+    });
+  }
+  const stopStills = () => {
+    if (stillsWhenDue.get(el) === still) stillsWhenDue.delete(el);
+  };
   const wanted = live();
+  if (!playlist || !wanted) stopStills();
+  else still?.();
   if (!served || !wanted) sizedBeforeCopy.delete(el);
   if (copiesMaking.get(el) === forThisSource && !heldForAnother())
     endCopyHold(el, served && wanted ? null : originalAttr);
@@ -1009,7 +1033,10 @@ async function makeCopy(el: HTMLMediaElement, job: CopyJob, scale: number | null
   if (displayScale !== null) keepSized(el, displayScale);
   // Transcoding is done once the copy is served; off-screen clips do not wait for loadeddata to drain.
   finishCopy();
-  return copyLoadEnds(el, proxiedSrc).then(() => dropStill(el, forThisSource));
+  return copyLoadEnds(el, proxiedSrc).then(() => {
+    stopStills();
+    dropStill(el, forThisSource);
+  });
 }
 
 const ENDS_A_LOAD = ["loadeddata", "error", "abort", "emptied"] as const;

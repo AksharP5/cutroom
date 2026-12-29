@@ -1,6 +1,8 @@
+// Modified by Cutroom to follow a new seek while the first preview segment loads.
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
 import { isUnplayable } from "./media";
 import { browserReadyState, freezesIfSoughtBeforeFirstPicture, hasKeptSeek } from "./mediaClock";
+import { playsProxyPlaylist } from "./proxyWait";
 import { currentSrcValue } from "./mediaSourceLookup";
 import { runtimeLoad } from "./runtimeLoad";
 import type { RuntimeMediaClip } from "./types";
@@ -556,11 +558,17 @@ export function createPreviewSeek(host: SeekHost) {
 
   const retarget = (time: number) => {
     const request = pending!;
+    // With no metadata there is no decoded frame to wait for. Move the
+    // temporary picture to the new time without spending the seek timeout.
+    const moved = request.time !== time;
     request.time = time;
     const clips = host.clipsAt(time);
     if (
       clips.length !== runningClips.length ||
-      clips.some((clip, index) => clip.el !== runningClips[index]?.el)
+      clips.some((clip, index) => clip.el !== runningClips[index]?.el) ||
+      (moved &&
+        !request.native &&
+        clips.some(({ el }) => playsProxyPlaylist(el) && browserReadyState(el) === el.HAVE_NOTHING))
     ) {
       stopWaiting();
       run();
