@@ -506,7 +506,8 @@ export async function relinkMedia(
       409,
       `${posix.basename(path)} already exists beside ${name}. Rename it first.`,
     );
-  const historyPaths = new Set<string>();
+  // A different extension can leave the replacement in place. Only its references change.
+  const moves = absolute === file.absolute ? undefined : new Set<string>();
   const { value, entry } = await store.mutateWithEntry(
     project,
     `Relink ${name}`,
@@ -524,12 +525,12 @@ export async function relinkMedia(
       moveFiles([{ ...file, destination: absolute }], () =>
         store.writeFiles(project, edits),
       );
-      historyPaths.add(file.canonical);
-      historyPaths.add(path);
+      moves?.add(file.canonical);
+      moves?.add(path);
       return { path, sources: edits.map((edit) => edit.sourceFile) };
     },
     who,
-    { moves: historyPaths, category: "media" },
+    moves && { moves, category: "media" },
   );
   return { ...value, ...(entry && { historyId: entry.id }) };
 }
