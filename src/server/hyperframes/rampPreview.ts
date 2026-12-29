@@ -21,10 +21,7 @@ import {
   placedMedia,
   startAtPlayed,
 } from "../../shared/timeline/placedMedia";
-import {
-  documentRampRuns,
-  RUN_MARGIN_SAMPLES,
-} from "../../shared/timeline/rampRuns";
+import { documentRampRuns } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import { projectPath } from "../projects/store";
 import type { MediaService } from "../media/service";
@@ -364,11 +361,7 @@ export async function rampSliceResponse(
 ) {
   const run = Bun.file(file);
   const data = WAV_HEADER_BYTES + from * WAV_FRAME_BYTES;
-  // The run's last margin is the stretcher's flush, which no piece plays.
-  if (
-    to <= from ||
-    WAV_HEADER_BYTES + (to + RUN_MARGIN_SAMPLES) * WAV_FRAME_BYTES > run.size
-  )
+  if (to <= from || WAV_HEADER_BYTES + to * WAV_FRAME_BYTES > run.size)
     throw new HttpError(404, "The ramp audio run does not cover this clip.");
   const header = wavHeader(to - from);
   const size = header.length + (to - from) * WAV_FRAME_BYTES;

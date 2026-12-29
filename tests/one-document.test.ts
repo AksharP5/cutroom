@@ -193,8 +193,11 @@ test("E12: the viewer prepares the same ramp sound as export for references, bot
       start: "0.5",
       duration: "2.5",
     });
-    // Its run still starts at curve zero, the scene clip's own start; the mount cuts 0.5 s off.
-    expect(viewer.get("trimmed-sound")!.from).toBe(24_000);
+    // Start the stretch at the mount's trimmed In, half a second into the curve.
+    expect(viewer.get("trimmed-sound")).toMatchObject({
+      run: { first: 24_000 },
+      from: 0,
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

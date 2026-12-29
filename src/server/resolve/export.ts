@@ -546,7 +546,13 @@ async function rampSound(
     placed: new Map(
       sounds.map(({ clip }) => [
         clip.id,
-        { ...clipPlacement(clip, fps, true), kind: "media" as const },
+        {
+          ...clipPlacement(clip, fps, true),
+          kind: "media" as const,
+          track: clip.track,
+          audioGroup: clip.authoredAudioGroupId,
+          zeroGain: clip.volume === 0,
+        },
       ]),
     ),
   });
@@ -564,7 +570,7 @@ async function rampSound(
     { clip, path }: (typeof sounds)[number],
     slice: NonNullable<ReturnType<typeof slices.get>>,
   ) => {
-    const id = runId(slice.src, slice.run);
+    const id = runId(slice);
     let file = runs.get(id);
     if (file) return file;
     const target = join(scratch, `${runs.size}.wav`);

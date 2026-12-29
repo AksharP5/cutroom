@@ -45,7 +45,7 @@ import type {
   Pieces,
   RampTask,
 } from "./protocol";
-import { RUN_MARGIN_SAMPLES } from "../../shared/timeline/rampRuns";
+import { runKey } from "../../shared/timeline/rampRuns";
 import type { RampRun } from "../../shared/timeline/rampRuns";
 import {
   fragmentsStart,
@@ -345,10 +345,10 @@ export function createMediaService(
     );
     return projectStatePath(project, path);
   };
-  /** Whether a run file holds `frames` settled samples, past which only the flush lies. */
-  const covers = async (file: string, frames: number) =>
-    ((await lstat(file).catch(() => null))?.size ?? 0) >=
-    44 + (frames + RUN_MARGIN_SAMPLES) * 4;
+  const covers = async (file: string, frames: number) => {
+    const info = await lstat(file).catch(() => null);
+    return !!info?.isFile() && info.size >= 44 + frames * 4;
+  };
   /** Remove the least recently used ramp runs until the project is under its budget. */
   const trimRuns = (runs: string) => {
     const task = maintenance.then(async () => {
@@ -813,7 +813,7 @@ export function createMediaService(
     // from a start FFmpeg 7 put on Matroska's priming, before zero: only those are made again.
     const copyAudio = kind === "copy" && (await needsMkvCopy(source));
     let variant: string | number = frame ?? "";
-    if (ramp) variant = JSON.stringify(ramp.run);
+    if (ramp) variant = runKey(ramp);
     else if (copyAudio) variant = "with-audio";
     else if (
       (kind === "proxy" || kind === "pieces") &&
@@ -873,9 +873,7 @@ export function createMediaService(
 
     let cached: string | null = null;
     if (kind === "ramp") {
-      // A longer run may be rendering while an earlier one still covers these frames.
-      if ((await lstat(directory).catch(() => null))?.isFile())
-        cached = directory;
+      if (ramp && (await covers(directory, ramp.frames))) cached = directory;
     } else {
       // Share the lookup before the job starts, then follow the job through cache eviction.
       // A late miss after the worker has finished would start the same render again.
@@ -889,8 +887,7 @@ export function createMediaService(
         cached = await check;
       }
     }
-    const short = ramp && cached && !(await covers(cached, ramp.frames));
-    if (cached && !short) {
+    if (cached) {
       if (ramp || cached === join(directory, mediaArtifacts[kind])) {
         const now = new Date();
         await utimes(directory, now, now).catch(() => {});
@@ -1236,24 +1233,14 @@ export function createMediaService(
       result.state.status === "queued" || result.state.status === "running"
         ? result.job?.ready?.promise
         : undefined;
-    const file = async () =>
-      join(await runFolder(project), `${result.key}.wav`);
     return {
       key: result.key,
       available: Boolean(result.artifact),
-      // A job another request started may make the run shorter than this one needs. Only then
-      // is it asked for once more. A run evicted meanwhile is not made again from here.
       pending: building
         ?.then(async (made) => {
           if (!made) return false;
-          const built = await file();
-          if (!(await lstat(built).catch(() => null))?.isFile()) return false;
-          if (await covers(built, frames)) return true;
-          const again = await request(project, path, "ramp", 0, ramp);
-          return (
-            Boolean(again.artifact) ||
-            (await again.job?.ready?.promise) === true
-          );
+          const built = join(await runFolder(project), `${result.key}.wav`);
+          return covers(built, frames);
         })
         .catch(() => false),
     };

@@ -27,13 +27,7 @@ import {
 } from "../src/server/timeline/composition";
 import { syncOffsets } from "../src/shared/timeline/sync";
 import { placedMedia } from "../src/shared/timeline/placedMedia";
-import {
-  documentRampRuns,
-  RUN_BLOCK_SAMPLES,
-  RUN_MARGIN_SAMPLES,
-  runBuildFrames,
-} from "../src/shared/timeline/rampRuns";
-import type { RampRun } from "../src/shared/timeline/rampRuns";
+import { documentRampRuns, runId } from "../src/shared/timeline/rampRuns";
 import { sampleGridAudio } from "../src/server/hyperframes/audioClock";
 import { createMediaService } from "../src/server/media/service";
 import type { MediaService } from "../src/server/media/service";
@@ -94,8 +88,6 @@ const runsOf = (html: string) =>
     ]),
   );
 
-const runKey = (run: RampRun | undefined) => JSON.stringify(run);
-
 test("S2-S4: a split, and a split with a tail dissolve, slice the uncut ramp's run end to end", () => {
   const uncut = runsOf(p6).get("snd")!;
   expect(uncut).toMatchObject({ from: 0, to: 240_000 });
@@ -119,7 +111,7 @@ test("S2-S4: a split, and a split with a tail dissolve, slice the uncut ramp's r
     },
   ]);
   const runs = runsOf(dissolved);
-  // The tail runs 5 frames past the cut under the dissolve: the same run, reaching further.
+  // The tail runs 5 frames past the cut under the dissolve.
   expect(runs.get("tail")).toEqual({
     ...whole,
     from: 96_000,
@@ -146,74 +138,58 @@ test("S3: a ramp a hair before frame 30 starts at sample 48,000 and its split jo
   expect(split.get("tail")!.run).toEqual(uncut.run);
 });
 
-test("E5: a trim of a tail, shorter or longer, keeps the run; a head trim into the next block starts another", () => {
-  const long = composition(
-    `<audio id="snd" src="index.wav" data-start="0" data-duration="12" data-track-index="0" data-automation='${RAMP}'></audio>`,
-  );
-  const split = edit(long, [
-    { type: "split", at: 120, clipIds: ["snd"], ids: { snd: ["tail"] } },
+test("a genuine trim changes the prepared audio span, a razor with the same span reuses it", () => {
+  const original = runsOf(p6).get("snd")!;
+  const split = edit(p6, [
+    { type: "split", at: 60, clipIds: ["snd"], ids: { snd: ["tail"] } },
   ]);
-  const before = runsOf(split);
-  expect(before.get("tail")).toMatchObject({ frames: 12 * 48_000 });
-  // Trimming the tail by 1 s, or back across the 10 s block boundary, keeps the run: it starts
-  // where it did and needs to reach less far.
-  for (const [to, seconds] of [
-    [330, 11],
-    [270, 9],
-  ] as const) {
-    const trimmed = runsOf(
-      edit(split, [{ type: "trim", clipId: "tail", edge: "end", to }]),
-    );
-    for (const id of ["snd", "tail"]) {
-      expect(runKey(trimmed.get(id)!.run)).toBe(runKey(before.get(id)!.run));
-      expect(trimmed.get(id)!.frames).toBe(seconds * 48_000);
-    }
-  }
-  // A head trim that leaves the first piece starting in the next block starts the run there.
-  const alone = runsOf(
-    edit(long, [{ type: "trim", clipId: "snd", edge: "start", to: 315 }]),
-  );
-  expect(alone.get("snd")).toMatchObject({
-    run: { first: 1 },
-    from: 10.5 * 48_000 - RUN_BLOCK_SAMPLES,
+  const tail = runsOf(split).get("tail")!;
+  expect(runId(tail)).toBe(runId(original));
+  const headTrim = runsOf(
+    edit(p6, [{ type: "trim", clipId: "snd", edge: "start", to: 30 }]),
+  ).get("snd")!;
+  const tailTrim = runsOf(
+    edit(split, [{ type: "trim", clipId: "tail", edge: "end", to: 120 }]),
+  ).get("tail")!;
+  expect(headTrim).toMatchObject({
+    run: { first: 48_000 },
+    from: 0,
+    to: 192_000,
+    frames: 192_000,
   });
-  // One that stays in the first block keeps it.
-  const inside = runsOf(
-    edit(long, [{ type: "trim", clipId: "snd", edge: "start", to: 150 }]),
-  );
-  expect(runKey(inside.get("snd")!.run)).toBe(
-    runKey(runsOf(long).get("snd")!.run),
-  );
+  expect(tailTrim).toMatchObject({
+    run: { first: 0 },
+    from: 96_000,
+    to: 192_000,
+    frames: 192_000,
+  });
+  expect(new Set([original, headTrim, tailTrim].map(runId)).size).toBe(3);
 });
 
-test("pieces a whole block apart get separate runs, and nothing is stretched between them", () => {
-  const html = composition(
-    `<audio id="snd" src="index.wav" data-start="0" data-duration="40" data-track-index="0" data-automation='${RAMP}'></audio>`,
-  ).replace('data-duration="12"', 'data-duration="40"');
+test("removing a short section leaves separate stretches on either side of the gap", () => {
   const cut = runsOf(
-    edit(html, [
+    edit(p6, [
       {
         type: "split",
-        at: 150,
+        at: 60,
         clipIds: ["snd"],
         ids: { snd: ["middle"] },
       },
       {
         type: "split",
-        at: 1050,
+        at: 75,
         clipIds: ["middle"],
         ids: { middle: ["tail"] },
       },
       { type: "remove", clipIds: ["middle"] },
     ]),
   );
-  // 0-5 s is block 0; 35-40 s is block 3. Blocks 1 and 2 are not stretched.
-  expect(cut.get("snd")).toMatchObject({ run: { first: 0 }, frames: 240_000 });
+  expect(cut.get("snd")).toMatchObject({ run: { first: 0 }, frames: 96_000 });
   expect(cut.get("tail")).toMatchObject({
-    run: { first: 3 },
-    from: 35 * 48_000 - 3 * RUN_BLOCK_SAMPLES,
-    to: 40 * 48_000 - 3 * RUN_BLOCK_SAMPLES,
-    frames: 40 * 48_000 - 3 * RUN_BLOCK_SAMPLES,
+    run: { first: 120_000 },
+    from: 0,
+    to: 120_000,
+    frames: 120_000,
   });
 });
 
@@ -254,7 +230,6 @@ test("S7: an L-cut of linked ramp picture and sound keeps the sound's run and th
 });
 
 test("S8: sound moved alone two frames later leaves the family and gets its own run", () => {
-  // 12 s, cut at 9 s: the tail reaches into the second block, so the family's run has two.
   const long = linked.replaceAll('data-duration="5"', 'data-duration="12"');
   const split = edit(long, [
     {
@@ -274,14 +249,13 @@ test("S8: sound moved alone two frames later leaves the family and gets its own 
   expect([...before.keys()]).toEqual(["snd", "snd-tail"]);
   expect(before.get("snd")!.run).toEqual(before.get("snd-tail")!.run);
   expect(before.get("snd")!.frames).toBe(12 * 48_000);
-  // The head of the sound is now a family alone and needs only its own 9 s. The moved tail is a
-  // family of its own, counted from its own curve zero. Two frames at 30 fps are whole samples,
-  // so its run plays the same samples as the head's and is the same file.
+  // A gap breaks the continuous stretch. Its tail starts 9 seconds into the curve.
   expect(runs.get("snd")!.frames).toBe(9 * 48_000);
   expect(runs.get("snd-tail")).toMatchObject({
-    from: 9 * 48_000,
-    to: 12 * 48_000,
-    frames: 12 * 48_000,
+    run: { first: 9 * 48_000 },
+    from: 0,
+    to: 3 * 48_000,
+    frames: 3 * 48_000,
   });
   const offsets = syncOffsets(
     parseComposition(moved, emptyTimelineSettings()).timeline,
@@ -582,7 +556,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "E5, E6 and churn: one run per ramp; it grows when a piece needs more and keeps every sample it had",
+  "the prepared ramp cache separates trims, reuses identical cuts and rebuilds damaged files",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramp-runs-cache-"));
     const media = createMediaService();
@@ -602,48 +576,37 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(first.available).toBe(false);
       expect(await first.pending).toBe(true);
       const short = await data(first.key);
-      // Made to the next whole second past 5 s and the flush margin.
-      expect(short.length).toBe(6 * 48_000 * 4);
-      // E6: the run exists, so asking again queues nothing.
-      expect(await ask(clip(5))).toEqual({
+      expect(short.length).toBe(5 * 48_000 * 4);
+      const longer = await ask(clip(12));
+      expect(longer.key).not.toBe(first.key);
+      expect(longer.available).toBe(false);
+      expect(await longer.pending).toBe(true);
+      const long = await data(longer.key);
+      expect(long.length).toBe(12 * 48_000 * 4);
+      const split = edit(clip(12), [
+        { type: "split", at: 120, clipIds: ["snd"], ids: { snd: ["tail"] } },
+      ]);
+      expect(await ask(split)).toEqual({
+        key: longer.key,
+        available: true,
+        pending: undefined,
+      });
+      const reverted = edit(split, [
+        { type: "trim", clipId: "tail", edge: "end", to: 150 },
+      ]);
+      expect(await ask(reverted)).toEqual({
         key: first.key,
         available: true,
         pending: undefined,
       });
-      // A piece that needs 12 s asks for the same run, which is made longer once.
-      const longer = await ask(clip(12));
-      expect(longer.key).toBe(first.key);
-      expect(longer.available).toBe(false);
-      expect(await longer.pending).toBe(true);
-      const long = await data(first.key);
-      expect(long.length).toBe(13 * 48_000 * 4);
-      // Every sample the shorter file covered is the same, to the bit.
-      const covered = (6 * 48_000 - RUN_MARGIN_SAMPLES) * 4;
-      expect(long.subarray(0, covered).equals(short.subarray(0, covered))).toBe(
-        true,
-      );
-      // A split, E5's one-second trim, and a trim back across the block boundary need no work.
-      const split = edit(clip(12), [
-        { type: "split", at: 120, clipIds: ["snd"], ids: { snd: ["tail"] } },
-      ]);
-      for (const html of [
-        split,
-        edit(split, [{ type: "trim", clipId: "tail", edge: "end", to: 330 }]),
-        edit(split, [{ type: "trim", clipId: "tail", edge: "end", to: 270 }]),
-      ])
-        expect(await ask(html)).toEqual({
-          key: first.key,
-          available: true,
-          pending: undefined,
-        });
-      expect(await jobs(dir)).toEqual([`${first.key}.wav`]);
+      expect((await data(first.key)).equals(short)).toBe(true);
       // A run file cut short on disk no longer covers the pieces, so it is made again.
       const file = await media.rampRunFile(project(dir), first.key);
       await writeFile(file, (await readFile(file)).subarray(0, 44));
-      const repaired = await ask(clip(12));
+      const repaired = await ask(clip(5));
       expect(repaired.available).toBe(false);
       expect(await repaired.pending).toBe(true);
-      expect((await data(first.key)).equals(long)).toBe(true);
+      expect((await data(first.key)).equals(short)).toBe(true);
     } finally {
       await media.dispose();
       await rm(dir, { recursive: true, force: true });
@@ -656,7 +619,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
   "E7: past the budget, the least recently used runs go and the open preview's stay",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramp-runs-budget-"));
-    const runBytes = 44 + runBuildFrames(2 * 48_000) * 4;
+    const runBytes = 44 + 2 * 48_000 * 4;
     // Room for two runs.
     const media = createMediaService({ rampRunBytes: 2.5 * runBytes });
     const runAt = (mediaStart: number) =>
@@ -911,7 +874,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "a run made longer keeps every sample it covered, to the bit, along a steep ramp",
+  "extending a steep ramp preserves playback away from its changing edge",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramp-runs-extend-"));
     try {
@@ -943,8 +906,8 @@ test.skipIf(!Bun.which("ffmpeg"))(
       );
       const longest = files.at(-1)!;
       for (const [index, frames] of lengths.slice(0, -1).entries()) {
-        const covered = (runBuildFrames(frames) - RUN_MARGIN_SAMPLES) * 4;
-        expect(covered).toBeGreaterThanOrEqual(frames * 4);
+        expect(files[index]!.length).toBe(frames * 4);
+        const covered = (frames - 4_800) * 4;
         expect(
           files[index]!.subarray(0, covered).equals(
             longest.subarray(0, covered),
@@ -1027,6 +990,70 @@ test.skipIf(!Bun.which("ffmpeg"))(
         Object.entries(off).filter(([, ms]) => Math.abs(ms) > 0.05),
       ).toEqual([]);
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("node"))(
+  "the viewer and export keep discarded audio out of both ends of a ramp, even with a longer copy",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "trimmed-ramp-"));
+    const media = createMediaService();
+    try {
+      // A quarter speed until 2 s, then half speed. [1, 3) plays source [0.25, 1).
+      const lane = JSON.stringify({
+        version: 1,
+        lanes: [
+          {
+            target: "rate",
+            offset: 1,
+            points: [
+              { t: 0, v: 0.25, ease: "hold" },
+              { t: 2, v: 0.5 },
+            ],
+          },
+        ],
+      });
+      await run([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.4*cos(2*PI*500*t)*(lt(t\\,0.25)+gte(t\\,1)):s=48000:d=2",
+        "-ac",
+        "2",
+        join(dir, "index.wav"),
+      ]);
+      const attrs = `src="index.wav" data-start="1" data-media-start="0.25" data-automation='${lane}'`;
+      const html = composition(
+        `<audio id="kept" data-duration="2" data-track-index="0" ${attrs}></audio>
+         <audio id="other" data-duration="3" data-track-index="1" data-volume="0" ${attrs}></audio>`,
+      );
+      await writeFile(join(dir, "index.html"), html);
+      await writeFile(join(dir, "scene.html"), "");
+      const { prepared, slices } = await viewerSlices(dir, media);
+      try {
+        const read = async (id: string) => {
+          const { key, from, to } = slices.get(id)!;
+          const path = await media.rampRunFile(project(dir), key);
+          const response = await rampSliceResponse(path, from, to, undefined);
+          return Buffer.from(await response.arrayBuffer()).subarray(44);
+        };
+        const kept = await read("kept");
+        expect(kept.length).toBe(96_000 * 4);
+        expect(kept.some(Boolean)).toBe(false);
+        expect((await read("other")).some(Boolean)).toBe(true);
+      } finally {
+        prepared.pins.release();
+      }
+      const mix = await mixed(dir, "both", html, 120);
+      expect(mix.some(Boolean)).toBe(false);
+    } finally {
+      await media.dispose();
       await rm(dir, { recursive: true, force: true });
     }
   },

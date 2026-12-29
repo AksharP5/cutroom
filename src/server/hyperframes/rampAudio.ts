@@ -5,8 +5,6 @@ import { dirname, join } from "node:path";
 import { MAX_PLAYBACK_RATE } from "@hyperframes/parsers/media-duration";
 import {
   MAX_WAV_FRAMES,
-  RUN_MARGIN_SAMPLES,
-  runBuildFrames,
   runSourceTime,
 } from "../../shared/timeline/rampRuns.ts";
 import type { RampRun } from "../../shared/timeline/rampRuns.ts";
@@ -106,9 +104,6 @@ async function stretchAudio(
   stretch._configure(CHANNELS, BLOCK, INTERVAL, 0);
   const inputLatency = stretch._inputLatency();
   const outputLatency = stretch._outputLatency();
-  // A run file's last margin is the flush; everything before it must be settled output.
-  if (outputLatency + INTERVAL > RUN_MARGIN_SAMPLES)
-    throw new Error("The stretcher's latency exceeds a run's margin.");
   // The extra frame covers rounding the two source endpoints.
   const capacity = Math.max(
     INTERVAL * MAX_PLAYBACK_RATE + 1,
@@ -283,10 +278,9 @@ export const prepareRampRun = <
 ) =>
   prepareStretch(
     destination,
-    runBuildFrames(frames),
+    frames,
     (frame) => runSourceTime(run, frame),
-    // A cached ramp can grow. Keep its lookahead identical across file extensions.
-    (path, start, seconds) => decode(path, start, seconds + 1),
+    decode,
     signal,
   );
 

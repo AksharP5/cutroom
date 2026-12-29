@@ -47,7 +47,7 @@ export async function prepareRampExport(options: {
   for (const slice of documentRampRuns(placedMedia(html)).values()) {
     const path = slice && localMediaPath(composition, slice.src);
     if (path)
-      wanted.set(runId(slice.src, slice.run), {
+      wanted.set(runId(slice), {
         path,
         run: slice.run,
         frames: slice.frames,

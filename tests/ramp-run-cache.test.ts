@@ -21,10 +21,7 @@ import { createReviewService } from "../src/server/projects/review";
 import { createProjectStore } from "../src/server/projects/store";
 import { RECONNECT_MS } from "../src/shared/eventStream";
 import { placedMedia } from "../src/shared/timeline/placedMedia";
-import {
-  documentRampRuns,
-  runBuildFrames,
-} from "../src/shared/timeline/rampRuns";
+import { documentRampRuns } from "../src/shared/timeline/rampRuns";
 
 const RAMP = JSON.stringify({
   version: 1,
@@ -46,7 +43,7 @@ const page = (body: string) =>
 const runOf = (mediaStart: number) =>
   documentRampRuns(placedMedia(page(clip(mediaStart)))).get("audio:snd")!;
 /** A run file for one 2 s clip. */
-const RUN_BYTES = 44 + runBuildFrames(2 * 48_000) * 4;
+const RUN_BYTES = 44 + 2 * 48_000 * 4;
 const tools = Boolean(Bun.which("ffmpeg") && Bun.which("ffprobe"));
 
 async function tone(path: string, seconds = 20) {
@@ -158,19 +155,15 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
-  "a follow-up never loops or crashes: an evicted run is not made again, and a failing ask resolves false",
+  "an evicted ramp is unavailable without queuing the same job again",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramp-run-follow-"));
     let jobs = 0;
-    let armed = async () => {};
     const media = createMediaService({
       // Smaller than any run: every unpinned run is evicted as soon as it is made.
       rampRunBytes: 1,
       removeDirectory: async (path) => {
-        if (path.includes(".media-")) {
-          jobs++;
-          await armed();
-        }
+        if (path.includes(".media-")) jobs++;
         await rm(path, { recursive: true, force: true });
       },
     });
@@ -187,27 +180,6 @@ test.skipIf(!tools)(
       await Bun.sleep(500);
       expect(jobs).toBe(1);
       expect(await runFiles(dir)).toEqual([]);
-
-      // Two asks join one job; the longer one finds the run too short and asks again, which
-      // fails because the source is gone by then. It resolves false; nothing is unhandled.
-      armed = async () => {
-        armed = async () => {};
-        await rm(join(dir, "tone.wav"));
-      };
-      const short = await media.rampRun(
-        project(dir),
-        "tone.wav",
-        run,
-        2 * 48_000,
-      );
-      const long = await media.rampRun(
-        project(dir),
-        "tone.wav",
-        run,
-        12 * 48_000,
-      );
-      expect(await long.pending).toBe(false);
-      expect(await short.pending).toBe(false);
     } finally {
       await media.dispose();
       await rm(dir, { recursive: true, force: true });
@@ -601,7 +573,7 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
-  "a covered ramp run stays immediately available while a longer extension for the same key is in flight",
+  "a shorter ramp stays immediately available while a longer edit of the same take is in flight",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramp-run-extend-"));
     const media = createMediaService();
@@ -622,6 +594,7 @@ test.skipIf(!tools)(
         run,
         12 * 48_000,
       );
+      expect(extending.key).not.toBe(first.key);
       expect(extending.available).toBe(false);
       expect(extending.pending).toBeDefined();
 
