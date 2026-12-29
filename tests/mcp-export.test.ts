@@ -1417,10 +1417,11 @@ test("agents queue other projects and cancel only the requested export", async (
       await addStarterClips(project);
       return project;
     };
-    const [alpha, beta, gamma] = await Promise.all([
+    const [alpha, beta, gamma, delta] = await Promise.all([
       create("Alpha"),
       create("Beta"),
       create("Gamma"),
+      create("Delta"),
     ]);
     const start = async (projectId: string) =>
       result(
@@ -1482,6 +1483,22 @@ test("agents queue other projects and cancel only the requested export", async (
     await writeFile(style, "body { color: red }");
     const changed = await start(gamma.id);
     await writeFile(style, "body { color: tan }");
+    // Prior renders can be inputs to a later edit, even though the project scan skips them.
+    const cover = join(delta.path, "renders", "cover.svg");
+    const art = (color: string) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="${color}"/></svg>`;
+    await mkdir(join(delta.path, "renders"), { recursive: true });
+    await writeFile(cover, art("red"));
+    const page = join(delta.path, "index.html");
+    await writeFile(
+      page,
+      (await readFile(page, "utf8")).replace(
+        "</main>",
+        '<img src="renders/cover.svg" id="cover" data-track-index="3" data-start="0" data-duration="2"></main>',
+      ),
+    );
+    const changedMedia = await start(delta.id);
+    await writeFile(cover, art("tan"));
     const next = await start(beta.id);
     await cancel(first.jobId);
     for (
@@ -1490,10 +1507,12 @@ test("agents queue other projects and cancel only the requested export", async (
       i++
     )
       await Bun.sleep(10);
-    const stale = await status(changed.jobId);
-    expect(stale.status).toBe("failed");
-    expect(stale.error).toContain("changed while its export was queued");
-    expect(await Bun.file(changed.outputPath).exists()).toBe(false);
+    for (const job of [changed, changedMedia]) {
+      const stale = await status(job.jobId);
+      expect(stale.status).toBe("failed");
+      expect(stale.error).toContain("changed while its export was queued");
+      expect(await Bun.file(job.outputPath).exists()).toBe(false);
+    }
     expect((await status(next.jobId)).stage).not.toBe("Queued");
     expect((await status(next.jobId)).status).toBe("rendering");
     await cancel(next.jobId);

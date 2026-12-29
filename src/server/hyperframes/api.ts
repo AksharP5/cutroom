@@ -265,6 +265,49 @@ const ignored = new Set([
 const EXPIRED_EXPORT =
   "No export job has this ID. Finished jobs are kept for five minutes, but the files stay: export_list gives their paths, and audio_loudness measures one by path.";
 
+function includeTimelineMedia(
+  paths: Set<string>,
+  composition: string,
+  html: string,
+) {
+  const add = (path: string | null) => {
+    if (
+      path &&
+      !path.startsWith("../") &&
+      !path.includes("\0") &&
+      isMediaItem(path)
+    )
+      paths.add(path);
+  };
+  for (const src of mediaSources(html, compositionScope(composition), {
+    images: true,
+  })) {
+    add(localMediaPath(composition, src));
+    if (
+      composition.includes("/") &&
+      !src.startsWith("../") &&
+      !src.startsWith("/")
+    )
+      add(localMediaPath("index.html", src));
+  }
+}
+
+async function projectFileVersions(project: Project, versioned: Set<string>) {
+  return Object.fromEntries(
+    await Promise.all(
+      [...versioned].map(async (path) => {
+        const file = await projectPath(project, path)
+          .then((absolute) => editorFile(path, absolute))
+          .catch((error: unknown) => {
+            if (unavailableProjectFile(error)) return null;
+            throw error;
+          });
+        return [path, file?.info.isFile() ? file.version : null];
+      }),
+    ),
+  );
+}
+
 function scheduleFileSettle(_path: string, read: () => Promise<void>) {
   const timer = setTimeout(() => void read(), 60);
   return () => clearTimeout(timer);
@@ -804,11 +847,19 @@ export function createHyperframesApi(
       throw new Error(
         "Could not verify the queued export's files. Check the project and export again.",
       );
+    // A timeline can use media the project walk skips, including links and prior renders.
+    const media = new Set<string>();
+    for (const path of await playedCompositions(project.path, composition)) {
+      const page =
+        path === composition ? source : await readSource(project, path);
+      includeTimelineMedia(media, path, page.content);
+    }
     return JSON.stringify([
       source.version,
       document.timelines[composition],
       trackMixStamp(document),
       dependencies,
+      await projectFileVersions(project, media),
     ]);
   });
   const renders = createRenderWorkers({
@@ -3634,49 +3685,9 @@ export function createHyperframesApi(
       );
       // A directory symlink can be absent from Studio's walk even though its media still
       // resolves. Version the timeline's references without adding duplicate Media items.
-      if (source)
-        for (const src of mediaSources(
-          source.content,
-          compositionScope(composition),
-          { images: true },
-        )) {
-          const path = localMediaPath(composition, src);
-          if (
-            path &&
-            !path.startsWith("../") &&
-            !path.includes("\0") &&
-            isMediaItem(path)
-          )
-            versioned.add(path);
-          if (
-            composition.includes("/") &&
-            !src.startsWith("../") &&
-            !src.startsWith("/")
-          ) {
-            const root = localMediaPath("index.html", src);
-            if (
-              root &&
-              !root.startsWith("../") &&
-              !root.includes("\0") &&
-              isMediaItem(root)
-            )
-              versioned.add(root);
-          }
-        }
+      if (source) includeTimelineMedia(versioned, composition, source.content);
     }
-    const fileVersions = Object.fromEntries(
-      await Promise.all(
-        [...versioned].map(async (path) => {
-          const file = await projectPath(project, path)
-            .then((absolute) => editorFile(path, absolute))
-            .catch((error: unknown) => {
-              if (unavailableProjectFile(error)) return null;
-              throw error;
-            });
-          return [path, file?.info.isFile() ? file.version : null];
-        }),
-      ),
-    );
+    const fileVersions = await projectFileVersions(project, versioned);
     c.res = c.json({ ...listing, files, fileVersions });
   });
   api.get("/render/:jobId/download", async (c, next) => {
