@@ -6,6 +6,7 @@ import {
   EDIT_SUMMARY_HEADER,
   TimelineViewSchema,
 } from "../src/shared/timeline/schema";
+import { ReviewChangesSchema } from "../src/shared/timeline/reviewChanges";
 import { createReviewService } from "../src/server/projects/review";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
@@ -939,6 +940,24 @@ test("non-adjacent ripple deletes record every post-ripple cut frame, and swap o
     ]);
     expect(afterTwoCuts.agentChanges).not.toContain("x");
     expect(afterTwoCuts.agentChanges).not.toContain("f");
+
+    const reviewStops = async () => {
+      const response = await fixture.request(
+        `${path}/timeline/changes`,
+        "POST",
+        {
+          view: "review",
+        },
+      );
+      return ReviewChangesSchema.parse(await response.json()).changes.map(
+        ({ frames }) => frames,
+      );
+    };
+    expect(await reviewStops()).toEqual([[150, 300]]);
+    // Clearing one member must leave both stops available on the shared row.
+    const { clipEdits } = await review.clipChanges(project, "index.html");
+    await review.acceptChanges(project, clipEdits[0]!.id);
+    expect(await reviewStops()).toEqual([[150, 300]]);
 
     await review.acceptChanges(project);
 
