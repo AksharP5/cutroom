@@ -134,7 +134,14 @@ function sourceMap(piece: Piece, samples: Segment["samples"]): SourceMap {
     RAMP_STEP / AUDIO_SAMPLE_RATE,
     steps + 1,
   );
-  return { kind: "table", positions: times.map(samplesOf) };
+  const positions = times.map(samplesOf);
+  // A cut can fall between two clock ticks. End the final interval on the
+  // cut itself so a rising speed never interpolates into deleted audio.
+  if ((samples.end - samples.start) % RAMP_STEP)
+    positions[steps] = samplesOf(
+      sourceAt(line, fraction(BigInt(samples.end), BigInt(AUDIO_SAMPLE_RATE))),
+    );
+  return { kind: "table", positions };
 }
 
 type Knot = { t: number; v: number };

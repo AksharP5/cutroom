@@ -209,6 +209,16 @@ test("linked audio in J and L cuts keeps its own window and its picture's sync",
   expect(heard(sb, 144_000)).toBe(10 * 48_000);
 });
 
+test("a ramp ending between table entries stops at the last kept sample", () => {
+  const html = page(
+    "30",
+    `<audio id="talk" src="talk.wav" data-start="0" data-duration="${1 / 30}" data-media-start="1" data-track-index="1" data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":0.5},{"t":${1 / 30},"v":2}]}]}'></audio>`,
+  );
+  const talk = segment(plan(edited(html, []).timeline), "talk");
+  // At 30 fps this one-frame ramp from 0.5× to 2× covers 1,731 source samples.
+  expect(heard(talk, talk.samples.end)).toBe(49_731);
+});
+
 test("a ramp cut in two reads the same source on both sides of the cut", () => {
   const ramp = `<audio id="talk" src="talk.wav" data-start="0" data-duration="6" data-media-start="2" data-track-index="1" data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":0.5},{"t":6,"v":2}]}]}'></audio>`;
   const html = page("30", ramp);
