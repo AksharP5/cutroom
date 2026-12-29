@@ -115,9 +115,20 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(first.status).toBe(202);
       expect(first.headers.get("cache-control")).toBe("no-store");
       const pending = PendingSchema.parse(await first.json());
-      const duplicate = await fixture.request(peaksUrl);
-      expect(PendingSchema.parse(await duplicate.json()).key).toBe(pending.key);
-      const peaks = await ready(() => fixture.request(peaksUrl));
+      const probe = await ready(() =>
+        fixture.request(`${base}/probe?path=sample.mkv`),
+      );
+      expect(probe.status).toBe(200);
+      expect(probe.headers.get("etag")).toBe(`"${pending.key}"`);
+      const building = await fixture.request(peaksUrl);
+      expect(building.status).toBe(202);
+      const { key } = PendingSchema.parse(await building.json());
+      const peaks = await ready(async () => {
+        const duplicate = await fixture.request(peaksUrl);
+        if (duplicate.status === 202)
+          expect(PendingSchema.parse(await duplicate.json()).key).toBe(key);
+        return duplicate;
+      });
       expect(peaks.status).toBe(200);
       expect(peaks.headers.get("content-type")).toBe(
         "application/octet-stream",
@@ -130,6 +141,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(bytes.readUInt32LE(36)).toBe(2050);
       expect(bytes.length).toBeLessThan(12000);
       const etag = peaks.headers.get("etag")!;
+      expect(etag).toBe(`"${key}"`);
       expect(
         (
           await fixture.app.request(`/api/cutroom${peaksUrl}`, {
