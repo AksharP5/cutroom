@@ -264,8 +264,23 @@ test("scrub audio does not spin or leak unhandled rejections when AudioContext.r
     expect(resumeCalls).toBe(1);
     expect(rejections.errors).toEqual([]);
 
-    // Next gesture retries resume and succeeds once allowed.
+    // A step retries resume. A newer seek must cancel the step before it can sound.
     shouldReject = false;
+    transport.step(1);
+    transport.seek(120);
+    await flush();
+    expect(posted).not.toContainEqual(
+      expect.objectContaining({ type: "frame" }),
+    );
+    transport.step(1);
+    expect(posted).toContainEqual({
+      type: "frame",
+      position: 121 * 1600,
+      length: 1600,
+    });
+    transport.seek(0);
+    expect(posted.at(-1)).toEqual({ type: "stop" });
+
     transport.dispatch({ type: "shuttle", dir: "forward", fast: true });
     await flush();
 

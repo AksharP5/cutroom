@@ -66,8 +66,14 @@ export function startScrubAudio(canScrubTimeline: () => boolean) {
   let sounding: "shuttle" | "drag" | null = null;
   /** The pointer's last frame in a drag, in output samples, and its speed in samples per sample. */
   let drag: { position: number; at: number; velocity: number } | null = null;
-  /** A frame step waiting for the context to start. */
-  let step: { position: number; length: number; at: number } | null = null;
+  /** The latest step can be interrupted while the context starts or while the frame sounds. */
+  let step: {
+    command: number;
+    sent: boolean;
+    position: number;
+    length: number;
+    at: number;
+  } | null = null;
   let suspend = 0;
   let resuming: Promise<void> | null = null;
   let parked = 0;
@@ -282,11 +288,16 @@ export function startScrubAudio(canScrubTimeline: () => boolean) {
     return null;
   }
 
+  function cancelStep() {
+    if (step?.sent) post({ type: "stop" });
+    step = null;
+  }
+
   function sync() {
     const { player: transport } = active();
     // A drag or step still moves the picture. Never replay its sound later.
     if (transport === timeline && !canScrubTimeline()) {
-      step = null;
+      cancelStep();
       return quiet();
     }
     const { state, frame, fps, muted, volume } = transport.use.getState();
@@ -298,12 +309,17 @@ export function startScrubAudio(canScrubTimeline: () => boolean) {
     const scrubbing = useWorkspace.getState().audioScrubbing && !muted;
     const samplesPerFrame = (SAMPLE_RATE * fps.den) / fps.num;
     const position = frame * samplesPerFrame;
-    // A step the context was not ready for plays if it is still recent.
-    if (step && (!scrubbing || performance.now() - step.at > 250)) step = null;
-    if (step && ready()) {
+    if (
+      step &&
+      (!scrubbing ||
+        step.command !== transport.commandId ||
+        (!step.sent && performance.now() - step.at > 250))
+    )
+      cancelStep();
+    if (step && !step.sent && ready()) {
       hold(step.position);
       post({ type: "frame", position: step.position, length: step.length });
-      step = null;
+      step.sent = true;
     }
     const shuttle = state.kind === "shuttle" && !muted;
     const dragging = state.kind === "scrubbing" && scrubbing;
@@ -396,6 +412,8 @@ export function startScrubAudio(canScrubTimeline: () => boolean) {
         const samplesPerFrame = (SAMPLE_RATE * now.fps.den) / now.fps.num;
         const first = Math.round(now.frame * samplesPerFrame);
         step = {
+          command: transport.commandId,
+          sent: false,
           position: first,
           length: Math.round((now.frame + 1) * samplesPerFrame) - first,
           at: performance.now(),
@@ -418,7 +436,7 @@ export function startScrubAudio(canScrubTimeline: () => boolean) {
     useSource.subscribe((now, before) => {
       if (now.file === before.file && now.shown === before.shown) return;
       quiet();
-      step = null;
+      cancelStep();
       sync();
     }),
   ];
