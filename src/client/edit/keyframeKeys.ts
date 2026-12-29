@@ -11,6 +11,7 @@ import {
   keyframeShift,
   moveKeyframes,
   pickKeyframes,
+  removeKeyframes,
 } from "../timeline/keyframeGroup";
 import { keyframeKey } from "../timeline/selection";
 import type { KeyframeKey } from "../timeline/selection";
@@ -125,10 +126,5 @@ export const deleteKeyframes = (
   keys: ReadonlySet<KeyframeKey>,
 ) =>
   void editTimeline(projectId, { name: `Delete ${count(keys)}` }, () =>
-    pickKeyframes(clip, keys).map(({ property, frame }) => ({
-      type: "removeKeyframe",
-      clipId: clip.id,
-      property,
-      frame,
-    })),
+    removeKeyframes(clip.id, pickKeyframes(clip, keys)),
   );

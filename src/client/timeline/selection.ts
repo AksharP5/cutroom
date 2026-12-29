@@ -33,6 +33,8 @@ export interface Selection {
   scene?: FrameRange & { clips: readonly Clip[] };
   /** Keyframes of one selected clip, which Delete, copy, paste and nudge act on instead of it. */
   keyframes?: { clip: string; keys: ReadonlySet<KeyframeKey> };
+  /** Delete must not fall through to these marks if another edit removed the selected keys. */
+  protectedRange?: Timeline["range"];
   /**
    * An element inside the one selected graphic, or one outside every clip under `NO_CLIP`, which
    * the inspector and the picture show instead. `built` says a script made what was pressed in it.
@@ -172,6 +174,12 @@ export function gapSelection(
   return gap ? { ids: new Set(), anchor: null, gap: { track, ...gap } } : null;
 }
 export const emptySelection: Selection = { ids: new Set(), anchor: null };
+
+export function lostKeyframes({ range }: Timeline): Selection {
+  return range.in !== null && range.out !== null
+    ? { ...emptySelection, protectedRange: range }
+    : emptySelection;
+}
 
 /**
  * Where each gap starts on unlocked tracks with auto-select on, in order: the empty time before a
@@ -397,7 +405,12 @@ export function pruneSelection(
   timeline: Timeline,
   current: Selection,
 ): Selection {
-  const { gap, editPoint } = current;
+  const { gap, editPoint, protectedRange } = current;
+  if (protectedRange)
+    return protectedRange.in === timeline.range.in &&
+      protectedRange.out === timeline.range.out
+      ? current
+      : emptySelection;
   if (editPoint) {
     const sides = clipsAtEditPoint(timeline, editPoint);
     const track = sides?.from?.track ?? sides?.to?.track;
@@ -449,19 +462,23 @@ export function pruneSelection(
       .map((clip) => clip.id),
   );
   const { keyframes, part } = current;
-  const tracks =
-    keyframes &&
-    ids.has(keyframes.clip) &&
-    timeline.clips.find(({ id }) => id === keyframes.clip)?.keyframes;
-  const keys = new Set(
-    tracks
-      ? KEYFRAME_PROPERTIES.flatMap((property) =>
-          (tracks[property] ?? [])
-            .map(({ frame }) => keyframeKey(property, frame))
-            .filter((key) => keyframes.keys.has(key)),
-        )
-      : [],
-  );
+  if (keyframes && !ids.has(keyframes.clip)) return lostKeyframes(timeline);
+  const clip =
+    keyframes && timeline.clips.find(({ id }) => id === keyframes.clip);
+  const keys = new Set<KeyframeKey>();
+  if (clip && clip.keyframes) {
+    let trimmed = false;
+    for (const property of KEYFRAME_PROPERTIES) {
+      for (const { frame } of clip.keyframes[property] ?? []) {
+        const key = keyframeKey(property, frame);
+        if (!keyframes.keys.has(key)) continue;
+        if (frame >= 0 && frame < clip.duration) keys.add(key);
+        else trimmed = true;
+      }
+    }
+    // Delete must not fall through to the clip when a trim hid the whole selection.
+    if (trimmed && !keys.size) return lostKeyframes(timeline);
+  }
   if (
     ids.size === current.ids.size &&
     keys.size === (keyframes?.keys.size ?? 0)

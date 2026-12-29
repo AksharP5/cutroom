@@ -1,5 +1,10 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
+import { join } from "node:path";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
+import type { CommandInput } from "../src/shared/timeline/schema";
+import { emptySelection } from "../src/client/timeline/selection";
+import { createTimelineRoutes } from "../src/server/timeline/routes";
+import { projectFixture } from "./project-fixture";
 import { parseComposition } from "../src/server/timeline/composition";
 
 const g = globalThis as Record<string, unknown>;
@@ -24,8 +29,15 @@ g.matchMedia = () => ({
   removeEventListener() {},
 });
 
-const { humanReason, openTimeline, readOutsideEdit, refreshTimeline } =
-  await import("../src/client/edit/timeline");
+const {
+  humanReason,
+  loadTimeline,
+  openTimeline,
+  readOutsideEdit,
+  refreshTimeline,
+  useTimeline,
+} = await import("../src/client/edit/timeline");
+const { selectKeyframes } = await import("../src/client/edit/keyframeKeys");
 
 /** Opens a timeline whose reads stay in flight until the editor closes. */
 function editor() {
@@ -139,6 +151,69 @@ test("an outside edit's preview still reads when no file event follows", async (
     expect(tab.reads()).toBe(1);
   } finally {
     tab.close();
+  }
+});
+
+test("a refresh cannot retarget Delete from a key to its replacement or parent clip", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  const closing = new AbortController();
+  const fetches = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      (path: RequestInfo | URL, init?: RequestInit) =>
+        Promise.resolve(fixture.app.request(String(path), init)),
+      { preconnect: fetch.preconnect },
+    ),
+  );
+  try {
+    const { id, path } = await fixture.store.create({ name: "Keys" });
+    await Bun.write(
+      join(path, "index.html"),
+      `<main data-composition-id="main" data-duration="4" data-fps="30"><div id="logo" data-start="0" data-duration="2" data-track-index="0" data-cutroom-keyframes="scale 0 1 1, 0.333333 2 2, 0.666667 2 2"></div></main>`,
+    );
+    openTimeline(id, closing.signal);
+    await loadTimeline(id, closing.signal);
+    const refresh = async (command: CommandInput) => {
+      const result = await fixture.request(`/projects/${id}/commands`, "POST", {
+        expectedRevision: useTimeline.getState().view!.revision,
+        commands: [command],
+      });
+      expect(result.status).toBe(200);
+      await loadTimeline(id, closing.signal);
+    };
+    selectKeyframes("logo", ["scale:10"]);
+    const picked = useTimeline.getState().selection;
+    const remove = {
+      type: "removeKeyframe",
+      clipId: "logo",
+      property: "scale",
+    } as const;
+    await refresh({ ...remove, frame: 0 });
+    expect(useTimeline.getState().selection).toBe(picked);
+
+    // A different point with the same value now sits at 10.
+    await refresh({ type: "trim", clipId: "logo", edge: "start", to: 10 });
+    expect(useTimeline.getState().selection).toEqual(emptySelection);
+    selectKeyframes("logo", ["scale:10"]);
+    await refresh({ ...remove, frame: 10 });
+    expect(useTimeline.getState().selection).toEqual(emptySelection);
+
+    // Locking the key's track must not redirect Delete to another track.
+    const range = { in: 4, out: 10 };
+    await refresh({ type: "setRange", ...range });
+    selectKeyframes("logo", ["scale:0"]);
+    await refresh({ type: "setTrack", index: 0, locked: true });
+    expect(useTimeline.getState().selection).toEqual({
+      ...emptySelection,
+      protectedRange: range,
+    });
+  } finally {
+    closing.abort();
+    fetches.mockRestore();
+    await fixture.close();
   }
 });
 

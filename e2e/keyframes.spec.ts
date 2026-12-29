@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { ExportJobSchema } from "../src/shared/export";
 import { expect, test } from "./fixtures";
 import {
@@ -643,6 +644,95 @@ test("a clip opens to rows of keyframes that select, move, copy and delete toget
         .toEqual({ clips: 1, position: [0, 30, 50], opacity: [0, 35, 55] });
   }
   await expect.poll(saved).toEqual(before);
+});
+
+async function concurrentKeys(page: Page, request: APIRequestContext) {
+  const project = await createPositionProject(
+    request,
+    { name: "Concurrent keyframes", width: 640, height: 360, duration: 2 },
+    box.replace(
+      'data-track-index="0"',
+      'data-track-index="0" data-cutroom-keyframes="position 0 0 0, 0.333333 100 0, 0.666667 200 0"',
+    ),
+  );
+  await page.goto(`/#project/${project.id}`);
+  await page.getByRole("button", { name: "Keyframes", exact: true }).click();
+  const first = page.locator('[data-row-keyframe="position:10"]');
+  const second = page.locator('[data-row-keyframe="position:20"]');
+  const remove = async (frame: number) => {
+    const base = `/api/cutroom/projects/${project.id}`;
+    const { revision } = z
+      .object({ revision: z.string() })
+      .parse(await (await request.get(`${base}/timeline`)).json());
+    const changed = await request.post(`${base}/commands`, {
+      data: {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "removeKeyframe",
+            clipId: "box",
+            property: "position",
+            frame,
+          },
+        ],
+      },
+    });
+    expect(changed.ok()).toBe(true);
+  };
+  return {
+    first,
+    second,
+    remove,
+    read: () => readTimeline(request, project.id),
+  };
+}
+
+test("a keyframe menu cannot bring back a key another editor removed", async ({
+  page,
+  request,
+}) => {
+  const { first, second, remove, read } = await concurrentKeys(page, request);
+  await first.click();
+  await second.click({ modifiers: ["Shift"] });
+  await expect(page.locator(".tl-keyframe.selected")).toHaveCount(2);
+  await first.click({ button: "right" });
+  const ease = page.getByRole("menuitemradio", { name: "Ease out" });
+  await expect(ease).toBeVisible();
+  await remove(20);
+  await expect(second).toHaveCount(0);
+  const before = await read();
+  await ease.click();
+  await expect(page.locator(".toast span")).toHaveText(
+    "An agent changed those clips first.",
+  );
+  expect(await read()).toEqual(before);
+});
+
+test("Delete cannot take the marked range when an agent removes the last selected key", async ({
+  page,
+  request,
+}) => {
+  const { first, remove, read } = await concurrentKeys(page, request);
+  await seekFrame(page, 4);
+  await page.keyboard.press("i");
+  await seekFrame(page, 9);
+  await page.keyboard.press("o");
+  await expect
+    .poll(async () => (await read()).range)
+    .toEqual({ in: 4, out: 10 });
+  await first.click();
+  await expect(page.locator(".tl-keyframe.selected")).toHaveCount(1);
+  await remove(10);
+  await expect(first).toHaveCount(0);
+  const before = await read();
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".toast span")).toContainText(
+    "Press Esc to edit the marked range",
+  );
+  expect(await read()).toEqual(before);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Delete");
+  await expect.poll(async () => (await read()).clips[0]?.duration).toBe(54);
 });
 
 test("the selected clip's path shows on the picture, and dragging one of its points moves that keyframe in one undo step", async ({

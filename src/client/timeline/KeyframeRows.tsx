@@ -10,15 +10,16 @@ import type {
 import { tracksOf } from "../../shared/timeline/keyframes";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { openContextMenu } from "../components/ContextMenu";
-import {
-  deleteKeyframes,
-  selectKeyframes,
-  shiftKeyframesBy,
-} from "../edit/keyframeKeys";
+import { selectKeyframes, shiftKeyframesBy } from "../edit/keyframeKeys";
 import { useTimeline } from "../edit/timeline";
 import { KeyframeCurve } from "./KeyframeCurve";
 import { DRAG_PX, EASES } from "./KeyframeMarks";
-import { keyframeShift, keysOf, pickKeyframes } from "./keyframeGroup";
+import {
+  keyframeShift,
+  keysOf,
+  pickKeyframes,
+  removeKeyframes,
+} from "./keyframeGroup";
 import { spanBox } from "./math";
 import type { FrameRange } from "./math";
 import { keyframeKey } from "./selection";
@@ -315,7 +316,13 @@ export const KeyframeRows = memo(function KeyframeRows({
             "separator" as const,
             {
               label: picked.size === 1 ? "Delete keyframe" : "Delete keyframes",
-              run: () => deleteKeyframes(projectId, clip, picked),
+              run: () =>
+                onEdit(
+                  picked.size === 1
+                    ? "Delete keyframe"
+                    : `Delete ${picked.size} keyframes`,
+                  removeKeyframes(clip.id, keyframes),
+                ),
             },
           ],
           event.currentTarget,
