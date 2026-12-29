@@ -272,6 +272,7 @@ function mountLaneHarness(init: HarnessOptions): MountedHarness {
     state: () => ({
       ppf,
       fit: ppf,
+      scrollLeft: scrollX,
       frames: { from: scrollX / ppf, to: (scrollX + 2000) / ppf },
       rows: { from: scrollY, to: scrollY + 600 },
     }),
@@ -577,6 +578,31 @@ function referenceTransitionCut(
     )
     .find((edge) => Math.abs(edge - frame) * ppf <= 8);
 }
+
+test("a press on a cut hits the incoming clip after a fractional zoom and pan", () => {
+  const timeline = normalizeTimeline({
+    fps: FPS,
+    duration: 180_000,
+    tracks: [makeTrack(0, "video")],
+    clips: [
+      makeClip("before", 0, 79_940, 60),
+      makeClip("after", 0, 80_000, 60),
+    ],
+    markers: [],
+    range: { in: null, out: null },
+  });
+  // The cut is at 1755px. Converting the scroll to frames and back loses part of a pixel.
+  const harness = mountLaneHarness({ timeline, ppf: 0.0219375, scrollX: 1442 });
+  const hit = (clientX: number) =>
+    harness
+      .getGestures()
+      .hitAt({ target: harness.lanes, clientX, clientY: 78 }, false)?.clip.id;
+  expect(hit(412)).toBe("before");
+  expect(hit(413)).toBe("after");
+  harness.setScroll(1441.5, 0);
+  expect(hit(413)).toBe("before");
+  expect(hit(413.5)).toBe("after");
+});
 
 describe("lanes return-slide hit-testing parity", () => {
   test("matches speed, mix, body, seam, and empty-lane hits across 1,000 clips with 500 sliding", () => {
