@@ -3804,14 +3804,26 @@ function run(
   }
 }
 
-/** The clip plays the same stretch of its source, wherever it sits on the timeline. */
-const sameSourceSpan = (a: Clip, b: Clip) =>
-  a.duration === b.duration &&
-  a.mediaStart === b.mediaStart &&
-  a.playbackRate === b.playbackRate &&
-  a.automation === b.automation &&
-  a.sourceDuration === b.sourceDuration &&
-  a.versionSilent === b.versionSilent;
+/** An unchanged span stays playable. A loop may also change length if it still has source to repeat. */
+function keepsPlayableSource(a: Clip, b: Clip, fps: Fps) {
+  if (
+    a.mediaStart !== b.mediaStart ||
+    a.playbackRate !== b.playbackRate ||
+    a.sourceDuration !== b.sourceDuration ||
+    a.versionSilent !== b.versionSilent
+  )
+    return false;
+  if (a.duration === b.duration && a.automation === b.automation) return true;
+  if (!a.loop || !b.loop || a.src !== b.src) return false;
+  // Volume points and fades share automation with speed ramps. Only speed changes the source timing.
+  if (
+    a.automation !== b.automation &&
+    JSON.stringify(readClipSource(a).lane) !==
+      JSON.stringify(readClipSource(b).lane)
+  )
+    return false;
+  return b.duration + framesAfterOut(b, fps) > 0;
+}
 
 /** Validates the result of a command and settles derived state: references, duration, and order. */
 /** Why a clip cannot take a scene, or null when it can. */
@@ -3951,8 +3963,7 @@ function validateChangedClip(
     clip.sourceDuration !== null &&
     clip.mediaStart !== null &&
     !clip.versionSilent &&
-    // A ripple shifts every clip after the edit; sliding a clip slides its source with it.
-    !(old && sameSourceSpan(old, clip));
+    !(old && keepsPlayableSource(old, clip, fps));
   const needsLockCheck =
     locked.has(clip.track) || (old !== undefined && locked.has(old.track));
   if (!placementChanged) {

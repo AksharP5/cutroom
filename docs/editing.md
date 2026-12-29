@@ -665,7 +665,9 @@ Script checks the waveform before offering pauses in a recording you can hear. I
 
 Script shows repeated words in a loop, including those in a partial last pass. If the recording's length is unknown or its loops could add over 200,000 words, Script shows just the first pass of the affected clips and says so.
 
-Changing where the recording starts changes what repeats. Script refuses a Cut, Restore or Tighten that would change a loop. Use a separate timeline clip for each repeat to edit the words.
+Moving the start of a loop changes what repeats. Script refuses a Cut, Restore or Tighten that would change the repeated speech. Use a separate timeline clip for each repeat to edit the words.
+
+A looping background track can get shorter with the dialogue and keep playing from its original In point. Drag its right edge to change the length, or add volume points to adjust the mix.
 
 Some clips can't be cut in two, such as a framed video the page animates. Tighten leaves the pauses under one as they are, shortens the rest and says how many it left: "Left 3 pauses as they were, because Card can't be cut there." The button's count includes them. A pause that goes also moves everything after it. When that moves a clip whose animation keeps its old time, Script says so after a cut, a restore or a tighten.
 
