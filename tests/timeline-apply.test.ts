@@ -559,6 +559,57 @@ test("Q and W trim to the playhead and ripple the rest of the edit", () => {
   ).toEqual({ talk: [0, 30, 60], next: [0, 90, 60], title: [1, 45, 30] });
 });
 
+test("a ripple and a trim can shorten and extend a looping bed from its original In", () => {
+  const bed = clip("bed", 0, 0, 60, {
+    kind: "audio",
+    hasAudio: true,
+    src: "bed.wav",
+    mediaStart: 0.1,
+    sourceDuration: 0.5,
+    loop: true,
+    fadeOut: 30,
+  });
+  const state = timeline([bed]);
+  const volume = [{ frame: 17, gain: 0.5 }];
+  const quieter = run(state, {
+    type: "setClip",
+    clipId: "bed",
+    automation: { volume },
+  });
+  expect(volumePoints(quieter.clips[0]!.automation, state.fps)).toEqual(volume);
+
+  const shorter = run(state, {
+    type: "removeRanges",
+    ranges: [{ from: 33, to: 60 }],
+    ripple: true,
+  });
+  expect(shorter.clips).toMatchObject([
+    { id: "bed", mediaStart: 0.1, duration: 33, loop: true },
+  ]);
+  expect(volumePoints(shorter.clips[0]!.automation, state.fps)).toContainEqual({
+    frame: 60,
+    gain: 0,
+  });
+  const extend = { type: "trim", clipId: "bed", edge: "end", to: 75 } as const;
+  expect(run(shorter, extend).clips).toEqual([
+    { ...shorter.clips[0], duration: 75 },
+  ]);
+
+  const pastEnd = "past the end of its source media";
+  expect(() => run(state, { type: "split", at: 3 })).toThrow(pastEnd);
+  expect(() =>
+    run(state, { type: "trim", clipId: "bed", edge: "start", to: 3 }),
+  ).toThrow(pastEnd);
+  expect(() => run(timeline([{ ...bed, mediaStart: 0.5 }]), extend)).toThrow(
+    pastEnd,
+  );
+  const linked = timeline([
+    clip("picture", 0, 0, 60, { sourceDuration: 2, link: "pair" }),
+    { ...bed, track: 1, link: "pair" },
+  ]);
+  expect(() => run(linked, extend)).toThrow("Clip picture would run past");
+});
+
 test("a trim past an overwritten sound partner names the sound, not the picture", () => {
   const overwritten = run(
     timeline([
