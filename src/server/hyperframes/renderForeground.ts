@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { ExportStageSchema } from "../../shared/export.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
+import { framesPerBrowser } from "./exportMemory.ts";
 import {
   createOverlayCacheBatch,
   overlayCache,
@@ -27,6 +28,7 @@ const Event = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("overlay-fallback"),
     index: z.int().nonnegative(),
+    video: z.boolean(),
   }),
   z.object({
     type: z.literal("overlay-error"),
@@ -151,6 +153,53 @@ async function renderForegroundFallback(input: {
 }
 
 /**
+ * Draws the longest scenes first, as many at once as `browsers` allows. Each gets browsers for its
+ * share of the frames left, so a long scene is not still drawing alone in one when the rest are done.
+ * Starting a browser takes about as long as drawing a short scene, so no scene takes a second one
+ * that would keep the last of them waiting.
+ */
+export async function shareBrowsers<T extends { frames: number }>(
+  scenes: readonly T[],
+  browsers: number,
+  signal: AbortSignal,
+  draw: (scene: T, browsers: number, signal: AbortSignal) => Promise<void>,
+) {
+  const stop = new AbortController();
+  const either = AbortSignal.any([signal, stop.signal]);
+  const drawing = new Set<Promise<void>>();
+  let free = browsers;
+  let left = scenes.reduce((sum, { frames }) => sum + frames, 0);
+  let waiting = scenes.length;
+  try {
+    for (const scene of scenes.toSorted((a, b) => b.frames - a.frames)) {
+      waiting--;
+      const share = Math.max(
+        1,
+        Math.min(
+          waiting < free ? free - waiting : browsers,
+          Math.round((browsers * scene.frames) / left),
+          Math.ceil(scene.frames / framesPerBrowser),
+        ),
+      );
+      left -= scene.frames;
+      while (free < share) await Promise.race(drawing);
+      either.throwIfAborted();
+      free -= share;
+      const task = draw(scene, share, either).then(() => {
+        free += share;
+        drawing.delete(task);
+      });
+      drawing.add(task);
+    }
+    await Promise.all(drawing);
+  } catch (error) {
+    stop.abort();
+    await Promise.allSettled(drawing);
+    throw error;
+  }
+}
+
+/**
  * Captures all uncached transparent overlays for an export in one isolated worker process
  * with a shared Chromium browser and asset server, while restoring hits from cache up front
  * and saving each newly rendered overlay to cache as soon as it finishes.
@@ -161,6 +210,8 @@ export async function renderForegroundBatch(input: {
   fps: Fps;
   cache: boolean;
   browsers: number;
+  /** Browsers that draw scenes without video at once, shared between the scenes. */
+  sceneBrowsers: number;
   scratchDir: string;
   signal: AbortSignal;
   spans: ForegroundSpanInput[];
@@ -242,7 +293,7 @@ export async function renderForegroundBatch(input: {
   const child = spawnOverlayWorker(browsers, signal);
   let error: string | undefined;
   let overlayError: { overlay: string; message: string } | undefined;
-  const fallbackIndices: number[] = [];
+  const scenes: { index: number; video: boolean }[] = [];
   const exited = new Promise<number | null>((resolve) => {
     child.on("error", (cause) => {
       error ??= cause.message;
@@ -307,7 +358,7 @@ export async function renderForegroundBatch(input: {
           input.onOverlayDone?.(event.index, done);
         }
       } else if (event.type === "overlay-fallback") {
-        fallbackIndices.push(event.index);
+        scenes.push({ index: event.index, video: event.video });
       } else if (event.type === "overlay-error") {
         overlayError = { overlay: event.overlay, message: event.message };
       } else if (event.type === "error") {
@@ -336,8 +387,7 @@ export async function renderForegroundBatch(input: {
     );
   }
 
-  for (const index of fallbackIndices) {
-    signal.throwIfAborted();
+  const draw = async (index: number, browsers: number, signal: AbortSignal) => {
     const entry = uncachedByIndex.get(index)!;
     await renderForegroundFallback({
       projectDir,
@@ -360,7 +410,19 @@ export async function renderForegroundBatch(input: {
     };
     results[index] = done;
     input.onOverlayDone?.(index, done);
-  }
+  };
+  await shareBrowsers(
+    scenes.flatMap(({ index, video }) => {
+      const { start, end } = spans[index]!;
+      return video ? [] : [{ index, frames: end - start }];
+    }),
+    input.sceneBrowsers,
+    signal,
+    ({ index }, browsers, signal) => draw(index, browsers, signal),
+  );
+  // A scene with video holds its frames too, so these keep the whole budget to themselves.
+  for (const { index, video } of scenes)
+    if (video) await draw(index, browsers, signal);
 
   return results as ForegroundResult[];
 }
@@ -382,6 +444,7 @@ export async function renderForeground(
     fps: input.fps,
     cache: input.cache,
     browsers: input.browsers,
+    sceneBrowsers: input.browsers,
     scratchDir: input.scratchDir,
     signal: input.signal,
     spans: [

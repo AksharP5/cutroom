@@ -346,21 +346,32 @@ test("titles capture beside the encode only when it costs them no browsers", () 
   // A 4 s lower third wants two browsers, which fit beside the encoders.
   expect(
     planTitleCapture({ available: 12 * GiB, frames: 120, pixels }),
-  ).toEqual({ browsers: 2, overlap: true });
+  ).toMatchObject({ browsers: 2, overlap: true });
   // With room for its one browser beside a single encoder, the title captures first rather
   // than hold the encode to that encoder, unless the machine encodes one part at a time anyway.
   expect(
     planTitleCapture({ available: 5.75 * GiB, frames: 120, pixels }),
-  ).toEqual({ browsers: 1, overlap: PARALLEL_ENCODES === 1 });
+  ).toMatchObject({ browsers: 1, overlap: PARALLEL_ENCODES === 1 });
   // Short of the full reserve, one browser runs and then one encoder, never both.
-  expect(planTitleCapture({ available: 5 * GiB, frames: 120, pixels })).toEqual(
-    { browsers: 1, overlap: false },
-  );
+  expect(
+    planTitleCapture({ available: 5 * GiB, frames: 120, pixels }),
+  ).toMatchObject({ browsers: 1, overlap: false });
   // A title over most of a 3:00 cut gets more browsers first than the encoders leave room for,
   // and beside the encode nothing would hide the slower capture.
   expect(
     planTitleCapture({ available: 15.5 * GiB, frames: 5100, pixels }),
-  ).toEqual({ browsers: 5, overlap: false });
+  ).toMatchObject({ browsers: 5, overlap: false });
+});
+
+test("scenes without video draw beside each other in the memory a second footage browser needs", () => {
+  const pixels = 1080 * 1920;
+  const scenes = (available: number) =>
+    planTitleCapture({ available: available * GiB, frames: 120, pixels });
+  expect(scenes(4)).toMatchObject({ browsers: 1, sceneBrowsers: 1 });
+  expect(scenes(7)).toMatchObject({
+    browsers: 1,
+    sceneBrowsers: PARALLEL_ENCODES,
+  });
 });
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(

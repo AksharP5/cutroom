@@ -92,6 +92,8 @@ const Input = z.object({
             )
             .optional(),
           browsers: z.int().positive(),
+          /** Browsers that draw scenes without video at once, shared between the scenes. */
+          sceneBrowsers: z.int().positive(),
           /** Memory allows capturing them while the footage encodes. */
           overlap: z.boolean().default(false),
         })
@@ -219,7 +221,8 @@ function hasExternalScript(html: string): boolean {
 
 /**
  * Whether a colour adjustment grades what lies beneath it, in the entry document or any
- * recursively mounted scene, along with the videos and spans that must extract lossless frames.
+ * recursively mounted scene, along with the videos and spans that must extract lossless frames,
+ * and every document it read.
  */
 async function collectAdjustments(
   projectDir: string,
@@ -236,7 +239,9 @@ async function collectAdjustments(
     spans: [] as { start: number; end: number }[],
     all: false,
   };
+  const documents: string[] = [];
   const grades = async (html: string, scene: boolean): Promise<boolean> => {
+    documents.push(html);
     const found = adjustmentSources(html);
     let adjustment = found.adjustment;
     found.graded.videos.forEach((id) => lossless.videos.add(id));
@@ -267,7 +272,7 @@ async function collectAdjustments(
     return adjustment;
   };
   const adjustment = await grades(entryHtml, false);
-  return { adjustment, lossless };
+  return { adjustment, lossless, documents };
 }
 
 function isInsideDir(baseDir: string, candidate: string): boolean {
@@ -401,19 +406,21 @@ async function runOverlayBatch(batch: OverlayBatch) {
         for (const key of Object.keys(activeSources)) delete activeSources[key];
         Object.assign(activeSources, item.sources, { [entryPath]: item.html });
 
-        if (
-          (
-            await collectAdjustments(
-              batch.projectDir,
-              entryPath,
-              item.html,
-              item.sources,
-            )
-          ).adjustment
-        ) {
+        const { adjustment, documents } = await collectAdjustments(
+          batch.projectDir,
+          entryPath,
+          item.html,
+          item.sources,
+        );
+        const fallback = {
+          type: "overlay-fallback",
+          index: item.index,
+          video: documents.some((html) => /<video\b/i.test(html)),
+        };
+        if (adjustment || documents.some(hasVirtualTimeScript)) {
           await waitPendingEncode();
           if (emitEncodeFailure()) return;
-          send({ type: "overlay-fallback", index: item.index });
+          send(fallback);
           continue;
         }
 
@@ -445,7 +452,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
         if (needsFallback) {
           await waitPendingEncode();
           if (emitEncodeFailure()) return;
-          send({ type: "overlay-fallback", index: item.index });
+          send(fallback);
           continue;
         }
 
@@ -1028,6 +1035,7 @@ try {
       fps: input.options.fps,
       cache: !!input.frameCacheDir,
       browsers: layers!.browsers,
+      sceneBrowsers: layers!.sceneBrowsers,
       scratchDir: input.scratchDir,
       signal: AbortSignal.any([abort.signal, titlesStop.signal]),
       spans: items,
@@ -1038,7 +1046,7 @@ try {
           stage: event.stage,
           stageProgress: event.stageProgress,
           progress: 0,
-          lane: "title",
+          lane: `title-${index}`,
         });
         const stage = event.stageProgress;
         if (stage?.code === "capture" && stage.done !== undefined) {

@@ -1112,7 +1112,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
         process.stdout.write(JSON.stringify({ results, workerSpawns }));
       `;
 
-      const runOnce = async (scratchDir: string) => {
+      const runOnce = async (scratchDir: string, scenes: number) => {
         await mkdir(scratchDir, { recursive: true });
         return runNodeScript<{
           results: { path: string; start: number; reused: boolean }[];
@@ -1123,32 +1123,31 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
           fps: FPS,
           cache: false,
           browsers: 1,
+          sceneBrowsers: scenes,
           scratchDir,
-          spans: [
-            {
-              overlay: "ext-scene",
-              html: entryHtml,
-              sources: {},
-              start: 0,
-              end: 6,
-              scratchDir: join(scratchDir, "overlay-0"),
-            },
-          ],
+          spans: Array.from({ length: scenes }, (_, index) => ({
+            overlay: "ext-scene",
+            html: entryHtml,
+            sources: {},
+            start: 0,
+            end: 6,
+            scratchDir: join(scratchDir, `overlay-${index}`),
+          })),
         });
       };
 
-      const run1 = await runOnce(scratch1);
-      const run2 = await runOnce(scratch2);
+      const run1 = await runOnce(scratch1, 1);
+      const run2 = await runOnce(scratch2, 2);
 
-      // Must spawn the batch worker plus the fallback worker (did not capture on the no-virtual-time fast path).
+      // Must spawn the batch worker plus a worker for each scene (did not capture on the no-virtual-time fast path).
       expect(run1.data.workerSpawns).toBe(2);
-      expect(run2.data.workerSpawns).toBe(2);
+      expect(run2.data.workerSpawns).toBe(3);
 
       const rgba1 = await decodeRgba(run1.data.results[0]!.path, 6);
-      const rgba2 = await decodeRgba(run2.data.results[0]!.path, 6);
       const frameSize = WIDTH * HEIGHT * 4;
       expect(rgba1.length).toBe(6 * frameSize);
-      expect(rgba1.equals(rgba2)).toBe(true);
+      for (const { path } of run2.data.results)
+        expect((await decodeRgba(path, 6)).equals(rgba1)).toBe(true);
 
       // Center pixel of frame 0 vs frame 5 must reflect deterministic virtual time (green ~200, red increasing).
       const centerOffset =
@@ -1235,6 +1234,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
         fps: FPS,
         cache: false,
         browsers: 1,
+        sceneBrowsers: 1,
         scratchDir: scratch,
         spans: [
           {
