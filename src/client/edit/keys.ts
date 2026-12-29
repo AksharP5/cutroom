@@ -490,7 +490,7 @@ const removeSelection =
     ];
   };
 
-/** The selected clips, one from each linked group, since a slip takes the partners along. */
+/** The selected clips, one from each linked group, for edits that include the partners. */
 function onePerLink(clips: readonly Clip[]) {
   const links = new Set<string>();
   return clips.filter((clip) => {
@@ -1010,15 +1010,29 @@ export const editKeys = {
   clipResetRetime: {
     label: "Reset speed",
     commands: (timeline, target) => {
-      const seen = new Set<string>();
-      return resettable(selectedIn(timeline, target)).flatMap(
-        (clip): CommandInput[] => {
-          // setSpeed takes the linked partners along.
-          if (seen.has(clip.link ?? clip.id)) return [];
-          seen.add(clip.link ?? clip.id);
-          return [{ type: "setSpeed", clipId: clip.id, speed: 1 }];
-        },
-      );
+      const clips = onePerLink(resettable(selectedIn(timeline, target)));
+      const ramps = new Set<string>();
+      if (clips.length > 1)
+        for (const clip of timeline.clips)
+          if (clip.link && hasRamp(clip)) ramps.add(clip.link);
+      // Preserve ripple order. A ramp on either partner needs setSpeed.
+      const commands: CommandInput[] = [];
+      for (const clip of clips) {
+        const ramp = clip.link ? ramps.has(clip.link) : hasRamp(clip);
+        if (clips.length === 1 || ramp) {
+          commands.push({ type: "setSpeed", clipId: clip.id, speed: 1 });
+          continue;
+        }
+        const last = commands.at(-1);
+        if (last?.type === "setPlaybackRate") last.clipIds.push(clip.id);
+        else
+          commands.push({
+            type: "setPlaybackRate",
+            clipIds: [clip.id],
+            playbackRate: 1,
+          });
+      }
+      return commands;
     },
   },
   editNudgeTrimStepTrimStart: {
