@@ -26,6 +26,8 @@ import {
   type AgentCapabilities,
   type AgentEvent,
   type AgentProvider,
+  type AgentResponse,
+  type AgentTurn,
   type AgentSession,
   type AgentSessionSummary,
   type ConfigureAgentSession,
@@ -52,9 +54,21 @@ import { waitForNoteCaptures } from "../edit/noteStore";
 const sessionListSchema = z.object({
   sessions: z.array(agentSessionSummarySchema),
 });
-const acceptedSchema = agentSessionSchema;
-const sentSchema = acceptedSchema.extend({ queued: z.boolean().optional() });
+const receiptSchema = agentSessionSchema
+  .pick({ id: true })
+  .extend({ queued: z.boolean().optional() });
 const deletedSchema = z.object({ deleted: z.literal(true) });
+
+function chatAction(
+  path: string,
+  method: "POST" | "DELETE",
+  body?: AgentResponse | AgentTurn,
+) {
+  return api(path, receiptSchema, {
+    ...json(method, body),
+    headers: { Prefer: "return=minimal" },
+  });
+}
 
 function lastChatKey(projectId: string) {
   return `cutroom:chat:${projectId}`;
@@ -625,11 +639,12 @@ export function ChatPanel({
     ) => {
       if (!sessionId || !requestId)
         throw new Error("This request is no longer active.");
-      await api(
-        `/agents/sessions/${sessionId}/responses`,
-        acceptedSchema,
-        json("POST", { requestId, decision, answers, alwaysAllowCutroomEdits }),
-      );
+      await chatAction(`/agents/sessions/${sessionId}/responses`, "POST", {
+        requestId,
+        decision,
+        answers,
+        alwaysAllowCutroomEdits,
+      });
       if (alwaysAllowCutroomEdits) setAlwaysAllow(true);
     },
     [sessionId, requestId],
@@ -684,11 +699,7 @@ export function ChatPanel({
     const stopping: ChatOperation = { kind: "stop" };
     setOperation(stopping);
     try {
-      await api(
-        `/agents/sessions/${id}/interrupt`,
-        acceptedSchema,
-        json("POST"),
-      );
+      await chatAction(`/agents/sessions/${id}/interrupt`, "POST");
     } catch (error) {
       if (view.current === openedView)
         setError(error instanceof Error ? error.message : String(error));
@@ -771,15 +782,15 @@ export function ChatPanel({
         if (view.current === openedView)
           setChat({ phase: "ready", session: active });
       }
-      const sent = await api(
+      const sent = await chatAction(
         `/agents/sessions/${active.id}/${queuesMessage ? "follow-ups" : "turns"}`,
-        sentSchema,
-        json("POST", {
+        "POST",
+        {
           text,
           skills,
           attachments: files.map((path) => ({ path })),
           context,
-        }),
+        },
       );
       createdId = undefined;
       if (submission.stopped) return;
@@ -955,10 +966,9 @@ export function ChatPanel({
     setOperation(change);
     setError("");
     try {
-      await api(
+      await chatAction(
         `/agents/sessions/${session.id}/follow-ups/${queuedId ?? "resume"}`,
-        acceptedSchema,
-        json(queuedId ? "DELETE" : "POST"),
+        queuedId ? "DELETE" : "POST",
       );
     } catch (error) {
       if (view.current === openedView)

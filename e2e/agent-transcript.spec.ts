@@ -170,7 +170,8 @@ test("the chat composer queues a follow-up during work and lets you resume it af
   await page.route(`${sessionPath}/follow-ups`, async (route) => {
     expect(route.request().method()).toBe("POST");
     expect(route.request().postDataJSON()).toMatchObject({ text });
-    await route.fulfill({ status: 202, json: queued });
+    expect(route.request().headers().prefer).toBe("return=minimal");
+    await route.fulfill({ status: 202, json: { id: queued.id } });
   });
   await page.route(`${sessionPath}/interrupt`, (route) =>
     route.fulfill({ json: paused }),
