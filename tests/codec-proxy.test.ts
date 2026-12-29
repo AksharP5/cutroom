@@ -632,11 +632,32 @@ test.skipIf(!tools)(
         );
         return new Uint8Array(await response.arrayBuffer());
       };
+      const packets = (file: string) => {
+        const probe = Bun.spawnSync([
+          ...["ffprobe", "-v", "error", "-select_streams", "a:0"],
+          ...["-show_entries", "packet=pts_time,data_hash"],
+          ...["-show_data_hash", "SHA256", "-of", "json", file],
+        ]);
+        expect(probe.exitCode).toBe(0);
+        const packet = z.object({
+          pts_time: z.coerce.number(),
+          data_hash: z.string(),
+        });
+        const { packets } = z
+          .object({ packets: z.array(packet).nonempty() })
+          .parse(JSON.parse(probe.stdout.toString()));
+        // FFmpeg can place the AAC encoder's lead-in before the playlist's zero.
+        return packets
+          .filter(({ pts_time }) => pts_time >= 0)
+          .map(({ data_hash }) => data_hash);
+      };
+      const received: string[][] = [];
       const piece = async (index: number, body?: Uint8Array) => {
         body ??= await get(index);
         const init = await get("init");
         const file = join(root, `piece-${index}.mp4`);
         await writeFile(file, Buffer.concat([init, body]));
+        received[index] = packets(file);
         const shown = await frames(file);
         const inside = expected.times.flatMap((time, at) =>
           time >= cuts[index]! && time < (cuts[index + 1] ?? Infinity)
@@ -666,6 +687,8 @@ test.skipIf(!tools)(
       // A preview that started on the pieces still gets them from the finished file.
       await piece(3);
       await piece(1);
+      // A seek and a switch to the finished proxy must neither repeat nor lose an AAC packet.
+      expect(received.flat()).toEqual(packets(proxy));
     } finally {
       await server.stop(true);
       await media.dispose();

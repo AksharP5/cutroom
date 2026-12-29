@@ -20,6 +20,7 @@ import {
   firstTrack,
   fragmentStart,
   pieceAt,
+  pieceRange,
   pieceSpans,
   proxySamplesFile,
   streamBoxes,
@@ -389,8 +390,7 @@ try {
       const directory = join(task.directory, "pieces");
       if (step.step === "encode") {
         const { first, end } = step;
-        const from = first ? pieces.cuts[first - 1] : undefined;
-        const to = pieces.cuts[end - 1];
+        const { from, to, audioFrom } = pieceRange(pieces, first, end);
         // Plans from before FFmpeg's start was stored started the proxy's clock there.
         const ffmpegStart = pieces.ffmpegStart ?? pieces.start;
         const filters = [
@@ -491,13 +491,12 @@ try {
                     .join(","),
                 ]
               : []),
-            // AAC pieces carry the source's packets from the cut on, as the joined file does.
             ...(sound
               ? [
                   "-c:a",
                   "copy",
                   "-bsf:a",
-                  `noise=drop=lt(pts*tb\\,${from ?? 0})`,
+                  `noise=drop=lt(pts*tb\\,${audioFrom})`,
                 ]
               : ["-an"]),
             "-avoid_negative_ts",

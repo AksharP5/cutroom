@@ -50,6 +50,7 @@ import type { RampRun } from "../../shared/timeline/rampRuns";
 import {
   fragmentsStart,
   pieceAt,
+  pieceRange,
   pieceSpans,
   proxySamplesFile,
 } from "./pieces";
@@ -531,11 +532,10 @@ export function createMediaService(
         503,
         "FFmpeg and ffprobe are required for timeline media previews.",
       );
-    const from = piece ? pieces.cuts[piece - 1] : undefined;
-    const to = pieces.cuts[piece];
+    const { from, to, audioFrom } = pieceRange(pieces, piece, piece + 1);
     const sound = pieces.audio === "aac";
     // Copying starts at the keyframe before the cut; the packets before it are the last piece's.
-    const drop = `noise=drop=lt(pts*tb\\,${from ?? 0})`;
+    const drop = (start = 0) => `noise=drop=lt(pts*tb\\,${start})`;
     const child = Bun.spawn(
       [
         ...[ffmpeg, "-nostdin", "-v", "error", "-copyts"],
@@ -543,7 +543,8 @@ export function createMediaService(
         ...["-i", file],
         ...(to === undefined ? [] : ["-to", String(to)]),
         ...["-map", "0:v:0", ...(sound ? ["-map", "0:a:0"] : [])],
-        ...["-c", "copy", "-bsf:v", drop, ...(sound ? ["-bsf:a", drop] : [])],
+        ...["-c", "copy", "-bsf:v", drop(from)],
+        ...(sound ? ["-bsf:a", drop(audioFrom)] : []),
         ...["-avoid_negative_ts", "disabled", "-fflags", "+bitexact"],
         ...["-f", "mp4", "-movflags"],
         "+frag_keyframe+empty_moov+default_base_moof+frag_discont+skip_trailer",

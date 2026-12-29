@@ -30,6 +30,19 @@ export function cutPieces(times: number[], frameDuration: number) {
   return { cuts, starts, videoStart, end, sampleOffsets };
 }
 
+/**
+ * Seek between frames so a trim can't round onto the wrong picture. In a continuous
+ * MP4 run, AAC switches fragments at the keyframe itself. A resumed run or a piece
+ * read from the finished file must split those packets at the same time.
+ */
+export function pieceRange(pieces: Pieces, first: number, end: number) {
+  return {
+    from: first ? pieces.cuts[first - 1] : undefined,
+    to: (pieces.audio === "aac" ? pieces.starts : pieces.cuts)[end - 1],
+    audioFrom: pieces.starts[first - 1] ?? 0,
+  };
+}
+
 /** Where each piece starts and how long it lasts. */
 export function pieceSpans(pieces: Pieces) {
   const starts = [0, ...pieces.starts];
