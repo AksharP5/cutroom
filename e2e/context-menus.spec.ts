@@ -485,6 +485,34 @@ test("the ruler's menu acts where it was opened, and a marker's edits or removes
   await expect.poll(async () => (await read()).markers.length).toBe(0);
 });
 
+test("a locked clip opens its track menu without offering to lift the previous selection", async ({
+  page,
+  request,
+}) => {
+  const { timeline } = await open(page, request);
+  const selected = timeline.locator("[data-clip].selected");
+  const title = timeline.locator('[data-clip="title"]');
+  await timeline.locator('[data-clip="picture"]').click();
+  await expect(selected).toHaveCount(2);
+  await timeline.getByRole("button", { name: "Lock V2", exact: true }).click();
+
+  await title.click({ button: "right" });
+  const track = menu(page, "Track V2");
+  const lock = track.getByRole("menuitemcheckbox", {
+    name: "Lock",
+    exact: true,
+  });
+  await expect(lock).toHaveAttribute("aria-checked", "true");
+  await expect(row(track, "editBackspace")).toHaveCount(0);
+  await expect(selected).toHaveCount(2);
+
+  await lock.click();
+  await title.click({ button: "right" });
+  await expect(row(menu(page, "Clip"), "editBackspace")).toBeEnabled();
+  await expect(selected).toHaveCount(1);
+  await expect(title).toHaveClass(/selected/);
+});
+
 test("the track menu presses the header's switches and returns focus to the header", async ({
   page,
   request,
