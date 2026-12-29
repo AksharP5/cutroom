@@ -401,6 +401,20 @@ export async function createProjectStore(options: {
   };
   const folderGone = (path: string) =>
     requireFolder(path).then(() => false, unavailableProjectFile);
+  const registeredAt = async (path: string) => {
+    const exact = projects.find((item) => item.path === path);
+    if (exact) return exact;
+    // Older projects created under a linked directory kept the link in their path.
+    // Only check a matching project folder on disk. Imports already use real paths.
+    const folder = basename(path);
+    const previous = projects.find(
+      (item) =>
+        folder.endsWith(`-${item.id.slice(0, 8)}`) &&
+        basename(item.path) === folder,
+    );
+    if (!previous || (await folderGone(previous.path))) return;
+    if ((await realpath(previous.path)) === path) return previous;
+  };
   /** Points a project whose folder is gone at the folder's new place, keeping its id and so its chats. */
   const relocate = async (project: Project, path: string) => {
     const from = project.path;
@@ -881,7 +895,7 @@ export async function createProjectStore(options: {
         const input = CreateProjectSchema.parse(raw);
         const id = randomUUID();
         const path = join(
-          projectsDir,
+          await realpath(projectsDir),
           `${projectSlug(input.name)}-${id.slice(0, 8)}`,
         );
         await mkdir(path);
@@ -903,11 +917,6 @@ export async function createProjectStore(options: {
           Bun.resolveSync("gsap/dist/gsap.min.js", import.meta.dir),
           join(vendor, "gsap.min.js"),
         );
-        // No declared length: the first clips set it, as they do once every clip is deleted.
-        await writeFile(
-          join(path, "index.html"),
-          timelinePage({ ...input, duration: input.duration ?? 0 }),
-        );
         await writeFile(
           join(path, PROJECT_DOCUMENT_PATH),
           `${JSON.stringify(emptyProjectDocument(), null, 2)}\n`,
@@ -920,14 +929,22 @@ export async function createProjectStore(options: {
           createdAt: now,
           updatedAt: now,
         };
-        return editRegistry(() => saveProject(project));
+        // Once index.html exists, another agent can import the folder.
+        return editRegistry(async () => {
+          // No declared length: the first clips set it, as they do once every clip is deleted.
+          await writeFile(
+            join(path, "index.html"),
+            timelinePage({ ...input, duration: input.duration ?? 0 }),
+          );
+          return saveProject(project);
+        });
       });
     },
     async importProject(input: { path: string; name?: string }) {
       return track(async () => {
         const path = await compositionFolder(input.path);
         return editRegistry(async () => {
-          const existing = projects.find((project) => project.path === path);
+          const existing = await registeredAt(path);
           if (existing) return existing;
           const from = movedFrom(path, historyRoot);
           const moved = projects.find((project) => project.path === from);
@@ -951,13 +968,13 @@ export async function createProjectStore(options: {
         const path = await compositionFolder(folder);
         return editRegistry(async () => {
           const project = find(id);
-          if (project.path === path) return project;
+          const taken = await registeredAt(path);
+          if (taken?.id === id) return project;
           if (!(await folderGone(project.path)))
             throw new HttpError(
               409,
               `"${project.name}" is still at ${project.path}.`,
             );
-          const taken = projects.find((item) => item.path === path);
           if (taken)
             throw new HttpError(
               409,

@@ -12,7 +12,7 @@ import {
   symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { z } from "zod";
 import { fileContentVersion } from "@hyperframes/studio-server";
 import { createApp } from "../src/server/app";
@@ -63,6 +63,56 @@ test("a failed registration stays off Home and two agents can retry the same fol
     }
   } finally {
     await fixture.close();
+  }
+});
+
+test("opening a new folder as soon as its composition appears uses the creator's project ID", async () => {
+  const { store, close } = await projectFixture();
+  try {
+    const creating = store.create({ name: "Interview" });
+    const open = async () => {
+      while (Bun.peek.status(creating) === "pending") {
+        const [folder] = await readdir(store.projectsDir);
+        if (!folder) continue;
+        const path = join(store.projectsDir, folder);
+        if (await Bun.file(join(path, "index.html")).exists())
+          return store.importProject({ path });
+      }
+      return store.importProject({ path: (await creating).path });
+    };
+    const [created, opened] = await Promise.all([creating, open()]);
+    expect(opened.id).toBe(created.id);
+  } finally {
+    await close();
+  }
+});
+
+test("the linked Projects folder and the drive cannot register the same project twice", async () => {
+  const { store, directory, close } = await projectFixture();
+  try {
+    const first = await store.create({ name: "Interview" });
+    const drive = join(directory, "Video drive");
+    await rename(store.projectsDir, drive);
+    await symlink(drive, store.projectsDir, "junction");
+    const second = await store.create({ name: "Interview" });
+
+    for (const project of [first, second]) {
+      const opened = await Promise.all(
+        [store.projectsDir, drive].map((root) =>
+          store.importProject({ path: join(root, basename(project.path)) }),
+        ),
+      );
+      expect(opened.map(({ id }) => id)).toEqual([project.id, project.id]);
+    }
+    expect(store.registered()).toHaveLength(2);
+
+    await rename(second.path, join(directory, "Original"));
+    await expect(store.relocate(second.id, first.path)).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(store.get(second.id)).rejects.toMatchObject({ status: 404 });
+  } finally {
+    await close();
   }
 });
 
