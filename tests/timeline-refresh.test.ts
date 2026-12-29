@@ -2,7 +2,7 @@ import { afterAll, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
-import { emptySelection } from "../src/client/timeline/selection";
+import { emptySelection, gapSelection } from "../src/client/timeline/selection";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { projectFixture } from "./project-fixture";
 import { parseComposition } from "../src/server/timeline/composition";
@@ -154,7 +154,7 @@ test("an outside edit's preview still reads when no file event follows", async (
   }
 });
 
-test("a refresh cannot retarget Delete from a key to its replacement or parent clip", async () => {
+test("a refresh cannot redirect Delete to a replacement key, parent clip or marked range", async () => {
   const fixture = await projectFixture();
   fixture.app.route(
     "/api/cutroom",
@@ -201,15 +201,25 @@ test("a refresh cannot retarget Delete from a key to its replacement or parent c
     await refresh({ ...remove, frame: 10 });
     expect(useTimeline.getState().selection).toEqual(emptySelection);
 
-    // Locking the key's track must not redirect Delete to another track.
-    const range = { in: 4, out: 10 };
+    const range = { in: 20, out: 40 };
+    const guarded = { ...emptySelection, protectedRange: range };
     await refresh({ type: "setRange", ...range });
+    const gap = gapSelection(useTimeline.getState().view!.timeline, 0, 5)!;
+    useTimeline.setState({ selection: gap });
+    await refresh({ type: "move", clipIds: ["logo"], by: 5 });
+    expect(useTimeline.getState().selection).toEqual(guarded);
+
+    // Locking the key's track must not redirect Delete to another track.
     selectKeyframes("logo", ["scale:0"]);
     await refresh({ type: "setTrack", index: 0, locked: true });
-    expect(useTimeline.getState().selection).toEqual({
-      ...emptySelection,
-      protectedRange: range,
+    expect(useTimeline.getState().selection).toEqual(guarded);
+
+    await refresh({ type: "setTrack", index: 0, locked: false });
+    useTimeline.setState({
+      selection: { ids: new Set(["logo"]), anchor: "logo" },
     });
+    await refresh({ type: "remove", clipIds: ["logo"], ripple: false });
+    expect(useTimeline.getState().selection).toEqual(guarded);
   } finally {
     closing.abort();
     fetches.mockRestore();

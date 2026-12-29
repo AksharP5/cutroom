@@ -44,8 +44,9 @@ import type { FrameRange } from "../timeline/math";
 import { keyframeTarget, pickKeyframes } from "../timeline/keyframeGroup";
 import {
   emptySelection,
+  hasEditTarget,
   keyframeKey,
-  lostKeyframes,
+  lostSelection,
   pruneSelection,
 } from "../timeline/selection";
 import type { KeyframeKey, Selection } from "../timeline/selection";
@@ -1349,17 +1350,21 @@ export function stillOpen(composition: string, outcome = "Nothing changed") {
 const readHistory = (projectId: string, signal?: AbortSignal) =>
   api(`${project(projectId)}/history`, HistorySchema, { signal });
 
-/** A changed clip can have a different key at the same local frame, for example after a head trim. */
+/** Keep a refresh from redirecting Delete to a replacement key, its clip or the marked range. */
 function refreshedSelection(
   before: Timeline,
   after: Timeline,
   selection: Selection,
 ) {
+  if (before === after) return selection;
   const picked = selection.keyframes;
-  if (!picked || before === after) return selection;
+  if (!picked) {
+    const kept = pruneSelection(after, selection);
+    return hasEditTarget(kept) ? kept : lostSelection(after);
+  }
   const was = before.clips.find(({ id }) => id === picked.clip);
   const now = after.clips.find(({ id }) => id === picked.clip);
-  if (!was || !now) return lostKeyframes(after);
+  if (!was || !now) return lostSelection(after);
   if (was === now && before.tracks === after.tracks) return selection;
   // On a head trim even identical adjacent values can swap into the picked frames.
   // Clearing just the keys would send the next Delete to their parent clip.
@@ -1368,7 +1373,7 @@ function refreshedSelection(
       !sameValue(was.keyframes, now.keyframes)) ||
     !sameValue(pickKeyframes(was, picked.keys), pickKeyframes(now, picked.keys))
   )
-    return lostKeyframes(after);
+    return lostSelection(after);
   return pruneSelection(after, selection);
 }
 
@@ -1405,7 +1410,7 @@ function settle(
     ...(state.view !== nextView && { view: nextView }),
     ...(state.view &&
       nextView &&
-      state.selection.keyframes && {
+      hasEditTarget(state.selection) && {
         selection: refreshedSelection(
           state.view.timeline,
           nextView.timeline,

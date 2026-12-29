@@ -225,6 +225,8 @@ A narration or microphone file that has none of these, and isn't linked to its v
 
 A ripple delete that would take an unselected whole clip off another track is refused, the clips in the way get a red bracket, and the viewer says what it would remove and, when one long selected clip such as a music bed causes it, which clip to deselect. With a gap selected, all four keys close it.
 
+If another edit clears the selection, press Esc to let Delete or Backspace act on the marked range.
+
 With nothing selected and both In and Out marked, X lifts the range from unlocked tracks with Auto-select on. Shift+X also closes the range on those tracks and on other unlocked tracks with Sync lock on. To leave a track out of a marked ripple delete, turn off both switches there. Cutroom refuses a lift that leaves a linked partner behind, or a ripple that breaks linked sync or removes a whole clip on a track that only follows through Sync lock.
 
 Press I, O, Shift+X to cut out a pause. The marks clear, the playhead parks on In, and one undo puts it all back. The notice says when the range removed a whole clip from another track. With only one mark set, it says which one is missing.
