@@ -110,6 +110,9 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       await (await cache()).save(output);
       await mkdir(join(projectDir, "renders"));
       await writeFile(join(projectDir, "renders/last-export.mp4"), "export");
+      await mkdir(join(projectDir, ".hyperframes"));
+      await writeFile(join(projectDir, ".hyperframes/render-outputs.json"), "");
+      await writeFile(join(projectDir, "cutroom.json"), "{}");
       expect(await (await cache()).restore(join(dir, "same.mov"))).toBe(true);
       const later = await cache({
         html: layer.html.replace('data-start="1"', 'data-start="3"'),
@@ -119,6 +122,24 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       });
       expect(await later.restore(join(dir, "shifted.mov"))).toBe(false);
       await writeFile(image, "pink");
+      expect(await (await cache()).restore(join(dir, "stale.mov"))).toBe(false);
+
+      // A script that only animates its own page draws the same frames wherever the scene moves.
+      const animate = (y: number) =>
+        `<div id="card"></div><script>const tl = gsap.timeline({ paused: true }); tl.to("#card", { y: ${y} }); window.__timelines ??= {}; window.__timelines.card = tl;</script>`;
+      await writeFile(scene, animate(9));
+      await (await cache()).save(output);
+      await writeFile(join(projectDir, "scenes/other.html"), "another scene");
+      const after = await cache({
+        html: layer.html
+          .replace('data-start="1"', 'data-start="3"')
+          .replace("</div></div>", "</div>\n\n</div>"),
+        start: 96,
+        end: 99,
+        holds: [96, 98],
+      });
+      expect(await after.restore(join(dir, "carried.mov"))).toBe(true);
+      await writeFile(scene, animate(10));
       expect(await (await cache()).restore(join(dir, "stale.mov"))).toBe(false);
     } finally {
       await rm(projectDir, { recursive: true, force: true });

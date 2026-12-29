@@ -18,10 +18,13 @@ export const unfingerprinted = (name: string) =>
   name.startsWith(".") || ["node_modules", "renders"].includes(name);
 
 /** The sole policy for live attribute updates, including script-free Cutroom titles.
- * Project markup cannot opt arbitrary scripts in.
+ * Project markup cannot opt arbitrary scripts in; `inline` says which inline scripts are safe.
  * Run on the compiler's source reads, before it adds its runtime and bootstrap scripts.
  */
-export function previewTimingPolicy(dir: string) {
+export function previewTimingPolicy(
+  dir: string,
+  inline: (code: string) => boolean = () => false,
+) {
   let allowed = true;
   const root = realpathSync(dir);
   // The preview signature does not cover app state, so a compile must not read source from it.
@@ -84,9 +87,10 @@ export function previewTimingPolicy(dir: string) {
           if (scene && !/^[^?#%\\]*\.html?$/i.test(scene)) allowed = false;
           if (tag === "script") {
             const src = attrs.get("src");
-            const inline = node.textContent?.trim();
-            if (!src || inline || /^(?:[a-z]+:|\/\/)/i.test(src))
-              allowed = false;
+            const code = node.textContent?.trim();
+            if (!src) {
+              if (attrs.has("type") || !code || !inline(code)) allowed = false;
+            } else if (code || /^(?:[a-z]+:|\/\/)/i.test(src)) allowed = false;
             else {
               // Only the actual pinned library is exempt, never a filename or authored marker.
               const local = resolve(dirname(path), src);
