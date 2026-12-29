@@ -1,11 +1,19 @@
 // Modified by Cutroom to let a host bundle another root composition as the preview entry
-// and bring its own history and playback copies.
+// and bring its own history, playback copies and picture selection.
 import type { CanvasResolution } from "@hyperframes/parsers";
 import type { RegistryItem } from "@hyperframes/core";
 import type { BundleOptions } from "@hyperframes/core/compiler";
 import type { HistoryHeldElsewhere } from "./history/heldElsewhere.js";
 import type { HistoryState } from "./history/heldHistory.js";
 import type { ServedHistory } from "./history/projectHistory.js";
+
+/** Select one source picture by its presentation timestamp, before proxy scaling and colour. */
+export interface PreviewStill {
+  ordinal: number;
+  stream: number;
+  args: string[];
+  filters: string[];
+}
 
 /** Resolved info about a single project. */
 export interface ResolvedProject {
@@ -127,6 +135,13 @@ export interface StudioApiAdapter {
 
   /** Resolve a project ID (or session ID) to its directory. Returns null if not found. */
   resolveProject(id: string): Promise<ResolvedProject | null> | ResolvedProject | null;
+
+  previewStill?(
+    file: string,
+    projectDir: string,
+    seconds: number,
+    signal?: AbortSignal,
+  ): Promise<PreviewStill | null>;
 
   /** A browser-playable MP4 of the same media for a video or audio element. */
   playbackCopy?(project: ResolvedProject, path: string): Promise<string | null>;

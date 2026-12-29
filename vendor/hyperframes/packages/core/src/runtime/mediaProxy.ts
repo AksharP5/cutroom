@@ -1,4 +1,4 @@
-// Modified by Cutroom so its live preview makes editing proxies only for clips the preload pass loads.
+// Modified by Cutroom for on-demand editing proxies and frame-accurate still requests.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { HeldReason } from "./previewTrouble";
 import { wallClearInterval, wallSetInterval, wallSetTimeout } from "./wallClock";
@@ -511,6 +511,7 @@ function loadProxyNow(
 ): void {
   if (box) boxedElements.set(el, { originalSrc, variant, href, box, light });
   else boxedElements.delete(el);
+  const at = isVideoElement(el) && !isPreviewPlaying() ? sourceTimeAtPlayhead(el) : undefined;
   // Sync state measured on the previous file would read the new file's buffering as drift.
   evictMediaSyncState(el);
   restartPlaybackHealth();
@@ -518,6 +519,8 @@ function loadProxyNow(
   keepFileSize(el, href, originalSrc);
   el.src = href;
   runtimeLoad(el);
+  // A stopped editor may receive no further tick to seek the replacement file.
+  if (at !== undefined && at > 0) seekMediaElement(el, at);
 }
 
 // Each size this page pinned, keyed by mark and copy address, so a video given any other file is sized as before.
@@ -615,7 +618,10 @@ export function isRenderMode(el: HTMLMediaElement): boolean {
 }
 
 // The copy job (its source check) each clip's still is for, and the poster it put up (a URL or a data URL).
-const stillOwners = new WeakMap<HTMLMediaElement, () => boolean>();
+const stillOwners = new WeakMap<
+  HTMLMediaElement,
+  { owner: () => boolean; at: number; pending: boolean }
+>();
 const stillPosters = new WeakMap<HTMLMediaElement, string>();
 
 // The still each clip's copy job would put up, asked for on the tick the clip comes on screen, not at its next poll.
@@ -628,33 +634,49 @@ export function showStillWhenDue(el: HTMLMediaElement, onScreen: boolean): void 
 /** While a file the browser cannot play is being copied, its own frame at the playhead stands in as the poster. */
 function showStill(
   el: HTMLMediaElement,
-  originalSrc: string,
-  variant: string,
+  job: CopyJob,
   box: PreviewProxyBox | null,
   light: boolean,
-  forThisSource: () => boolean,
   copySrc: string,
 ): void {
+  const { originalSrc, variant, forThisSource } = job;
   const at = sourceTimeAtPlayhead(el);
-  const owned = stillOwners.get(el) === forThisSource;
-  if (!forThisSource() || at === undefined || owned || el.hasAttribute("poster")) return;
+  if (!forThisSource() || at === undefined || pagePoster(el) !== null) return;
+  const previous = stillOwners.get(el);
+  if (
+    previous?.owner === forThisSource &&
+    (previous.at === at || previous.pending || isPreviewPlaying())
+  )
+    return;
   const url = new URL(appendProxyParam(originalSrc, variant, box, light), document.baseURI);
-  url.searchParams.set(PREVIEW_PROXY_STILL_PARAM, at.toFixed(1));
-  stillOwners.set(el, forThisSource);
-  if (window.origin !== "null") return putUpStill(el, url.href);
+  url.searchParams.set(PREVIEW_PROXY_STILL_PARAM, String(at));
+  const request = { owner: forThisSource, at, pending: window.origin === "null" };
+  stillOwners.set(el, request);
+  if (!request.pending) return putUpStill(el, url.href);
   // A sealed frame's poster load can wait behind its other loads; its fetch goes out at once.
   void fetch(url.href)
     .then((res) => (res.ok ? dataUrlOf(res) : null))
-    .then((still) => {
+    .then(async (still) => {
+      if (!still || stillOwners.get(el) !== request) return;
+      const image = new Image();
+      image.src = still;
+      await image.decode();
       if (
-        still &&
-        stillOwners.get(el) === forThisSource &&
-        (forThisSource() || el.getAttribute("src") === copySrc) &&
-        !el.hasAttribute("poster")
+        stillOwners.get(el) !== request ||
+        (!forThisSource() && el.getAttribute("src") !== copySrc) ||
+        pagePoster(el) !== null ||
+        (!isPreviewPlaying() && forThisSource() && sourceTimeAtPlayhead(el) !== at)
       )
-        putUpStill(el, still);
+        return;
+      putUpStill(el, still);
     })
-    .catch((err) => swallow("runtime.mediaProxy.still", err));
+    .catch((err) => swallow("runtime.mediaProxy.still", err))
+    .finally(() => {
+      request.pending = false;
+      // A scrub may have crossed many frames during this decode. Ask only for the latest one.
+      if (stillOwners.get(el) === request && sourceTimeAtPlayhead(el) !== at)
+        stillsWhenDue.get(el)?.();
+    });
 }
 
 // A data URL, like the held frame's own still: nothing to release on any way the clip goes. Encoded natively.
@@ -672,6 +694,8 @@ async function dataUrlOf(res: Response): Promise<string> {
 function putUpStill(el: HTMLMediaElement, poster: string): void {
   stillPosters.set(el, poster);
   el.setAttribute("poster", poster);
+  if (!capturePageIn(document) && !isRenderMode(el))
+    el.setAttribute("data-hf-preview-still", "");
 }
 
 /** The poster as the page set it: none while the runtime's own still is up. */
@@ -681,12 +705,16 @@ function pagePoster(el: HTMLMediaElement): string | null {
 }
 
 function dropStill(el: HTMLMediaElement, owner: () => boolean): void {
-  if (stillOwners.get(el) !== owner) return;
+  if (stillOwners.get(el)?.owner !== owner) return;
   stillOwners.delete(el);
   const poster = stillPosters.get(el);
   stillPosters.delete(el);
   if (poster === undefined) return;
   if (el.getAttribute("poster") === poster) el.removeAttribute("poster");
+  if (el.hasAttribute("data-hf-preview-still")) {
+    el.removeAttribute("data-hf-preview-still");
+    el.dispatchEvent(new Event("hf-preview-still-ended"));
+  }
 }
 
 function appendProxyParam(
@@ -924,9 +952,7 @@ async function makeCopy(el: HTMLMediaElement, job: CopyJob, scale: number | null
   const track = () => trackCopy || !backgroundLightJobs.has(el);
   if (track()) noteCopy(el, "making", null, light);
   const still =
-    light && !heldForCopy.has(el)
-      ? undefined
-      : () => showStill(el, originalSrc, variant, box, light, forThisSource, proxiedSrc);
+    light && !heldForCopy.has(el) ? undefined : () => showStill(el, job, box, light, proxiedSrc);
   if (still) stillsWhenDue.set(el, still);
   const releaseFullTurn = light && level >= 1 ? await acquireFullLightTurn(el, live) : null;
   let served = false;
@@ -1203,7 +1229,7 @@ export function standInCaptureStill(el: HTMLMediaElement, onScreen: boolean): vo
     appendProxyParam(file, copyVariant(codecEntryOf(el)), shownBox(el, 1), true),
     document.baseURI,
   );
-  url.searchParams.set(PREVIEW_PROXY_STILL_PARAM, at.toFixed(3));
+  url.searchParams.set(PREVIEW_PROXY_STILL_PARAM, String(at));
   if (el.getAttribute("poster") === url.href) return;
   el.setAttribute("poster", url.href);
   el.removeAttribute(CAPTURE_STILL_ATTR);
