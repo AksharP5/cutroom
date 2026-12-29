@@ -619,16 +619,22 @@ test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
       ]);
       // Every pair looks like a razor at 50% speed. Only the last pair's next clip plays.
       const timing = 'data-duration="1" data-playback-rate="0.5"';
-      const html = ['data-volume="0"', "muted", 'data-track-index="1"']
+      const html = [
+        'data-volume="0"',
+        "muted",
+        // The last volume point comes after this piece's Out.
+        `data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":0},{"t":1,"v":0},{"t":2,"v":1}]}]}'`,
+        'data-track-index="1"',
+      ]
         .map(
           (other, i) =>
             audio("kept-" + i, String(2 * i), timing, "0") +
             audio("next-" + i, String(2 * i + 1), timing + " " + other, "0.5"),
         )
         .join("");
-      const pcm = await mixed(dir, "separate", [30, 1], 180, html);
-      expect(pcm.subarray(0, 5 * 48_000).some(Boolean)).toBe(false);
-      expect(pcm.subarray(5 * 48_000).some(Boolean)).toBe(true);
+      const pcm = await mixed(dir, "separate", [30, 1], 240, html);
+      expect(pcm.subarray(0, 7 * 48_000).some(Boolean)).toBe(false);
+      expect(pcm.subarray(7 * 48_000).some(Boolean)).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

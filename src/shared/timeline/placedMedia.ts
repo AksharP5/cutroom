@@ -181,6 +181,7 @@ export function placedMedia(
             ...(rate !== 1 && {
               track: Number(element.getAttribute("data-track-index")),
               audioGroup: element.getAttribute("data-audio-group"),
+              automation: element.getAttribute(HF_AUDIO_AUTOMATION_ATTR),
               zeroGain:
                 Number.parseFloat(element.getAttribute("data-volume") ?? "") ===
                 0,

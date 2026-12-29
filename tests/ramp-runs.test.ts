@@ -166,6 +166,29 @@ test("a genuine trim changes the prepared audio span, a razor with the same span
   expect(new Set([original, headTrim, tailTrim].map(runId)).size).toBe(3);
 });
 
+test("a ramp only shares sound with an audible neighbour inside the played window", () => {
+  const through = (volume: { frame: number; gain: number }[]) => {
+    const split = edit(p6, [
+      { type: "split", at: 60, clipIds: ["snd"], ids: { snd: ["tail"] } },
+      { type: "setClip", clipId: "snd", automation: { volume } },
+    ]);
+    const scene = parseHTML(split).document.querySelector("main")!.innerHTML;
+    const html = composition(
+      `<div data-composition-id="nested" data-start="0" data-duration="3.5" data-media-start="1.5" data-track-index="0">${scene}</div>`,
+    );
+    return runsOf(html).get("snd")!.frames;
+  };
+  // The mount hides the fade to zero. Only frames [45, 60) of the head can play.
+  const fade = [
+    { frame: 0, gain: 1 },
+    { frame: 45, gain: 0 },
+  ];
+  expect(through(fade)).toBe(24_000);
+  expect(
+    through([...fade, { frame: 53, gain: 0.5 }, { frame: 60, gain: 0 }]),
+  ).toBe(168_000);
+});
+
 test("removing a short section leaves separate stretches on either side of the gap", () => {
   const cut = runsOf(
     edit(p6, [

@@ -1,4 +1,9 @@
 import { MEDIA_ELEMENT_LEAD_SECONDS } from "@hyperframes/core/runtime/media-clock";
+import {
+  AudioAutomationError,
+  parseAutomation,
+  VOLUME_TARGET,
+} from "@hyperframes/core/audio-automation";
 import type { AudioFades } from "@hyperframes/core/audio-fade";
 import {
   rateAt,
@@ -113,6 +118,7 @@ type Media = AuthoredWindow & {
   track?: number;
   audioGroup?: string | null;
   zeroGain?: boolean;
+  automation?: string | null;
   /** Plays no sound: muted, or a video marked as having no audio. */
   silent?: boolean;
 };
@@ -144,16 +150,49 @@ export type PlacedMedia = Pick<
   | "track"
   | "audioGroup"
   | "zeroGain"
+  | "automation"
 > &
   Omit<Placement, "played"> & { played?: Window };
 export type PlacedElement = (Media | Visual) & Placement;
 
+/** Only the played part of the lane matters. A mount can hide the only audible points. */
+function silentVolume(
+  automation: string | null | undefined,
+  origin: ExactTime,
+  played: Window,
+) {
+  if (!automation) return false;
+  let lane;
+  try {
+    lane = parseAutomation(automation).lanes.find(
+      ({ target }) => target === VOLUME_TARGET,
+    );
+  } catch (error) {
+    if (error instanceof AudioAutomationError) return false;
+    throw error;
+  }
+  if (!lane?.points.length) return false;
+  const start = secondsOf(subtract(played.start, origin));
+  const end = secondsOf(subtract(played.end, origin));
+  return lane.points.every(({ t, v }, i, points) => {
+    if (v === 0 || (points[i + 1]?.t ?? Infinity) <= start) return true;
+    // Gain starts rising at the previous point, or at this point after a hold.
+    const before = points[i - 1];
+    return !!before && (before.ease === "hold" ? t : before.t) >= end;
+  });
+}
+
 /** A pitch stretcher can read across a razor, but not into another track or a silenced take. */
 export function stretchGroup(item: PlacedMedia) {
   const scene = item.path.slice(0, -item.id.length);
-  return [scene, item.track ?? 0, item.audioGroup, item.zeroGain ?? false].join(
-    "\0",
-  );
+  const played = item.played ?? item.edge;
+  const muted =
+    item.zeroGain ||
+    silentVolume(item.automation, item.edge.start, played) ||
+    item.mixedHosts?.some((host) =>
+      silentVolume(host.automation, host.start, played),
+    );
+  return [scene, item.track ?? 0, item.audioGroup, muted ?? false].join("\0");
 }
 
 /** Where an element that starts at `start` ends on its own grid: `data-duration` before `data-end`. */
