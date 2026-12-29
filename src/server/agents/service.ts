@@ -1,7 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { agentSessionSchema } from "../../shared/agent";
+import { AGENT_ATTACHMENT_LIMIT, agentSessionSchema } from "../../shared/agent";
 import type {
   AgentCapabilities,
   AgentEvent,
@@ -30,6 +30,7 @@ import {
   projectAttachments,
   T3Chats,
   t3AttachmentReceiptsSchema,
+  withReviewFrames,
 } from "./t3-chats";
 import type { T3Runner } from "./t3-link";
 import { NativeSessions } from "./native-sessions";
@@ -760,7 +761,6 @@ export class AgentService {
       operation,
       projectAttachments(project, turn),
     );
-    const nativeTurn = { ...turn, skills, attachments };
     if (this.admissionCancelled(id, operation)) return this.get(id);
     const continuedClaudeId =
       session.provider === "claude" && session.nativeImport?.mode === "continue"
@@ -816,17 +816,23 @@ export class AgentService {
       if (!this.disposed) await this.persist();
       return this.get(id);
     }
-    if (
-      operation.queuedId &&
-      !session.queuedTurns?.some(({ id }) => id === operation.queuedId)
-    )
+    const followUp = session.queuedTurns?.find(
+      ({ id }) => id === operation.queuedId,
+    );
+    if (operation.queuedId && !followUp)
       throw new HttpError(409, "This follow-up was removed before it started.");
-    const review = await this.options.review.beginTurn(project, {
-      id: message.id,
-      kind: "message",
-      token: this.agentToken(id),
-      name: session.provider === "codex" ? "Codex" : "Claude",
-    });
+    const review = await this.options.review.beginTurn(
+      project,
+      {
+        id: message.id,
+        kind: "message",
+        token: this.agentToken(id),
+        name: session.provider === "codex" ? "Codex" : "Claude",
+      },
+      followUp?.reviewNoteIds,
+    );
+    if (followUp && review.submitted.length)
+      followUp.reviewNoteIds = review.submitted.map((item) => item.id);
     const endReview = (operation.endReview = async () => {
       if (this.disposed) return;
       await review.end().catch((error: unknown) => {
@@ -836,6 +842,12 @@ export class AgentService {
         );
       });
     });
+    const files = await withReviewFrames(
+      project,
+      attachments,
+      review.submitted,
+      AGENT_ATTACHMENT_LIMIT,
+    );
     if (this.admissionCancelled(id, operation)) {
       await endReview();
       if (!this.disposed) await this.persist();
@@ -843,10 +855,16 @@ export class AgentService {
     }
     operation.phase = "running";
     const native = this.runtime(session, project);
-    if (operation.queuedId) this.apply(id, { type: "message", message });
+    if (operation.queuedId || files.length > attachments.length)
+      this.apply(id, {
+        type: "message",
+        message: files.length ? { ...message, attachments: files } : message,
+      });
     void native
       .send({
-        ...nativeTurn,
+        ...turn,
+        skills,
+        attachments: files,
         context:
           [review.digest, turn.context].filter(Boolean).join("\n\n") ||
           undefined,

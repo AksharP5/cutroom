@@ -3,7 +3,7 @@ import { NotebookSchema } from "../src/shared/review";
 import { agentTurn, playSession } from "./agent-turn";
 import { expect, test } from "./fixtures";
 
-test("a drawing waits in chat and Send now carries its captured frame", async ({
+test("a drawing waits in chat and Send now waits for its captured frame", async ({
   page,
   request,
 }) => {
@@ -22,6 +22,7 @@ test("a drawing waits in chat and Send now carries its captured frame", async ({
     const notebook = NotebookSchema.parse(
       await (await request.get(`${base}/notebook`)).json(),
     );
+    expect(notebook.items[0]?.framePath).toMatch(/\.png$/);
     for (const note of notebook.items)
       await request.post(`${base}/review/${note.id}/human`, {
         data: { type: "withdraw", reason: "Synthetic turn finished" },
@@ -90,13 +91,9 @@ test("a drawing waits in chat and Send now carries its captured frame", async ({
   await expect(send).toBeDisabled();
   releaseCapture();
   const body = (await outgoing).postDataJSON();
-  const [saved] = NotebookSchema.parse(
-    await (await request.get(`${base}/notebook`)).json(),
-  ).items;
-  expect(saved?.framePath).toMatch(/\.png$/);
   expect(body).toMatchObject({
     text: "Work through my review notes.",
-    attachments: [{ path: saved?.framePath }],
+    attachments: [],
   });
   await expect(row).toHaveCount(0);
 });

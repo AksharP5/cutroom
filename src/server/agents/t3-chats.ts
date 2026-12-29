@@ -2,10 +2,16 @@ import { createHash } from "node:crypto";
 import { isAbsolute, relative } from "node:path";
 import { z } from "zod";
 import { agentAttachmentSchema } from "../../shared/agent";
-import type { AgentEvent, AgentSession, AgentTurn } from "../../shared/agent";
+import type {
+  AgentAttachment,
+  AgentEvent,
+  AgentSession,
+  AgentTurn,
+} from "../../shared/agent";
 import { HttpError } from "../../shared/errors";
 import type { Project } from "../../shared/project";
 import { unfinishedStatuses } from "../../shared/review";
+import type { ReviewItem } from "../../shared/review";
 import { projectPath } from "../projects/path";
 import { ReviewFileError, reviewDigest } from "../projects/review";
 import type { ReviewService } from "../projects/review";
@@ -47,6 +53,33 @@ export function projectAttachments(project: Project, turn: AgentTurn) {
       };
     }),
   );
+}
+
+/** An unavailable note image is optional. A file the user picked is required. */
+export async function withReviewFrames(
+  project: Project,
+  files: AgentAttachment[],
+  notes: readonly ReviewItem[],
+  limit = Infinity,
+) {
+  if (!notes.length) return files;
+  const attachments = [...files];
+  const seen = new Set(files.map(({ path }) => path));
+  for (const { framePath } of notes) {
+    if (attachments.length >= limit) break;
+    if (!framePath) continue;
+    const path = await projectPath(
+      project,
+      isAbsolute(framePath) ? relative(project.path, framePath) : framePath,
+    ).catch((error: unknown) => {
+      if (error instanceof HttpError) return undefined;
+      throw error;
+    });
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    attachments.push({ path, mimeType: "image/png" });
+  }
+  return attachments;
 }
 
 export class T3Chats {
@@ -225,7 +258,7 @@ export class T3Chats {
   ) {
     if (turn.skills.length)
       throw new HttpError(400, "Choose skills in T3 Code for this chat.");
-    const attachments = await projectAttachments(project, turn);
+    let attachments = await projectAttachments(project, turn);
     let digest: string | null;
     try {
       const items = await this.review.list(project);
@@ -246,24 +279,13 @@ export class T3Chats {
         ? await this.review.list(project)
         : items;
       digest = reviewDigest(project, current);
-      const seen = new Set(attachments.map(({ path }) => path));
-      for (const item of current) {
-        if (
-          !item.framePath ||
-          !unfinishedStatuses.some((status) => status === item.review.status)
-        )
-          continue;
-        const path = await projectPath(
-          project,
-          relative(project.path, item.framePath),
-        ).catch((error: unknown) => {
-          if (error instanceof HttpError) return undefined;
-          throw error;
-        });
-        if (!path || seen.has(path)) continue;
-        seen.add(path);
-        attachments.push({ path, mimeType: "image/png" });
-      }
+      attachments = await withReviewFrames(
+        project,
+        attachments,
+        current.filter((item) =>
+          unfinishedStatuses.some((status) => status === item.review.status),
+        ),
+      );
     } catch (error) {
       if (!(error instanceof ReviewFileError)) throw error;
       digest = `Review notes are unavailable: ${error.message} Do not change review status this turn.`;

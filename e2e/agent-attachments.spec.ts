@@ -144,7 +144,7 @@ test("a sent review frame appears in chat and opens at full size", async ({
       {
         ...ask,
         text: sent.text,
-        attachments: [...sent.attachments, missingFrame, textFile],
+        attachments: [...sent.attachments, { path }, missingFrame, textFile],
       },
     ];
     await route.fulfill({ status: 202, json: sentChat });

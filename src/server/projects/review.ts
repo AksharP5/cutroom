@@ -1689,7 +1689,11 @@ export function createReviewService(store: ProjectStore) {
      * Posting a message queues the new notes and returns the digest the agent reconciles first.
      * Call `end` when the run finishes, fails, or is cancelled so its claimed notes return to the queue.
      */
-    async beginTurn(project: Project, turn: ReviewTurn) {
+    async beginTurn(
+      project: Project,
+      turn: ReviewTurn,
+      resuming?: readonly string[],
+    ) {
       if (turns.has(project.id))
         throw new HttpError(
           409,
@@ -1712,17 +1716,25 @@ export function createReviewService(store: ProjectStore) {
       const human: ReviewActor = { kind: "human" };
       try {
         await observeAssets(project);
+        const submitted = new Set(resuming);
         const items = await update(project, (items) =>
-          items.map((item) =>
-            item.review.status === "open"
-              ? { ...item, ...transition(item, { type: "send" }, human) }
-              : item,
-          ),
+          items.map((item) => {
+            if (item.review.status !== "open") return item;
+            submitted.add(item.id);
+            return { ...item, ...transition(item, { type: "send" }, human) };
+          }),
         );
-        return { digest: reviewDigest(project, items), end };
+        return {
+          digest: reviewDigest(project, items),
+          submitted: items.filter(
+            (item) => submitted.has(item.id) && item.review.status === "queued",
+          ),
+          end,
+        };
       } catch (error) {
         if (error instanceof ReviewFileError)
           return {
+            submitted: [],
             digest: `Review notes are unavailable: ${error.message} Do not change review status this turn.`,
             end,
           };

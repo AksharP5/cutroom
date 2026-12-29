@@ -536,7 +536,7 @@ async function quickCapture(page: Page, projectId: string) {
 for (const finishCapture of [true, false]) {
   test(
     finishCapture
-      ? "chat includes a note image when sent before its capture finishes"
+      ? "chat waits for a note image before sending"
       : "chat continues after the capture timeout without an image",
     async ({ page, request }) => {
       await page.route("**/api/cutroom/agents/capabilities?**", (route) =>
@@ -573,11 +573,11 @@ for (const finishCapture of [true, false]) {
         `**/api/cutroom/agents/sessions/${session.id}/events`,
         snapshotEvent(session),
       );
-      const submitted = Promise.withResolvers<unknown>();
+      const submitted = Promise.withResolvers<string | undefined>();
       await page.route(
         `**/api/cutroom/agents/sessions/${session.id}/turns`,
         async (route) => {
-          submitted.resolve(route.request().postDataJSON());
+          submitted.resolve((await project.notes())[0]?.framePath);
           await route.fulfill({ status: 202, json: session });
         },
       );
@@ -616,21 +616,15 @@ for (const finishCapture of [true, false]) {
         await expect(page.getByLabel("Message your agent")).toHaveValue("", {
           timeout: 5_000,
         });
-        const turn = z
-          .object({ attachments: z.array(z.object({ path: z.string() })) })
-          .parse(await submitted.promise);
-        if (!finishCapture) {
-          expect(turn.attachments).toEqual([]);
-          expect((await project.notes())[0]?.framePath).toBeUndefined();
+        const frameAtSend = await submitted.promise;
+        if (finishCapture) expect(frameAtSend).toBeTruthy();
+        else {
+          expect(frameAtSend).toBeUndefined();
           capture.resolve();
         }
         await expect
           .poll(async () => (await project.notes())[0]?.framePath)
           .toBeTruthy();
-        if (finishCapture)
-          expect(turn.attachments).toEqual([
-            { path: (await project.notes())[0]!.framePath },
-          ]);
         await expect(page.getByLabel("Message your agent")).toHaveValue("");
       } finally {
         capture.resolve();
