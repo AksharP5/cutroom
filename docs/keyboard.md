@@ -253,7 +253,9 @@ Alt+Shift+T adds a five-second lower-left title at the playhead on the first unl
 
 ## Copy and paste
 
-Ctrl+C copies the selected clips with their linked partners, and Ctrl+X copies and lifts them. Ctrl+V pastes at the playhead, overwriting only the copied spans, with picture and standalone sound on their original tracks. With the playhead at the end of the timeline, the paste goes after the last clip and the playhead moves to the new end. Ctrl+Shift+V inserts instead, opening the whole copied span, gaps included, and rippling the destination tracks and unlocked tracks with sync lock on. Both select what they pasted. The clipboard belongs to the project and lasts while the server runs, and the timeline you paste into must have the same frame rate.
+Ctrl+C copies the selected clips with their linked partners, and Ctrl+X copies and lifts them. Ctrl+V pastes at the playhead, overwriting only the copied spans, with picture and standalone sound on their original tracks. With the playhead at the end of the timeline, the paste goes after the last clip and the playhead moves to the new end. Ctrl+Shift+V inserts instead, opening the whole copied span, gaps included, and rippling the destination tracks and unlocked tracks with sync lock on. Both select the pasted clips. The clipboard belongs to the project and lasts while the server runs. The destination timeline must use the same frame rate.
+
+You can paste while Copy is still running. At End, each queued paste follows the latest clip. Elsewhere, if another editor changes a destination clip before the paste can land, Cutroom asks you to try again. Your copy stays ready. If you seek or select another clip while waiting, the paste leaves that choice in place.
 
 Alt+V pastes the copied clip's transform, keyframes, grade, region, gain, audio effects and constant speed onto the selected clips. A different speed resizes the clips and ripples what follows on unlocked tracks with sync lock on. If either clip has a speed ramp, or the destination is linked to a composition, the speed is skipped and a notice says so.
 
