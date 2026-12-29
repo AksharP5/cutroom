@@ -39,6 +39,7 @@ import {
   tickStep,
   rulerLabel,
   tileTime,
+  waveRanges,
   trackRows,
   zoomToSlider,
 } from "../src/client/timeline/math";
@@ -783,7 +784,7 @@ test("a waveform is drawn from the coarsest level that still gives every pixel i
 });
 
 const filmTiles = (
-  clip: Pick<Clip, "mediaStart" | "playbackRate">,
+  clip: Pick<Clip, "mediaStart" | "playbackRate" | "sourceDuration">,
   width: number,
   perPixel: number,
   step: number,
@@ -797,7 +798,7 @@ const filmTiles = (
   }));
 
 test("filmstrip tiles start on the clip's first frame and show the source from its media start", () => {
-  const cut = { mediaStart: 3, playbackRate: 1 };
+  const cut = { mediaStart: 3, playbackRate: 1, sourceDuration: null };
   // At 2 px per frame a 71px tile spans 1.18 s, so the frames shown are a second apart.
   const perPixel = sourceSecondsPerPixel(2, fps30, 1);
   const step = frameStep(71 * perPixel);
@@ -815,7 +816,7 @@ test("filmstrip tiles start on the clip's first frame and show the source from i
     { x: 284, time: 7 },
   ]);
   // At double speed each tile covers twice the source: frames two seconds apart, from the trim.
-  const fast = { mediaStart: 3, playbackRate: 2 };
+  const fast = { mediaStart: 3, playbackRate: 2, sourceDuration: null };
   const fastPixel = sourceSecondsPerPixel(2, fps30, 2);
   expect(frameStep(71 * fastPixel)).toBe(2);
   expect(
@@ -830,7 +831,7 @@ test("a trimmed clip's first tile is its first frame, never footage from before 
   const step = frameStep(71 * perPixel);
   for (const mediaStart of [1.3, 3.1]) {
     const times = filmTiles(
-      { mediaStart, playbackRate: 1 },
+      { mediaStart, playbackRate: 1, sourceDuration: null },
       71,
       perPixel,
       step,
@@ -912,6 +913,26 @@ test("waveform dB mapping hides the noise floor and gives speech room without hi
   expect(waveformPeak(-(10 ** (-3.5 / 20)))).toBe(-height(-3.5));
   expect(waveformPeak(1)).toBe(0.9);
   expect(waveformPeak(2)).toBe(0.9);
+});
+
+test("a loop redraws picture and sound from its In point, even when a column crosses the wrap", () => {
+  const take = clip("loop", 0, 0, 1800, {
+    loop: true,
+    mediaStart: 0.5,
+    sourceDuration: 2,
+    playbackRate: 2,
+  });
+  const heard = (from: number, to: number) => waveRanges(take, from, to);
+  // The first visible column reads the tail followed by the first eighth of a second after In.
+  expect(heard(61.875, 62.125)).toEqual([
+    [1.875, 2],
+    [0.5, 0.625],
+  ]);
+  expect(heard(62, 62.125)).toEqual([[0.5, 0.625]]);
+  expect(heard(60, 99)).toEqual([[0.5, 2]]);
+  expect(tileTime(take, 615, 0.1, 0.125)).toBe(0.5);
+  expect(tileTime(take, 5, 0.1, 0.125, () => 62.25)).toBe(0.75);
+  expect(tileTime({ ...take, mediaStart: 0.4 }, 80, 0.1, 0.125)).toBe(0.4);
 });
 
 test("a ramped clip's filmstrip and waveform show the source it plays, not a straight line", () => {

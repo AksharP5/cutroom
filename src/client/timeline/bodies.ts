@@ -19,6 +19,7 @@ import {
   filmTileOffsets,
   frameStep,
   peakLevel,
+  waveRanges,
   rowsBetween,
   sourceSecondsPerPixel,
   tileTime,
@@ -447,33 +448,33 @@ export function createBodies(
       // The seam plays what the clip's first column does.
       const xr = Math.max(xa, x0);
       const perPixel = sourceSecondsPerPixel(ppf, fps, clip.playbackRate) / dpr;
-      const start = (clip.mediaStart ?? 0) - x0 * perPixel;
+      const start = clip.mediaStart ?? 0;
+      const end = Math.max(xb, xr + 1);
       // A ramp reads each column's edges off the clip's own curve, one entry per edge.
       const ramp = rampSourceSeconds(
         clip,
         fps,
         (xr - x0) / (ppf * dpr),
         sourceSecondsPerPixel(ppf, fps, 1) / dpr,
-        xb - xr + 1,
+        end - xr + 1,
       );
       const sourceAt = (x: number) =>
-        ramp ? ramp[Math.max(x, xr) - xr]! : start + x * perPixel;
+        ramp ? ramp[x - xr]! : start + (x - x0) * perPixel;
+      const first = sourceAt(xr);
+      const last = sourceAt(end);
+      const ranges = waveRanges(clip, first, last);
       const loaded = (level: number, fetch: boolean) => {
         if (level < 0 || level >= peakLevels.length) return false;
         const chunk = bucketSeconds(level) * PEAK_CHUNK;
-        const to = Math.floor(Math.max(sourceAt(xa), sourceAt(xb)) / chunk);
         let all = true;
-        for (
-          let at = Math.floor(Math.min(sourceAt(xa), sourceAt(xb)) / chunk);
-          at <= to;
-          at++
-        )
-          all = media.peaks(src, level, at, fetch) !== undefined && all;
+        for (const [from, to] of ranges) {
+          const stop = Math.ceil(to / chunk);
+          for (let at = Math.floor(from / chunk); at < stop; at++)
+            all = media.peaks(src, level, at, fetch) !== undefined && all;
+        }
         return all;
       };
-      const fitted = peakLevel(
-        ramp ? (sourceAt(xb) - sourceAt(xa)) / (xb - xa) : perPixel,
-      );
+      const fitted = peakLevel(ramp ? (last - first) / (end - xr) : perPixel);
       // Zoomed out, a column's one peak hides its pauses, so it reads several and shows both.
       const dense = bucketSeconds(fitted) >= DENSE_SECONDS;
       const target = dense ? fitted - 1 : fitted;
@@ -508,28 +509,35 @@ export function createBodies(
       let pairs: Float32Array | undefined;
       const bars = waves[clip.enabled ? "on" : "off"][tone];
       for (let x = xa; x < xb; x++) {
-        const from = Math.floor(sourceAt(x) / bucketLength);
-        const to = Math.max(
-          from + 1,
-          Math.floor(sourceAt(x + 1) / bucketLength),
-        );
+        const column = Math.max(x, x0);
+        const left = sourceAt(column);
+        const right = sourceAt(column + 1);
+        const parts = clip.loop ? waveRanges(clip, left, right) : undefined;
         let low = Infinity;
         let high = -Infinity;
         let sum = 0;
         let count = 0;
-        for (let bucket = from; bucket < to; bucket++) {
-          const chunk = Math.floor(bucket / PEAK_CHUNK);
-          if (chunk !== held) {
-            held = chunk;
-            pairs = media.peaks(src, level, chunk, false);
+        for (let i = 0; i < (parts?.length ?? 1); i++) {
+          const part = parts?.[i];
+          const from = Math.floor((part?.[0] ?? left) / bucketLength);
+          const to = Math.max(
+            from + 1,
+            Math.floor((part?.[1] ?? right) / bucketLength),
+          );
+          for (let bucket = from; bucket < to; bucket++) {
+            const chunk = Math.floor(bucket / PEAK_CHUNK);
+            if (chunk !== held) {
+              held = chunk;
+              pairs = media.peaks(src, level, chunk, false);
+            }
+            const at = (bucket - chunk * PEAK_CHUNK) * 2;
+            // Past the end of the source.
+            if (!pairs || at + 1 >= pairs.length) break;
+            if (pairs[at]! < low) low = pairs[at]!;
+            if (pairs[at + 1]! > high) high = pairs[at + 1]!;
+            sum += Math.max(-pairs[at]!, pairs[at + 1]!);
+            count++;
           }
-          const at = (bucket - chunk * PEAK_CHUNK) * 2;
-          // Past the end of the source.
-          if (!pairs || at + 1 >= pairs.length) break;
-          if (pairs[at]! < low) low = pairs[at]!;
-          if (pairs[at + 1]! > high) high = pairs[at + 1]!;
-          sum += Math.max(-pairs[at]!, pairs[at + 1]!);
-          count++;
         }
         if (high < low) continue;
         const gain = waveformScale(

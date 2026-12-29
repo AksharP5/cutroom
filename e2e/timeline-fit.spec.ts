@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
+import type { Project } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
 import type { CommandInput } from "../src/shared/timeline/schema";
 import { keymap } from "../src/client/keymap";
@@ -40,24 +41,11 @@ async function screenRow(page: Page, x: number, y: number, width: number) {
   }, strip.toString("base64"));
 }
 
-test("cuts between narrow and wide clips always break the rail", async ({
-  page,
-  request,
-}) => {
-  const project = ProjectSchema.parse(
-    await (
-      await request.post("/api/cutroom/projects", {
-        data: { name: "Mixed-width cuts" },
-      })
-    ).json(),
-  );
-  const durations = [12, 20, 20, 12, 12, 20];
-  let start = 0;
-  const clips = durations.map((duration, index) => {
-    const at = start;
-    start += duration;
-    return `<div id="cut-${index}" class="clip" data-track-index="0" data-start="${at / 30}" data-duration="${duration / 30}">Picture</div>`;
-  });
+async function openAtOnePixelPerFrame(
+  page: Page,
+  project: Project,
+  clips: string[],
+) {
   const file = join(project.path, "index.html");
   const save = (frames: number) =>
     writeFile(
@@ -84,6 +72,79 @@ test("cuts between narrow and wide clips always break the rail", async ({
       ),
     )
     .toBe(1);
+}
+
+test("a waveform repeats from the trim and draws each cut from the incoming sound", async ({
+  page,
+  baseURL,
+}) => {
+  const project = await createEmptyProject(page, baseURL, {
+    name: "Waveform joins",
+  });
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc='if(lt(t,0.8),0.8*sin(2*PI*t*440),0)':s=48000:d=2",
+    join(project.path, "burst.wav"),
+  ]);
+  const clips: string[] = [];
+  let frame = 0;
+  const add = (length: number, offset: number, extra = "") => {
+    clips.push(
+      `<audio id="bite-${frame}" class="clip" data-track-index="0" data-start="${frame / 30}" data-duration="${length / 30}" data-media-start="${offset}" src="burst.wav" ${extra}></audio>`,
+    );
+    frame += length;
+  };
+  // Five repetitions of six loud frames and eighteen quiet ones.
+  add(120, 0.4, 'loop data-playback-rate="2"');
+  for (const start of [0, 0.832]) {
+    add(18, 0);
+    for (let i = 0; i < 8; i++) add(2, start);
+  }
+  await openAtOnePixelPerFrame(page, project, clips);
+  const {
+    clips: [bed],
+  } = await readTimeline(page.request, project.id);
+  const { left, y } = await timelinePick(page, bed!);
+  await expect
+    .poll(async () => {
+      const row = await screenRow(page, left, y - 5, frame);
+      const loud = (at: number) => row[at]![1]! > 100;
+      return {
+        loop: [3, 15, 27, 39, 51, 63, 75, 87, 99, 111].map(loud),
+        restart: [136, 137, 138, 139].map(loud),
+        quiet: [170, 171, 172, 173].map(loud),
+      };
+    })
+    .toEqual({
+      loop: [true, false, true, false, true, false, true, false, true, false],
+      restart: [true, true, true, true],
+      quiet: [false, false, false, false],
+    });
+});
+
+test("cuts between narrow and wide clips always break the rail", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Mixed-width cuts" },
+      })
+    ).json(),
+  );
+  const durations = [12, 20, 20, 12, 12, 20];
+  let start = 0;
+  const clips = durations.map((duration, index) => {
+    const at = start;
+    start += duration;
+    return `<div id="cut-${index}" class="clip" data-track-index="0" data-start="${at / 30}" data-duration="${duration / 30}">Picture</div>`;
+  });
+  await openAtOnePixelPerFrame(page, project, clips);
   const boxes = await page
     .locator('[data-clip^="cut-"]')
     .evaluateAll((elements) =>
