@@ -851,6 +851,7 @@ test("a download that is cut off says so, and what to do next", async () => {
   });
   const archiveName = `cutroom-0.1.3-linux-${process.arch}.tar.gz`;
   let online = true;
+  let stalled = false;
   const cutOff = Promise.withResolvers<void>();
   const feedServer = createHttpServer((request, response) => {
     const origin = `http://${request.headers.host}`;
@@ -872,7 +873,7 @@ test("a download that is cut off says so, and what to do next", async () => {
       return void response.end(`${"0".repeat(64)}  ${archiveName}\n`);
     response.writeHead(200, { "Content-Length": 1_000_000 });
     response.write(Buffer.alloc(100_000));
-    void cutOff.promise.then(() => response.destroy());
+    if (!stalled) void cutOff.promise.then(() => response.destroy());
   });
   await new Promise<void>((done) => feedServer.listen(0, "127.0.0.1", done));
   try {
@@ -884,6 +885,7 @@ test("a download that is cut off says so, and what to do next", async () => {
       binHome,
       feedUrl: `http://127.0.0.1:${port}/latest`,
       isPackaged: true,
+      downloadIdleMs: 500,
     });
     await updater.init();
     const check = updater.checkNow();
@@ -904,8 +906,17 @@ test("a download that is cut off says so, and what to do next", async () => {
         "The download stopped before it finished. Check your connection, then choose Check now to try again.",
     });
     expect(updater.getState().download).toBeUndefined();
+    // A socket that stays open without sending more bytes must also allow a retry.
+    await updater.setEnabled(false);
+    stalled = true;
+    expect(await updater.checkNow({ manual: true })).toMatchObject({
+      status: "error",
+      availableVersion: "0.1.3",
+      error:
+        "The download stopped before it finished. Check your connection, then choose Check now to try again.",
+    });
     online = false;
-    expect(await updater.checkNow()).toMatchObject({
+    expect(await updater.checkNow({ manual: true })).toMatchObject({
       status: "error",
       availableVersion: null,
       error:

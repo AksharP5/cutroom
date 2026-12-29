@@ -255,46 +255,59 @@ async function downloadAndVerifyArchive(options: {
   destination: string;
   allowLoopbackHttp: boolean;
   userAgent: string;
-  signal?: AbortSignal;
+  signal: AbortSignal;
+  idleMs: number;
 }) {
   assertAllowedDownloadUrl(options.archiveUrl, options.allowLoopbackHttp);
-  const response = await fetch(options.archiveUrl, {
-    headers: { "User-Agent": options.userAgent },
-    redirect: "follow",
-    signal: options.signal,
-  }).catch(downloadStopped);
-  if (!response.ok || !response.body)
-    throw new Error(`Update download failed (${response.status}).`);
-  assertAllowedDownloadUrl(response.url, options.allowLoopbackHttp);
-  const length = Number(response.headers.get("content-length"));
-  if (
-    Number.isSafeInteger(length) &&
-    length > 0 &&
-    !response.headers.has("content-encoding")
-  )
-    options.progress.total = length;
-  const hash = createHash("sha256");
-  await pipeline(
-    response.body,
-    async function* (chunks) {
-      try {
-        for await (const chunk of chunks) {
-          hash.update(chunk);
-          options.progress.received += chunk.byteLength;
-          yield chunk;
+  const stalled = new AbortController();
+  const signal = AbortSignal.any([options.signal, stalled.signal]);
+  const timer = setTimeout(() => stalled.abort(), options.idleMs);
+  try {
+    const response = await fetch(options.archiveUrl, {
+      headers: { "User-Agent": options.userAgent },
+      redirect: "follow",
+      signal,
+    }).catch(downloadStopped);
+    timer.refresh();
+    if (!response.ok || !response.body)
+      throw new Error(`Update download failed (${response.status}).`);
+    assertAllowedDownloadUrl(response.url, options.allowLoopbackHttp);
+    const length = Number(response.headers.get("content-length"));
+    if (
+      Number.isSafeInteger(length) &&
+      length > 0 &&
+      !response.headers.has("content-encoding")
+    )
+      options.progress.total = length;
+    const hash = createHash("sha256");
+    await pipeline(
+      response.body,
+      async function* (chunks) {
+        try {
+          for await (const chunk of chunks) {
+            timer.refresh();
+            hash.update(chunk);
+            options.progress.received += chunk.byteLength;
+            yield chunk;
+          }
+        } catch (error) {
+          downloadStopped(error);
         }
-      } catch (error) {
-        downloadStopped(error);
-      }
-    },
-    createWriteStream(options.destination, { mode: 0o600 }),
-    { signal: options.signal },
-  );
-  const actualDigest = hash.digest("hex");
-  if (actualDigest !== options.expectedDigest.toLowerCase())
-    throw new Error(
-      `Downloaded archive checksum mismatch (expected ${options.expectedDigest}, got ${actualDigest}).`,
+      },
+      createWriteStream(options.destination, { mode: 0o600 }),
+      { signal },
     );
+    const actualDigest = hash.digest("hex");
+    if (actualDigest !== options.expectedDigest.toLowerCase())
+      throw new Error(
+        `Downloaded archive checksum mismatch (expected ${options.expectedDigest}, got ${actualDigest}).`,
+      );
+  } catch (error) {
+    if (stalled.signal.aborted) downloadStopped(error);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface DesktopUpdaterOptions {
@@ -307,6 +320,7 @@ export interface DesktopUpdaterOptions {
   feedUrl?: string;
   checkDelayMs?: number;
   checkIntervalMs?: number;
+  downloadIdleMs?: number;
   staleTempMaxAgeMs?: number;
   isPackaged?: boolean;
   onChange?: (state: DesktopUpdateState) => void;
@@ -562,6 +576,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions) {
         allowLoopbackHttp,
         userAgent,
         signal: controller.signal,
+        idleMs: options.downloadIdleMs ?? 30_000,
       });
 
       controller.signal.throwIfAborted();
