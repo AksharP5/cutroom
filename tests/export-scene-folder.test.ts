@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import { PREVIEW_BUNDLE_OPTIONS } from "@hyperframes/studio-server";
+import { parseHTML } from "linkedom";
 
 const compile = async (dir: string) => {
   const script = join(dir, "compile.mjs");
@@ -107,6 +110,50 @@ test("export gives each piece of razored captions only the lines it shows", asyn
       "Line 2",
       "Line 3",
     ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("styles the page writes for a scene reach every piece after a razor cut, in the viewer and the export", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-razored-styles-"));
+  const project = join(dir, "project");
+  try {
+    await mkdir(project);
+    for (const scene of ["captions", "other"])
+      await writeFile(
+        join(project, `${scene}.html`),
+        `<template><div data-composition-id="${scene}" data-width="320" data-height="180" data-duration="4"><p class="word">Word</p></div></template>`,
+      );
+    const piece = (scene: string, start: number) =>
+      `<div class="clip" data-composition-id="${scene}" data-composition-src="${scene}.html" data-start="${start}" data-duration="2" data-track-index="0"></div>`;
+    const styled = [
+      '#main [data-composition-id="captions"] .word',
+      "[data-composition-id='captions']>div .word",
+      "[data-composition-id=captions] .word",
+    ];
+    await writeFile(
+      join(project, "index.html"),
+      `<html><head><style>${styled.map((selector) => `${selector}{color:red}`).join("")}</style></head><body><main id="main" data-composition-id="main" data-width="320" data-height="180" data-duration="6">${piece("captions", 0)}${piece("captions", 2)}${piece("other", 4)}</main></body></html>`,
+    );
+    for (const html of [
+      await bundleToSingleHtml(project, PREVIEW_BUNDLE_OPTIONS),
+      (await compile(dir)).html!,
+    ]) {
+      const { document } = parseHTML(html);
+      const words = [...document.querySelectorAll(".word")];
+      const css = [...document.querySelectorAll("style")]
+        .map((style) => style.textContent)
+        .join("");
+      const selectors = [...css.matchAll(/([^{}]*\.word)\s*\{color:red\}/g)];
+      expect(selectors).toHaveLength(styled.length);
+      for (const [, selector] of selectors)
+        expect(words.map((word) => word.matches(selector!))).toEqual([
+          true,
+          true,
+          false,
+        ]);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
