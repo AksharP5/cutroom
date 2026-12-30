@@ -10,6 +10,10 @@ import {
   MOTION_BLUR_ATTR,
   readMotionBlurSettings,
 } from "@hyperframes/core/motion-blur-settings";
+import {
+  parseAutomation,
+  RATE_TARGET,
+} from "@hyperframes/core/audio-automation";
 import type { RateSpec } from "@hyperframes/core/speed-ramp";
 import { defaultTreeAdapter, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
@@ -1617,19 +1621,20 @@ export function planDirectExport(
   const basePlacement = (clip: Clip): PlacedClipResult => {
     const kept = placedCache.get(clip.element);
     if (kept) return kept;
-    const playbackRate = clip.cutout ? undefined : speedOf(clip.element);
+    const picture = withoutMutedAutomation(clip.element);
+    const playbackRate = clip.cutout ? undefined : speedOf(picture);
     const element =
       regions || transitions || playbackRate !== undefined
         ? {
-            ...clip.element,
-            attrs: clip.element.attrs.filter(
+            ...picture,
+            attrs: picture.attrs.filter(
               ({ name }) =>
                 !(regions && name === REGION_ATTRIBUTE) &&
                 !(transitions && TRANSITION_ATTRIBUTE.test(name)) &&
                 !(playbackRate !== undefined && SPEED_ATTRIBUTES.has(name)),
             ),
           }
-        : clip.element;
+        : picture;
     const placed = placedClip(
       element,
       {
@@ -2209,6 +2214,23 @@ export function isKeyframeSheet(style: Element, root: Element, fps: Fps) {
       ),
     )
   );
+}
+
+/** A muted video without the volume and effect automation nothing hears. Its speed changes the picture. */
+function withoutMutedAutomation(element: Element): Element {
+  const automation = attribute(element, "data-automation");
+  if (automation === undefined || attribute(element, "muted") === undefined)
+    return element;
+  try {
+    const { lanes } = parseAutomation(automation);
+    if (lanes.some(({ target }) => target === RATE_TARGET)) return element;
+  } catch {
+    return element;
+  }
+  return {
+    ...element,
+    attrs: element.attrs.filter(({ name }) => name !== "data-automation"),
+  };
 }
 
 /**
