@@ -7332,9 +7332,6 @@ function installPreviewBridge(
           const added = new Map<string, Element>();
           const applyPosition = win.__hfApplyPositionEdit;
           const placed: HTMLElement[] = [];
-          const sceneVideo = (element: Element): element is HTMLVideoElement =>
-            element instanceof HTMLVideoElement &&
-            element.hasAttribute("data-cutroom-scene");
           const animatedInserts = new Set<Element>();
           const inserts = change.insert.map(({ id, after, before }) => {
             const html = markup.get(id);
@@ -7664,15 +7661,15 @@ function installPreviewBridge(
               const nodes = space
                 ? [document.createTextNode(space), element]
                 : [element];
-              // A switch can add hundreds of videos. Leave future pieces to the preload window.
+              // A shown track or a switch can add hundreds of clips. Leave those away from the
+              // playhead to the preload window.
               if (
                 data.time !== null &&
                 element instanceof HTMLMediaElement &&
-                (!sceneVideo(element) ||
-                  (Number(element.dataset.start) <= data.time &&
-                    Number(element.dataset.start) +
-                      Number(element.dataset.duration) >
-                      data.time))
+                Number(element.dataset.start) <= data.time &&
+                Number(element.dataset.start) +
+                  Number(element.dataset.duration) >
+                  data.time
               )
                 write(element, "preload", "auto");
               // A new video stays hidden until its first decoded frame is held.
