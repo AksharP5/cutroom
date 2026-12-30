@@ -1442,12 +1442,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
       fadeIn: frame
         .optional()
         .describe(
-          "Authored fade-in length in frames; 0 clears it. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
+          "Sound fade-in length in frames; 0 clears it. Clips without sound refuse it; fade a picture with opacity keyframes instead. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
         ),
       fadeOut: frame
         .optional()
         .describe(
-          "Authored fade-out length in frames; 0 clears it. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
+          "Sound fade-out length in frames; 0 clears it. Clips without sound refuse it; fade a picture with opacity keyframes instead. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
         ),
       carve: CarveSettingsSchema.omit({ enabled: true })
         .extend({
@@ -2207,3 +2207,12 @@ export const emptyTimelineSettings = (): TimelineSettings => ({
 /** Voiceover keeps its own identity while using the audio editing and rendering path. */
 export const isAudioKind = (kind: ClipKind) =>
   kind === "audio" || kind === "voiceover";
+
+/** Whether a fade on the clip can be heard. A scene may hold sound, and so may a silent clip's other takes. */
+export const takesFade = (
+  clip: Pick<Clip, "kind" | "hasAudio" | "captions" | "versionSilent">,
+) =>
+  clip.hasAudio ||
+  !!clip.versionSilent ||
+  isAudioKind(clip.kind) ||
+  (clip.kind === "composition" && !clip.captions);

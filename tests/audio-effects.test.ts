@@ -259,6 +259,35 @@ test("editing a carved bed keeps the carve's marks on its nodes, and a clip with
   ).toThrow("has no sound to process");
 });
 
+test("a clip without sound refuses a fade, and a cut never turns one it already has into automation", () => {
+  const silent = (attributes = "") =>
+    page(
+      `<video id="shot" src="shot.mp4" muted data-has-audio="false" data-start="0" data-duration="2" data-track-index="0"${attributes}></video><div id="line" class="clip" data-start="0" data-duration="2" data-track-index="1">Hi</div><div id="captions" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-track-kind="captions" data-start="0" data-duration="2" data-track-index="2"></div>`,
+    );
+  for (const clipId of ["shot", "line", "captions"])
+    expect(() =>
+      edit(silent(), [{ type: "setClip", clipId, fadeOut: 9 }]),
+    ).toThrow("has no sound to fade");
+  const { output } = edit(silent(' data-fade-out="0.3"'), [
+    { type: "trim", clipId: "shot", edge: "end", to: 56, ripple: true },
+  ]);
+  expect(output).not.toContain("data-automation");
+  expect(
+    edit(silent(' data-fade-out="0.3"'), [
+      { type: "setClip", clipId: "shot", fadeOut: 0 },
+    ]).output,
+  ).not.toContain("data-fade-out");
+  // A scene can hold sound of its own, which its clip's fades do reach.
+  expect(
+    edit(
+      page(
+        `<div id="scene" class="clip" data-composition-id="scene" data-composition-src="compositions/scene.html" data-start="0" data-duration="2" data-track-index="0"></div>`,
+      ),
+      [{ type: "setClip", clipId: "scene", fadeOut: 9 }],
+    ).output,
+  ).toContain('data-fade-out="0.3"');
+});
+
 test("track effects ride the track's bus, which processes every clip on it", () => {
   const { output, read } = edit(voice(), [
     {

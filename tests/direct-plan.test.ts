@@ -1491,15 +1491,23 @@ test("Main effects and gain leave the picture on the source", () => {
   );
 });
 
+test("volume automation on a silent video leaves the picture on the source", () => {
+  const automation = `data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":1},{"t":1,"v":0}]}]}'`;
+  for (const speed of ["", ' data-playback-rate="2"'])
+    expect(
+      planDirectExport(
+        page({ body: video(`${speed} ${automation}`) }),
+        fps,
+        null,
+      ),
+    ).toEqual(planDirectExport(page({ body: video(speed) }), fps, null));
+});
+
 // Each of these draws something FFmpeg's plain copy of the source would not, so it must use the browser.
 for (const [name, html] of [
   [
-    "automation other than speed",
-    page({
-      body: video(
-        ` data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":1}]}]}'`,
-      ),
-    }),
+    "automation Cutroom cannot read",
+    page({ body: video(` data-automation='{"lanes":'`) }),
   ],
   ["a translate of its own", page({ body: video("", ";translate:10px 0px") })],
   ["a transform", page({ body: video("", ";transform:scale(1.2)") })],

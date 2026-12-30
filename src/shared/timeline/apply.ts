@@ -45,6 +45,7 @@ import {
   isAudioKind,
   MAX_KEYFRAMES,
   MAX_VERSIONS,
+  takesFade,
 } from "./schema";
 import { clipName } from "./labels";
 import type {
@@ -1064,6 +1065,17 @@ function rampedOnSource(clip: Clip, ramped: Clip, fps: Fps): Clip {
   );
 }
 
+function refuseSilentFade(
+  clip: Clip,
+  fades: { fadeIn?: number; fadeOut?: number },
+) {
+  if ((fades.fadeIn || fades.fadeOut) && !takesFade(clip))
+    throw new TimelineError(
+      "unsupported",
+      `${clipName(clip)} has no sound to fade. ${clip.title ? "Set the title's entrance and exit" : "Use opacity keyframes"} to fade the picture.`,
+    );
+}
+
 function editClip(clip: Clip, command: ClipChanges, fps: Fps): Clip {
   const transform = hasTransformEdit(command);
   const animatedTransform =
@@ -1241,6 +1253,7 @@ function editClip(clip: Clip, command: ClipChanges, fps: Fps): Clip {
         "unsupported",
         `${clipName(clip)} has a transition on that edge, which sets its fade. Change the transition instead.`,
       );
+  refuseSilentFade(clip, command);
   const fadeIn = command.fadeIn ?? clip.fadeIn;
   const fadeOut = command.fadeOut ?? clip.fadeOut;
   const fx = command.fx ? buildFxChain(clip.fx, command.fx) : clip.fx;
@@ -2926,6 +2939,7 @@ function run(
         ? command.fades
         : []) {
         const clip = changed.get(fade.clipId) ?? find(fade.clipId);
+        refuseSilentFade(clip, fade);
         if (
           (fade.fadeIn && clip.transitionIn) ||
           (fade.fadeOut && clip.transitionOut)
@@ -7302,7 +7316,13 @@ function windowClip(
 ): Clip {
   const duration = end - start;
   if (duration <= 0) return { ...clip, start, duration };
-  const mix = windowMix(clip, start - clip.start, duration, fps, mode);
+  const mix = windowMix(
+    takesFade(clip) ? clip : { ...clip, fadeIn: 0, fadeOut: 0 },
+    start - clip.start,
+    duration,
+    fps,
+    mode,
+  );
   const { speedSpan, ...original } = clip;
   const region = shownRegion(clip);
   const fpsKey = `${fps.num}/${fps.den}`;

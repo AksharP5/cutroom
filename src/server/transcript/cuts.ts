@@ -38,7 +38,11 @@ import {
   wrapSource,
 } from "../../shared/timeline/piece";
 import type { ExactTime, SourceTime } from "../../shared/timeline/piece";
-import { CommandSchema, isAudioKind } from "../../shared/timeline/schema";
+import {
+  CommandSchema,
+  isAudioKind,
+  takesFade,
+} from "../../shared/timeline/schema";
 import type {
   Clip,
   CommandInput,
@@ -2287,7 +2291,7 @@ export function restoreCommands(
     for (const original of before) {
       const right = ids[original.id]?.[0];
       const fade = at === "end" ? original.fadeOut : original.fadeIn;
-      if (!right || !fade) continue;
+      if (!right || !fade || !takesFade(original)) continue;
       run({ type: "setClip", clipId: original.id, fadeOut: fade });
       run({ type: "setClip", clipId: right, fadeIn: fade });
     }
