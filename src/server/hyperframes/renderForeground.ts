@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ExportStageSchema } from "../../shared/export.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import { framesPerBrowser } from "./exportMemory.ts";
+import { capturedFrames } from "./holdProRes.ts";
 import {
   createOverlayCacheBatch,
   overlayCache,
@@ -200,6 +201,38 @@ export async function shareBrowsers<T extends { frames: number }>(
 }
 
 /**
+ * Splits scenes into queues of about equal length, each drawn by one warm process. A scene longer
+ * than an even share leaves fewer queues, so the spare browsers can help draw it.
+ */
+export function sceneQueues<T extends { frames: number }>(
+  scenes: readonly T[],
+  browsers: number,
+) {
+  const sorted = scenes.toSorted((a, b) => b.frames - a.frames);
+  const total = sorted.reduce((sum, { frames }) => sum + frames, 0);
+  const queues = Array.from(
+    {
+      length: sorted.length
+        ? Math.min(
+            browsers,
+            sorted.length,
+            Math.ceil(total / sorted[0]!.frames),
+          )
+        : 0,
+    },
+    () => ({ frames: 0, scenes: [] as T[] }),
+  );
+  for (const scene of sorted) {
+    const shortest = queues.reduce((a, b) => (b.frames < a.frames ? b : a));
+    shortest.frames += scene.frames;
+    shortest.scenes.push(scene);
+  }
+  for (const queue of queues)
+    queue.scenes = scenes.filter((scene) => queue.scenes.includes(scene));
+  return queues;
+}
+
+/**
  * Captures all uncached transparent overlays for an export in one isolated worker process
  * with a shared Chromium browser and asset server, while restoring hits from cache up front
  * and saving each newly rendered overlay to cache as soon as it finishes.
@@ -239,6 +272,9 @@ export async function renderForegroundBatch(input: {
     outputPath: string;
     cache: Awaited<ReturnType<typeof overlayCache>> | false | undefined;
   };
+  /** Whether a layer's scripts are known to draw any frame alike, whichever was drawn before it. */
+  const isContained = (cache: UncachedEntry["cache"]) =>
+    !!cache && cache.contained;
   const uncached: UncachedEntry[] = [];
   const uncachedByIndex = new Map<number, UncachedEntry>();
 
@@ -287,105 +323,140 @@ export async function renderForegroundBatch(input: {
   }
 
   signal.throwIfAborted();
-  const batchScratchDir = join(input.scratchDir, "overlay-batch");
-  await mkdir(batchScratchDir, { recursive: true });
-
-  const child = spawnOverlayWorker(browsers, signal);
-  let error: string | undefined;
-  let overlayError: { overlay: string; message: string } | undefined;
   const scenes: { index: number; video: boolean }[] = [];
-  const exited = new Promise<number | null>((resolve) => {
-    child.on("error", (cause) => {
+  /** Draws layers one after another in a single process, and lists those it cannot draw in `scenes`. */
+  const drawBatch = async (
+    entries: UncachedEntry[],
+    browsers: number,
+    scratchDir: string,
+    signal: AbortSignal,
+  ) => {
+    await mkdir(scratchDir, { recursive: true });
+    const child = spawnOverlayWorker(browsers, signal);
+    let error: string | undefined;
+    let overlayError: { overlay: string; message: string } | undefined;
+    const exited = new Promise<number | null>((resolve) => {
+      child.on("error", (cause) => {
+        error ??= cause.message;
+      });
+      child.once("close", resolve);
+    });
+    child.stdin.on("error", (cause) => {
       error ??= cause.message;
     });
-    child.once("close", resolve);
-  });
-  child.stdin.on("error", (cause) => {
-    error ??= cause.message;
-  });
-  child.stdin.end(
-    JSON.stringify({
-      overlayBatch: {
-        projectDir,
-        entryFile,
-        fps,
-        browsers,
-        scratchDir: batchScratchDir,
-        overlays: uncached.map(({ index, span, outputPath }) => ({
-          index,
-          overlay: span.overlay,
-          html: span.html,
-          sources: span.sources,
-          holds: span.holds,
-          start: span.start,
-          end: span.end,
-          outputPath,
-          scratchDir: span.scratchDir,
-        })),
-      },
-    }),
-  );
+    child.stdin.end(
+      JSON.stringify({
+        overlayBatch: {
+          projectDir,
+          entryFile,
+          fps,
+          browsers,
+          scratchDir,
+          overlays: entries.map(({ index, span, outputPath, cache }) => ({
+            index,
+            overlay: span.overlay,
+            html: span.html,
+            sources: span.sources,
+            holds: span.holds,
+            contained: isContained(cache),
+            start: span.start,
+            end: span.end,
+            outputPath,
+            scratchDir: span.scratchDir,
+          })),
+        },
+      }),
+    );
 
-  let complete = false;
-  let code: number | null;
-  let currentIndex = uncached[0]!.index;
-  try {
-    for await (const line of createInterface({ input: child.stdout })) {
-      if (!line.startsWith("CUTROOM_RENDER:")) continue;
-      const event = Event.parse(
-        JSON.parse(line.slice("CUTROOM_RENDER:".length)),
-      );
-      if (event.type === "progress") {
-        const index = event.index ?? currentIndex;
-        currentIndex = index;
-        input.progress(index, {
-          type: "progress",
-          stage: event.stage,
-          stageProgress: event.stageProgress,
-        });
-      } else if (event.type === "overlay-complete") {
-        const entry = uncachedByIndex.get(event.index);
-        if (entry) {
-          if (entry.cache) {
-            await entry.cache.save(event.outputPath).catch(cacheError);
+    let complete = false;
+    let code: number | null;
+    let currentIndex = entries[0]!.index;
+    try {
+      for await (const line of createInterface({ input: child.stdout })) {
+        if (!line.startsWith("CUTROOM_RENDER:")) continue;
+        const event = Event.parse(
+          JSON.parse(line.slice("CUTROOM_RENDER:".length)),
+        );
+        if (event.type === "progress") {
+          const index = event.index ?? currentIndex;
+          currentIndex = index;
+          input.progress(index, {
+            type: "progress",
+            stage: event.stage,
+            stageProgress: event.stageProgress,
+          });
+        } else if (event.type === "overlay-complete") {
+          const entry = uncachedByIndex.get(event.index);
+          if (entry) {
+            if (entry.cache) {
+              await entry.cache.save(event.outputPath).catch(cacheError);
+            }
+            const done: ForegroundResult = {
+              path: event.outputPath,
+              start: entry.span.start,
+              reused: false,
+            };
+            results[event.index] = done;
+            input.onOverlayDone?.(event.index, done);
           }
-          const done: ForegroundResult = {
-            path: event.outputPath,
-            start: entry.span.start,
-            reused: false,
-          };
-          results[event.index] = done;
-          input.onOverlayDone?.(event.index, done);
+        } else if (event.type === "overlay-fallback") {
+          scenes.push({ index: event.index, video: event.video });
+        } else if (event.type === "overlay-error") {
+          overlayError = { overlay: event.overlay, message: event.message };
+        } else if (event.type === "error") {
+          error = event.message;
+        } else if (event.type === "complete") {
+          complete = true;
         }
-      } else if (event.type === "overlay-fallback") {
-        scenes.push({ index: event.index, video: event.video });
-      } else if (event.type === "overlay-error") {
-        overlayError = { overlay: event.overlay, message: event.message };
-      } else if (event.type === "error") {
-        error = event.message;
-      } else if (event.type === "complete") {
-        complete = true;
       }
+    } finally {
+      code = await exited;
     }
-  } finally {
-    code = await exited;
-  }
 
-  signal.throwIfAborted();
-  if (overlayError)
-    throw new ForegroundOverlayError(
-      overlayError.overlay,
-      overlayError.message,
+    signal.throwIfAborted();
+    if (overlayError)
+      throw new ForegroundOverlayError(
+        overlayError.overlay,
+        overlayError.message,
+      );
+    if (error || !complete || code !== 0) {
+      const failed =
+        entries.find(({ index }) => !results[index])?.span.overlay ??
+        entries[0]!.span.overlay;
+      throw new ForegroundOverlayError(
+        failed,
+        error ?? "The transparent overlay render did not finish.",
+      );
+    }
+  };
+
+  const contained = uncached.filter(({ cache }) => isContained(cache));
+  const others = uncached.filter((entry) => !contained.includes(entry));
+  if (others.length)
+    await drawBatch(
+      others,
+      browsers,
+      join(input.scratchDir, "overlay-batch"),
+      signal,
     );
-  if (error || !complete || code !== 0) {
-    const failed =
-      uncached.find(({ index }) => !results[index])?.span.overlay ??
-      uncached[0]!.span.overlay;
-    throw new ForegroundOverlayError(
-      failed,
-      error ?? "The transparent overlay render did not finish.",
-    );
-  }
+  await shareBrowsers(
+    sceneQueues(
+      contained.map((entry) => ({
+        entry,
+        frames: capturedFrames(entry.span).length,
+      })),
+      input.sceneBrowsers,
+    ),
+    input.sceneBrowsers,
+    signal,
+    ({ scenes }, browsers, signal) =>
+      drawBatch(
+        scenes.map(({ entry }) => entry),
+        browsers,
+        join(input.scratchDir, `overlay-batch-${scenes[0]!.entry.index}`),
+        signal,
+      ),
+  );
 
   const draw = async (index: number, browsers: number, signal: AbortSignal) => {
     const entry = uncachedByIndex.get(index)!;

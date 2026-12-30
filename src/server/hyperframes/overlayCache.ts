@@ -551,6 +551,8 @@ export async function overlayCache(
     validProResMov(path, layer.end - layer.start, signal);
   return {
     key: computed.key,
+    /** Its pages run no script but the pinned GSAP and timelines that only animate the page. */
+    contained: computed.contract !== null,
     restore: (output: string) =>
       restoreSourcePart(cached, output, fresh, valid),
     async save(output: string) {
