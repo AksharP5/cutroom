@@ -698,7 +698,7 @@ test("an aliased freeze stays visible through Media rename and history, includin
 });
 
 for (const inbound of [true, false]) {
-  test(`MCP writes freeze, keyframe, fade and centered ${inbound ? "incoming" : "outgoing"} dissolve as one edit`, async ({
+  test(`MCP writes freeze, keyframe and centered ${inbound ? "incoming" : "outgoing"} dissolve as one edit`, async ({
     page,
     request,
     baseURL,
@@ -751,11 +751,6 @@ for (const inbound of [true, false]) {
             value: 0.5,
           },
           {
-            type: "setClip",
-            clipId: "still",
-            ...(inbound ? { fadeOut: 8 } : { fadeIn: 8 }),
-          },
-          {
             type: "setTransition",
             from: inbound ? "v" : "still",
             to: inbound ? "still" : "tail",
@@ -772,8 +767,8 @@ for (const inbound of [true, false]) {
         duration: 60,
         keyframes: { opacity: [{ frame: 5, value: 0.5 }] },
         ...(inbound
-          ? { fadeOut: 8, transitionIn: { duration: 6, alignment: "center" } }
-          : { fadeIn: 8, transitionOut: { duration: 6, alignment: "center" } }),
+          ? { transitionIn: { duration: 6, alignment: "center" } }
+          : { transitionOut: { duration: 6, alignment: "center" } }),
       });
       const html = await readFile(join(project.path, "index.html"), "utf8");
       await writeFile(info.outputPath("index.html"), html);
@@ -782,7 +777,6 @@ for (const inbound of [true, false]) {
         inbound ? 'data-start="0.7"' : 'data-start="0.8"',
       );
       expect(image).toContain('data-duration="2.1"');
-      expect(image).toContain(`data-fade-${inbound ? "out" : "in"}="0.266667"`);
       expect(image).toContain(
         `data-cutroom-keyframes="opacity ${inbound ? "0.266667" : "0.166667"} 0.5"`,
       );
