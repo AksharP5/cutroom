@@ -2539,6 +2539,101 @@ const fadeOut =
 const fadeIn =
   'data-transition-in="dissolve" data-transition-in-duration="0.1" data-transition-in-align="center"';
 
+/** A project of linked pictures and sounds from one recording, read as the open preview reads it. */
+async function withTalk(
+  run: (talk: {
+    /** Saves the page. */
+    save: (html: string) => Promise<void>;
+    /** Opens a fresh preview and gives its address. */
+    load: (document: string) => Promise<string>;
+    /** What a preview is told after an edit. */
+    read: (url: string) => Promise<PreviewTiming>;
+    /** How many times a page was compiled since it was last cleared. */
+    signature: { mockClear(): void };
+  }) => Promise<void>,
+) {
+  const root = await mkdtemp(join(tmpdir(), "cutroom-talk-"));
+  const store = await createProjectStore({
+    dataDir: root,
+    projectsDir: join(root, "projects"),
+  });
+  const media = createMediaService();
+  const editor = createHyperframesApi(store, createReviewService(store), media);
+  const app = new Hono().route("/api", editor);
+  const signature = spyOn(hyperframes, "createProjectSignatureAsync");
+  try {
+    const project = await store.create({
+      name: "Talk",
+      width: 320,
+      height: 240,
+      duration: 6,
+    });
+    execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:size=16x16:rate=30",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=330:sample_rate=48000",
+      "-t",
+      "8",
+      "-c:v",
+      "libx264",
+      "-c:a",
+      "aac",
+      join(project.path, "talk.mp4"),
+    ]);
+    const path = join(project.path, "index.html");
+    const load = async (document: string) => {
+      const redirect = await app.request(
+        `/api/projects/${project.id}/isolated-preview?document=${document}`,
+      );
+      const url = redirect.headers.get("location")!;
+      const loaded = await app.request(url, {
+        headers: {
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(loaded.status).toBe(200);
+      return url;
+    };
+    const read = async (url: string) => {
+      const response = await app.request(`${url}&cutroom-timing=1`);
+      expect(response.status).toBe(200);
+      return z
+        .object({ live: z.literal(true), timing: PreviewTimingSchema })
+        .parse(await response.json()).timing;
+    };
+    await run({ save: (html) => writeFile(path, html), load, read, signature });
+  } finally {
+    signature.mockRestore();
+    await media.dispose();
+    await editor.dispose();
+    await store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const clips = ({ clips }: PreviewTiming) =>
+  clips.map(({ html, ...clip }) => clip);
+const markup = (timing: PreviewTiming) =>
+  new Map(
+    timing.clips.map(({ id, html }) => [
+      id,
+      new Map(
+        Array.from(
+          (html ?? "").matchAll(/ ([\w-]+)="([^"]*)"/g),
+          ([, name, value]) => [name!, value!] as const,
+        ),
+      ),
+    ]),
+  );
+
 for (const [kind, described] of [
   ["fades", "with a crossfade into the next piece"],
   ["edges", "whose sounds fade in and out on their own"],
@@ -2553,45 +2648,7 @@ for (const [kind, described] of [
       kind === "edges"
         ? ['data-fade-in="0.02"', 'data-fade-out="0.02"']
         : [fadeIn, fadeOut];
-    const root = await mkdtemp(join(tmpdir(), "cutroom-fade-cut-"));
-    const store = await createProjectStore({
-      dataDir: root,
-      projectsDir: join(root, "projects"),
-    });
-    const media = createMediaService();
-    const editor = createHyperframesApi(
-      store,
-      createReviewService(store),
-      media,
-    );
-    const app = new Hono().route("/api", editor);
-    const signature = spyOn(hyperframes, "createProjectSignatureAsync");
-    try {
-      const project = await store.create({
-        name: "Fade cut",
-        width: 320,
-        height: 240,
-        duration: 6,
-      });
-      execFileSync("ffmpeg", [
-        "-v",
-        "error",
-        "-f",
-        "lavfi",
-        "-i",
-        "color=black:size=16x16:rate=30",
-        "-f",
-        "lavfi",
-        "-i",
-        "sine=frequency=330:sample_rate=48000",
-        "-t",
-        "8",
-        "-c:v",
-        "libx264",
-        "-c:a",
-        "aac",
-        join(project.path, "talk.mp4"),
-      ]);
+    await withTalk(async ({ save, load, read, signature }) => {
       // A fader pins each routed clip's generated ID, including the new tail.
       const mixed = kind === "mixed";
       const bus = mixed
@@ -2635,46 +2692,10 @@ for (const [kind, described] of [
         ),
         pair("2", "lk-2", "3.5", "2", "4", fades ? soundIn : "", scene),
       ]);
-      const path = join(project.path, "index.html");
-      const load = async (document: string) => {
-        const redirect = await app.request(
-          `/api/projects/${project.id}/isolated-preview?document=${document}`,
-        );
-        const url = redirect.headers.get("location")!;
-        const loaded = await app.request(url, {
-          headers: {
-            "sec-fetch-dest": "iframe",
-            "sec-fetch-site": "same-origin",
-          },
-        });
-        expect(loaded.status).toBe(200);
-        return url;
-      };
-      await writeFile(path, original);
+      await save(original);
       const url = await load("fade-cut");
-      const read = async (url: string) => {
-        const response = await app.request(`${url}&cutroom-timing=1`);
-        expect(response.status).toBe(200);
-        return z
-          .object({ live: z.literal(true), timing: PreviewTimingSchema })
-          .parse(await response.json()).timing;
-      };
-      const clips = ({ clips }: PreviewTiming) =>
-        clips.map(({ html, ...clip }) => clip);
-      const markup = (timing: PreviewTiming) =>
-        new Map(
-          timing.clips.map(({ id, html }) => [
-            id,
-            new Map(
-              Array.from(
-                (html ?? "").matchAll(/ ([\w-]+)="([^"]*)"/g),
-                ([, name, value]) => [name!, value!] as const,
-              ),
-            ),
-          ]),
-        );
 
-      await writeFile(path, cut);
+      await save(cut);
       signature.mockClear();
       const live = await read(url);
       expect(signature).not.toHaveBeenCalled();
@@ -2687,28 +2708,67 @@ for (const [kind, described] of [
       ])
         expect(markup(live).get(id)).toEqual(markup(fresh).get(id)!);
 
-      await writeFile(path, original);
+      await save(original);
       signature.mockClear();
       await read(url);
       expect(signature).not.toHaveBeenCalled();
 
       if (mixed) {
         // Changing a fade and gain together must not restore the old level.
-        await writeFile(
-          path,
+        await save(
           cut.replace('id="voice-0"', 'id="voice-0" data-volume="0.35"'),
         );
         const quieter = await read(url);
         expect(markup(quieter).get("voice-0")?.get("data-volume")).toBe("0.35");
       }
-    } finally {
-      signature.mockRestore();
-      await media.dispose();
-      await editor.dispose();
-      await store.close();
-      await rm(root, { recursive: true, force: true });
-    }
+    });
   });
+
+test("changing a clip's settings is answered without compiling, as a fresh preview reads it", () =>
+  withTalk(async ({ save, load, read, signature }) => {
+    const page = (picture = "", sound = "") =>
+      `<!doctype html><html><body><main id="main" data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="4">
+<video id="talk" class="clip" src="talk.mp4" muted data-link="lk" data-start="0" data-duration="4" data-track-index="0" style="object-fit: contain"${picture}></video>
+<audio id="voice" class="clip" src="talk.mp4" data-link="lk" data-start="0" data-duration="4" data-track-index="1"${sound}></audio>
+</main></body></html>`;
+    const grade = (value: object) =>
+      ` data-color-grading="${JSON.stringify(value).replaceAll('"', "&quot;")}"`;
+    await save(page());
+    // Pages opened before and after the sound's copy is made name different files.
+    let url: string;
+    for (let opened = 0; ; opened++) {
+      url = await load(`settings-${opened}`);
+      const source = markup(await read(url))
+        .get("voice")
+        ?.get("src");
+      if (source?.includes("cutroom-sound")) break;
+      await Bun.sleep(50);
+    }
+    for (const [index, edited] of [
+      page("", ' data-volume="0.4"'),
+      page("", ' data-hidden=""'),
+      page(' data-hidden=""'),
+      page(grade({ adjust: { exposure: 0.3 } })),
+      page(grade({ lut: { src: "luts/look.cube", intensity: 0.5 } })),
+      page().replace(
+        "object-fit: contain",
+        "object-fit: contain; scale: 1.2; opacity: 0.6; clip-path: inset(4px 0px 0px 0px)",
+      ),
+      page(
+        ' data-x="10" data-hf-edit-base-x="0" data-y="4" data-hf-edit-base-y="0"',
+      ),
+      page(),
+    ].entries()) {
+      await save(edited);
+      signature.mockClear();
+      const live = await read(url);
+      expect(signature).not.toHaveBeenCalled();
+      const fresh = await read(await load(`settings-reloaded-${index}`));
+      expect(clips(live)).toEqual(clips(fresh));
+      expect(markup(live).get("talk")).toEqual(markup(fresh).get("talk")!);
+      expect(markup(live).get("voice")).toEqual(markup(fresh).get("voice")!);
+    }
+  }));
 
 test("a Script cut that adds a crossfaded clip beside generated captions is refused before compiling", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-caption-fade-cut-"));
