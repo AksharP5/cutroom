@@ -29,7 +29,10 @@ const gainOf = (value: string | undefined) => {
  * with its scenes inlined, this writes each scene clip's gain, fades, volume points and silence, and those of the
  * scenes around it, onto the sounds it plays, so preview and export both hear them.
  */
-export function mixSceneSound(html: string) {
+export function mixSceneSound(
+  html: string,
+  read = () => parse(html, { sourceCodeLocationInfo: true }),
+) {
   if (!HOST_ATTRIBUTES.slice(1).some((name) => html.includes(name)))
     return html;
   const edits: { from: number; to: number; text: string }[] = [];
@@ -145,7 +148,7 @@ export function mixSceneSound(html: string) {
       if (automation) write(HF_AUDIO_AUTOMATION_ATTR, automation);
     }
   };
-  visit(parse(html, { sourceCodeLocationInfo: true }), null);
+  visit(read(), null);
   return edits
     .sort((a, b) => b.from - a.from)
     .reduce(

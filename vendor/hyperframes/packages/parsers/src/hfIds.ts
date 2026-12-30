@@ -1,4 +1,4 @@
-// Modified by Cutroom so stampHfIdsInPlace returns an already-stamped file untouched.
+// Modified by Cutroom so stampHfIdsInPlace returns an already-stamped file untouched, and to skip over quoted values.
 /**
  * Stable hf- element id minting (R1). Node-safe (linkedom only, not browser DOM).
  *
@@ -192,14 +192,15 @@ function nextTagAfter(html: string, lt: number): number {
 }
 
 function closingBracket(html: string, from: number): number {
-  let quote = "";
-  for (let i = from; i < html.length; i++) {
-    const c = html[i];
-    if (quote) quote = c === quote ? "" : quote;
-    else if (c === '"' || c === "'") quote = c;
-    else if (c === ">") return i;
+  const mark = /["'>]/g;
+  for (let at = from; ; ) {
+    mark.lastIndex = at;
+    const found = mark.exec(html);
+    if (!found || found[0] === ">") return found?.index ?? -1;
+    const closing = html.indexOf(found[0], found.index + 1);
+    if (closing < 0) return -1;
+    at = closing + 1;
   }
-  return -1;
 }
 
 type Insert = { at: number; text: string };

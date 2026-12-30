@@ -10,6 +10,10 @@ import {
   serializeAutomation,
 } from "@hyperframes/core/audio-automation";
 import type { HfAutomation } from "@hyperframes/core/audio-automation";
+import {
+  decodeAuthoredAttribute,
+  scanHtmlOpeningTags,
+} from "@hyperframes/parsers";
 import { requestSubPath } from "@hyperframes/studio-server";
 import { isPrivateProjectFile } from "@hyperframes/studio-server/safe-path";
 import { HttpError } from "../../shared/errors";
@@ -144,6 +148,20 @@ export const isRampSlice = (src: string | undefined) =>
 
 export type RampWindow = [src: string, seconds: number, onDemand?: boolean];
 
+/** Most timelines change no speed, and their large pages need no second parse. */
+const mayRamp = (html: string) =>
+  scanHtmlOpeningTags(html).some(({ attributes }) =>
+    attributes.some(
+      (attribute) =>
+        attribute.kind === "value" &&
+        ((attribute.name === "data-playback-rate" &&
+          isSlowed(decodeAuthoredAttribute(attribute.value))) ||
+          (attribute.name === "data-automation" &&
+            // Named outright, or behind an escape in the JSON or the markup.
+            /rate|\\|&#/.test(attribute.value))),
+    ),
+  );
+
 /** Project files and compiled Studio cache retain the authored source. */
 export async function prepareRampPreview(
   html: string,
@@ -153,11 +171,7 @@ export async function prepareRampPreview(
   media: Pick<MediaService, "rampRun" | "rampPins">,
   plan?: ReturnType<MediaService["planRamps"]>,
 ) {
-  if (
-    !html.includes("rate") ||
-    !(html.includes("data-automation") || html.includes("data-playback-rate"))
-  )
-    return null;
+  if (!mayRamp(html)) return null;
   const document = parse(html, { sourceCodeLocationInfo: true });
   type Node = DefaultTreeAdapterTypes.Element;
   const entries: Node[] = [];

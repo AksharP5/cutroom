@@ -1,3 +1,4 @@
+// Modified by Cutroom to find the end of a plainly written tag in one match, and to parse only pages with a template.
 import { acceleratedCanvasTrackerSource } from "../pageMotionBlur.js";
 import { PREVIEW_DOCUMENT_HANDOFF, PREVIEW_FOR_ANOTHER_SITE_META } from "../studioPreviewMark.js";
 import { findSceneTemplate, templateContent } from "@hyperframes/parsers/sub-composition-validity";
@@ -45,6 +46,7 @@ export function locateSceneRoot(html: string): SceneRootLookup {
 }
 
 export function isTemplateEntry(html: string): boolean {
+  if (!/<template/i.test(html)) return false;
   const { root, hasTemplate, hasLiveRoot } = locateSceneRoot(html);
   return hasTemplate && root !== null && !hasLiveRoot;
 }
@@ -168,18 +170,20 @@ function findScriptStart(html: string, from: number): number {
 
 type TagState = "tagName" | "between" | "name" | "equals" | "value";
 
+/** A tag whose values all stand in double quotes. The states below end it at the same bracket, a character at a time. */
+const PLAIN_TAG =
+  /\/?[^ \t\n\r\f"'<>/=]+(?:[ \t\n\r\f]+[^ \t\n\r\f"'<>/=]+(?:="[^"]*")?)*[ \t\n\r\f]*\/?>/y;
+
 function findTagEnd(html: string, from: number): number {
-  let quote: string | undefined;
+  PLAIN_TAG.lastIndex = from;
+  if (PLAIN_TAG.test(html)) return PLAIN_TAG.lastIndex - 1;
   let state: TagState = "tagName";
   for (let index = from; index < html.length; index += 1) {
     const char = html.charAt(index);
-    if (quote) {
-      quote = char === quote ? undefined : quote;
-      continue;
-    }
     if (char === ">") return index;
     if (state === "equals" && (char === '"' || char === "'")) {
-      quote = char;
+      index = html.indexOf(char, index + 1);
+      if (index === -1) return -1;
       state = "between";
       continue;
     }

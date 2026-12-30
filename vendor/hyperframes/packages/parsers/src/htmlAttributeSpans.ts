@@ -1,3 +1,4 @@
+// Modified by Cutroom to read tags a character code at a time, which large timelines do several times per edit.
 import { decodeHTMLAttribute } from "entities/decode";
 
 export type HtmlAttributeSpan = {
@@ -19,38 +20,52 @@ export interface HtmlOpeningTagSpan {
   attributes: HtmlAttributeSpan[];
 }
 
-function readAttributeValue(html: string, at: number) {
-  while (/[\t\n\f\r ]/.test(html.charAt(at))) at++;
-  const quote = ['"', "'"].includes(html.charAt(at)) ? html.charAt(at) : "";
-  if (quote) at++;
-  const valueStart = at;
-  if (quote) {
-    const closing = html.indexOf(quote, at);
-    at = closing === -1 ? html.length : closing;
-  } else {
-    while (at < html.length && !/[\t\n\f\r >]/.test(html[at]!)) at++;
-  }
-  const valueEnd = at;
-  const end = quote ? Math.min(valueEnd + 1, html.length) : valueEnd;
-  return { value: html.slice(valueStart, valueEnd), valueStart, valueEnd, quote, end };
+const SLASH = 47;
+const EQUALS = 61;
+const CLOSE = 62;
+
+/** Tab, line feed, form feed, carriage return or space. */
+const isSpace = (code: number) =>
+  code === 32 || code === 10 || code === 9 || code === 13 || code === 12;
+
+function skipSpace(html: string, at: number): number {
+  while (isSpace(html.charCodeAt(at))) at++;
+  return at;
 }
 
 function readAttribute(html: string, start: number): HtmlAttributeSpan | null {
   let at = start;
-  while (at < html.length && !/[\t\n\f\r =/>]/.test(html[at]!)) at++;
+  for (; at < html.length; at++) {
+    const code = html.charCodeAt(at);
+    if (code === EQUALS || code === CLOSE || code === SLASH || isSpace(code)) break;
+  }
   if (at === start) return null;
   const name = html.slice(start, at).toLowerCase();
   const nameEnd = at;
-  while (/[\t\n\f\r ]/.test(html[at] ?? "")) at++;
-  if (html[at] !== "=") return { kind: "boolean", name, start, end: nameEnd };
-  return { kind: "value", name, start, ...readAttributeValue(html, at + 1) };
+  at = skipSpace(html, at);
+  if (html.charCodeAt(at) !== EQUALS) return { kind: "boolean", name, start, end: nameEnd };
+  at = skipSpace(html, at + 1);
+  const first = html[at];
+  const quote = first === '"' || first === "'" ? first : "";
+  if (quote) {
+    const valueStart = at + 1;
+    const closing = html.indexOf(quote, valueStart);
+    const valueEnd = closing === -1 ? html.length : closing;
+    const value = html.slice(valueStart, valueEnd);
+    const end = Math.min(valueEnd + 1, html.length);
+    return { kind: "value", name, start, value, valueStart, valueEnd, quote, end };
+  }
+  const valueStart = at;
+  while (at < html.length && html.charCodeAt(at) !== CLOSE && !isSpace(html.charCodeAt(at))) at++;
+  const value = html.slice(valueStart, at);
+  return { kind: "value", name, start, value, valueStart, valueEnd: at, quote, end: at };
 }
 
 function readOpeningTag(html: string, start: number, name: string, at: number): HtmlOpeningTagSpan {
   const attributes: HtmlAttributeSpan[] = [];
   while (at < html.length) {
-    while (/[\t\n\f\r /]/.test(html[at] ?? "")) at++;
-    if (at >= html.length || html[at] === ">") break;
+    while (html.charCodeAt(at) === SLASH || isSpace(html.charCodeAt(at))) at++;
+    if (at >= html.length || html.charCodeAt(at) === CLOSE) break;
     const attribute = readAttribute(html, at);
     if (attribute === null) {
       at++;

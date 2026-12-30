@@ -1,3 +1,4 @@
+// Modified by Cutroom to look up each named video once per page.
 import { scanHtmlOpeningTags, decodeAuthoredAttribute } from "@hyperframes/parsers";
 import { type BigIntStats } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -439,10 +440,13 @@ function collectLocalVideoAssets(
   const candidates = new Map<string, LocalVideo>();
 
   for (const { html, compSrcPath } of htmlSources) {
+    // A cut take is named by hundreds of clips, and each lookup reads the disk.
+    const looked = { video: new Set<string>(), audio: new Set<string>() };
     for (const tag of scanHtmlOpeningTags(html)) {
       if ((tag.name !== "video" && tag.name !== "audio") || !tag.closed) continue;
       const attribute = tag.attributes.find((attr) => attr.name === "src");
-      if (attribute?.kind !== "value") continue;
+      if (attribute?.kind !== "value" || looked[tag.name].has(attribute.value)) continue;
+      looked[tag.name].add(attribute.value);
       const rawSrc = decodeAuthoredAttribute(attribute.value);
       // Placeholder check runs on the RAW value: cleanAssetUrl() splits on ?/# and would chop inside a ${...} token.
       if (isUnresolvedAssetPath(rawSrc)) continue;
