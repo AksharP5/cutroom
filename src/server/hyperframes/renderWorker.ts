@@ -777,16 +777,7 @@ async function runOverlayBatch(batch: OverlayBatch) {
   }
 }
 
-try {
-  process.stdin.setEncoding("utf8");
-  let body = "";
-  for await (const chunk of process.stdin)
-    body += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-  const raw: unknown = JSON.parse(body);
-  if (raw && typeof raw === "object" && "overlayBatch" in raw) {
-    await runOverlayBatch(OverlayBatchInput.parse(raw).overlayBatch);
-    process.exit(process.exitCode ?? 0);
-  }
+async function runExport(raw: unknown) {
   const input = Input.parse(raw);
   let cacheDir: string | undefined;
   if (input.frameCacheDir) {
@@ -1467,6 +1458,19 @@ try {
     encoder: encoding ? (encoder ?? "libx264") : undefined,
     gpuFailure,
   });
+}
+
+try {
+  process.stdin.setEncoding("utf8");
+  let body = "";
+  for await (const chunk of process.stdin)
+    body += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+  const raw: unknown = JSON.parse(body);
+  // Both end on their own. `process.exit` can wait forever for a compiler thread that is itself
+  // waiting for this one to collect garbage, and the export would wait with it.
+  if (raw && typeof raw === "object" && "overlayBatch" in raw)
+    await runOverlayBatch(OverlayBatchInput.parse(raw).overlayBatch);
+  else await runExport(raw);
 } catch (error) {
   send({
     type: "error",
