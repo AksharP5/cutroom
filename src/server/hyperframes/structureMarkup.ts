@@ -74,6 +74,14 @@ export function structureMarkup(
       ? value.replace(pattern, (character) => entities[character]!)
       : value;
   const out: string[] = [];
+  /** The file a media address names, whether or not it asks for the preview copy of it. */
+  const withoutCopy = (src: string) => {
+    if (!URL.canParse(src, root.baseURI)) return src;
+    const url = new URL(src, root.baseURI);
+    for (const name of [...url.searchParams.keys()])
+      if (name.startsWith("hf-proxy")) url.searchParams.delete(name);
+    return url.href;
+  };
   // Linked clips repeat the same names. Reuse their order for this walk only.
   const orders = new Map<string, string[]>();
   // The copy's attribute changes, in the order it made them, then its sort.
@@ -123,7 +131,15 @@ export function structureMarkup(
       attributes.delete("data-cutroom-flow");
       attributes.delete("data-cutroom-sd");
     }
-    if (name === "video" || name === "audio") attributes.set("preload", "none");
+    if (name === "video" || name === "audio") {
+      attributes.set("preload", "none");
+      // The runtime changes a clip to its preview copy, under a still while that loads, whenever
+      // it finds the browser cannot play the file.
+      const src = attributes.get("src");
+      if (src) attributes.set("src", withoutCopy(src));
+      if (attributes.delete("data-hf-preview-still"))
+        attributes.delete("poster");
+    }
     // Gain checks and timing updates both set these faders in place.
     if (
       name === "hf-audio-group" &&

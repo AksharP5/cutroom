@@ -435,8 +435,11 @@ function copiedStructure(
     video.removeAttribute("data-cutroom-flow");
     video.removeAttribute("data-cutroom-sd");
   }
-  for (const media of copy.querySelectorAll("video, audio"))
+  for (const media of copy.querySelectorAll("video, audio")) {
     media.setAttribute("preload", "none");
+    const src = media.getAttribute("src");
+    if (src) media.setAttribute("src", new URL(src, document.baseURI).href);
+  }
   for (const group of copy.querySelectorAll(
     "hf-audio-group[id]:is([data-cutroom-track], :not([data-automation]))",
   )) {
@@ -1393,6 +1396,30 @@ test("the preview's structure check reads the live page exactly as a sorted copy
       "The live preview holds markup its check cannot read.",
     ]);
   }
+});
+
+test("an edit keeps the page after the runtime moves a clip to its preview copy", async ({
+  page,
+  request,
+}) => {
+  const { edit } = await fixture(request, page);
+  const original = await live(page);
+  const frame = await (await page
+    .locator("iframe[data-live]")
+    .elementHandle())!.contentFrame();
+  await frame!.evaluate(() => {
+    const clip = document.querySelector<HTMLVideoElement>("#v2")!;
+    const copy = new URL(clip.getAttribute("src")!, document.baseURI);
+    copy.searchParams.set("hf-proxy", "h264");
+    clip.setAttribute("poster", "data:,");
+    clip.setAttribute("data-hf-preview-still", "");
+    clip.setAttribute("src", copy.href);
+  });
+  const before = await token(page);
+  await edit([{ type: "setClip", clipId: "title", opacity: 0.5 }]);
+  await expect.poll(() => token(page)).not.toBe(before);
+  await waitForPreview(page);
+  expect(await live(page)).toBe(original);
 });
 
 test("an indented source keeps its whitespace exactly through lift, razor and undo in place", async ({
