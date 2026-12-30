@@ -1,4 +1,4 @@
-// Modified by Cutroom to take the AAC bitrate from the render host and name the search method.
+// Modified by Cutroom to take the AAC bitrate from the render host, name the search method and end sound on its last sample.
 /**
  * AAC for the mixed 48 kHz audio. One encoder is single-threaded (about 60x real time),
  * so long audio is encoded as frame-aligned segments in parallel and their frames joined.
@@ -8,7 +8,7 @@ import { AAC_ENCODER, localContainerInputArgs } from "@hyperframes/parsers/ff-bi
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { removeScratch } from "@hyperframes/core/remove-scratch";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { getFfmpegBinary } from "../utils/ffmpegBinaries.js";
 import { runFfmpeg, type RunFfmpegResult } from "../utils/runFfmpeg.js";
 import { renderHost } from "./renderHost.js";
@@ -25,6 +25,10 @@ const MAX_SEGMENTS = 8;
 const PRE_ROLL_FRAMES = 469;
 const POST_ROLL_FRAMES = 8;
 const aacArgs = () => ["-acodec", ...AAC_ENCODER, "-b:a", renderHost().aacBitrate ?? "192k"];
+
+/** An edit list ends on the movie clock, which counts whole milliseconds unless told otherwise. */
+const sampleClock = (outputPath: string) =>
+  extname(outputPath).toLowerCase() === ".aac" ? [] : ["-movie_timescale", String(SAMPLE_RATE)];
 
 export function aacSegmentCount(totalDuration: number): number {
   return Math.max(1, Math.min(MAX_SEGMENTS, Math.floor(totalDuration / MIN_SEGMENT_SECONDS)));
@@ -97,10 +101,13 @@ function encodeInOnePass(
   { signal, timeout, filter }: { signal?: AbortSignal; timeout: number; filter?: string },
 ): Promise<RunFfmpegResult> {
   const filters = [filter, `aresample=${SAMPLE_RATE}`].filter(Boolean).join(",");
-  return runFfmpeg([...inputArgs, "-i", input, "-af", filters, ...aacArgs(), "-y", outputPath], {
-    signal,
-    timeout,
-  });
+  return runFfmpeg(
+    [
+      ...[...inputArgs, "-i", input, "-af", filters],
+      ...[...aacArgs(), ...sampleClock(outputPath), "-y", outputPath],
+    ],
+    { signal, timeout },
+  );
 }
 
 /** `input`, after `filter`, is audio of exactly `totalDuration`. */
@@ -184,6 +191,7 @@ export async function encodeAac(
         "copy",
         "-bsf:a",
         end,
+        ...sampleClock(outputPath),
         "-y",
         outputPath,
       ],
