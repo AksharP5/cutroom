@@ -2541,13 +2541,18 @@ const fadeIn =
 
 for (const [kind, described] of [
   ["fades", "with a crossfade into the next piece"],
+  ["edges", "whose sounds fade in and out on their own"],
   ["mixed", "with a crossfade on a mixed dialogue track"],
   ["scene", "with a crossfade beside a scene"],
   ["plain", "without fades"],
   ["unspaced", "whose first clip has no space before it"],
 ] as const)
   test(`a Script cut ${described} is answered without compiling, as a fresh preview reads it`, async () => {
-    const fades = kind === "fades" || kind === "scene" || kind === "mixed";
+    const fades = kind !== "plain" && kind !== "unspaced";
+    const [soundIn, soundOut] =
+      kind === "edges"
+        ? ['data-fade-in="0.02"', 'data-fade-out="0.02"']
+        : [fadeIn, fadeOut];
     const root = await mkdtemp(join(tmpdir(), "cutroom-fade-cut-"));
     const store = await createProjectStore({
       dataDir: root,
@@ -2612,16 +2617,23 @@ for (const [kind, described] of [
 </main></body></html>`;
       const scene = kind === "scene" ? ' data-cutroom-scene="camera"' : "";
       const original = page([
-        pair("0", "lk-0", "0", "2", "0", fades ? fadeOut : ""),
-        pair("1", "lk-1", "2", "2", "2", fades ? `${fadeIn} ${fadeOut}` : ""),
-        pair("2", "lk-2", "4", "2", "4", fades ? fadeIn : "", scene),
+        pair("0", "lk-0", "0", "2", "0", fades ? soundOut : ""),
+        pair("1", "lk-1", "2", "2", "2", fades ? `${soundIn} ${soundOut}` : ""),
+        pair("2", "lk-2", "4", "2", "4", fades ? soundIn : "", scene),
       ]);
       // The writer's Script cut: the clip keeps its head, and a new piece carries its tail and fade.
       const cut = page([
         pair("0", "lk-0", "0", "0.5", "0"),
-        pair("0-cut", "lk-9", "0.5", "1", "1", fades ? fadeOut : ""),
-        pair("1", "lk-1", "1.5", "2", "2", fades ? `${fadeIn} ${fadeOut}` : ""),
-        pair("2", "lk-2", "3.5", "2", "4", fades ? fadeIn : "", scene),
+        pair("0-cut", "lk-9", "0.5", "1", "1", fades ? soundOut : ""),
+        pair(
+          "1",
+          "lk-1",
+          "1.5",
+          "2",
+          "2",
+          fades ? `${soundIn} ${soundOut}` : "",
+        ),
+        pair("2", "lk-2", "3.5", "2", "4", fades ? soundIn : "", scene),
       ]);
       const path = join(project.path, "index.html");
       const load = async (document: string) => {
