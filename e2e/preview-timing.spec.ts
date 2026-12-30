@@ -2503,23 +2503,25 @@ test("undoing a razor keeps the document when the footage canvas hands the clip 
   // Deliver the canvas's hand-over once the page has written the undo and is drawing it.
   await page.addInitScript(() => {
     if (window === window.top) return;
-    const held = new Map<string, MessageEvent>();
+    const held = new Map<string, MessageEvent[]>();
     const deliver = (action: string) => {
-      const { data, origin, source } = held.get(action)!;
+      const events = held.get(action)!;
       held.delete(action);
-      dispatchEvent(new MessageEvent("message", { data, origin, source }));
+      for (const { data, origin, source } of events)
+        dispatchEvent(new MessageEvent("message", { data, origin, source }));
     };
     addEventListener("message", (event) => {
       const action = event.data?.action;
       if (
-        !("holdHandover" in window) ||
+        // One sent later must still arrive later.
+        !("holdHandover" in window || held.has(action)) ||
         event.data?.source !== "cutroom-viewer" ||
         !["timing", "pipeline"].includes(action)
       )
         return;
       event.stopImmediatePropagation();
-      held.set(action, event);
-      if (held.size < 2) return;
+      held.set(action, [...(held.get(action) ?? []), event]);
+      if (held.size < 2 || !("holdHandover" in window)) return;
       Reflect.deleteProperty(window, "holdHandover");
       const observer = new MutationObserver(() => {
         observer.disconnect();
@@ -2562,6 +2564,16 @@ test("undoing a razor keeps the document when the footage canvas hands the clip 
   previous = await page
     .locator(".edit-stage[data-preview-ready]")
     .getAttribute("data-preview-ready");
+  // The canvas takes both pieces once its plan has them, which gives Undo a clip to hand back.
+  await expect
+    .poll(() =>
+      root.evaluate(() =>
+        document.adoptedStyleSheets.some(({ cssRules }) =>
+          [...cssRules].some(({ cssText }) => cssText.includes('[id="v2-')),
+        ),
+      ),
+    )
+    .toBe(true);
   await root.evaluate(() => Object.assign(window, { holdHandover: true }));
   const priorCorrections = await corrections(page);
   await page.getByRole("button", { name: /^Current time/ }).focus();
