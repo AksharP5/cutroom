@@ -222,6 +222,54 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a large MP4 joined from parts keeps every picture and sample, with its index first",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "range-audio-parts-"));
+    try {
+      const audioPath = join(dir, "mix.wav");
+      const outputPath = join(dir, "joined.mp4");
+      const parts = [0, 1].map((part) => join(dir, `part ${part}.mp4`));
+      for (const [seed, part] of parts.entries())
+        await ffmpeg([
+          ...["-f", "lavfi", "-i", "color=gray:s=640x360:r=30,format=yuv420p"],
+          ...["-vf", `noise=alls=100:allf=t:all_seed=${seed + 1}`],
+          ...["-frames:v", "30", "-c:v", "libx264", "-preset", "ultrafast"],
+          ...["-qp", "1", "-video_track_timescale", "90000", part],
+        ]);
+      await ffmpeg(["-f", "lavfi", "-i", "sine=r=48000:d=2", audioPath]);
+      await alignRangeAudio({
+        videoPath: parts,
+        audioPath,
+        outputPath,
+        fps: { num: 30, den: 1 },
+        frames: { start: 0, end: 60 },
+      });
+      const probed = Bun.spawnSync([
+        ...["ffprobe", "-v", "error", "-count_packets"],
+        ...["-show_entries", "stream=nb_read_packets,duration_ts"],
+        ...["-of", "csv=p=0", outputPath],
+      ]);
+      expect(probed.stdout.toString().trim().split("\n")).toEqual([
+        "180000,60",
+        expect.stringMatching(/^96000,/),
+      ]);
+      const boxes = [];
+      const bytes = Buffer.from(await Bun.file(outputPath).arrayBuffer());
+      for (let at = 0; at < bytes.length; at += bytes.readUInt32BE(at))
+        boxes.push(bytes.toString("latin1", at + 4, at + 8));
+      expect(boxes.filter((box) => box !== "free")).toEqual([
+        "ftyp",
+        "moov",
+        "mdat",
+      ]);
+      expect(boxes).toContain("free");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
 test.skipIf(!Bun.which("ffmpeg"))(
   "a range mixes the same samples as the full mix, across offsets, cuts, rate, fades, gain, groups, loops and effects",
   async () => {
