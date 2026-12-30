@@ -959,7 +959,7 @@ test("the footage pipeline draws a held layout, each interval placed as its scen
   expect(shown(165).map(({ id }) => id)).toEqual(["scr", "cam"]);
   // Keyframes not read back as a held layout, or the user's own motion, stay with HyperFrames.
   expect(planPreviewPipeline(held.html, fps)).toMatchObject({
-    reason: "the motion on scr needs HyperFrames",
+    hyperframes: { scr: "the motion on scr needs HyperFrames" },
   });
   const faded = save(held.html, held.timeline, [
     {

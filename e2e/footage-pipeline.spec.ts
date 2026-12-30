@@ -1049,6 +1049,45 @@ test("an exact-frame failure lets the proxy finish its upload before the next ta
   expect(picture?.numbers[0]).toBe(20);
 });
 
+test("a shot moving between keyframes plays in HyperFrames over the footage the pipeline still draws", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const fps = { num: 30, den: 1 };
+  const created = await project(request, fps, (seconds) =>
+    [
+      `<video id="under" src="a.mp4" muted data-start="0" data-duration="${seconds(110)}" data-media-start="0" data-track-index="0" style="${fill}"></video>`,
+      `<video id="moving" src="a.mp4" muted data-start="${seconds(30)}" data-duration="${seconds(40)}" data-media-start="3" data-track-index="1" style="${fill}"></video>`,
+    ].join("\n"),
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await edit(
+    request,
+    created,
+    [
+      { frame: 5, scale: 1, opacity: 1 },
+      { frame: 35, scale: 0.5, opacity: 0.4 },
+    ].flatMap(({ frame, scale, opacity }) => [
+      {
+        type: "setKeyframe" as const,
+        clipId: "moving",
+        property: "scale" as const,
+        frame,
+        value: { x: scale, y: scale },
+      },
+      {
+        type: "setKeyframe" as const,
+        clipId: "moving",
+        property: "opacity" as const,
+        frame,
+        value: opacity,
+      },
+    ]),
+  );
+  await parity(browser, created, 30, [10, 30, 45, 58, 69, 70, 90]);
+});
+
 test("the footage pipeline places, crops, fades and dissolves clips as HyperFrames does, under a title", async ({
   browser,
   request,

@@ -284,11 +284,6 @@ export function planPreviewPipeline(
       "restriction" in readGrade(attribute(element, GRADE_ATTRIBUTE), "layer")
     )
       return { reason: `The grade on ${id} needs HyperFrames` };
-    if (
-      attribute(element, KEYFRAMES_ATTRIBUTE) !== undefined &&
-      !(video && held.has(id))
-    )
-      return { reason: `the motion on ${id} needs HyperFrames` };
     const betweenFrames = frameAt(start) === null || frameAt(duration) === null;
     // Native layers keep their authored timing. GPU footage uses whole frames.
     if (video && (betweenFrames || frameAt(start + duration) === null))
@@ -310,6 +305,12 @@ export function planPreviewPipeline(
     Object.create(null);
   for (const { id, element, first, last } of videos) {
     if (Object.hasOwn(hyperframes, id)) continue;
+    const motion = attribute(element, KEYFRAMES_ATTRIBUTE);
+    const steps = held.get(id);
+    if (motion !== undefined && !steps) {
+      hyperframes[id] = `the motion on ${id} needs HyperFrames`;
+      continue;
+    }
     const refusal = footageRefusals.get(attribute(element, "src") ?? "");
     if (refusal) {
       hyperframes[id] = `${id} stays in HyperFrames because ${refusal}`;
@@ -378,8 +379,6 @@ export function planPreviewPipeline(
         colorGroups,
       );
     // A held layout is drawable when every interval's placement is, as the export draws it.
-    const motion = attribute(element, KEYFRAMES_ATTRIBUTE);
-    const steps = held.get(id);
     const parts =
       motion === undefined || !steps
         ? [{ element }]
