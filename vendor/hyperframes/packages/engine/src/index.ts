@@ -549,6 +549,7 @@ export {
   type RunFfmpegResult,
 } from "./utils/runFfmpeg.js";
 export { aacSegmentCount, encodeAac } from "./services/aacEncode.js";
+export { applyVolumeEnvelopeToWav } from "./services/audioVolumeEnvelope.js";
 export { applyAudioFxChain, AudioFxRenderError } from "./services/audioFxRender.js";
 export { windowPrerollSeconds } from "./services/audioFxWarmup.js";
 export {

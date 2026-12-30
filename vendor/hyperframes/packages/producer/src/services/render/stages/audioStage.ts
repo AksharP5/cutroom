@@ -37,7 +37,7 @@ import { audioWorkDir, type CompositionMetadata } from "../shared.js";
 import { mediaAssetRoots } from "../../assetMediaType.js";
 import { logErrorStack, type ProducerLogger } from "../../../logger.js";
 import { encoderFailureError } from "../encoderInterruption.js";
-import { limitDeliveryPeaks } from "../audioDeliveryLimit.js";
+import { encodeDelivery } from "../audioDeliveryLimit.js";
 import { deliverLoudness } from "../audioDeliveryLoudness.js";
 import { constrainAacTruePeak } from "../audioPadTrim.js";
 
@@ -140,11 +140,9 @@ async function runAudioStageScoped(input: AudioStageInput): Promise<AudioStageRe
       const guardStart = Date.now();
       input.onProgress?.("check", 0, 1);
       const loudness = renderHost().deliveryLoudness;
-      if (loudness && existsSync(pcmSourcePath))
+      if (loudness)
         await deliverLoudness(loudness, {
-          audioPath: result.audioOutputPath,
           sourcePath: pcmSourcePath,
-          targetDurationSeconds: window?.durationSeconds ?? duration,
           window: input.loudnessWindow,
           signal: input.abortSignal,
           timeoutMs: input.ffmpegProcessTimeout,
@@ -181,7 +179,7 @@ async function guardDeliveryPeaks(
   sourcePath: string,
   duration: number,
 ): Promise<{ loweredDb?: number; sourceStale?: true }> {
-  const limited = await limitDeliveryPeaks({
+  const initialTruePeakDbfs = await encodeDelivery({
     audioPath,
     sourcePath,
     targetDurationSeconds: duration,
@@ -189,11 +187,10 @@ async function guardDeliveryPeaks(
     timeoutMs: input.ffmpegProcessTimeout,
     warn: (message, details) => input.log?.warn?.(message, details),
   });
-  if (!limited.success) throw encoderFailureError("Audio true-peak limit failed", limited);
   const peak = await constrainAacTruePeak({
     audioPath,
     sourcePath,
-    initialTruePeakDbfs: limited.measuredPeakDbfs,
+    initialTruePeakDbfs,
     targetDurationSeconds: duration,
     signal: input.abortSignal,
     timeoutMs: input.ffmpegProcessTimeout,
@@ -276,8 +273,8 @@ async function mixAudioForDelivery(
           urlByAbsentLocalPath,
           audioSidecarUrlByLocalPath,
           keepEncoderInputAt: pcmSourcePath,
-          // A loudness target changes the mix after this, so it encodes once, there.
-          skipEncode: Boolean(renderHost().deliveryLoudness),
+          // Loudness and peaks are settled on the PCM first, so it encodes once, after this.
+          skipEncode: true,
           onProgress: input.onProgress,
           window,
           assetRoots: input.allowOutsideProjectAssets
