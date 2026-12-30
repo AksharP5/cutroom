@@ -125,7 +125,6 @@ test("a positioned graphic keeps its saved offset through lift undo, toggling an
   ).toEqual(styles(source));
   await undo();
   await matchesFresh("undo lift");
-  expect(await document()).not.toBe(positioned);
 
   for (const enabled of [false, true]) {
     await afterPaint(page, () =>
@@ -140,15 +139,14 @@ test("a positioned graphic keeps its saved offset through lift undo, toggling an
   await seekFrame(page, 30);
   await undo();
   await matchesFresh("undo split");
-  // Ordinary timing edits still update in place, including their undo.
+  // Every edit so far reached the page that was open, and moves do too.
   await waitForPreview(page, { timing: true });
-  const beforeMove = await document();
   await afterPaint(page, () =>
     edit([{ type: "move", clipIds: ["graphic"], by: 1, mode: "overwrite" }]),
   );
-  expect(await document()).toBe(beforeMove);
+  expect(await document()).toBe(positioned);
   await matchesFresh("move");
   await undo();
-  expect(await document()).toBe(beforeMove);
+  expect(await document()).toBe(positioned);
   await matchesFresh("undo move");
 });

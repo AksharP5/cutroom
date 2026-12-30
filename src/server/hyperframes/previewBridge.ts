@@ -197,7 +197,7 @@ interface PreviewWindow extends DiagnosticWindow {
   __clipManifest?: unknown;
   __hfForceTimelineRebind?: () => void;
   __hfDiscoverAdapters?: () => void;
-  __hfApplyPositionEdit?: (element: HTMLVideoElement) => void;
+  __hfApplyPositionEdit?: (element: HTMLElement) => void;
   /** Swaps changed scenes in from a document of their parts and its scene manifest. */
   __hfSwapScenes?: (html: string) => Promise<void>;
   /** Without `videoFrames`, it settles everything except native video decodes. */
@@ -7331,7 +7331,7 @@ function installPreviewBridge(
           // Added clips come from saved markup, parsed inertly.
           const added = new Map<string, Element>();
           const applyPosition = win.__hfApplyPositionEdit;
-          const placed: HTMLVideoElement[] = [];
+          const placed: HTMLElement[] = [];
           const sceneVideo = (element: Element): element is HTMLVideoElement =>
             element instanceof HTMLVideoElement &&
             element.hasAttribute("data-cutroom-scene");
@@ -7366,7 +7366,7 @@ function installPreviewBridge(
             ) {
               if (
                 !applyPosition ||
-                !sceneVideo(element) ||
+                !(element instanceof HTMLElement) ||
                 !element.hasAttribute("data-hf-edit-base-x") ||
                 !element.hasAttribute("data-hf-edit-base-y")
               )
