@@ -1,5 +1,6 @@
 import { transform } from "lightningcss";
 import { defaultTreeAdapter, parse, serialize } from "parse5";
+import type { Selector } from "lightningcss";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { layerHtml } from "../resolve/layers.ts";
 import { parseComposition } from "../timeline/composition.ts";
@@ -57,7 +58,31 @@ export function foregroundId(
   if (element.attrs.every(({ name }) => fields.has(name))) return attrs.id;
 }
 
-/** Only the static page styles can survive removing the other clips. The caller
+/** Attributes a clip keeps when it is captured alone. */
+const KEPT_ATTRIBUTES = new Set(["id", "class", "data-composition-id"]);
+
+/** Whether a selector matches the same elements once every other clip is removed. */
+const matchesAlone = (selector: Selector) =>
+  selector.every((part) => {
+    switch (part.type) {
+      case "universal":
+      case "type":
+      case "class":
+      case "id":
+        return true;
+      case "attribute":
+        return KEPT_ATTRIBUTES.has(part.name);
+      case "combinator":
+        return part.value === "descendant" || part.value === "child";
+      default:
+        return false;
+    }
+  });
+
+/** Properties that draw with the picture beneath, or show a clip outside its own time. */
+const REACHES_OUT = /^(mix-blend-mode|(-webkit-)?backdrop-filter|visibility)$/;
+
+/** Only page styles that draw a clip the same with the other clips removed. The caller
  * also checks which declarations may affect the page and the source video. */
 export function staticPageStyle(css: string, allowDynamicStyles = true) {
   let safe = true;
@@ -66,7 +91,15 @@ export function staticPageStyle(css: string, allowDynamicStyles = true) {
       filename: "timeline.css",
       code: Buffer.from(css),
       visitor: {
-        Declaration({ property }) {
+        Declaration(declaration) {
+          const { property } = declaration;
+          const name =
+            property === "unparsed"
+              ? declaration.value.propertyId.property
+              : property === "custom"
+                ? declaration.value.name
+                : property;
+          if (REACHES_OUT.test(name)) safe = false;
           // Custom declarations can override the caption clock, and var() values
           // that read it are unparsed. Neither is safe to hold between word edges.
           if (
@@ -82,14 +115,7 @@ export function staticPageStyle(css: string, allowDynamicStyles = true) {
           if (
             rule.type !== "style" ||
             rule.value.rules?.length ||
-            !rule.value.selectors.every(
-              ([selector, ...rest]) =>
-                !rest.length &&
-                (selector?.type === "universal" ||
-                  (selector?.type === "type" &&
-                    ["html", "body"].includes(selector.name)) ||
-                  (selector?.type === "class" && selector.name === "stage")),
-            )
+            !rule.value.selectors.every(matchesAlone)
           )
             safe = false;
         },

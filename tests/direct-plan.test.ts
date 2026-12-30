@@ -1004,6 +1004,39 @@ test("a dissolve into or out of a still plans the still for the server to size",
   });
 });
 
+test("page styles that only reach inside a scene leave its footage on the source", () => {
+  const captions = `<div id="captions" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-start="0" data-duration="2" data-track-index="2"></div>`;
+  const plan = (rule: string) =>
+    planDirectExport(
+      page({
+        head: `<style>${rule}</style>`,
+        body: video(' class="clip"') + captions,
+      }),
+      fps,
+      null,
+    );
+  const word = '#main [data-composition-id="captions"] .caption-word';
+  for (const rule of [
+    `${word}{color:red;-webkit-text-stroke:8px #0b0b0b}`,
+    `${word}>b,.caption-stage{left:1%}`,
+  ])
+    expect(plan(rule)).toMatchObject({
+      segments: [{ kind: "source", src: "v.mp4", overlays: ["captions"] }],
+    });
+  // Captured alone, each of these would draw the captions differently.
+  for (const rule of [
+    `video~div .caption-word{color:red}`,
+    `div:nth-child(2) .caption-word{color:red}`,
+    `[data-start="0"] .caption-word{color:red}`,
+    `${word}{mix-blend-mode:screen}`,
+    `${word}{-webkit-backdrop-filter:blur(4px)}`,
+    `${word}{backdrop-filter:var(--glass)}`,
+    `${word}{visibility:visible}`,
+    `@media print{${word}{color:red}}`,
+  ])
+    expect(plan(rule)).toHaveProperty("reason");
+});
+
 test("a logo above captions and titles draws from its file over their layers", () => {
   const box =
     "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
@@ -1486,7 +1519,7 @@ for (const [name, html] of [
     }),
   ],
   ["a transition", page({ body: video(' data-transition-in="dissolve"') })],
-  ["a class", page({ body: video(' class="clip"') })],
+  ["a class of its own", page({ body: video(' class="clip camera"') })],
   ["its own sound", page({ body: video().replace(" muted", "") })],
   [
     "an authored script",

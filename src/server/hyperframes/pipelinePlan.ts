@@ -353,8 +353,7 @@ export function planPreviewPipeline(
                 !SPEED_ATTRIBUTES.has(entry.name) &&
                 // The pipeline draws the cutout and the zoom itself.
                 entry.name !== BACKGROUND_ATTRIBUTE &&
-                !(regions && entry.name === REGION_ATTRIBUTE) &&
-                !(entry.name === "class" && entry.value.trim() === "clip"),
+                !(regions && entry.name === REGION_ATTRIBUTE),
             )
             .map((entry) =>
               // The pipeline draws the blend itself.
