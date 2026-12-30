@@ -113,6 +113,11 @@ test("authored motion and other drawable content cannot be held as generated cap
     const eligible = (html: string) =>
       captionExport(html, root, undefined, new Set(), fps);
     expect((await eligible(page))?.layer).toHaveLength(2);
+    const styled = page.replace(
+      "<style>",
+      "<style>#main .caption-word{letter-spacing:-.03em;color:#fff}",
+    );
+    expect((await eligible(styled))?.layer).toHaveLength(2);
     for (const rule of [
       ".stage{animation:fade 2s}",
       "*{--a:.75s!important}",

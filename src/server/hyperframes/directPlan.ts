@@ -239,6 +239,7 @@ const POSITION_ATTRIBUTES = [
 /** Attributes a video clip may carry. Sound attributes are inert on a muted element. */
 const VIDEO_ATTRIBUTES = new Set([
   "id",
+  "class",
   "src",
   "style",
   "muted",
@@ -2623,7 +2624,7 @@ export function placedClip(
     return { reason: `${id} has a grade Cutroom cannot bake` };
   const active = activeGrade(read.grade);
   const grade = active ? { grade: active } : {};
-  if (image && attrs["class"] !== "clip")
+  if ((image || attrs["class"] !== undefined) && attrs["class"] !== "clip")
     return { reason: `${id} has a class of its own` };
   if (element.childNodes.some(defaultTreeAdapter.isElementNode))
     return { reason: `${id} has child elements` };
