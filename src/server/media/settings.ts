@@ -32,14 +32,23 @@ function cappedSize(
   const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
   return { width: even(width * scale), height: even(video.height * scale) };
 }
-function capped(video: Parameters<typeof cappedSize>[0], lines: number) {
+function capped(
+  video: Parameters<typeof cappedSize>[0],
+  lines: number,
+  onGpu: boolean,
+) {
   const { width, height } = cappedSize(video, lines);
-  return `scale=${width}:${height},setsar=1`;
+  const size = `${width}:${height}`;
+  return onGpu
+    ? `scale_cuda=${size}:interp_algo=bicubic:format=nv12,setsar=1`
+    : `scale=${size},setsar=1,format=yuv420p`;
 }
 const SCRUB_LINES = 540;
 /** Scrub proxies: small enough that a frame decodes at once while dragging. */
-export const scrubFilter = (video: Parameters<typeof capped>[0]) =>
-  capped(video, SCRUB_LINES);
+export const scrubFilter = (
+  video: Parameters<typeof capped>[0],
+  onGpu = false,
+) => capped(video, SCRUB_LINES, onGpu);
 export const scrubWidth = (video: Parameters<typeof capped>[0]) =>
   cappedSize(video, SCRUB_LINES).width;
 /**
@@ -47,5 +56,7 @@ export const scrubWidth = (video: Parameters<typeof capped>[0]) =>
  * the viewer is smaller than that, Chromium decodes H.264 in software, and export reads the
  * source.
  */
-export const proxyFilter = (video: Parameters<typeof capped>[0]) =>
-  capped(video, 1080);
+export const proxyFilter = (
+  video: Parameters<typeof capped>[0],
+  onGpu = false,
+) => capped(video, 1080, onGpu);

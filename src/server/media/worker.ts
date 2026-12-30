@@ -143,6 +143,15 @@ async function probeFile(args: string[]) {
   const raw = await run([task.ffprobe, "-v", "error", ...args, task.source]);
   return z.string().parse(raw);
 }
+/** FFmpeg turns a rotated video upright on the processor only. */
+const isRotated = async () =>
+  /[1-9]/.test(
+    await probeFile([
+      ...["-select_streams", "v:0", "-show_entries"],
+      ...["stream_side_data=rotation", "-of", "csv=p=0"],
+    ]),
+  );
+const GPU_DECODE = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"];
 
 try {
   if (task.kind === "probe") {
@@ -314,40 +323,38 @@ try {
       // Every frame is a keyframe at the source's timestamps, so a seek decodes one small
       // picture and proxy frame N is source frame N.
       const { ffmpegOffset = 0, proxyOffset = 0 } = video;
-      await run([
-        ...ffmpeg,
-        ...localMediaInputOptions,
-        // FFmpeg 7 and older start Matroska at the sound's priming, before zero, which would
-        // move every picture later.
-        "-itsoffset",
-        String(ffmpegOffset - proxyOffset),
-        "-i",
-        task.source,
-        "-map",
-        "0:v:0",
-        "-an",
-        "-sn",
-        "-dn",
-        "-vf",
-        `${tags},${scrubFilter(video)}`,
-        "-fps_mode",
-        "passthrough",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "superfast",
-        "-crf",
-        "28",
-        "-g",
-        "1",
-        "-pix_fmt",
-        "yuv420p",
-        "-threads",
-        "1",
-        "-movflags",
-        "+faststart",
-        "scrub.mp4",
-      ]);
+      const scrub = (onGpu: boolean) =>
+        run([
+          ...ffmpeg,
+          ...(onGpu ? GPU_DECODE : []),
+          ...localMediaInputOptions,
+          // FFmpeg 7 and older start Matroska at the sound's priming, before zero, which would
+          // move every picture later.
+          ...["-itsoffset", String(ffmpegOffset - proxyOffset)],
+          "-i",
+          task.source,
+          ...["-map", "0:v:0", "-an", "-sn", "-dn"],
+          ...["-vf", `${tags},${scrubFilter(video, onGpu)}`],
+          ...["-fps_mode", "passthrough"],
+          // Both make files of about the same size and quality.
+          ...(onGpu
+            ? [
+                ...["-c:v", "h264_nvenc", "-preset", "p1", "-bf", "0"],
+                ...["-rc", "vbr", "-cq", "32", "-b:v", "0"],
+                ...["-spatial-aq", "1"],
+              ]
+            : [
+                ...["-c:v", "libx264", "-preset", "superfast"],
+                ...["-crf", "28", "-threads", "1"],
+              ]),
+          ...["-g", "1", "-movflags", "+faststart", "-y", "scrub.mp4"],
+        ]);
+      const onGpu = task.encoder === "cuda" && !(await isRotated());
+      await scrub(onGpu).catch((error: unknown) => {
+        // The GPU can lack a decoder for the video.
+        if (cancelled || !onGpu) throw error;
+        return scrub(false);
+      });
     } else if (task.kind === "pieces") {
       const pictures = await sourcePictures(task.source, {
         projectDir: task.projectDir,
@@ -403,18 +410,20 @@ try {
         const { from, to, audioFrom } = pieceRange(pieces, first, end);
         // Plans from before FFmpeg's start was stored started the proxy's clock there.
         const ffmpegStart = pieces.ffmpegStart ?? pieces.start;
+        const holdsFirst =
+          first === 0 &&
+          pieces.cuts.length > 0 &&
+          !sound &&
+          pieces.videoStart > 0;
+        // A held picture is copied on the processor too.
+        const onGpu =
+          task.encoder === "cuda" && !holdsFirst && !(await isRotated());
         const filters = [
           ...(from === undefined ? [] : [`trim=start=${from}`]),
           tags,
-          proxyFilter(video),
-          "format=yuv420p",
+          proxyFilter(video, onGpu),
         ];
-        if (
-          first === 0 &&
-          pieces.cuts.length &&
-          !sound &&
-          pieces.videoStart > 0
-        ) {
+        if (holdsFirst) {
           // Chromium rebases a video-only HLS stream to its first picture. Hold that
           // picture at zero. On the first original frame, save the delay tpad added
           // so every original keeps its presentation time, including on VFR input.
@@ -424,17 +433,18 @@ try {
             `setpts='if(eq(N,0),0,PTS-if(eq(N,1),${padTicks},ld(0)))'`,
           );
         }
-        const encoders = {
-          nvenc: [
-            ...["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq"],
-            ...["-rc", "vbr", "-cq", "25", "-b:v", "0"],
-          ],
-          // About libx264's CRF 20: a picture for editing, while export reads the source.
-          x264: [
-            ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"],
-            ...["-threads", "4"],
-          ],
-        };
+        const encoder =
+          !task.encoder || task.encoder === "x264"
+            ? // About libx264's CRF 20: a picture for editing, while export reads the source.
+              [
+                ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"],
+                ...["-threads", "4"],
+              ]
+            : // p4 looks no better at this CQ and takes half as long again.
+              [
+                ...["-c:v", "h264_nvenc", "-preset", "p2", "-tune", "hq"],
+                ...["-rc", "vbr", "-cq", "25", "-b:v", "0"],
+              ];
         await mkdirWithinProjectAsync(task.directory, directory);
         // Each fragment goes to the piece its first frame's time falls in. A piece is whole
         // once the next one begins, or, for the run's last, once FFmpeg finishes.
@@ -450,6 +460,7 @@ try {
             String(Math.min(6, Math.max(2, availableParallelism() >> 1))),
             "-filter_threads",
             "2",
+            ...(onGpu ? GPU_DECODE : []),
             ...localMediaInputOptions,
             // The source's own timestamps from its start, never below zero, as export reads them,
             // from whichever piece this run starts at. FFmpeg's -ss counts from its own start,
@@ -481,7 +492,7 @@ try {
             // The source's own clock, so a Matroska file's millisecond times stay as they are.
             "-enc_time_base:v",
             pieces.timeBase,
-            ...encoders[task.encoder ?? "x264"],
+            ...encoder,
             "-profile:v",
             "high",
             // A keyframe every half second bounds what a seek decodes; no B-frames, so a decoder

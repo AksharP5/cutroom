@@ -334,6 +334,74 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
+  "footage prepared on the GPU keeps every frame, its time and which way up it is, whatever the GPU cannot decode",
+  async () => {
+    const fixture = await projectFixture();
+    // Where there is no NVIDIA GPU, as on CI, each of these falls back to the processor.
+    const media = createMediaService({ nvenc: async () => true });
+    try {
+      const project = await fixture.store.create({ name: "GPU copies" });
+      const make = async (path: string, args: string[]) => {
+        const made = Bun.spawnSync([
+          ...["ffmpeg", "-v", "error", "-y", ...args],
+          join(project.path, path),
+        ]);
+        expect(made.stderr.toString()).toBe("");
+      };
+      await numbered(join(project.path, "camera.mov"), "prores");
+      const camera = join(project.path, "camera.mov");
+      const hevc = [
+        ...["-pix_fmt", "yuv420p", "-c:v", "libx265", "-preset", "ultrafast"],
+        ...["-x265-params", "log-level=error"],
+      ];
+      await make("recording.mkv", ["-i", camera, ...hevc, "-c:a", "aac"]);
+      await make("upright.mp4", ["-i", camera, ...hevc, "-an"]);
+      await make("phone.mp4", [
+        ...["-display_rotation", "90"],
+        ...["-i", join(project.path, "upright.mp4"), "-c", "copy"],
+      ]);
+      const finished = async (path: string, kind: "proxy" | "scrub") => {
+        const deadline = performance.now() + 30_000;
+        for (;;) {
+          const { artifact, state } = await media.request(project, path, kind);
+          if (artifact) return artifact;
+          if (state.status === "failed") throw new Error(state.error);
+          if (performance.now() > deadline)
+            throw new Error(`${path} was not prepared in time.`);
+          await Bun.sleep(50);
+        }
+      };
+      for (const path of ["camera.mov", "recording.mkv"]) {
+        const source = await frames(join(project.path, path));
+        for (const kind of ["proxy", "scrub"] as const) {
+          const made = await frames(await finished(path, kind));
+          expect(made.numbers).toEqual(source.numbers);
+          expect(
+            made.times.filter(
+              (time, frame) => Math.abs(time - source.times[frame]!) > 0.001,
+            ),
+          ).toEqual([]);
+        }
+      }
+      const size = (path: string) =>
+        Bun.spawnSync([
+          ...["ffprobe", "-v", "error", "-select_streams", "v:0"],
+          ...["-show_entries", "stream=width,height:stream_side_data=rotation"],
+          ...["-of", "csv=p=0", path],
+        ])
+          .stdout.toString()
+          .trim();
+      expect(size(await finished("phone.mp4", "proxy"))).toBe("720,1280");
+      expect(size(await finished("phone.mp4", "scrub"))).toBe("540,960");
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  90_000,
+);
+
+test.skipIf(!tools)(
   "a video above 1080p that plays by itself gets a 1080p editing proxy after other work, unlisted, and only with disk space to spare",
   async () => {
     const fixture = await projectFixture();

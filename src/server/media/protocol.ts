@@ -83,6 +83,13 @@ export const MediaProbeSchema = MediaInfoSchema.extend({
   colour: VideoColourSchema.optional(),
 });
 
+/**
+ * What makes a proxy's video, fastest first: `cuda` decodes and scales on the GPU too. Each can
+ * fail on a video the next one takes.
+ */
+export const VideoEncoderSchema = z.enum(["cuda", "nvenc", "x264"]);
+export type VideoEncoder = z.infer<typeof VideoEncoderSchema>;
+
 export const MediaTaskSchema = z.object({
   kind: MediaKindSchema,
   source: z.string(),
@@ -96,7 +103,7 @@ export const MediaTaskSchema = z.object({
   info: MediaProbeSchema.optional(),
   time: z.number().nonnegative().optional(),
   ramp: RampTaskSchema.optional(),
-  encoder: z.enum(["nvenc", "x264"]).optional(),
+  encoder: VideoEncoderSchema.optional(),
   /** The filmstrip sheet to make, by its index in `filmstripLayout`. */
   sheet: z.number().int().nonnegative().optional(),
   /** An editing proxy is made a run of pieces at a time, then joined into one file. */
