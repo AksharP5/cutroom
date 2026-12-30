@@ -45,6 +45,7 @@ import type {
   MediaTask,
   Pieces,
   RampTask,
+  VideoEncoder,
 } from "./protocol";
 import { rampWavBytes, runKey } from "../../shared/timeline/rampRuns";
 import type { RampRun, RunSlice } from "../../shared/timeline/rampRuns";
@@ -87,7 +88,7 @@ type ProxyWork = {
   pieces: Pieces;
   /** Where the pieces and the joined file are made, beside the cache entry. */
   directory: string;
-  encoder?: "nvenc" | "x264";
+  encoder?: VideoEncoder;
   done: Set<number>;
   encodedSeconds: number;
   /** Requests waiting for a piece, by index; `first` waits for any. */
@@ -266,6 +267,8 @@ export function createMediaService(
   /** Projects whose last trim ended over budget, by run folder, so each says so once per crossing. */
   const overBudget = new Set<string>();
   let nvenc: Promise<boolean> | undefined;
+  const fastestEncoder = async (): Promise<VideoEncoder> =>
+    (await (nvenc ??= (options.nvenc ?? probeNvenc)())) ? "cuda" : "x264";
   const jobs = new Map<string, MediaJob>();
   const checking = new Map<string, Promise<string | null>>();
   // Nested projects can use the same recording, but each has its own sheets.
@@ -678,9 +681,7 @@ export function createMediaService(
     let failure: string | undefined;
     try {
       if (work.encoder === undefined) {
-        work.encoder = (await (nvenc ??= (options.nvenc ?? probeNvenc)()))
-          ? "nvenc"
-          : "x264";
+        work.encoder = await fastestEncoder();
         // Pieces a crash or an earlier attempt left are not trusted.
         clearTimeout(retiring.get(work.directory));
         retiring.delete(work.directory);
@@ -723,10 +724,11 @@ export function createMediaService(
           await (job.spare ? yieldToViewer(worker) : worker.done);
         } catch (error) {
           if (stopped || machine.state.status !== "running") continue;
-          // NVENC can still fail on a frame wider than 4096 pixels or at the driver's session
-          // limit. Pieces from two encoders do not join, so libx264 makes them all again.
-          if (work.encoder !== "nvenc") throw error;
-          work.encoder = "x264";
+          // The GPU can lack a decoder for the video, and NVENC can still fail on a frame wider
+          // than 4096 pixels or at the driver's session limit. Pieces from two encoders do not
+          // join, so the next one makes them all again.
+          if (work.encoder === "x264") throw error;
+          work.encoder = work.encoder === "cuda" ? "nvenc" : "x264";
           work.done.clear();
           work.encodedSeconds = 0;
           await removeDirectory(work.directory);
@@ -1033,6 +1035,8 @@ export function createMediaService(
               (kind === "probe" &&
                 (await footageHeader(source).catch(() => null))) ||
               undefined;
+            const encoder =
+              kind === "scrub" ? await fastestEncoder() : undefined;
             if (machine.state.status !== "running") return tiles;
             // ffprobe already finished. Packaging its small header needs no new process.
             if (header && !options.workerUrl) {
@@ -1049,6 +1053,7 @@ export function createMediaService(
                 ffprobe,
                 header,
                 ...(copyAudio && { copyAudio }),
+                encoder,
                 info,
                 time,
                 ramp: ramp && { run: ramp.run, frames: ramp.frames },
