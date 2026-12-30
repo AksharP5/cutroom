@@ -1,6 +1,6 @@
 import { parseHTML } from "linkedom";
 import { expect, test } from "bun:test";
-import { compileTimingAttrs } from "@hyperframes/core";
+import { compileTimingAttrs, extractResolvedMedia } from "@hyperframes/core";
 import { parseAudioElements } from "@hyperframes/engine";
 import { applyAll } from "../src/shared/timeline/apply";
 import type { ClipOrigin } from "../src/shared/timeline/apply";
@@ -64,6 +64,36 @@ test("preview readback applies each scene's mix to every bundled instance", () =
       new Map(),
     ),
   ).toBe(mixed);
+});
+
+test("interleaved picture and sound keep their timing, generated IDs and probe order", () => {
+  const { html, unresolved } = compileTimingAttrs(`<main>
+    <section id="insert" data-start="3" data-composition-src="part.html"></section>
+    <audio src="A&amp;B.wav" data-media-start=".5" data-playback-rate="2"></audio>
+    <video muted src="take.mp4" data-start="2.5" data-duration="1.5"></video>
+    <video src="screen.mp4" data-start="1"></video>
+    <audio id="next" src="more.wav" data-start="insert + 0.5" data-duration="1" loop></audio>
+  </main>`);
+  expect(unresolved).toMatchObject([
+    { id: "hf-video-1", src: "screen.mp4", start: 1 },
+    {
+      id: "hf-audio-0",
+      src: "A&B.wav",
+      start: 0,
+      mediaStart: 0.5,
+      playbackRate: 2,
+    },
+    { id: "insert", compositionSrc: "part.html", start: 3 },
+  ]);
+  expect(extractResolvedMedia(html)).toMatchObject([
+    { id: "hf-video-0", start: 2.5, duration: 1.5 },
+    { id: "next", loop: true },
+  ]);
+  const { document } = parseHTML(html);
+  expect(document.getElementById("hf-video-0")?.getAttribute("data-end")).toBe(
+    "4",
+  );
+  expect(document.getElementById("next")?.hasAttribute("data-end")).toBe(false);
 });
 
 test("the preview keeps a muted track's video silent after the compile marks it", () => {

@@ -8616,14 +8616,13 @@ export function withPreviewClipIdentities(
     (readonly [name: string, id: string] | undefined)[]
   >();
   visit(parse(ensureHfIds(marked)).childNodes, (node) => {
-    const attrs = new Map(node.attrs.map(({ name, value }) => [name, value]));
-    const hfId = attrs.get("data-hf-id");
+    const attribute = (wanted: string) =>
+      node.attrs.find(({ name }) => name === wanted);
+    const hfId = attribute("data-hf-id")?.value;
     if (hfId) {
-      const name = [CLIP_IDENTITY, PART_IDENTITY].find((name) =>
-        attrs.has(name),
-      );
+      const identity = attribute(CLIP_IDENTITY) ?? attribute(PART_IDENTITY);
       const matches = identities.get(hfId) ?? [];
-      matches.push(name ? [name, attrs.get(name)!] : undefined);
+      matches.push(identity && [identity.name, identity.value]);
       identities.set(hfId, matches);
     }
   });

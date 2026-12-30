@@ -194,6 +194,7 @@ import { mixMountedScenes, readTrackMix, trackMixStamp } from "../timeline/mix";
 import { scanLoudness } from "../timeline/loudness";
 import { clipStems, stemProblem } from "../../shared/timeline/loudness";
 import {
+  compositionDocument,
   applyTrackMix,
   compositionScope,
   compositionSize,
@@ -2073,7 +2074,8 @@ export function createHyperframesApi(
         activeCompositionPath,
         lengths,
       );
-      html = mixSceneSound(html);
+      const mixed = html;
+      html = mixSceneSound(mixed, () => compositionDocument(mixed, "document"));
       // Embedding only the page's own characters would change its fonts, and so reload it, when an
       // edit removes or adds the only word or generated id with a letter.
       const keptCharacters =

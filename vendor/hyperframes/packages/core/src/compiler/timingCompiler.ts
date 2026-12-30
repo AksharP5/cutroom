@@ -1,3 +1,4 @@
+// Modified by Cutroom to read each opening tag once when compiling media timing.
 /**
  * Timing Compiler
  *
@@ -19,6 +20,7 @@
  */
 
 import { scanHtmlOpeningTags, decodeAuthoredAttribute } from "@hyperframes/parsers";
+import type { HtmlOpeningTagSpan } from "@hyperframes/parsers";
 import { parseNumeric } from "@hyperframes/parsers/composition-contract";
 import {
   parseStrictFiniteTimingNumber,
@@ -86,25 +88,21 @@ export function shouldClampResolvedMediaDuration(
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-function sourceAttribute(tag: string, name: string) {
-  return scanHtmlOpeningTags(tag)[0]?.attributes.find((attr) => attr.name === name);
+function sourceAttribute(tag: string | HtmlOpeningTagSpan, name: string) {
+  const span = typeof tag === "string" ? scanHtmlOpeningTags(tag)[0] : tag;
+  return span?.attributes.find((attr) => attr.name === name);
 }
 
-function getAttr(tag: string, name: string): string | null {
-  return tagAttrReader(tag).getAttribute(name);
+function getAttr(tag: string | HtmlOpeningTagSpan, name: string): string | null {
+  const attr = sourceAttribute(tag, name);
+  return attr?.kind === "value" ? decodeAuthoredAttribute(attr.value) : null;
 }
 
-function tagAttrReader(tag: string): Pick<Element, "getAttribute"> {
-  const attributes = scanHtmlOpeningTags(tag)[0]?.attributes ?? [];
-  return {
-    getAttribute: (name) => {
-      const attr = attributes.find((attr) => attr.name === name);
-      return attr?.kind === "value" ? decodeAuthoredAttribute(attr.value) : null;
-    },
-  };
+function tagAttrReader(tag: HtmlOpeningTagSpan): Pick<Element, "getAttribute"> {
+  return { getAttribute: (name) => getAttr(tag, name) };
 }
 
-function hasAttr(tag: string, name: string): boolean {
+function hasAttr(tag: string | HtmlOpeningTagSpan, name: string): boolean {
   return sourceAttribute(tag, name) !== undefined;
 }
 
@@ -116,29 +114,6 @@ function setAttr(tag: string, name: string, value: string): string {
   const attr = sourceAttribute(tag, name);
   if (!attr) return injectAttr(tag, name, value);
   return tag.slice(0, attr.start) + `${name}="${value}"` + tag.slice(attr.end);
-}
-
-function* iterateOpeningTags(html: string, names: readonly string[]) {
-  for (const span of scanHtmlOpeningTags(html)) {
-    if (span.closed && names.includes(span.name)) {
-      yield { tag: html.slice(span.start, span.end), index: span.start, end: span.end };
-    }
-  }
-}
-
-function replaceOpeningTags(
-  html: string,
-  names: readonly string[],
-  replace: (tag: string) => string,
-): string {
-  const parts: string[] = [];
-  let cursor = 0;
-  for (const { tag, index, end } of iterateOpeningTags(html, names)) {
-    parts.push(html.slice(cursor, index), replace(tag));
-    cursor = end;
-  }
-  parts.push(html.slice(cursor));
-  return parts.join("");
 }
 
 /** Applies each tag's durations, in the order given, in one scan of the page however many there are. */
@@ -171,14 +146,14 @@ function applyDurationsById(
   return parts.join("");
 }
 
-function withDefaultTimingAttrs(tag: string, tagName: string, generateId: () => number) {
+function withDefaultTimingAttrs(tag: string, span: HtmlOpeningTagSpan, generateId: () => number) {
   let result = tag;
-  let id = getAttr(result, "id");
+  let id = getAttr(span, "id");
   if (!id) {
-    id = `hf-${tagName}-${generateId()}`;
+    id = `hf-${span.name}-${generateId()}`;
     result = injectAttr(result, "id", id);
   }
-  let startStr = getAttr(result, "data-start");
+  let startStr = getAttr(span, "data-start");
   if (startStr === null) {
     result = injectAttr(result, "data-start", "0");
     result = injectAttr(result, "data-hf-auto-start", "");
@@ -187,47 +162,38 @@ function withDefaultTimingAttrs(tag: string, tagName: string, generateId: () => 
   return { tag: result, id, start: parseNumeric(startStr) };
 }
 
-function withVideoAudioFlag(tag: string, isVideo: boolean): string {
-  if (!isVideo || hasAttr(tag, "data-has-audio")) return tag;
-  return injectAttr(tag, "data-has-audio", hasAttr(tag, "muted") ? "false" : "true");
-}
-
 function compileTag(
   tag: string,
-  isVideo: boolean,
+  span: HtmlOpeningTagSpan,
   generateId: () => number,
 ): { tag: string; unresolved: UnresolvedElement | null } {
-  const tagName = isVideo ? "video" : "audio";
-  const defaults = withDefaultTimingAttrs(tag, tagName, generateId);
+  const defaults = withDefaultTimingAttrs(tag, span, generateId);
   let result = defaults.tag;
   let unresolved: UnresolvedElement | null = null;
   const { id, start } = defaults;
-  const attrReader = tagAttrReader(result);
-  const mediaStart = readMediaStart(attrReader);
-  const playbackRate = readElementRateSpec(attrReader);
-
-  // 1. Compute data-end from data-start + data-duration. Skip relative id-refs.
-  if (!hasAttr(result, "data-end")) {
-    const durationStr = getAttr(result, "data-duration");
+  // A relative start needs its referenced clip before we can know the end.
+  if (!hasAttr(span, "data-end")) {
+    const durationStr = getAttr(span, "data-duration");
     const duration = parseStrictFiniteTimingNumber(durationStr);
     if (duration != null) {
       if (start != null) {
         result = injectAttr(result, "data-end", String(start + duration));
       }
     } else {
-      // No data-duration: mark as unresolved so caller can provide it
+      const attrs = tagAttrReader(span);
       unresolved = {
         id,
-        tagName,
-        src: getAttr(result, "src") ?? undefined,
+        tagName: span.name,
+        src: getAttr(span, "src") ?? undefined,
         start: start ?? 0,
-        mediaStart,
-        playbackRate,
+        mediaStart: readMediaStart(attrs),
+        playbackRate: readElementRateSpec(attrs),
       };
     }
   }
 
-  result = withVideoAudioFlag(result, isVideo);
+  if (span.name === "video" && !hasAttr(span, "data-has-audio"))
+    result = injectAttr(result, "data-has-audio", hasAttr(span, "muted") ? "false" : "true");
 
   return { tag: result, unresolved };
 }
@@ -243,27 +209,23 @@ function compileTag(
  * these via ffprobe / el.duration and call injectDurations().
  */
 export function compileTimingAttrs(html: string): CompilationResult {
-  const unresolved: UnresolvedElement[] = [];
-  let nextVideoId = 0;
-  let nextAudioId = 0;
-
-  // Process <video ...> tags
-  html = replaceOpeningTags(html, ["video"], (match) => {
-    const { tag, unresolved: u } = compileTag(match, true, () => nextVideoId++);
-    if (u) unresolved.push(u);
-    return tag;
-  });
-
-  // Process <audio ...> tags
-  html = replaceOpeningTags(html, ["audio"], (match) => {
-    const { tag, unresolved: u } = compileTag(match, false, () => nextAudioId++);
-    if (u) unresolved.push(u);
-    return tag;
-  });
-
-  // Identify unresolved timed elements (divs with data-start but no data-end/data-duration)
-  // These are typically compositions whose duration depends on GSAP timelines
-  for (const { tag: match } of iterateOpeningTags(html, ["div", "section"])) {
+  const video: UnresolvedElement[] = [];
+  const audio: UnresolvedElement[] = [];
+  const compositions: UnresolvedElement[] = [];
+  const nextId = { video: 0, audio: 0 };
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const match of scanHtmlOpeningTags(html)) {
+    if (!match.closed) continue;
+    const { name, start, end } = match;
+    if (name === "video" || name === "audio") {
+      const result = compileTag(html.slice(start, end), match, () => nextId[name]++);
+      if (result.unresolved) (name === "video" ? video : audio).push(result.unresolved);
+      parts.push(html.slice(cursor, start), result.tag);
+      cursor = end;
+      continue;
+    }
+    if (name !== "div" && name !== "section") continue;
     if (!hasAttr(match, "data-start")) continue;
     if (hasAttr(match, "data-end") || hasAttr(match, "data-duration")) continue;
 
@@ -271,7 +233,7 @@ export function compileTimingAttrs(html: string): CompilationResult {
     const compositionSrc = getAttr(match, "data-composition-src");
     if (id) {
       const startStr = getAttr(match, "data-start");
-      unresolved.push({
+      compositions.push({
         id,
         tagName: "div",
         start: parseNumeric(startStr) ?? 0,
@@ -282,7 +244,9 @@ export function compileTimingAttrs(html: string): CompilationResult {
     }
   }
 
-  return { html, unresolved };
+  parts.push(html.slice(cursor));
+  // Preserve probe order even when sound precedes picture in the file.
+  return { html: parts.join(""), unresolved: [...video, ...audio, ...compositions] };
 }
 
 /**
@@ -320,7 +284,8 @@ export function injectDurations(html: string, resolutions: ResolvedDuration[]): 
 export function extractResolvedMedia(html: string): ResolvedMediaElement[] {
   const resolved: ResolvedMediaElement[] = [];
 
-  for (const { tag } of iterateOpeningTags(html, ["video", "audio"])) {
+  for (const tag of scanHtmlOpeningTags(html)) {
+    if (!tag.closed || (tag.name !== "video" && tag.name !== "audio")) continue;
     const id = getAttr(tag, "id");
     const durationStr = getAttr(tag, "data-duration");
     if (!id || durationStr === null) continue;
@@ -328,13 +293,12 @@ export function extractResolvedMedia(html: string): ResolvedMediaElement[] {
     const duration = parseStrictFiniteTimingNumber(durationStr);
     if (duration == null || duration <= 0) continue;
 
-    const isVideo = /^<video/i.test(tag);
     const startStr = getAttr(tag, "data-start");
     const attrReader = tagAttrReader(tag);
 
     resolved.push({
       id,
-      tagName: isVideo ? "video" : "audio",
+      tagName: tag.name,
       src: getAttr(tag, "src") ?? undefined,
       start: parseNumeric(startStr) ?? 0,
       duration,

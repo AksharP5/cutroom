@@ -30,9 +30,10 @@ interface Timed {
  * A scene keeps its times: held past its end it can be empty, and would cover a video that plays on below it.
  * A pause of one frame at the film's rate stays, also with its two times rounded to milliseconds.
  */
-export function closeRoundedCuts(html: string, fps = filmFps(html)): string {
-  const longest = Math.min(LONGEST_ROUNDING_SECONDS, 1 / fps - MILLISECOND);
-  const spans = scanHtmlOpeningTags(html).filter((span) => span.closed);
+export function closeRoundedCuts(html: string, fps?: number): string {
+  const tags = scanHtmlOpeningTags(html);
+  const longest = Math.min(LONGEST_ROUNDING_SECONDS, 1 / (fps ?? rootFps(tags)) - MILLISECOND);
+  const spans = tags.filter((span) => span.closed);
   const timed = spans.flatMap((span): Timed[] => {
     const start = parseStrictFiniteTimingNumber(read(span, "data-start"));
     const duration = parseStrictFiniteTimingNumber(read(span, "data-duration"));
@@ -58,8 +59,10 @@ export function closeRoundedCuts(html: string, fps = filmFps(html)): string {
 }
 
 /** The rate the film's root names. Without one it plays at 30. */
-export function filmFps(html: string): number {
-  const root = scanHtmlOpeningTags(html).find((span) => read(span, "data-composition-id") !== null);
+export const filmFps = (html: string): number => rootFps(scanHtmlOpeningTags(html));
+
+function rootFps(tags: readonly OpeningTag[]): number {
+  const root = tags.find((span) => read(span, "data-composition-id") !== null);
   const declared = parseFps((root && read(root, "data-fps")) ?? "");
   return declared.ok ? fpsToNumber(declared.value) : 30;
 }
