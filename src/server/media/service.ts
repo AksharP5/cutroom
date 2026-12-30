@@ -860,14 +860,14 @@ export function createMediaService(
       if (!plan.artifact) return plan;
       pieces = PiecesSchema.parse(await Bun.file(plan.artifact).json());
     }
-    // Editing proxies count from FFmpeg's start, never below zero. Those made before counted
+    // Editing and scrub proxies count from FFmpeg's start, never below zero. Those made before counted
     // from a start FFmpeg 7 put on Matroska's priming, before zero: only those are made again.
     const copyAudio = kind === "copy" && (await needsMkvCopy(source));
     let variant: string | number = frame ?? "";
     if (ramp) variant = runKey(ramp);
     else if (copyAudio) variant = "with-audio";
     else if (
-      (kind === "proxy" || kind === "pieces") &&
+      (kind === "proxy" || kind === "pieces" || kind === "scrub") &&
       info?.video?.proxyOffset !== info?.video?.ffmpegOffset
     )
       variant = "clamped-start";
