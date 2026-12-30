@@ -177,6 +177,8 @@ try {
     await run([
       ...ffmpeg,
       ...localMediaInputOptions,
+      // FFmpeg 7 and older start Matroska at AAC's priming, before zero, and would move the copy.
+      ...(copy === "m4a" && isMatroska(task.source) ? ["-copyts"] : []),
       "-i",
       task.source,
       "-map",

@@ -1617,10 +1617,10 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
             "asetnsamples=n=480,aselect='not(between(n,50,51)+between(n,150,199))'",
           ],
         ],
-        // Not copied: compressed Matroska audio, a second sound track, PCM that starts late
-        // (WAV has no start time) and big-endian PCM (WAV is little-endian).
         ["late.mkv", [...picture, ...late, ...aac]],
         ["compressed.mkv", [...picture, ...sine, ...aac]],
+        // Not copied: a second sound track, PCM that starts late (WAV has no start time) and
+        // big-endian PCM (WAV is little-endian).
         ["offset.mkv", [...picture, ...late, ...h264, "-c:a", "pcm_s24le"]],
         [
           "two.mp4",
@@ -1667,6 +1667,37 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       expect(await packets(await copyOf("mp3.mp4"))).toEqual(
         await packets(join(project.path, "mp3.mp4")),
       );
+      // Matroska rounds packet times to the millisecond.
+      const times = async (path: string) =>
+        (
+          await read([
+            ...["ffprobe", "-v", "error", "-select_streams", "a:0"],
+            ...[
+              "-show_entries",
+              "packet=pts_time,size",
+              "-of",
+              "csv=p=0",
+              path,
+            ],
+          ])
+        )
+          .toString()
+          .trim()
+          .split("\n")
+          .map((line) => line.split(",").map(Number));
+      for (const name of ["late.mkv", "compressed.mkv"]) {
+        const recorded = await times(join(project.path, name));
+        const copied = await times(await copyOf(name));
+        expect(copied.map(([, size]) => size)).toEqual(
+          recorded.map(([, size]) => size),
+        );
+        expect(
+          copied.filter(
+            ([time], packet) => Math.abs(time! - recorded[packet]![0]!) > 0.001,
+          ),
+        ).toEqual([]);
+      }
+
       const wav = await copyOf("camera.mov");
       expect(await Bun.file(wav).slice(0, 4).text()).toBe("RIFF");
       const pcm = await samples(join(project.path, "camera.mov"));
@@ -1750,14 +1781,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         (await samples(await copyOf("jitter.mkv"))).equals(recording),
       ).toBe(true);
 
-      for (const path of [
-        "late.mkv",
-        "compressed.mkv",
-        "offset.mkv",
-        "two.mp4",
-        "late.mov",
-        "twos.mov",
-      ]) {
+      for (const path of ["offset.mkv", "two.mp4", "late.mov", "twos.mov"]) {
         while (!(await media.request(project, path, "probe")).artifact)
           await Bun.sleep(10);
         await expect(
