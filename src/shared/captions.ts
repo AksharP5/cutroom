@@ -253,7 +253,7 @@ export const CaptionsEditSchema = z.discriminatedUnion("action", [
       .nullable()
       .optional()
       .describe(
-        "Lines from captions_list, split or joined: every word ID between the first and last, in order, cut words too. Other lines stay.",
+        "Lines from captions_list, split or joined: all its word IDs from first to last, in order, no cut words. Other lines stay.",
       ),
     noteId,
   }),

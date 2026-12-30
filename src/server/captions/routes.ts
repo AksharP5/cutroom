@@ -124,7 +124,7 @@ function withLines(current: string[][], sent: string[][]) {
   if (from < 0 || !Bun.deepEquals(all.slice(from, to), words))
     throw new HttpError(
       422,
-      "Keep every caption word in its original order: lines must hold each word ID between the first and the last you send, as captions_list gives them.",
+      "Send the word IDs captions_list gives in layout.lines, every one between the first and the last you send, in the same order. Cut words are not in the captions, so leave them out.",
     );
   const index = new Map(all.map((id, at) => [id, at]));
   const keep = (kept: (at: number) => boolean) =>
