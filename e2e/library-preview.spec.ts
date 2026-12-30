@@ -365,6 +365,10 @@ test("a part marked from an In point plays the item from there, and undoes in on
       return clip && { duration: clip.duration, mediaStart: clip.mediaStart };
     })
     .toEqual({ duration: 31, mediaStart: 0.5 });
+  // A click while the timeline grows makes Playwright scroll the lanes' start out of view.
+  await expect(
+    page.locator(`.tl-clip[data-clip="${(await placed())!.id}"]`),
+  ).toBeVisible();
   await page.locator(".tl-lanes").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Control+z");
   await expect.poll(placed).toBeUndefined();
