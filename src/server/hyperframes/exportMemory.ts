@@ -15,6 +15,8 @@ export const PARALLEL_ENCODES = Math.max(
  */
 const sourceEncoderBytes = (pixels: number) =>
   0.8 * GiB * Math.max(1, pixels / HD_PIXELS);
+/** Threads each source decodes on when FFmpeg's own number would not fit every encoder. */
+const ROOMY_DECODE_THREADS = 4;
 /** Threads each source decodes on when memory is short. */
 const SHORT_DECODE_THREADS = 2;
 /**
@@ -183,6 +185,11 @@ export function planSourceParts({
   const fitting = (decoding: number) =>
     Math.min(wanted, Math.floor((room - reserveBytes) / bytes(decoding)));
   if (fitting(decodeThreads) >= wanted) return { encoders: wanted };
+  if (fitting(ROOMY_DECODE_THREADS) >= wanted)
+    return {
+      encoders: wanted,
+      decodeThreads: Math.min(ROOMY_DECODE_THREADS, decodeThreads),
+    };
   for (const decoding of [SHORT_DECODE_THREADS, 1])
     if (room >= bytes(decoding) + smallestReserveBytes)
       return {
