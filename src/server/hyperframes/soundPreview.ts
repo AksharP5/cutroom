@@ -59,7 +59,7 @@ export async function soundResponse(
 /**
  * Points each `<audio>` that plays a project video whose sound the media service copies at that
  * copy once it is made, and starts the copies not made yet, so the next page the preview loads
- * plays them. For MKV recordings the viewer can prepare that page when the WAV is ready.
+ * plays them. For MKV recordings the viewer can prepare that page when the copy is ready.
  * `pins` keep the copies it names through cache eviction while the document is open:
  * an element whose URL served the video file and then the copy, or the reverse, stalls or fails
  * to decode. A seek in the video file reads the picture's bytes
