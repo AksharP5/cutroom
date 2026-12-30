@@ -3,7 +3,6 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   buildEncoderArgs,
-  concatVideoFiles,
   cpuBudget,
   displaySize,
   extractMediaMetadata,
@@ -2625,17 +2624,8 @@ export async function exportDirect(
     stage: "Assembling",
     stageProgress: { code: "assemble" },
   });
-  const stitched = join(input.workDir, "video.mp4");
-  const concat = await concatVideoFiles(
-    videoResult.value.parts.map((part) => part.path),
-    stitched,
-    signal,
-    engineConfig,
-  );
-  if (!concat.success)
-    throw new Error(`Joining the encoded parts failed: ${concat.error}`);
   await alignRangeAudio({
-    videoPath: stitched,
+    videoPath: videoResult.value.parts.map((part) => part.path),
     audioPath: audioResult.value.hasAudio
       ? audioResult.value.audioOutputPath
       : null,

@@ -1,4 +1,4 @@
-import { copyFile } from "node:fs/promises";
+import { copyFile, stat } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { MAX_FX_TAIL_SECONDS } from "@hyperframes/core/audio-fx-tail";
 import {
@@ -8,10 +8,12 @@ import {
 } from "@hyperframes/core/audio-fx";
 import type { HfAudioFxChain } from "@hyperframes/core/audio-fx";
 import {
+  concatListInputArgs,
   DEFAULT_CONFIG,
   encodeAac,
   runFfmpeg,
   windowPrerollSeconds,
+  writeVideoConcatList,
 } from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
 import { renderHost } from "@hyperframes/engine/render-host";
@@ -311,12 +313,31 @@ async function encodeRangeSound(input: {
 }
 
 /**
- * Joins the encoded video with the range's sound. AAC packets can own samples on either side of
+ * Puts the index at the front of a finished MP4 or MOV, so it plays before it has all arrived.
+ * FFmpeg's `faststart` moves the whole file to make room afterwards, writing it twice. A large file
+ * leaves the room first instead: the most each picture and AAC packet can take in the index.
+ */
+async function indexFirst(
+  paths: readonly string[],
+  frames: number,
+  seconds: number,
+) {
+  let bytes = 0;
+  for (const path of paths) bytes += (await stat(path)).size;
+  const room =
+    65_536 + 48 * (frames + Math.ceil((seconds * AUDIO_SAMPLE_RATE) / 1024));
+  return room < bytes / 100
+    ? ["-moov_size", String(room)]
+    : ["-movflags", "+faststart"];
+}
+
+/**
+ * Joins the encoded video, whole or in parts to play in order, with the range's sound. AAC packets can own samples on either side of
  * the range's edges, so the sound is encoded from the mix's PCM, once: beside the picture when the
  * mix ran here, or now from the plan's AAC mix.
  */
 export async function alignRangeAudio(input: {
-  videoPath: string;
+  videoPath: string | string[];
   /** The plan's AAC mix, read only when its PCM source went stale. */
   audioPath: string | null;
   outputPath: string;
@@ -325,9 +346,12 @@ export async function alignRangeAudio(input: {
   signal?: AbortSignal;
 }) {
   input.signal?.throwIfAborted();
+  const parts = [input.videoPath].flat();
+  const [first] = parts;
+  if (!first) throw new Error("There is no encoded picture to join.");
   let soundPath = planned?.soundPath;
   if (!soundPath && input.audioPath) {
-    soundPath = `${input.videoPath}.sound${extname(input.outputPath)}`;
+    soundPath = `${first}.sound${extname(input.outputPath)}`;
     await encodeRangeSound({
       ...input,
       source: input.audioPath,
@@ -340,18 +364,30 @@ export async function alignRangeAudio(input: {
   const relabel = input.outputPath.toLowerCase().endsWith(".mp4")
     ? ["-bsf:v", "h264_metadata=chroma_sample_loc_type=0"]
     : [];
-  if (!soundPath && !relabel.length) {
-    await copyFile(input.videoPath, input.outputPath);
+  if (parts.length === 1 && !soundPath && !relabel.length) {
+    await copyFile(first, input.outputPath);
     return;
   }
+  const picture =
+    parts.length === 1
+      ? ["-i", first]
+      : concatListInputArgs(writeVideoConcatList(dirname(first), parts));
+  const frames = input.frames.end - input.frames.start;
   const result = await runFfmpeg(
     [
-      ...["-i", input.videoPath, ...(soundPath ? ["-i", soundPath] : [])],
+      ...[...picture, ...(soundPath ? ["-i", soundPath] : [])],
       ...["-map", "0:v:0", ...(soundPath ? ["-map", "1:a:0"] : [])],
       ...["-c", "copy", ...relabel],
       ...(isWebm(input.outputPath)
         ? []
-        : [...(soundPath ? movieClock : []), ...["-movflags", "+faststart"]]),
+        : [
+            ...(soundPath ? movieClock : []),
+            ...(await indexFirst(
+              parts,
+              frames,
+              (frames * input.fps.den) / input.fps.num,
+            )),
+          ]),
       "-y",
       input.outputPath,
     ],
