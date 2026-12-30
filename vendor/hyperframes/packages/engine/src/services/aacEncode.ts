@@ -1,4 +1,4 @@
-// Modified by Cutroom to take the AAC bitrate from the render host, name the search method and end sound on its last sample.
+// Modified by Cutroom to take the AAC bitrate from the render host, name the search method, end sound on its last sample and re-encode only edited stretches.
 /**
  * AAC for the mixed 48 kHz audio. One encoder is single-threaded (about 60x real time),
  * so long audio is encoded as frame-aligned segments in parallel and their frames joined.
@@ -63,7 +63,16 @@ function planSegments(totalDuration: number, count: number) {
       firstFrame < 0
         ? `${end && `atrim=${end},`}adelay=delays=${-firstFrame * FRAME_SAMPLES}S:all=1`
         : `atrim=start_sample=${firstFrame * FRAME_SAMPLES}${end && `:${end}`}`;
-    return { trim, keepFrom: cut - firstFrame, keepTo: next - firstFrame };
+    return {
+      trim,
+      cut,
+      next,
+      keepFrom: cut - firstFrame,
+      keepTo: next - firstFrame,
+      startSeconds: (firstFrame * FRAME_SAMPLES) / SAMPLE_RATE,
+      endSeconds:
+        k === count - 1 ? Infinity : ((next + POST_ROLL_FRAMES) * FRAME_SAMPLES) / SAMPLE_RATE,
+    };
   });
 }
 
@@ -110,6 +119,20 @@ function encodeInOnePass(
   );
 }
 
+/** Every AAC frame in `path`, the encoder delay's included. */
+async function encodedFrames(
+  path: string,
+  dir: string,
+  options: { signal?: AbortSignal; timeout: number },
+): Promise<Buffer[]> {
+  const adts = join(dir, "previous.aac");
+  const result = await runFfmpeg(
+    ["-ignore_editlist", "1", "-i", path, "-c", "copy", "-f", "adts", "-y", adts],
+    options,
+  );
+  return result.success ? splitAdtsFrames(readFileSync(adts)) : [];
+}
+
 /** `input`, after `filter`, is audio of exactly `totalDuration`. */
 export async function encodeAac(
   input: string,
@@ -121,12 +144,15 @@ export async function encodeAac(
     filter,
     inputContainer,
     segments: count = aacSegmentCount(totalDuration),
+    edited,
   }: {
     signal?: AbortSignal;
     timeout: number;
     filter?: string;
     segments?: number;
     inputContainer?: "mov";
+    /** `outputPath` already holds this encode, made before `input` changed in these seconds. */
+    edited?: readonly { start: number; end: number }[];
   },
 ): Promise<RunFfmpegResult> {
   const inputArgs = localContainerInputArgs(inputContainer);
@@ -135,39 +161,48 @@ export async function encodeAac(
   }
   const dir = createStagingDir(dirname(outputPath), ".aac-segments-");
   try {
-    const segments = planSegments(totalDuration, count).map((segment, k) => ({
+    const planned = planSegments(totalDuration, count);
+    const previous = edited ? await encodedFrames(outputPath, dir, { signal, timeout }) : [];
+    const reusable = previous.length === planned.at(-1)!.next;
+    const segments = planned.map((segment, k) => ({
       ...segment,
       path: join(dir, `${k}.aac`),
+      encode:
+        !reusable ||
+        edited!.some(({ start, end }) => start < segment.endSeconds && end > segment.startSeconds),
     }));
     const results = await Promise.all(
-      segments.map(({ trim, path }) =>
-        runFfmpeg(
-          [
-            "-cpuflags",
-            "0",
-            ...inputArgs,
-            "-i",
-            input,
-            "-af",
-            [filter, `aresample=${SAMPLE_RATE}`, trim].filter(Boolean).join(","),
-            ...aacArgs(),
-            "-f",
-            "adts",
-            "-y",
-            path,
-          ],
-          {
-            signal,
-            timeout,
-          },
+      segments
+        .filter(({ encode }) => encode)
+        .map(({ trim, path }) =>
+          runFfmpeg(
+            [
+              "-cpuflags",
+              "0",
+              ...inputArgs,
+              "-i",
+              input,
+              "-af",
+              [filter, `aresample=${SAMPLE_RATE}`, trim].filter(Boolean).join(","),
+              ...aacArgs(),
+              "-f",
+              "adts",
+              "-y",
+              path,
+            ],
+            {
+              signal,
+              timeout,
+            },
+          ),
         ),
-      ),
     );
     const failed = results.find((result) => !result.success);
     if (failed) return failed;
 
     const joined = join(dir, "joined.aac");
-    const frames = segments.flatMap(({ path, keepFrom, keepTo }) => {
+    const frames = segments.flatMap(({ encode, path, cut, next, keepFrom, keepTo }) => {
+      if (!encode) return previous.slice(cut, next);
       const segmentFrames = splitAdtsFrames(readFileSync(path));
       if (segmentFrames.length < keepTo) {
         throw new Error(`AAC segment ${path} has ${segmentFrames.length} frames, needs ${keepTo}`);
@@ -197,7 +232,7 @@ export async function encodeAac(
       ],
       { signal, timeout },
     );
-    const slowest = Math.max(...results.map((result) => result.durationMs));
+    const slowest = Math.max(0, ...results.map((result) => result.durationMs));
     return { ...muxed, durationMs: slowest + muxed.durationMs };
   } finally {
     removeScratch(dir);
