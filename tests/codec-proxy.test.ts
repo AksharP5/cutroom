@@ -294,6 +294,46 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
+  "dragging across a recording shows each picture at its own time",
+  async () => {
+    const fixture = await projectFixture();
+    const media = createMediaService();
+    try {
+      const project = await fixture.store.create({ name: "Scrub times" });
+      const recording = join(project.path, "recording.mkv");
+      // Its AAC sound starts with priming before zero, where FFmpeg 7 and older start the file.
+      await numbered(recording, "h264");
+      const deadline = performance.now() + 30_000;
+      let copy: string | undefined;
+      while (!copy) {
+        const { artifact, state } = await media.request(
+          project,
+          "recording.mkv",
+          "scrub",
+        );
+        if (state.status === "failed") throw new Error(state.error);
+        if (performance.now() > deadline)
+          throw new Error("The scrub proxy was not made in time.");
+        copy = artifact;
+        if (!copy) await Bun.sleep(20);
+      }
+      const source = await frames(recording);
+      const made = await frames(copy);
+      expect(made.numbers).toEqual(source.numbers);
+      expect(
+        made.times.filter(
+          (time, frame) => Math.abs(time - source.times[frame]!) > 0.001,
+        ),
+      ).toEqual([]);
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!tools)(
   "a video above 1080p that plays by itself gets a 1080p editing proxy after other work, unlisted, and only with disk space to spare",
   async () => {
     const fixture = await projectFixture();
