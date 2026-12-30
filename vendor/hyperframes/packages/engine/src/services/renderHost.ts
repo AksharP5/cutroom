@@ -109,7 +109,7 @@ export interface RenderSpanHost {
   /** The extractor supplies dimensions for scoped clips without browser measurement. */
   useSourceDimensions: boolean;
   includeProjectFile: (projectDir: string, relativePath: string) => Promise<boolean>;
-  mixAudio: <Result extends { deliverySourcePath?: string }>(
+  mixAudio: <Result extends { audioOutputPath: string; deliverySourcePath?: string }>(
     plan: SpanAudioPlan,
     run: (stage: SpanAudioStage) => Promise<Result>,
   ) => Promise<Result>;

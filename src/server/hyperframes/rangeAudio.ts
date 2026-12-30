@@ -7,7 +7,12 @@ import {
   parseAudioFxChain,
 } from "@hyperframes/core/audio-fx";
 import type { HfAudioFxChain } from "@hyperframes/core/audio-fx";
-import { runFfmpeg, windowPrerollSeconds } from "@hyperframes/engine";
+import {
+  DEFAULT_CONFIG,
+  encodeAac,
+  runFfmpeg,
+  windowPrerollSeconds,
+} from "@hyperframes/engine";
 import type { AudioElement } from "@hyperframes/engine";
 import { renderHost } from "@hyperframes/engine/render-host";
 import { AAC_ENCODER } from "@hyperframes/parsers/ff-binaries";
@@ -180,7 +185,7 @@ let planned: { startSample: number; soundPath?: string } | undefined;
 /** Runs the planner's audio stage over the range's mix and encodes the range's
  * sound for `alignRangeAudio` to join with the picture. */
 export async function mixRangeAudio<
-  Result extends { deliverySourcePath?: string },
+  Result extends { audioOutputPath: string; deliverySourcePath?: string },
 >(
   plan: {
     composition: { audios: AudioElement[]; masterFxChain?: string };
@@ -227,13 +232,21 @@ export async function mixRangeAudio<
       dirname(dirname(plan.workDir)),
       `cutroom-range-sound.${container}`,
     );
-    await encodeRangeSound({
-      ...range,
-      source: result.deliverySourcePath,
-      startSample: mix.startSample,
-      outputPath: soundPath,
-      signal: plan.abortSignal,
-    });
+    const whole =
+      audioFrameSample(range.frames.start, range.fps) === mix.startSample &&
+      audioFrameSample(range.frames.end, range.fps) ===
+        mix.startSample + mix.sampleCount;
+    // The stage's own AAC holds exactly these samples, and is the file whose peaks it checked.
+    if (whole && result.deliverySourcePath && !isWebm(soundPath))
+      await copyFile(result.audioOutputPath, soundPath);
+    else
+      await encodeRangeSound({
+        ...range,
+        source: result.deliverySourcePath,
+        startSample: mix.startSample,
+        outputPath: soundPath,
+        signal: plan.abortSignal,
+      });
   }
   planned = { startSample: mix.startSample, soundPath };
   return result;
@@ -258,25 +271,41 @@ async function encodeRangeSound(input: {
     audioFrameSample(frame, input.fps) - input.startSample;
   const first = sample(input.frames.start);
   const end = sample(input.frames.end);
-  const result = await runFfmpeg(
-    [
-      ...(input.source
-        ? ["-i", input.source]
-        : ["-f", "lavfi", "-i", `anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo`]),
-      ...["-map", "0:a:0"],
-      ...(isWebm(input.outputPath)
-        ? ["-c:a", "libopus", "-b:a", "128k"]
-        : ["-c:a", ...AAC_ENCODER, "-b:a", renderHost().aacBitrate ?? "192k"]),
-      ...(isWebm(input.outputPath) ? [] : movieClock),
-      // A shared time limit can cut a sample when the two absolute edges round in opposite
-      // directions.
-      "-af",
-      `atrim=start_sample=${first}:end_sample=${end},asetpts=PTS-STARTPTS,apad=whole_len=${end - first}`,
-      "-y",
-      input.outputPath,
-    ],
-    { signal: input.signal },
-  );
+  // A shared time limit can cut a sample when the two absolute edges round in opposite
+  // directions.
+  const trim = `atrim=start_sample=${first}:end_sample=${end},asetpts=PTS-STARTPTS,apad=whole_len=${end - first}`;
+  const webm = isWebm(input.outputPath);
+  const result =
+    input.source && !webm
+      ? await encodeAac(
+          input.source,
+          input.outputPath,
+          (end - first) / AUDIO_SAMPLE_RATE,
+          {
+            filter: trim,
+            signal: input.signal,
+            timeout: DEFAULT_CONFIG.ffmpegProcessTimeout,
+          },
+        )
+      : await runFfmpeg(
+          [
+            ...(input.source
+              ? ["-i", input.source]
+              : [
+                  ...["-f", "lavfi"],
+                  ...["-i", `anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo`],
+                ]),
+            ...["-map", "0:a:0"],
+            ...(webm
+              ? ["-c:a", "libopus", "-b:a", "128k"]
+              : [
+                  ...["-c:a", ...AAC_ENCODER],
+                  ...["-b:a", renderHost().aacBitrate ?? "192k", ...movieClock],
+                ]),
+            ...["-af", trim, "-y", input.outputPath],
+          ],
+          { signal: input.signal },
+        );
   if (!result.success)
     throw new Error(`Encoding the range's audio failed: ${result.stderr}`);
 }
