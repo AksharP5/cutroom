@@ -122,7 +122,8 @@ test("the picture never goes blank as looks start, overlap and end, or during an
     request,
     look("first", 0.5, 1, 2) +
       look("next", 1, 2.5, 2) +
-      look("over", 1.4, 1.8, 3),
+      // Long enough for a runner that draws both looks without a graphics card to show some of it.
+      look("over", 1.2, 2.2, 3),
   );
   // Without a picture, the viewer shows the page's white. The photo's green is 207.
   const blank = ({ photo }: { photo: number }) => photo > 230;
