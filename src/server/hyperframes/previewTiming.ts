@@ -783,7 +783,7 @@ const titleElement = (node: DefaultTreeAdapterTypes.Element) =>
   node.attrs.some(({ name }) => name === TITLE_ATTRIBUTE);
 /** A sound's fades: levels the runtime reads from the element, never a CSS animation. */
 const soundFades =
-  /^data-(?:automation|transition-(?:in|out)(?:-duration|-align|-under)?)$/;
+  /^data-(?:automation|fade-(?:in|out)|transition-(?:in|out)(?:-duration|-align|-under)?)$/;
 const hiddenSound = (node: DefaultTreeAdapterTypes.Element) =>
   node.tagName === "audio" && !attributeOf(node, "controls");
 /** Whether an attribute is a setting each piece of a cut clip has its own value of. */
