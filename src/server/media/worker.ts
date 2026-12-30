@@ -311,9 +311,14 @@ try {
         throw new Error("Transparent video scrubs from the source.");
       // Every frame is a keyframe at the source's timestamps, so a seek decodes one small
       // picture and proxy frame N is source frame N.
+      const { ffmpegOffset = 0, proxyOffset = 0 } = video;
       await run([
         ...ffmpeg,
         ...localMediaInputOptions,
+        // FFmpeg 7 and older start Matroska at the sound's priming, before zero, which would
+        // move every picture later.
+        "-itsoffset",
+        String(ffmpegOffset - proxyOffset),
         "-i",
         task.source,
         "-map",
