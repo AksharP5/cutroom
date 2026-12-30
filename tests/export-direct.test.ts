@@ -498,12 +498,20 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           join(root, "bed.wav"),
         ]),
       ]);
-      // The grade on the clip, then the same grade as a look over it.
-      for (const [index, extras] of [
-        { grade: rescue },
-        { look: rescue },
+      // The same clip at twice the size of the video.
+      await command([
+        ...["ffmpeg", "-v", "error", "-i", join(root, "dark.mp4")],
+        ...["-vf", "scale=1280:720:flags=bicubic", "-crf", "12"],
+        join(root, "large.mp4"),
+      ]);
+      const large = clips.map((clip) => ({ ...clip, src: "large.mp4" }));
+      // The grade on the clip, on one the video shrinks, then the same grade as a look over it.
+      for (const [index, { shots, ...extras }] of [
+        { shots: clips, grade: rescue },
+        { shots: large, grade: rescue },
+        { shots: clips, look: rescue },
       ].entries()) {
-        await writeFile(join(root, "index.html"), project(fps, clips, extras));
+        await writeFile(join(root, "index.html"), project(fps, shots, extras));
         const outputs = [];
         for (const [workers, renderer] of [
           [capture, "capture"],

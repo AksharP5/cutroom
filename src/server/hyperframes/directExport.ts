@@ -595,11 +595,14 @@ const gradeLookup = (cube: string) =>
   `lut3d=file=${graphPath(cube)}:interp=tetrahedral`;
 
 const decoded = "scale=flags=accurate_rnd+full_chroma_int";
+/** Decodes and resizes at once, on the scaler's own finer levels. */
+const decodedAt = ({ width, height }: { width: number; height: number }) =>
+  `scale=${width}:${height}:flags=bicubic+accurate_rnd+full_chroma_int,setsar=1`;
 
-const gradeFilters = (cubes: string[], cutout = false) => {
+const gradeFilters = (cubes: string[], cutout = false, decode = decoded) => {
   const format = cutout ? "format=gbrap" : "format=gbrp";
   return cubes.length
-    ? [decoded, `${format}16`, ...cubes.map(gradeLookup), format]
+    ? [decode, `${format}16`, ...cubes.map(gradeLookup), format]
     : [];
 };
 
@@ -1688,7 +1691,19 @@ async function encodePartAttempt(
     fades = false,
   ) => {
     const frames = piece.end - piece.start;
-    const graded = gradeFilters(piece.cubes, piece.cutout);
+    const stored = piece.video && displaySize(piece.video.metadata);
+    // Looking up colours is most of an export's work, so a larger picture shrinks before its grade.
+    const shrinks =
+      !!stored &&
+      !piece.placement &&
+      width <= stored.width &&
+      height <= stored.height &&
+      width * height < stored.width * stored.height;
+    const graded = gradeFilters(
+      piece.cubes,
+      piece.cutout,
+      shrinks ? decodedAt(frame) : decoded,
+    );
     const dimmed = piece.dip ? dipFade(piece.dip, piece.start, fps) : [];
     const finish = rgb ? [] : delivered;
     const moves =
@@ -1743,10 +1758,9 @@ async function encodePartAttempt(
         : [...graded, ...(last ? [] : dimmed)];
     // Resizing first can make older FFmpeg versions infer a different source matrix.
     // For plain footage, do the colour conversion at source size and resize afterwards.
-    if (!piece.video)
+    if (!piece.video || !stored)
       throw new Error(`${piece.src} was planned without a presentation index.`);
     const { metadata, source, toneMap } = piece.video;
-    const stored = displaySize(metadata);
     const fitted =
       piece.placement && fittedPicture(piece, piece.placement, frame);
     // Tone mapping is slow, so a larger HDR picture shrinks first, as the preview's copy of it does.
@@ -1824,7 +1838,8 @@ async function encodePartAttempt(
         `scale=${fitted.picture.width}:${fitted.picture.height}:out_color_matrix=bt709:flags=bicubic`,
       );
     const resize =
-      sampleSize.width === width && sampleSize.height === height
+      (sampleSize.width === width && sampleSize.height === height) ||
+      (shrinks && graded.length)
         ? null
         : `scale=${width}:${height}:flags=bicubic${piece.shape ? ",setsar=1" : ""}`;
     // Keep finer chroma until after resampling. Ordinary 4:2:0 needs no intermediate.
