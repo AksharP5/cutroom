@@ -212,14 +212,14 @@ export type SoundChecks = Map<string, true | (() => Promise<boolean>)>;
 export type SoundOptions = {
   pins?: RampPins;
   soundChecks?: SoundChecks;
-  /** The viewer can switch to the recording's WAV on its next pause. */
+  /** The viewer can switch to the recording's copy on its next pause. */
   pending?: Promise<boolean>[];
 };
-// A linked MKV can keep playing the original while its WAV is prepared.
+// A linked MKV can keep playing the original while its copy is prepared.
 export const canKeepSound = (
   path: string,
   format: "m4a" | "wav" | null | undefined,
-) => format === null || (format === "wav" && isMkvRecording(path));
+) => format === null || (!!format && isMkvRecording(path));
 export type RampPins = { hold(file: string): void; release(): void };
 const RUNS = ".cutroom/cache/ramp-runs";
 const rampPath = (key: string) => `${RUNS}/${key}.wav`;
@@ -874,7 +874,7 @@ export function createMediaService(
     else if (
       (kind === "pcm" || kind === "peaks") &&
       isMatroska(path) &&
-      !info?.soundCopy
+      (!info?.soundCopy || info.soundCopy === "m4a")
     )
       variant = "recording-clock";
     else if (kind === "peaks" && needsSoundTime(source, info))
@@ -1574,7 +1574,7 @@ export function createMediaService(
           pending.push(
             job.ready.promise
               .then(async (done) => {
-                if (!done || (await checked()) !== "wav") return false;
+                if (!done || !(await checked())) return false;
                 const result = await copy();
                 return (
                   !!result.artifact || (result.job?.ready?.promise ?? false)
@@ -1592,8 +1592,7 @@ export function createMediaService(
         return null;
       }
       const { artifact, state, job } = await copy();
-      if (format === "wav" && isMkvRecording(path) && job?.ready)
-        pending?.push(job.ready.promise);
+      if (isMkvRecording(path) && job?.ready) pending?.push(job.ready.promise);
       return { format, artifact: artifact ?? null, state };
     },
     /** A video's editing proxy as the preview asks for it, which marks it as waited on. */

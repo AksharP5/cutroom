@@ -112,7 +112,8 @@ export async function writeMediaProbe(directory: string, header: string) {
     channels: audio?.channels,
     soundCopy: !copyable
       ? undefined
-      : mp4 && ["aac", "mp3"].includes(audio?.codec_name ?? "")
+      : (mp4 && ["aac", "mp3"].includes(audio?.codec_name ?? "")) ||
+          (containers?.includes("matroska") && audio?.codec_name === "aac")
         ? "m4a"
         : wav
           ? WAV_CODECS.find((codec) => codec === audio?.codec_name)
