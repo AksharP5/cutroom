@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { shareBrowsers } from "../src/server/hyperframes/renderForeground";
+import {
+  sceneQueues,
+  shareBrowsers,
+} from "../src/server/hyperframes/renderForeground";
 
 const running = () => new AbortController().signal;
 
@@ -52,4 +55,18 @@ test("a scene that fails stops the others, and the export hears of it once they 
   );
   await expect(failed).rejects.toThrow("The page crashed.");
   expect(stopped).toEqual([3]);
+});
+
+test("scenes split into even queues in timeline order, and a long scene leaves browsers to help it", () => {
+  const queues = (frames: number[], browsers: number) =>
+    sceneQueues(
+      frames.map((frames) => ({ frames })),
+      browsers,
+    ).map(({ scenes }) => scenes.map(({ frames }) => frames));
+  expect(queues([10, 40, 20, 30], 2)).toEqual([
+    [10, 40],
+    [20, 30],
+  ]);
+  expect(queues([50, 1000, 60, 40], 4)).toEqual([[1000], [50, 60, 40]]);
+  expect(queues([], 4)).toEqual([]);
 });

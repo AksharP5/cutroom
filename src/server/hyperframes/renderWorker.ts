@@ -139,6 +139,7 @@ const OverlayBatchInput = z.object({
         html: z.string(),
         sources: z.record(z.string(), z.string()).default({}),
         holds: z.array(z.int().nonnegative()).optional(),
+        contained: z.boolean(),
         start: z.int().nonnegative(),
         end: z.int().nonnegative(),
         outputPath: z.string(),
@@ -417,7 +418,10 @@ async function runOverlayBatch(batch: OverlayBatch) {
           index: item.index,
           video: documents.some((html) => /<video\b/i.test(html)),
         };
-        if (adjustment || documents.some(hasVirtualTimeScript)) {
+        if (
+          adjustment ||
+          (!item.contained && documents.some(hasVirtualTimeScript))
+        ) {
           await waitPendingEncode();
           if (emitEncodeFailure()) return;
           send(fallback);
@@ -443,12 +447,13 @@ async function runOverlayBatch(batch: OverlayBatch) {
           compiled.audios.length > 0 ||
           adjustmentSources(compiled.html).adjustment ||
           subHtmls.some((subHtml) => adjustmentSources(subHtml).adjustment) ||
-          compiled.renderModeHints.reasons.some(
-            (reason) => reason.code === "requestAnimationFrame",
-          ) ||
-          hasVirtualTimeScript(item.html) ||
-          subHtmls.some(hasVirtualTimeScript) ||
-          hasExternalScript(compiled.html);
+          (!item.contained &&
+            (compiled.renderModeHints.reasons.some(
+              (reason) => reason.code === "requestAnimationFrame",
+            ) ||
+              hasVirtualTimeScript(item.html) ||
+              subHtmls.some(hasVirtualTimeScript) ||
+              hasExternalScript(compiled.html)));
         if (needsFallback) {
           await waitPendingEncode();
           if (emitEncodeFailure()) return;
@@ -584,15 +589,16 @@ async function runOverlayBatch(batch: OverlayBatch) {
             }
           }
         };
-        // Only Cutroom's own captions and titles have holds, and any of their frames can be drawn
-        // without the ones before it. A scene's script may count on seeing every frame in order.
-        const browsers = item.holds
-          ? Math.min(
-              batch.browsers,
-              PARALLEL_ENCODES,
-              Math.ceil(framesToCapture.length / FRAMES_PER_OVERLAY_BROWSER),
-            )
-          : 1;
+        // Any frame of Cutroom's own captions and titles, the layers with holds, and of a contained
+        // scene can be drawn without the ones before it. Another script may count on their order.
+        const browsers =
+          item.holds || item.contained
+            ? Math.min(
+                batch.browsers,
+                PARALLEL_ENCODES,
+                Math.ceil(framesToCapture.length / FRAMES_PER_OVERLAY_BROWSER),
+              )
+            : 1;
         try {
           const first = async () => {
             const session = await openSession(captureCfg);

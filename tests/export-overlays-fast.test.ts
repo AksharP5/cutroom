@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -143,6 +144,34 @@ async function listLiveMatchingProcesses(needle: string) {
     .map((line) => line.trim())
     .filter((line) => line.includes(needle) && !line.includes("ps -eo"));
 }
+
+const renderForegroundPath = join(
+  import.meta.dir,
+  "../src/server/hyperframes/renderForeground.ts",
+);
+/** Draws the layers in a Node process and counts the render workers it started. */
+const foregroundRunner = `
+  import childProcess from "node:child_process";
+  import { syncBuiltinESMExports } from "node:module";
+  import { text } from "node:stream/consumers";
+  let workerSpawns = 0;
+  const origSpawn = childProcess.spawn;
+  childProcess.spawn = function (...args) {
+    if (Array.isArray(args[1]) && args[1].some((a) => String(a).includes("renderWorker.ts"))) {
+      workerSpawns++;
+    }
+    return origSpawn.apply(this, args);
+  };
+  syncBuiltinESMExports();
+  const { renderForegroundBatch } = await import(${JSON.stringify(renderForegroundPath)});
+  const payload = JSON.parse(await text(process.stdin));
+  const results = await renderForegroundBatch({
+    ...payload,
+    signal: new AbortController().signal,
+    progress: () => {},
+  });
+  process.stdout.write(JSON.stringify({ results, workerSpawns }));
+`;
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "overlayCache shares batch asset stats, rejects truncated or non-ProRes files, and detects asset edits",
@@ -362,33 +391,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
       ]);
       await writeFile(join(projectDir, "index.html"), specs.fullHtml);
 
-      const renderForegroundPath = join(
-        import.meta.dir,
-        "../src/server/hyperframes/renderForeground.ts",
-      );
-      const batchRunnerScript = `
-        import childProcess from "node:child_process";
-        import { syncBuiltinESMExports } from "node:module";
-        import { text } from "node:stream/consumers";
-        let workerSpawns = 0;
-        const origSpawn = childProcess.spawn;
-        childProcess.spawn = function (...args) {
-          if (Array.isArray(args[1]) && args[1].some((a) => String(a).includes("renderWorker.ts"))) {
-            workerSpawns++;
-          }
-          return origSpawn.apply(this, args);
-        };
-        syncBuiltinESMExports();
-        const { renderForegroundBatch } = await import(${JSON.stringify(renderForegroundPath)});
-        const payload = JSON.parse(await text(process.stdin));
-        const results = await renderForegroundBatch({
-          ...payload,
-          signal: new AbortController().signal,
-          progress: () => {},
-        });
-        process.stdout.write(JSON.stringify({ results, workerSpawns }));
-      `;
-
       type BatchRunResult = {
         results: { path: string; start: number; reused: boolean }[];
         workerSpawns: number;
@@ -401,12 +403,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
         browsers = 1,
       ) => {
         await mkdir(scratchDir, { recursive: true });
-        return runNodeScript<BatchRunResult>(batchRunnerScript, {
+        return runNodeScript<BatchRunResult>(foregroundRunner, {
           projectDir,
           entryFile: "index.html",
           fps: FPS,
           cache,
           browsers,
+          sceneBrowsers: browsers,
           scratchDir,
           spans,
         });
@@ -640,10 +643,6 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
       await writeFile(join(projectDir, "index.html"), specs.fullHtml);
       await mkdir(scratch1, { recursive: true });
 
-      const renderForegroundPath = join(
-        import.meta.dir,
-        "../src/server/hyperframes/renderForeground.ts",
-      );
       const cancelScript = `
         import { text } from "node:stream/consumers";
         const { renderForegroundBatch } = await import(${JSON.stringify(renderForegroundPath)});
@@ -683,6 +682,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
         fps: FPS,
         cache: true,
         browsers: 1,
+        sceneBrowsers: 1,
         scratchDir: scratch1,
         spans: specs.spans.map((span, i) => ({
           ...span,
@@ -718,6 +718,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
         fps: FPS,
         cache: true,
         browsers: 1,
+        sceneBrowsers: 1,
         scratchDir: scratch2,
         spans: specs.spans.slice(0, 3).map((span, i) => ({
           ...span,
@@ -1085,39 +1086,12 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
       await writeFile(join(projectDir, "scenes/anim.html"), sceneHtml);
       await writeFile(join(projectDir, "scenes/anim.js"), animJs);
 
-      const renderForegroundPath = join(
-        import.meta.dir,
-        "../src/server/hyperframes/renderForeground.ts",
-      );
-      const runnerScript = `
-        import childProcess from "node:child_process";
-        import { syncBuiltinESMExports } from "node:module";
-        import { text } from "node:stream/consumers";
-        let workerSpawns = 0;
-        const origSpawn = childProcess.spawn;
-        childProcess.spawn = function (...args) {
-          if (Array.isArray(args[1]) && args[1].some((a) => String(a).includes("renderWorker.ts"))) {
-            workerSpawns++;
-          }
-          return origSpawn.apply(this, args);
-        };
-        syncBuiltinESMExports();
-        const { renderForegroundBatch } = await import(${JSON.stringify(renderForegroundPath)});
-        const payload = JSON.parse(await text(process.stdin));
-        const results = await renderForegroundBatch({
-          ...payload,
-          signal: new AbortController().signal,
-          progress: () => {},
-        });
-        process.stdout.write(JSON.stringify({ results, workerSpawns }));
-      `;
-
       const runOnce = async (scratchDir: string, scenes: number) => {
         await mkdir(scratchDir, { recursive: true });
         return runNodeScript<{
           results: { path: string; start: number; reused: boolean }[];
           workerSpawns: number;
-        }>(runnerScript, {
+        }>(foregroundRunner, {
           projectDir,
           entryFile: "index.html",
           fps: FPS,
@@ -1175,6 +1149,84 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
+  "GSAP scenes that only animate their own page share a warm worker and match drawing each in its own",
+  async () => {
+    const projectDir = await mkdtemp(join(tmpdir(), "overlay-gsap-scenes-"));
+    const scratch = `${projectDir}-scratch`;
+    try {
+      await mkdir(join(projectDir, "scenes"), { recursive: true });
+      await copyFile(
+        Bun.resolveSync("gsap/dist/gsap.min.js", import.meta.dir),
+        join(projectDir, "scenes/gsap.min.js"),
+      );
+      const names = ["one", "two", "three"];
+      for (const [index, name] of names.entries())
+        await writeFile(
+          join(projectDir, `scenes/${name}.html`),
+          `<template><div data-composition-id="${name}" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0.4" style="position:relative;width:100%;height:100%;">
+<div class="box" style="position:absolute;left:10px;top:${10 + index * 20}px;width:40px;height:30px;background:rgb(${200 - index * 60}, 90, 40);"></div>
+<script src="gsap.min.js"></script>
+<script>
+window.__timelines = window.__timelines || {};
+const tl = gsap.timeline({ paused: true });
+gsap.set(".box", { opacity: 0.4 });
+tl.to(".box", { x: 90, rotation: 30, opacity: 1, duration: 0.4, ease: "power2.out" }, 0);
+window.__timelines["${name}"] = tl;
+</script></div></template>`,
+        );
+      await writeFile(join(projectDir, "index.html"), "<main></main>");
+      const frames = 12;
+      const draw = (name: string, cache: boolean, sceneBrowsers: number) =>
+        runNodeScript<{
+          results: { path: string }[];
+          workerSpawns: number;
+        }>(foregroundRunner, {
+          projectDir,
+          entryFile: "index.html",
+          fps: FPS,
+          cache,
+          browsers: 1,
+          sceneBrowsers,
+          scratchDir: join(scratch, name),
+          spans: names.map((scene, index) => ({
+            overlay: scene,
+            html: `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><style>html, body { margin: 0; }</style></head><body><main data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="1.2" style="position:relative;width:${WIDTH}px;height:${HEIGHT}px;overflow:hidden;">
+<div id="${scene}" class="clip" data-composition-src="scenes/${scene}.html" data-start="${index * 0.4}" data-duration="0.4" data-track-index="1"></div>
+</main></body></html>`,
+            sources: {},
+            start: index * frames,
+            end: (index + 1) * frames,
+            scratchDir: join(scratch, name, scene),
+          })),
+        });
+      await mkdir(scratch, { recursive: true });
+      const alone = await draw("alone", false, 1);
+      const shared = await draw("shared", true, 1);
+      // Without the cache nothing has checked the scripts, so each scene gets its own worker.
+      expect(alone.data.workerSpawns).toBe(4);
+      expect(shared.data.workerSpawns).toBe(1);
+      for (const [index, { path }] of shared.data.results.entries()) {
+        const drawn = await decodeRgba(path, frames);
+        expect(
+          drawn.equals(
+            await decodeRgba(alone.data.results[index]!.path, frames),
+          ),
+        ).toBe(true);
+        const size = WIDTH * HEIGHT * 4;
+        expect(drawn.subarray(0, size).equals(drawn.subarray(-size))).toBe(
+          false,
+        );
+      }
+    } finally {
+      await rm(projectDir, { recursive: true, force: true });
+      await rm(scratch, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
   "mounted scene with internal data-cutroom-adjustment layer falls back so its grade applies",
   async () => {
     const projectDir = await mkdtemp(join(tmpdir(), "overlay-scene-grade-"));
@@ -1198,37 +1250,10 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg") || !Bun.which("node"))(
       await writeFile(join(projectDir, "scenes/graded.html"), sceneHtml);
       await mkdir(scratch, { recursive: true });
 
-      const renderForegroundPath = join(
-        import.meta.dir,
-        "../src/server/hyperframes/renderForeground.ts",
-      );
-      const runnerScript = `
-        import childProcess from "node:child_process";
-        import { syncBuiltinESMExports } from "node:module";
-        import { text } from "node:stream/consumers";
-        let workerSpawns = 0;
-        const origSpawn = childProcess.spawn;
-        childProcess.spawn = function (...args) {
-          if (Array.isArray(args[1]) && args[1].some((a) => String(a).includes("renderWorker.ts"))) {
-            workerSpawns++;
-          }
-          return origSpawn.apply(this, args);
-        };
-        syncBuiltinESMExports();
-        const { renderForegroundBatch } = await import(${JSON.stringify(renderForegroundPath)});
-        const payload = JSON.parse(await text(process.stdin));
-        const results = await renderForegroundBatch({
-          ...payload,
-          signal: new AbortController().signal,
-          progress: () => {},
-        });
-        process.stdout.write(JSON.stringify({ results, workerSpawns }));
-      `;
-
       const run = await runNodeScript<{
         results: { path: string; start: number; reused: boolean }[];
         workerSpawns: number;
-      }>(runnerScript, {
+      }>(foregroundRunner, {
         projectDir,
         entryFile: "index.html",
         fps: FPS,
