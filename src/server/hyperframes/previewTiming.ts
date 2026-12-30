@@ -39,6 +39,7 @@ import {
 import { defaultTitle } from "../../shared/timeline/title";
 import type { PreviewTiming } from "../../shared/preview";
 import { LOOK_ATTRIBUTE } from "../../shared/timeline/look";
+import { GRADE_ATTRIBUTE } from "../../shared/timeline/grade";
 import { REGION_STYLE_ATTRIBUTE } from "../../shared/timeline/regionStyle";
 import { trackStackingStyle } from "../timeline/composition";
 import { starterTimelineCssVersions } from "../projects/store";
@@ -786,11 +787,34 @@ const soundFades =
   /^data-(?:automation|fade-(?:in|out)|transition-(?:in|out)(?:-duration|-align|-under)?)$/;
 const hiddenSound = (node: DefaultTreeAdapterTypes.Element) =>
   node.tagName === "audio" && !attributeOf(node, "controls");
+/** Settings of a footage clip that a compile passes on exactly as they are written. */
+const footageSettings = new Set([
+  "data-volume",
+  "data-hidden",
+  "data-cutroom-track-hidden",
+  "data-timeline-label",
+  "data-fx-chain",
+  "data-fx-carve",
+  "data-x",
+  "data-y",
+  "data-hf-edit-base-x",
+  "data-hf-edit-base-y",
+]);
 /** Whether an attribute is a setting each piece of a cut clip has its own value of. */
 const ownSettings = (node: DefaultTreeAdapterTypes.Element) => {
   if (titleElement(node)) return (name: string) => titleNames.has(name);
-  if (hiddenSound(node)) return (name: string) => soundFades.test(name);
-  return () => false;
+  if (!["audio", "video", "img"].includes(node.tagName)) return () => false;
+  const sound = hiddenSound(node);
+  // A compile can rewrite the paths a style or a grade names. A LUT added to the project keeps its.
+  const style = !/url\(|var\(/i.test(attributeOf(node, "style")?.value ?? "");
+  const grade = /^(?!.*"lut")|"lut":\{"src":"luts\/[\w-]+\.cube"/.test(
+    attributeOf(node, GRADE_ATTRIBUTE)?.value ?? "",
+  );
+  return (name: string) =>
+    footageSettings.has(name) ||
+    (sound && soundFades.test(name)) ||
+    (style && name === "style") ||
+    (grade && name === GRADE_ATTRIBUTE);
 };
 
 /**
@@ -953,13 +977,14 @@ export function previewSourceTiming(
         animated ||=
           !hiddenSound(node) &&
           node.attrs.some(({ name }) => name.startsWith("data-transition-"));
-      const faded = hiddenSound(node)
-        ? node.attrs.filter(({ name }) => soundFades.test(name))
-        : [];
-      if (faded.length)
+      const own = ownSettings(node);
+      const settings = plainTitle
+        ? []
+        : node.attrs.filter(({ name }) => own(name));
+      if (settings.length)
         content.set(
           id,
-          JSON.stringify(faded.map(({ name, value }) => [name, value])),
+          JSON.stringify(settings.map(({ name, value }) => [name, value])),
         );
       if (
         !known ||
