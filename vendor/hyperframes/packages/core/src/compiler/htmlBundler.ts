@@ -1,5 +1,6 @@
 // Modified by Cutroom to resolve mounted compositions and their scripts from the project root, and
-// to let the caller prepare the entry page and rewrite a source for the host that mounts it.
+// to let the caller prepare the entry page and rewrite a source for the host that mounts it, and
+// to keep the page's styles on scenes mounted more than once.
 import { endsWithLineComment, stripJsCommentsInProcess } from "./stripJsComments";
 import { markAuthoredGifs } from "../runtime/runtimeGif";
 import {
@@ -617,6 +618,24 @@ function countBundledAuthoredCompositionIds(hosts: Element[]): Map<string, numbe
   return counts;
 }
 
+/** Page styles written for a scene's own id keep matching every copy that was given another id. */
+function styleRenamedCompositions(document: Document, renamed: ReadonlySet<string>): void {
+  for (const style of document.querySelectorAll("style")) {
+    const css = style.textContent || "";
+    if (!css.includes("data-composition-id") || style.closest("template")) continue;
+    const matched = css.replace(
+      /\[\s*data-composition-id\s*=\s*(?:"([^"\]]+)"|'([^'\]]+)'|([\w-]+))\s*\]/g,
+      (selector, double?: string, single?: string, bare?: string) => {
+        const id = double ?? single ?? bare;
+        return id && renamed.has(id)
+          ? `:is(${selector},${selector.replace("data-composition-id", "data-hf-original-composition-id")})`
+          : selector;
+      },
+    );
+    if (matched !== css) style.textContent = matched;
+  }
+}
+
 // fallow-ignore-next-line complexity
 export function assignBundledRuntimeCompositionIds(
   hosts: Element[],
@@ -624,6 +643,7 @@ export function assignBundledRuntimeCompositionIds(
 ): Map<Element, BundledHostCompositionIdentity> {
   const instanceByCompositionId = new Map<string, number>();
   const identities = new Map<Element, BundledHostCompositionIdentity>();
+  const renamed = new Set<string>();
 
   for (const host of hosts) {
     const { authoredCompositionId, runtimeCompositionId: previousRuntimeCompositionId } =
@@ -645,6 +665,7 @@ export function assignBundledRuntimeCompositionIds(
         : 0;
       if (duplicateInstance) {
         instanceByCompositionId.set(authoredCompositionId, instanceIndex);
+        renamed.add(authoredCompositionId);
         host.setAttribute("data-hf-original-composition-id", authoredCompositionId);
       } else {
         host.removeAttribute("data-hf-original-composition-id");
@@ -661,6 +682,8 @@ export function assignBundledRuntimeCompositionIds(
     });
   }
 
+  const document = hosts[0]?.ownerDocument;
+  if (document && renamed.size > 0) styleRenamedCompositions(document, renamed);
   return identities;
 }
 

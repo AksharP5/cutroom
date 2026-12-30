@@ -59,7 +59,7 @@ Cutroom's local marked export plan keeps the screenshot capture mode requested f
 
 Cutroom modified the vendored audio automation and speed ramp sources to extend rate lanes with a signed clock offset, so trims and splits keep the authored curve, and to give points named eases. They reuse HyperFrames' rate sampler and integration grid.
 
-The vendored producer uses core's mounted scene path resolution and nested mount identity, just as the preview compiler does.
+The vendored producer uses core's mounted scene path resolution and nested mount identity, just as the preview compiler does. Both keep styles the page writes for a scene's own id on every copy of that scene, which the compiler gives ids of their own.
 
 ## GSAP
 
