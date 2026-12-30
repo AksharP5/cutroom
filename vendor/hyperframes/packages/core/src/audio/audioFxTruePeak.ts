@@ -1,3 +1,4 @@
+// Modified by Cutroom to skip the peak filter where sound cannot reach the ceiling.
 /**
  * `hf-truepeak` lookahead limiter DSP: holds a 4x polyphase estimate of the
  * true peak at a ceiling in dBTP. Shared by the AudioWorklet and Node render.
@@ -67,11 +68,19 @@ function tpBranches(): Float64Array[] {
   return cachedBranches;
 }
 
+/** The most the detector can enlarge the loudest sample it reads, with room for rounding. */
+function largestBranchGain(branches: Float64Array[]): number {
+  const gains = branches.map((taps) => taps.reduce((sum, tap) => sum + Math.abs(tap), 0));
+  return Math.max(...gains) * 1.000001;
+}
+
 interface TruePeakChannelState {
   delay: Float32Array;
   w: number;
   hist: Float32Array;
   pos: number;
+  /** Samples until everything the detector reads is too quiet to reach the ceiling. */
+  loudFor: number;
 }
 
 function numOpt(opts: Record<string, unknown>, key: string, fallback: number): number {
@@ -98,8 +107,10 @@ class TruePeakDsp implements AudioFxDspProcessor {
   private readonly look: number;
   private readonly delayLen: number;
   private readonly branches: Float64Array[];
+  private readonly branchGain: number;
   private params: Record<string, unknown>;
   private ceiling = 1;
+  private quiet = 0;
   private relCoef = 0;
   private channels: TruePeakChannelState[] = [];
   private rel = 1;
@@ -118,6 +129,7 @@ class TruePeakDsp implements AudioFxDspProcessor {
     this.look = truePeakLookaheadSamples(numOpt(this.params, "lookahead", 3), sampleRate);
     this.delayLen = this.look + TRUE_PEAK_DETECTOR_DELAY;
     this.branches = tpBranches();
+    this.branchGain = largestBranchGain(this.branches);
     this.setLevels();
     this.reset();
   }
@@ -142,6 +154,8 @@ class TruePeakDsp implements AudioFxDspProcessor {
 
   private setLevels(): void {
     this.ceiling = Math.pow(10, numOpt(this.params, "ceiling", -1) / 20);
+    this.quiet = this.ceiling / this.branchGain;
+    for (const channel of this.channels) channel.loudFor = BRANCH_TAPS;
     const releaseSec = Math.max(1e-4, numOpt(this.params, "release", 80) / 1000);
     this.relCoef = 1 - Math.exp(-1 / (this.sampleRate * releaseSec));
   }
@@ -153,10 +167,12 @@ class TruePeakDsp implements AudioFxDspProcessor {
         w: 0,
         hist: new Float32Array(BRANCH_TAPS * 2),
         pos: 0,
+        loudFor: 0,
       };
     }
   }
 
+  /** The loudest true peak near this sample, or 0 when no channel can reach the ceiling. */
   private detectPeak(chans: number, inputs: readonly Float32Array[], n: number): number {
     let peak = 0;
     for (let c = 0; c < chans; c++) {
@@ -166,6 +182,9 @@ class TruePeakDsp implements AudioFxDspProcessor {
       s.pos = pos;
       s.hist[pos] = x;
       s.hist[pos + BRANCH_TAPS] = x;
+      if (x > this.quiet || x < -this.quiet) s.loudFor = BRANCH_TAPS;
+      else if (s.loudFor > 0) s.loudFor--;
+      if (s.loudFor === 0) continue;
       const chPeak = channelBranchPeak(s, this.branches);
       if (chPeak > peak) peak = chPeak;
     }
