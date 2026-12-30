@@ -318,6 +318,32 @@ test("frames show the right media time, stacking and transition opacity", () => 
   expect(shownAt(other, plan, 120)).toBeNull();
 });
 
+test("keyframes on a shot and a title leave the other footage drawable", () => {
+  const html = edit(
+    page(),
+    (["b", "title"] as const).flatMap((clipId) =>
+      [0, 30].map((frame) => ({
+        type: "setKeyframe" as const,
+        clipId,
+        property: "scale" as const,
+        frame,
+        value: { x: 1 + frame / 100, y: 1 + frame / 100 },
+      })),
+    ),
+  );
+  const plan = drawable(html);
+  expect(Object.keys(plan.drawable)).toEqual(["a", "broll"]);
+  expect(plan.hyperframes).toEqual({
+    b: "the motion on b needs HyperFrames",
+  });
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(shownAt(timeline, plan, 45)?.map(({ clip }) => clip.id)).toEqual([
+    "a",
+    "broll",
+  ]);
+  expect(shownAt(timeline, plan, 120)).toEqual([]);
+});
+
 test("a restored shot with opacity keyframes waits for its own plan", () => {
   const original = page();
   const restored = edit(original, [
