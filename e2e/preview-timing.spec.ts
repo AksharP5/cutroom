@@ -2342,6 +2342,63 @@ for (const refused of [false, true]) {
   });
 }
 
+test("hiding a track and showing it again loads only the videos near the playhead", async ({
+  page,
+  request,
+}) => {
+  const { project, edit } = await fixture(request, page, "", "", {
+    pipeline: true,
+  });
+  const style = "position:absolute;inset:0;width:100%;height:100%";
+  const shots = Array.from(
+    { length: 40 },
+    (_, i) =>
+      `<video id="shot-${i}" src="talk.mp4" muted data-start="${i}" data-duration="1" data-media-start="${i % 9}" data-track-index="1" style="${style}"></video>`,
+  );
+  await replaceIndex(
+    project.path,
+    `<!doctype html><html><head><style>html,body{margin:0;background:#111}main{position:relative;width:640px;height:360px}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30" data-duration="40"><video id="under" src="talk.mp4" muted data-start="0" data-duration="10" data-media-start="0" data-track-index="0" style="${style}"></video>${shots.join("")}</main></body></html>`,
+  );
+  // The first edit writes the editor's track stylesheet, which needs a fresh document.
+  await edit([{ type: "setTrack", index: 1, enabled: false }]);
+  await edit([{ type: "setTrack", index: 1, enabled: true }]);
+  await page.reload();
+  await waitForPreview(page, { timing: true });
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-pipeline",
+    "on",
+  );
+  const original = await live(page);
+  const show = async (enabled: boolean) => {
+    const before = await token(page);
+    await edit([{ type: "setTrack", index: 1, enabled }]);
+    await waitForPreview(page, { after: before });
+  };
+  const picture = page.locator("iframe[data-live]").contentFrame();
+  await picture.locator("html").evaluate(() => {
+    const loaded = new Set<string>();
+    Object.assign(window, { loaded });
+    document.addEventListener(
+      "loadedmetadata",
+      ({ target }) => loaded.add((target as HTMLElement).id),
+      true,
+    );
+  });
+  await show(false);
+  await expect(picture.locator("video[data-hidden]")).toHaveCount(40);
+  await show(true);
+  await expect(picture.locator("video:not([data-hidden])")).toHaveCount(41);
+  expect(await live(page)).toBe(original);
+  await page.waitForTimeout(1500);
+  expect(
+    await picture
+      .locator("html")
+      .evaluate(
+        () => (window as typeof window & { loaded: Set<string> }).loaded.size,
+      ),
+  ).toBeLessThan(10);
+});
+
 test("ripple delete, lift, razor, turning clips off and every undo keep the document and match fresh pictures", async ({
   page,
   request,
