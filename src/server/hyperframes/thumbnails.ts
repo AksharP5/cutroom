@@ -34,10 +34,14 @@ type PageOptions = Pick<
   | "outputHeight"
   | "signal"
   | "mounted"
->;
+> & {
+  /** Reads only where things are on the page, so its videos need not show their frames. */
+  layoutOnly?: boolean;
+};
 
 interface PreviewWindow extends DiagnosticWindow {
   __cutroomSeekFrame?: (time: number) => Promise<void>;
+  __cutroomLayOutFrame?: (time: number) => Promise<void>;
   __renderReady?: boolean;
   __hfStartupError?: string;
   __hfStudioMotionApply?: () => number;
@@ -124,6 +128,7 @@ export function createThumbnailRenderer() {
       options.height,
       thumbnailDeviceScaleFactor(options),
       options.mounted,
+      options.layoutOnly,
     ]);
     let page: Page | undefined;
     let loaded: LoadedPage | undefined;
@@ -179,7 +184,7 @@ export function createThumbnailRenderer() {
           );
       }
       const seeked = await page.evaluate(
-        async (time: number, composition: string) => {
+        async (time: number, composition: string, layoutOnly: boolean) => {
           const preview = window as PreviewWindow;
           // Load can precede authored scripts, sub-compositions, and buildReady.
           // Ready scenes avoid a separate polling/protocol setup altogether.
@@ -225,7 +230,10 @@ export function createThumbnailRenderer() {
             if (media instanceof HTMLMediaElement) media.muted = true;
           });
           // A failed seek answers with its message, so the caller's error carries no page stack.
-          const failure = await preview.__cutroomSeekFrame?.(time).then(
+          const seek = layoutOnly
+            ? preview.__cutroomLayOutFrame
+            : preview.__cutroomSeekFrame;
+          const failure = await seek?.(time).then(
             () => null,
             (error: unknown) =>
               error instanceof Error ? error.message : String(error),
@@ -241,6 +249,7 @@ export function createThumbnailRenderer() {
         },
         options.seekTime,
         options.compPath,
+        !!options.layoutOnly,
       );
       if ("failure" in seeked) throw new Error(seeked.failure);
       const { signature } = seeked;

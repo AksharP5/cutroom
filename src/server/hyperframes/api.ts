@@ -2321,6 +2321,7 @@ export function createHyperframesApi(
           outputWidth: size.width,
           outputHeight: size.height,
           signal: c.req.raw.signal,
+          layoutOnly: true,
         },
         (page) => readTextProblems(page, seekTime, clipIds),
       );

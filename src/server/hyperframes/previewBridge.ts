@@ -186,10 +186,13 @@ interface PreviewWindow extends DiagnosticWindow {
       time: number,
       options?: { keepPlaying: boolean },
     ): void | Promise<void>;
+    renderSeek(time: number): void;
     getTime(): number;
     isPlaying(): boolean;
   };
   __cutroomSeekFrame?: (time: number) => Promise<void>;
+  /** Lays the page out at a time without waiting for its videos. Draw nothing from it. */
+  __cutroomLayOutFrame?: (time: number) => Promise<void>;
   /** Replaced each time the runtime lays out the composition's clips again. */
   __clipManifest?: unknown;
   __hfForceTimelineRebind?: () => void;
@@ -5657,6 +5660,22 @@ function installPreviewBridge(
       throw new Error(
         `The capture has no picture for ${(scrubPath(blank) ?? blank.currentSrc) || "a video without a source"} at ${time.toFixed(3)} s.`,
       );
+  };
+  win.__cutroomLayOutFrame = async (time) => {
+    win.__player?.pause();
+    // An ordinary seek keeps the last picture's clips until the new ones have their media.
+    win.__player?.renderSeek(time);
+    win.gsap?.ticker?.tick?.();
+    await win.__hfWaitForSeekCompletion?.({ videoFrames: false });
+    // An image takes up its space once it has loaded, and can move the text beside it.
+    const loading = Array.from(document.images)
+      .filter((image) => !image.complete && image.checkVisibility())
+      .map((image) => image.decode().catch(() => {}));
+    await Promise.race([
+      Promise.all(loading),
+      new Promise((resolve) => setTimeout(resolve, 2_000)),
+    ]);
+    await paint();
   };
   const atSourceTail = (video: HTMLVideoElement) =>
     !video.error &&
