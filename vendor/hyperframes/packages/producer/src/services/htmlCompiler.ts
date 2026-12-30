@@ -142,7 +142,6 @@ import {
   type AudioElement,
   type AudioVolumeKeyframe,
   type MediaProbeProfile,
-  analyzeKeyframeIntervals,
   assertMediaPayload,
   createConcurrencyLimit,
   isPrivateUnderAssetRoots,
@@ -3184,54 +3183,6 @@ async function compileWithAssets(
   // entry and injected frames onto whichever element came first. See #3340.
   const { videos, audios, images, droppedMediaIds, gradedCanvas } = collectRenderMedia(html);
   const masterFxChain = parseMasterFxChain(html);
-
-  // Advisory video checks (sparse keyframes, VFR). Fire-and-forget — these spawn
-  // ffprobe subprocesses and should not block compilation since they only produce warnings.
-  // The two probes run in sequence rather than in parallel: the keyframe analysis needs
-  // the video stream's own duration to classify a single-keyframe (single-GOP) file.
-  const advised = new Set<string>();
-  for (const video of videos) {
-    if (isHttpUrl(video.src)) continue;
-    const videoPath = resolve(projectDir, video.src);
-    if (
-      advised.has(videoPath) ||
-      namesAnotherNetworkRoot(projectDir, videoPath) ||
-      !existsSync(videoPath) ||
-      escapesAssetRoot(videoPath, assetRoot) ||
-      isPrivateUnderAssetRoots(videoPath, [projectDir, downloadDir], assetRoot === undefined)
-    )
-      continue;
-    advised.add(videoPath);
-    if (options.abortSignal?.aborted) continue;
-    const reencode = `ffmpeg -i <this video> -c:v libx264 -r 30 -g 30 -keyint_min 30 -movflags +faststart -c:a copy output.mp4`;
-    const advisorySignal = options.abortSignal
-      ? AbortSignal.any([options.abortSignal, AbortSignal.timeout(30_000)])
-      : AbortSignal.timeout(30_000);
-    (async () => {
-      const metadata = await withMediaProbeSlot(() =>
-        extractMediaMetadata(videoPath, { signal: advisorySignal }),
-      );
-      if (advisorySignal.aborted) return;
-      const analysis = await withMediaProbeSlot(() =>
-        analyzeKeyframeIntervals(videoPath, metadata, advisorySignal),
-      );
-      if (analysis.isProblematic) {
-        defaultLogger.warn(
-          `[Compiler] WARNING: Video "${video.id}" (${shownFile(video.src)}) has sparse keyframes (max interval: ${analysis.maxIntervalSeconds}s). ` +
-            `Long GOPs can make preview seeking slower; rendering is unaffected. If preview seeking is slow, re-encode with: ${reencode}`,
-        );
-      }
-      if (metadata.isVFR) {
-        // defaultLogger (stderr), not console.info (stdout) — matches the sibling
-        // warning above; a stdout line here corrupts `check --json` / `validate --json`.
-        defaultLogger.warn(
-          `[Compiler] Video "${video.id}" (${shownFile(video.src)}) is variable frame rate (VFR); ` +
-            `the engine will normalize it to CFR before frame extraction. ` +
-            `If rendering feels slow on this video, pre-encode once with: ${reencode}`,
-        );
-      }
-    })().catch(() => {});
-  }
 
   // Read dimensions from root composition element using DOM parser
   const { document } = parseHTML(html);
