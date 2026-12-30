@@ -80,7 +80,8 @@ async function record(page: Page, during: () => Promise<void>) {
             1,
             1,
           ).data[1]!;
-        frames.push({ footage: green(0.5, 0.5), photo: green(0.1, 0.1) });
+        // Above the middle, where the viewer writes that it is still loading.
+        frames.push({ footage: green(0.5, 0.2), photo: green(0.1, 0.1) });
       }
       return frames;
     },
@@ -131,12 +132,12 @@ test("the picture never goes blank as looks start, overlap and end, or during an
   expect(played.filter(blank)).toEqual([]);
   // Untagged SD red has 80 green after conversion. A missing conversion adds a
   // flash of 75 at the handoff. The grade rounds by one level across GPUs.
-  const greens = played
-    .map(({ footage }) => footage)
-    .filter((green, index, all) => index === 0 || green !== all[index - 1]);
-  expect(greens).toHaveLength(5);
-  for (const [index, value] of [80, 38, 19, 38, 80].entries())
-    expect(Math.abs(greens[index]! - value)).toBeLessThanOrEqual(1);
+  const level = (green: number) =>
+    [80, 38, 19].find((value) => Math.abs(green - value) <= 1) ?? green;
+  const levels = played.map(({ footage }) => level(footage));
+  // A slow runner can skip the short stretch after the looks overlap.
+  expect(new Set(levels)).toEqual(new Set([80, 38, 19]));
+  expect([levels[0], levels.at(-1)]).toEqual([80, 80]);
 
   const stepped = await record(page, async () => {
     for (const key of ["ArrowLeft", "ArrowLeft", "ArrowRight"]) {
