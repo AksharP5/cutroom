@@ -186,6 +186,7 @@ test("broken recordings stay out of the project and say why, and the rest of the
   const timed = join(root, "older camera.avi");
   const card = join(root, "card.mxf");
   const unfinished = join(root, "unfinished card.mxf");
+  const reordered = join(root, "reordered card.mxf");
   const ffmpeg = (...args: string[]) =>
     expect(
       Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", ...args]).exitCode,
@@ -194,7 +195,10 @@ test("broken recordings stay out of the project and say why, and the rest of the
   ffmpeg("-i", "sine=d=0.2", soundOnly);
   ffmpeg("-i", "testsrc=s=64x36:r=30:d=0.5", "-c:v", "libx264", timeless);
   ffmpeg("-i", "testsrc=s=64x36:r=30:d=0.5", "-c:v", "mjpeg", timed);
-  ffmpeg("-i", "testsrc=s=640x360:r=30:d=2", "-c:v", "libx264", card);
+  const picture = ["-i", "testsrc=s=640x360:r=30:d=2", "-c:v", "libx264"];
+  ffmpeg(...picture, "-bf", "0", card);
+  // FFmpeg writes an MXF's B-frames without the order they show in.
+  ffmpeg(...picture, "-bf", "2", reordered);
   const recorded = await readFile(card);
   await writeFile(unfinished, recorded.subarray(0, recorded.length / 2));
   await writeFile(cutOff, "the recorder lost power");
@@ -207,9 +211,22 @@ test("broken recordings stay out of the project and say why, and the rest of the
       name: "unfinished card.mxf",
       reason: expect.stringContaining("Convert it"),
     },
+    {
+      name: "reordered card.mxf",
+      reason: expect.stringContaining("Convert it"),
+    },
   ];
   expect(
-    await send([cutOff, good, soundOnly, timed, timeless, card, unfinished]),
+    await send([
+      cutOff,
+      good,
+      soundOnly,
+      timed,
+      timeless,
+      card,
+      unfinished,
+      reordered,
+    ]),
   ).toEqual({
     files: ["assets/good.wav", "assets/older camera.avi", "assets/card.mxf"],
     invalid,
@@ -217,7 +234,9 @@ test("broken recordings stay out of the project and say why, and the rest of the
   expect(await mediaNames()).toEqual([
     ...["card.mxf", "fonts", "good.wav", "older camera.avi", "vendor"],
   ]);
-  expect(await send([cutOff, soundOnly, timeless, unfinished])).toEqual({
+  expect(
+    await send([cutOff, soundOnly, timeless, unfinished, reordered]),
+  ).toEqual({
     files: [],
     invalid,
   });
