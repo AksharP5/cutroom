@@ -950,6 +950,58 @@ test("an agent's cut inside one sound hands over to its later piece at the cut",
   ).toEqual([]);
 });
 
+for (const { edit, plays } of [
+  { edit: "a cut", plays: true },
+  { edit: "a title at the playhead", plays: false },
+])
+  test(`Play ${plays ? "starts on the open page" : "waits for the new page"} after ${edit} it cannot take in place`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    // Play's one-second limit would start it either way.
+    await page.addInitScript(() => {
+      const wait = window.setTimeout.bind(window);
+      window.setTimeout = ((run: () => void, ms?: number) =>
+        wait(run, ms === 1000 ? 60_000 : ms)) as typeof window.setTimeout;
+    });
+    const {
+      cutInside,
+      edit: apply,
+      heard,
+      playPast,
+    } = await open(page, request);
+    await page.route(/cutroom-timing=1/, (route) =>
+      route.fulfill({ status: 503 }),
+    );
+    if (plays) await cutInside();
+    else
+      await apply({
+        type: "insert",
+        track: 2,
+        at: 80,
+        clip: { kind: "title", id: "headline", text: "Now", duration: 60 },
+      });
+    await page.keyboard.press("Space");
+    if (!plays) {
+      await page.waitForTimeout(2500);
+      expect(await heard()).toEqual([]);
+      return;
+    }
+    await expect
+      .poll(async () => (await heard()).length, { timeout: 8_000 })
+      .toBeGreaterThan(0);
+    await playPast(7);
+    const samples = await heard();
+    expect(
+      samples.filter(({ source }) => source > 5.2 && source < 5.8),
+      "the cut second is never heard",
+    ).toEqual([]);
+    expect(new Set(samples.map((sample) => sample.page))).toEqual(
+      new Set(["1"]),
+    );
+  });
+
 test("an agent's ripple replaces the playing preview even when the fader check is unavailable", async ({
   page,
   request,
