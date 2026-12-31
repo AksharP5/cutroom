@@ -51,6 +51,7 @@ export function thumbnailFilter(
     scale,
     ...chromeSdrColourFilters(
       {
+        width: video.width,
         height: video.height,
         videoCodec: video.codec,
         colorSpace: colour,
