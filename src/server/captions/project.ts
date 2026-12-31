@@ -1134,7 +1134,14 @@ export async function captionsChange(
  * Where a time in captions `from` falls once they are laid out as `to`: as far from the nearest
  * word start, or end of the captions, that both have, and still between the same two of them.
  */
-function followWords(from: Captions, to: Captions) {
+function followWords(
+  from: Captions,
+  to: Captions,
+  end = {
+    was: from.groups.at(-1)?.end ?? 0,
+    now: to.groups.at(-1)?.end ?? 0,
+  },
+) {
   const starts = ({ groups }: Captions) => {
     const times = new Map<string, number[]>();
     for (const { words } of groups)
@@ -1143,7 +1150,6 @@ function followWords(from: Captions, to: Captions) {
     return times;
   };
   const after = starts(to);
-  const end = ({ groups }: Captions) => groups.at(-1)?.end ?? 0;
   const anchors = [
     { was: 0, now: 0 },
     ...[...starts(from)]
@@ -1154,7 +1160,7 @@ function followWords(from: Captions, to: Captions) {
         }),
       )
       .sort((a, b) => a.was - b.was),
-    { was: end(from), now: end(to) },
+    end,
   ];
   return (time: number) => {
     const at = anchors.findIndex(({ was }) => was > time);
@@ -1168,8 +1174,8 @@ function followWords(from: Captions, to: Captions) {
 }
 
 /**
- * How many frames someone trimmed from the moment a transcript's last line stays up after its last
- * word. That line also makes way for another transcript's captions, which nobody chose.
+ * Where a transcript's captions end if someone trimmed them there: the frame, and the seconds into
+ * their file. Captions also make way for another transcript's, which nobody chose.
  */
 function trimmedEnd(
   placed: readonly PlacedCaptions[],
@@ -1185,17 +1191,18 @@ function trimmedEnd(
     .toSorted((a, b) => a.clip.start - b.clip.start)
     .at(-1);
   const line = last?.captions.groups.at(-1);
-  if (!last || !line || cueOf(line.words.at(-1)!.id)) return 0;
+  if (!last || !line || cueOf(line.words.at(-1)!.id)) return null;
   const { start, duration, mediaStart } = last.clip;
-  const trimmed = toFrames(line.end - (mediaStart ?? 0), fps) - duration;
+  const end = start + duration;
+  const inFile = (mediaStart ?? 0) + toSeconds(duration, fps);
   const madeWay = pieces.some(
     ({ clip, captions }) =>
       captions.transcriptId !== transcriptId &&
-      lineStarts(clip, captions, fps).includes(start + duration),
+      lineStarts(clip, captions, fps).includes(end),
   );
-  return trimmed > 0 && trimmed <= toFrames(HOLD, fps) && !madeWay
-    ? trimmed
-    : 0;
+  return !madeWay && duration < toFrames(line.end - (mediaStart ?? 0), fps)
+    ? { end, inFile }
+    : null;
 }
 
 /**
@@ -1271,26 +1278,28 @@ export async function followCaptions(
         ]),
       ).size
     : 0;
-  const layout = layoutCaptions(
-    transcriptView(
-      await playedTranscript(project, transcript, timeline.clips),
-      timeline,
-    ),
-    style ?? placed.captions.style,
-    replaced
-      ? new Map()
-      : captionEdits(
-          {
-            groups: [],
-            edits: Object.fromEntries([
-              ...[...others, placed].flatMap((file) => [
-                ...captionEdits(file.captions, transcript),
-              ]),
-              ...(corrections ?? []),
+  const edits = replaced
+    ? new Map<string, string>()
+    : captionEdits(
+        {
+          groups: [],
+          edits: Object.fromEntries([
+            ...[...others, placed].flatMap((file) => [
+              ...captionEdits(file.captions, transcript),
             ]),
-          },
-          transcript,
-        ),
+            ...(corrections ?? []),
+          ]),
+        },
+        transcript,
+      );
+  const view = transcriptView(
+    await playedTranscript(project, transcript, timeline.clips),
+    timeline,
+  );
+  const layout = layoutCaptions(
+    view,
+    style ?? placed.captions.style,
+    edits,
     { fps, ...frame },
     replaced ? {} : placed.captions.wordTransforms,
     settings ??
@@ -1315,11 +1324,41 @@ export async function followCaptions(
       split.add(kept.splice(0, 1, piece)[0]!.clipId);
     else kept.push(piece);
   }
-  const captionsEnd = placement
-    ? placement.startFrame +
-      placement.durationFrames -
-      trimmedEnd(placedAll, transcript.id, previous)
+  let captionsEnd = placement
+    ? placement.startFrame + placement.durationFrames
     : 0;
+  const trimmed = replaced
+    ? null
+    : trimmedEnd(placedAll, transcript.id, previous);
+  let fileEnd: { was: number; now: number } | undefined;
+  if (placement && trimmed) {
+    const spokenEnd = (view: TranscriptView, { duration }: Timeline) =>
+      toFrames(
+        Math.max(
+          ...playedWords(view, edits, toSeconds(duration, fps)).map(
+            ({ end }) => end,
+          ),
+        ),
+        fps,
+      );
+    const after =
+      trimmed.end -
+      spokenEnd(
+        transcriptView(
+          await playedTranscript(project, transcript, previous.clips),
+          previous,
+        ),
+        previous,
+      );
+    // One trimmed into its last word shows it whole again.
+    if (after >= 0) {
+      captionsEnd = Math.min(captionsEnd, spokenEnd(view, timeline) + after);
+      fileEnd = {
+        was: trimmed.inFile,
+        now: toSeconds(captionsEnd - placement.startFrame, fps),
+      };
+    }
+  }
   // Each piece plays until the next one starts, and the last until the captions end, so a cut
   // and its restore leave every piece as long as it was.
   const spans = new Map(
@@ -1374,7 +1413,7 @@ export async function followCaptions(
       clip.keyframes &&
       was?.mediaStart === clip.mediaStart &&
       Bun.deepEquals(was.keyframes, clip.keyframes) &&
-      followWords(piece.captions, captions);
+      followWords(piece.captions, captions, fileEnd);
     return [
       {
         ...clip,
