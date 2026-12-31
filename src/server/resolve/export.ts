@@ -227,8 +227,13 @@ async function copyMedia(
 /** Sound Resolve on Linux can't decode: it plays these files silent. */
 const SILENT_ON_LINUX = new Set(["aac"]);
 
-/** Mono sound, and sound Resolve can't decode, reach it as a stereo WAV. */
-const needsWav = ({ channels, codec }: NonNullable<MediaFacts["audio"]>) =>
+/** FCPXML links one audio source. Give it the track Cutroom plays, regardless of the file's default. */
+const needsWav = ({
+  channels,
+  codec,
+  stream,
+}: NonNullable<MediaFacts["audio"]>) =>
+  stream !== undefined ||
   channels === 1 ||
   (process.platform === "linux" && SILENT_ON_LINUX.has(codec));
 
@@ -289,8 +294,9 @@ async function prepareSound(
     // Resolve swaps a WAV named like its video (a.wav, a.mp4) back to the video's silent sound.
     const stem = `${safeName(basename(path, extname(path)), "Media")} sound`;
     const target = join(folder, freeName(taken, stem, ".wav"));
+    const audioStream = audio.stream ?? 0;
     const mic = isMatroska(path)
-      ? await firstSoundTime((args) => runFfprobe(path, args))
+      ? await firstSoundTime((args) => runFfprobe(path, args), { audioStream })
       : null;
     const filters = [
       mic
@@ -308,7 +314,7 @@ async function prepareSound(
         ...(mic ? ["-copyts"] : []),
         "-i",
         path,
-        ...["-map", "0:a:0", "-af", filters.join(",")],
+        ...["-map", `0:a:${audioStream}`, "-af", filters.join(",")],
         ...["-c:a", "pcm_s24le", "-ar", String(audio.sampleRate)],
         ...["-f", "wav", "-n", target],
       ]),
