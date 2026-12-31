@@ -2976,6 +2976,60 @@ test("captions trimmed to end with the last word stay that short through edits a
   }
 });
 
+test("captions trimmed after the last word show a word the footage now ends in, and keep their fade", async () => {
+  const f = await handEditedCaptions((html) => html);
+  try {
+    const clip = async () =>
+      (await f.timeline()).timeline.clips.find(({ id }) => id === f.clipId)!;
+    const { start, duration } = await clip();
+    await f.edit(
+      {
+        type: "trim",
+        clipId: f.clipId,
+        edge: "end",
+        to: start + duration - 10,
+      },
+      {
+        type: "setKeyframes",
+        clipId: f.clipId,
+        property: "opacity",
+        points: [
+          { frame: duration - 20, value: 1 },
+          { frame: duration - 11, value: 0 },
+        ],
+      },
+    );
+    const fade = async () => {
+      const { duration, keyframes } = await clip();
+      return keyframes?.opacity?.map(({ frame }) => frame - duration);
+    };
+    expect(await fade()).toEqual([-10, -1]);
+    await f.json(`/transcripts/${f.transcriptId}/cuts`, "POST", {
+      wordIds: ["w2"],
+      action: "cut",
+    });
+    expect((await clip()).duration).toBeLessThan(duration - 10);
+    expect(await fade()).toEqual([-10, -1]);
+    const talk = (await f.timeline()).timeline.clips
+      .filter(({ kind }) => kind === "video")
+      .toSorted((a, b) => a.start - b.start)
+      .at(-1)!;
+    const { captions } = readCaptions(await f.captions())!;
+    const last = captions.groups.at(-1)!.words.at(-1)!;
+    const to = (await clip()).start + Math.round(last.start * 30) + 12;
+    await f.edit(
+      { type: "trim", clipId: "bed", edge: "end", to },
+      { type: "trim", clipId: talk.id, edge: "end", to, ripple: true },
+    );
+    const { start: from, duration: long } = await clip();
+    expect(from + long).toBe(to);
+    expect(await fade()).toEqual([-10, -1]);
+    expect((await f.read()).stale).toBe(false);
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 test("a fade keyframed at the end of captions stays on the last words through a cut and its restore", async () => {
   const f = await handEditedCaptions((html) => html);
   try {
