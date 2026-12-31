@@ -922,7 +922,10 @@ test("a media source resolves to one project file for the server and the timelin
   );
   expect(localMediaPath("index.html", "https://example.com/a.mp4")).toBeNull();
   expect(localMediaPath("index.html", "//example.com/a.mp4")).toBeNull();
-  expect(localMediaPath("index.html", "bad%zz.mp4")).toBeNull();
+  expect(localMediaPath("index.html", "take%20at%2050%.mp4")).toBe(
+    "take at 50%.mp4",
+  );
+  expect(localMediaPath("index.html", "bad%zz.mp4")).toBe("bad%zz.mp4");
 });
 
 test("media placed in a composition is written from its folder and reads back as the same file", () => {

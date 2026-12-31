@@ -7,6 +7,8 @@ import {
   shownScenes,
 } from "../../shared/timeline/scene";
 import { formatTimecode } from "../../shared/timeline/timecode";
+import { localMediaPath } from "../../shared/media";
+import { mediaPathPattern } from "../media/input";
 import { CAPTIONS_TRACK_KIND } from "../captions/project";
 import { compositionSize, parseComposition } from "../timeline/composition";
 
@@ -15,7 +17,7 @@ const SLIVER_FRAMES = 3;
 /** A Camera half piece holds the camera full frame until this long before its graphic enters. */
 const LEAD_IN_SECONDS = 0.25;
 
-/** Editing warnings on a root timeline: slivers between clips and scenes that frame badly. */
+/** Editing warnings for a root timeline and its source files. */
 export function lintEdit(
   html: string,
   file: string,
@@ -51,7 +53,20 @@ export function lintEdit(
     });
   const findings: HyperframeLintFinding[] = [];
   const byTrack = new Map<number, Clip[]>();
+  const reported = new Set<string>();
   for (const clip of clips.toSorted((a, b) => a.start - b.start)) {
+    if (clip.src?.includes("%")) {
+      const path = localMediaPath(file, clip.src);
+      if (path && !reported.has(path) && mediaPathPattern(path)) {
+        reported.add(path);
+        warn(
+          "media_path_pattern",
+          clip,
+          `Remove the % from "${path}" before exporting.`,
+          "FFmpeg reads this path as a file pattern. Rename the file in Media or call media_rename.",
+        );
+      }
+    }
     const pieces = byTrack.get(clip.track);
     if (pieces) pieces.push(clip);
     else byTrack.set(clip.track, [clip]);

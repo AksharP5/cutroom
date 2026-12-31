@@ -9,6 +9,34 @@ import { emptyTimelineSettings } from "../src/shared/timeline/schema";
 import { newTrack } from "../src/shared/timeline/tracks";
 import { projectFixture } from "./project-fixture";
 
+test("an unexportable recording is named once, even with linked audio and repeated cuts", async () => {
+  const linter = createLinter();
+  const recording = "assets/50%25%20%5Btake%5D.mp4";
+  try {
+    const result = await linter.html(
+      `<main data-composition-id="main" data-duration="4" data-no-timeline>
+<video id="camera" src="./assets/50% [take].mp4" muted data-start="0" data-duration="1" data-track-index="0"></video>
+<audio id="sound" src="${recording}" data-start="0" data-duration="1" data-track-index="1"></audio>
+<video id="again" src="${recording}" muted data-start="1" data-duration="1" data-track-index="0"></video>
+<video id="literal" src="assets/50%25%20done.mp4" muted data-start="2" data-duration="1" data-track-index="0"></video>
+<img id="still" src="assets/50%25%20%5Btake%5D.png" data-start="3" data-duration="1" data-track-index="0">
+</main>`,
+      { compSrcPath: "index.html" },
+    );
+    expect(
+      result.findings.filter(({ code }) => code === "media_path_pattern"),
+    ).toMatchObject([
+      {
+        elementId: "camera",
+        message: expect.stringContaining("assets/50% [take].mp4"),
+        fixHint: expect.stringContaining("media_rename"),
+      },
+    ]);
+  } finally {
+    await linter.close();
+  }
+});
+
 test("an unopened timeline's crop warning follows head and track changes without HTML edits", async () => {
   const project = await projectFixture();
   const editor = createHyperframesApi(project.store, project.review);

@@ -1,3 +1,4 @@
+import { MEDIA_PATTERN_HINT } from "../media/input.ts";
 import type { ExportStage } from "../../shared/export.ts";
 
 export async function diagnostics(stream: ReadableStream<Uint8Array>) {
@@ -62,6 +63,11 @@ export function renderFailure(reported: ExportStage["code"], cause: string) {
   const stage = /\[renderChunk\]/.test(cause) ? "capture" : reported;
   console.warn(`Export failed while ${stages[stage][0].toLowerCase()}:`, cause);
   const [label, retry] = stages[stage];
+  const pattern = /\[FFmpeg\] refused media path "([^"\n]+)"/.exec(cause)?.[1];
+  if (pattern) {
+    const path = pattern.includes("[file]") ? "a media path" : `"${pattern}"`;
+    return `Export cannot read ${path}. ${MEDIA_PATTERN_HINT}`;
+  }
   const missing = /planDir missing extracted video frames for "([^"]+)"/.exec(
     cause,
   )?.[1];

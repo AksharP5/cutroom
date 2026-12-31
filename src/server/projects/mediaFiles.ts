@@ -51,6 +51,7 @@ import { protectedPath } from "../../shared/sourcePaths";
 import { TimelineError } from "../../shared/timeline/errors";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { compositionScope, parseComposition } from "../timeline/composition";
+import { mediaPathPattern, MEDIA_PATTERN_HINT } from "../media/input";
 import { beatFilePath } from "../beats/beats";
 import { compositionSources } from "./media";
 import { mediaRemoveLabel, mediaTrashPath } from "./mediaTrash";
@@ -375,6 +376,11 @@ export async function renameMedia(
     );
   const path = posix.join(posix.dirname(file.path), input.name);
   if (path === file.path) return { path, sources: [], historyId: undefined };
+  if (mediaPathPattern(path))
+    throw new HttpError(
+      400,
+      `That name would prevent export. ${MEDIA_PATTERN_HINT}`,
+    );
   const found = await projectWritePath(project, path, {
     allowMissing: true,
     sourceOnly: false,
