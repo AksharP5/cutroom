@@ -33,7 +33,10 @@ import {
   emptyTimelineSettings,
   isAudioKind,
 } from "../../shared/timeline/schema";
-import { retimeKeyframes } from "../../shared/timeline/keyframes";
+import {
+  retimeKeyframes,
+  shiftKeyframes,
+} from "../../shared/timeline/keyframes";
 import { secondsOf } from "../../shared/timeline/piece";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { readSource } from "../projects/store";
@@ -1156,7 +1159,8 @@ function followWords(
       .flatMap(([id, times]) =>
         times.flatMap((was, index) => {
           const now = after.get(id)?.[index];
-          return now === undefined ? [] : [{ was, now }];
+          // A line now starting the captions leaves a fade in from their start its room.
+          return now ? [{ was, now }] : [];
         }),
       )
       .sort((a, b) => a.was - b.was),
@@ -1409,10 +1413,18 @@ export async function followCaptions(
     );
     const was = previous.clips.find(({ id }) => id === clip.id);
     const piece = kept.find(({ clipId }) => clipId === clip.id)!;
+    const offset = clip.mediaStart ?? 0;
+    // Trimming the clip's start moves its keyframes with it, still on the same moments of the file.
     const follow =
+      was &&
       clip.keyframes &&
-      was?.mediaStart === clip.mediaStart &&
-      Bun.deepEquals(was.keyframes, clip.keyframes) &&
+      Bun.deepEquals(
+        shiftKeyframes(
+          was.keyframes,
+          toFrames(offset - (was.mediaStart ?? 0), fps),
+        ),
+        clip.keyframes,
+      ) &&
       followWords(piece.captions, captions, fileEnd);
     return [
       {
@@ -1422,10 +1434,7 @@ export async function followCaptions(
         mediaStart,
         ...(follow && {
           keyframes: retimeKeyframes(clip.keyframes, (frame) =>
-            toFrames(
-              follow(piece.offset + toSeconds(frame, fps)) - mediaStart,
-              fps,
-            ),
+            toFrames(follow(offset + toSeconds(frame, fps)) - mediaStart, fps),
           ),
         }),
       },
