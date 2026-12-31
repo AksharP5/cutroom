@@ -1276,7 +1276,11 @@ export function createRenderWorkers(configuration: {
         // owned folder on the destination's filesystem lets cancellation remove all of it, and the
         // finished file is linked into place without replacing anything that appeared meanwhile.
         staging = await createStaging(dirname(outputPath));
-        const rendered = join(staging, basename(outputPath));
+        // FFmpeg refuses some names with a "%", so only the finished file has it.
+        const rendered = join(
+          staging,
+          basename(outputPath).replaceAll("%", ""),
+        );
         if (isCancelling()) return;
         const config: Omit<RenderRequestOptions, "engineConfig"> = {
           fps: options.fps,
