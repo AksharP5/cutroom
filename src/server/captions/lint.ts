@@ -33,14 +33,14 @@ export async function lintCaptions(
     // Captions on a track kept from following edits are meant to stay as they are.
     if (tracks.some((t) => t.index === at && (t.locked || !t.syncLock)))
       continue;
-    const { handEdits } = captions;
+    const { handEdits, staleReason } = captions;
     findings.push({
       code: "captions_out_of_date",
       severity: "warning",
       file,
       elementId: captions.clipId,
-      message: `The captions for ${transcript.mediaPath} don't match the words the timeline plays or its picture size.`,
-      fixHint: `Choose Update captions in Script or Export, or call captions_edit with action generate and transcriptId ${transcript.id}${handEdits.length ? ` and replaceHandEdits true, which replaces their ${handEditsText(handEdits)}` : ""}.`,
+      message: `The captions for ${transcript.mediaPath} are out of date. ${staleReason ?? "They don't match the words the timeline plays."}`,
+      fixHint: `Choose Update captions in Script or Export, or call captions_edit with action generate and transcriptId ${transcript.id}${handEdits.length ? ` and replaceHandEdits true, which replaces their ${handEditsText(handEdits)}` : ""}.${handEdits.includes("lines") ? " To show a line early on purpose, start it sooner and lengthen it, then add as much to its --l and to each word's --a, so the words keep their times." : ""}`,
     });
   }
   return findings;

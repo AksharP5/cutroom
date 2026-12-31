@@ -432,7 +432,7 @@ test("lint names captions that miss a word the timeline plays, until they are up
         severity: "warning",
         file: "index.html",
         message:
-          "The captions for talk.mp4 don't match the words the timeline plays or its picture size.",
+          'The captions for talk.mp4 are out of date. "room", spoken at 00:00:01:15, is missing before "now.".',
         fixHint: expect.stringContaining(`transcriptId ${id}.`),
       }),
     ];
@@ -2903,6 +2903,40 @@ test.each([
     }
   },
 );
+
+test("a line can show before its words, and one whose words moved with it says which and how far", async () => {
+  const early = (html: string, words: number) =>
+    html
+      .replace(
+        'data-start="3" data-duration="1.6"',
+        'data-start="2.8" data-duration="1.8"',
+      )
+      .replace("--l:1.6s", "--l:1.8s")
+      .replace(/(id="captions-line-2".*)/, (line) =>
+        line.replace(
+          /--a:([\d.]+)s/g,
+          (_, at) => `--a:${(Number(at) + words).toFixed(1)}s`,
+        ),
+      );
+  for (const [words, view] of [
+    [0.2, { stale: false }],
+    [
+      0,
+      {
+        stale: true,
+        staleReason: '"Cut" at 00:00:03:24 shows 200 ms before it is spoken.',
+      },
+    ],
+  ] as const) {
+    const f = await handEditedCaptions((html) => early(html, words));
+    try {
+      expect(f.edited).toContain('data-start="2.8"');
+      expect(await f.read()).toMatchObject(view);
+    } finally {
+      await f.fixture.close();
+    }
+  }
+});
 
 /** A style on one numbered line, which names another line once a cut numbers them again. */
 const oneLineStyled = (html: string) =>
