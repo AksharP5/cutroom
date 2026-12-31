@@ -39,3 +39,6 @@ export const localMediaInputOptions = [
   "-format_whitelist",
   localMediaFormats.join(","),
 ];
+
+/** Output options that keep a source's own tags, such as where it was filmed, out of an export. */
+export const withoutSourceTags = ["-map_metadata", "-1", "-map_chapters", "-1"];

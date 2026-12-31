@@ -258,6 +258,71 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   30_000,
 );
 
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "an MP4 leaves out where its clips were filmed, their notes and chapters, and an MXF's timecode",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-tags-"));
+    const fps = { num: 30, den: 1 };
+    const footage = [
+      ...["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1"],
+      ...["-f", "lavfi", "-i", "sine=r=48000:d=1"],
+    ];
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({ scratchDir });
+    try {
+      const notes = join(root, "notes.txt");
+      await writeFile(
+        notes,
+        ";FFMETADATA1\ncomment=private note\nlocation=+40.7128-074.0060/\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=900\ntitle=private chapter\n",
+      );
+      await command([
+        ...["ffmpeg", "-v", "error", ...footage, "-i", notes],
+        ...["-map_metadata", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"],
+        join(root, "phone.mp4"),
+      ]);
+      await command([
+        ...["ffmpeg", "-v", "error", ...footage],
+        ...["-c:v", "libx264", "-bf", "0", "-pix_fmt", "yuv420p"],
+        ...["-c:a", "pcm_s16le", "-timecode", "01:02:03:04"],
+        join(root, "card.mxf"),
+      ]);
+      // The gap between them is drawn by the browser, so the film is joined from both kinds of part.
+      await writeFile(
+        join(root, "index.html"),
+        project(fps, [
+          { src: "phone.mp4", start: 0, frames: 20, mediaStart: 0 },
+          { src: "card.mxf", start: 25, frames: 20, mediaStart: 0 },
+        ]).replace(/^<audio id="bed".*$/m, ""),
+      );
+      const outputPath = join(root, "film.mp4");
+      const state = workers.start(
+        {
+          project: { id: "tags", dir: root },
+          outputPath,
+          format: "mp4",
+          fps,
+          quality: "high",
+          jobId: "tags",
+        },
+        { filename: "film.mp4", directory: root, range: null },
+      );
+      const deadline = Date.now() + 45_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      expect(state.status).toBe("complete");
+      const film = await readFile(outputPath);
+      expect(film.includes("private")).toBe(false);
+      expect(film.includes("+40.7128")).toBe(false);
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "a repeated direct export restores its source part, and matches exports without the cache",
   async () => {

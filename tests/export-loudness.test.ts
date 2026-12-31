@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { cp, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
@@ -25,7 +33,7 @@ async function mix(root: string, durationFrames: number, outputPath?: string) {
 }
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "a WAV export after a loudness scan preserves quiet 24-bit samples through a loop",
+  "a WAV export after a loudness scan preserves quiet 24-bit samples through a loop, without the recording's notes",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-wav-"));
     try {
@@ -33,7 +41,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       const outputPath = join(root, "mix.wav");
       const signal =
         "aevalsrc=0.000005*(1+sin(2*PI*493*t))|0.02*cos(2*PI*733*t):s=48000:d=1";
-      await Bun.$`ffmpeg -v error -f lavfi -i ${signal} -c:a pcm_s24le ${source}`;
+      await Bun.$`ffmpeg -v error -f lavfi -i ${signal} -metadata comment=${"private note"} -c:a pcm_s24le ${source}`;
       await writeFile(
         join(root, "index.html"),
         `<main data-composition-id="main" data-duration="2" data-fps="30">
@@ -48,6 +56,8 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(
         (await samples(outputPath)).equals(Buffer.concat([cycle, cycle])),
       ).toBe(true);
+      expect((await readFile(source)).includes("private note")).toBe(true);
+      expect((await readFile(outputPath)).includes("private note")).toBe(false);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
