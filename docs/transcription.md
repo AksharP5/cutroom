@@ -6,9 +6,11 @@ The runtime is discovered from `HYPERFRAMES_WHISPER_PATH`, `PATH`, or the existi
 
 In the Script panel, pick a file from the **Footage** menu and click **Transcribe locally**. A file has one script per timeline, so transcribing or importing it again replaces its words. A multilingual recording needs a multilingual model.
 
+For video recordings and M4A files, Cutroom uses the audio track the editor plays. It puts words on the recording’s clock, including any delay before the microphone started and gaps during recording. For example, if the mic starts at 1 second and a word follows 0.2 seconds later, the word starts at 1.2 seconds in the source.
+
 If Whisper gives a word no duration or ends it before it starts, Script saves the other words and shows how many it skipped and where to listen first. If no word has usable times, the previous script stays in place.
 
-Opening Script never starts a search. For a partial transcript, choose **Find missing words** beside Footage to check the recording for gaps of at least a quarter of a second with sound. These can be speech, room noise or other sounds. With a local model, it transcribes those stretches at low priority. On macOS and Linux the search pauses during playback. Cutroom skips words with invalid times. It adds a word if its middle falls inside a gap and trims its edges to fit. Words outside the edit appear when **Show cut words** is on.
+Opening Script never starts a search. For a partial transcript, choose **Find missing words** beside Footage to check the recording for gaps of at least a quarter of a second with sound. These can be speech, room noise or other sounds. With a local model, it transcribes those stretches at low priority. On macOS and Linux the search pauses during playback. Cutroom skips words with invalid times. It adds a word if its middle falls inside a gap and trims its edges to fit. A word that crosses the edge and matches one of the neighbouring words is skipped. A repeat entirely inside the gap stays. Words outside the edit appear when **Show cut words** is on.
 
 You can keep editing or choose **Cancel**. The new words arrive in one undo step. The existing words, timeline, source files and captions stay as they were. If newly found words play in the edit, the captions may need updating. Cutroom remembers completed and cancelled searches across Undo and restarts, even when it found no usable words.
 

@@ -2,10 +2,14 @@ import type { TranscribeOptions, TranscribeResult } from "hyperframes/api";
 import { z } from "zod";
 import { speechInput } from "./audio";
 import { WordSchema } from "../../shared/project";
+import { canonicalSeconds } from "../../shared/timeline/apply";
 
 // Whisper can give whole runs of words the same start and end. Only the
 // recognizer may return these. Imports and saved scripts still require a span.
-const HeardWords = z.array(z.object({ ...WordSchema.shape, end: z.number() }));
+const HeardWords = z.object({
+  start: z.number().nonnegative(),
+  words: z.array(z.object({ ...WordSchema.shape, end: z.number() })),
+});
 
 export function timedWords(result: unknown) {
   const heard = HeardWords.safeParse(result);
@@ -13,10 +17,17 @@ export function timedWords(result: unknown) {
     throw new Error(
       "Whisper returned unreadable words. Import a transcript or try another model.",
     );
-  const words = heard.data.filter(({ start, end }) => end > start);
-  const skipped = heard.data.length - words.length;
+  const { start: offset, words: raw } = heard.data;
+  if (offset) {
+    for (const word of raw) {
+      word.start = canonicalSeconds(offset + word.start);
+      word.end = canonicalSeconds(offset + word.end);
+    }
+  }
+  const words = raw.filter(({ start, end }) => end > start);
+  const skipped = raw.length - words.length;
   const first = skipped
-    ? heard.data.find(({ start, end }) => end <= start)?.start
+    ? raw.find(({ start, end }) => end <= start)?.start
     : undefined;
   return { words, skipped, first };
 }
@@ -37,9 +48,14 @@ export async function recognize(
 ): Promise<unknown> {
   const transcribe = engine ?? (await import("hyperframes/api")).transcribe;
   controller.signal.throwIfAborted();
+  const { file, start } = await speechInput(
+    options.input,
+    options.dir,
+    controller.signal,
+  );
   const result = await transcribe({
     ...options,
-    input: await speechInput(options.input, options.dir, controller.signal),
+    input: file,
     engine: "whisper",
     installRuntime: false,
     signal: controller.signal,
@@ -63,5 +79,5 @@ export async function recognize(
   controller.signal.throwIfAborted();
   if (result.kind !== "transcribed")
     throw new Error("The transcription engine returned no transcript.");
-  return Bun.file(result.transcriptPath).json();
+  return { start, words: await Bun.file(result.transcriptPath).json() };
 }
