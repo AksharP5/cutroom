@@ -2846,8 +2846,71 @@ test("a legacy file with custom CSS stays protected rather than partly adopting 
   }
 });
 
+/** Bold outlined words, as someone styles captions in their file. */
+const outlined = (html: string) =>
+  html.replace(
+    "\n</style>",
+    "\n.caption-word{-webkit-text-stroke:8px #000;paint-order:stroke;font-weight:700}\n</style>",
+  );
+
+const stylesheet = (html: string) => /<style>[^]*<\/style>/.exec(html)![0];
+
+test.each([
+  ["a rule added to the stylesheet", outlined],
+  ["a raised baseline", raised],
+] as const)(
+  "captions with %s follow the speech and keep the stylesheet",
+  async (_, change) => {
+    const f = await handEditedCaptions(change);
+    try {
+      const before = [await f.page(), await f.captions()];
+      const cues = async () =>
+        (await f.read()).cues.map(({ start, text }) => ({ start, text }));
+      const first = await cues();
+      const styled = stylesheet(f.edited);
+      for (const command of [
+        { type: "trim", clipId: "talk", edge: "end", to: 200 },
+        { type: "setTiming", clipId: "talk", playbackRate: 2 },
+        { type: "removeRange", from: 45, to: 60, ripple: true },
+      ]) {
+        const said = JSON.stringify(command);
+        expect(await f.edit(command), said).toEqual([]);
+        expect(await f.read(), said).toMatchObject({
+          stale: false,
+          handEdits: ["styling"],
+        });
+        expect(stylesheet(await f.captions()), said).toBe(styled);
+        expect(await cues(), said).not.toEqual(first);
+        await f.json("/history/undo", "POST");
+        expect([await f.page(), await f.captions()]).toEqual(before);
+      }
+      const cut = async (action: string) =>
+        z.object({ notices: z.array(z.string()).optional() }).parse(
+          await f.json(`/transcripts/${f.transcriptId}/cuts`, "POST", {
+            wordIds: ["w2"],
+            action,
+          }),
+        ).notices ?? [];
+      expect((await cut("cut")).join(" ")).not.toContain("captions");
+      expect(await cues()).not.toEqual(first);
+      expect(stylesheet(await f.captions())).toBe(styled);
+      expect((await cut("restore")).join(" ")).not.toContain("captions");
+      expect(await cues()).toEqual(first);
+      expect(stylesheet(await f.captions())).toBe(styled);
+      expect((await f.read()).stale).toBe(false);
+    } finally {
+      await f.fixture.close();
+    }
+  },
+);
+
+/** A style on one numbered line, which names another line once a cut numbers them again. */
+const oneLineStyled = (html: string) =>
+  html.replace("\n</style>", "\n#captions-line-2{color:red}\n</style>");
+
 const edits = [
   ["line breaks", wordPerLine, ["lines"]],
+  ["one line's colour", oneLineStyled, ["styling"]],
   ["a raised baseline", raised, ["styling"]],
   ["both", (html: string) => raised(wordPerLine(html)), ["lines", "styling"]],
 ] as const;
@@ -2880,7 +2943,7 @@ test.each(edits)(
   },
 );
 
-test.each(edits)(
+test.each(edits.filter(([, change]) => change !== raised))(
   "captions with %s set by hand stay when the speech moves, and the reply says they no longer match",
   async (_, change) => {
     const f = await handEditedCaptions(change);

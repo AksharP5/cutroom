@@ -461,9 +461,12 @@ test("an agent's cut marks carry the frames and script words each cut took, as t
     expect(await call("captions_list", {})).toMatchObject({
       captions: [{ layout: chosen, stale: false }],
     });
-    // Captions someone styled by hand stay, and the agent hears that its cut left them behind.
+    // Captions whose markup someone changed stay, and the agent hears that its cut left them behind.
     const path = join(project.path, file);
-    const styled = (await readFile(path, "utf8")).replace("#fff", "#0ff");
+    const styled = (await readFile(path, "utf8")).replace(
+      'class="caption-stage"',
+      'class="caption-stage mine"',
+    );
     await writeFile(path, styled);
     const cutAgain = async (wordId: string) =>
       z.object({ notices: z.array(z.string()).optional() }).parse(
