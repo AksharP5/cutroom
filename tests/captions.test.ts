@@ -3082,6 +3082,37 @@ test("a fade keyframed at the end of captions stays on the last words through a 
   }
 });
 
+test("fades on captions stay on their first and last words when the opening footage goes", async () => {
+  const f = await handEditedCaptions((html) => html);
+  try {
+    const clip = async () =>
+      (await f.timeline()).timeline.clips.find(({ id }) => id === f.clipId)!;
+    const { duration } = await clip();
+    await f.edit({
+      type: "setKeyframes",
+      clipId: f.clipId,
+      property: "opacity",
+      points: [
+        { frame: 0, value: 0 },
+        { frame: 6, value: 1 },
+        { frame: duration - 15, value: 1 },
+        { frame: duration - 1, value: 0 },
+      ],
+    });
+    await f.edit({ type: "removeRange", from: 0, to: 90, ripple: true });
+    const after = await clip();
+    expect(after.duration).toBeLessThan(duration - 60);
+    expect(after.keyframes?.opacity?.map(({ frame }) => frame)).toEqual([
+      0,
+      6,
+      after.duration - 15,
+      after.duration - 1,
+    ]);
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 /** A style on one numbered line, which names another line once a cut numbers them again. */
 const oneLineStyled = (html: string) =>
   html.replace("\n</style>", "\n#captions-line-2{color:red}\n</style>");
