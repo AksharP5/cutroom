@@ -471,6 +471,8 @@ test.skipIf(!Bun.which("ffmpeg"))(
       execFileSync("ffmpeg", [
         "-v",
         "error",
+        "-itsoffset",
+        "0.5",
         "-f",
         "lavfi",
         "-i",
@@ -483,7 +485,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       ]);
       const signal = new AbortController().signal;
       const samples = async (window?: { start: number; end: number }) => {
-        const input = await speechInput(
+        const { file } = await speechInput(
           path,
           fixture.directory,
           signal,
@@ -493,7 +495,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
           "-v",
           "error",
           "-i",
-          input,
+          file,
           "-f",
           "s16le",
           "-",
@@ -507,7 +509,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(at(0.99)).toBe(8192);
       expect(at(1.01)).toBe(0);
       expect(at(1.03)).toBe(8192);
-      expect(await samples({ start: 0.5, end: 1.5 })).toEqual(
+      expect(await samples({ start: 1, end: 2 })).toEqual(
         full.subarray(0.5 * bytesPerSecond, 1.5 * bytesPerSecond),
       );
     } finally {
@@ -574,6 +576,57 @@ const installedWhisper = {
   models: ["ggml-small.en.bin"],
   model: "small.en",
 };
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a transcription keeps the opening words at a late microphone's first sample",
+  async () => {
+    const fixture = await projectFixture();
+    const service = createTranscriptService(
+      fixture.store,
+      fixture.editInWindow,
+      {
+        availability: async () => installedWhisper,
+        workerUrl: new URL("./fixtures/transcript-worker.ts", import.meta.url),
+      },
+    );
+    try {
+      const project = await fixture.store.create({ name: "Late microphone" });
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-itsoffset", "1", "-f", "lavfi", "-i", "sine=d=3"],
+        "-c:a",
+        "pcm_s16le",
+        join(project.path, "voice.mov"),
+      ]);
+      await writeFile(
+        join(project.path, "index.html"),
+        '<main data-composition-id="main" data-duration="3"><audio id="voice" src="voice.mov" data-start="0" data-duration="3" data-media-start="1"></audio></main>',
+      );
+      await writeFile(
+        join(project.path, "heard.json"),
+        JSON.stringify([{ id: "one", text: "Keep", start: 0.2, end: 0.6 }]),
+      );
+      const job = await service.start(project, {
+        mediaPath: "voice.mov",
+        sourceFile: "index.html",
+        language: "en",
+      });
+      const deadline = Date.now() + 10_000;
+      while (job.status === "running" && Date.now() < deadline)
+        await Bun.sleep(10);
+      expect(job.status).toBe("complete");
+      const [script] = (await service.list(project)).transcripts;
+      expect(script?.words[0]).toMatchObject({
+        timelineStart: 0.2,
+        start: 1.2,
+        end: 1.6,
+        cut: false,
+      });
+    } finally {
+      await service.dispose();
+      await fixture.close();
+    }
+  },
+);
 
 for (const finish of [
   "fill",
@@ -902,6 +955,15 @@ test("transcription admission is exclusive and shutdown prevents a late start", 
   }
 });
 
+const spokenSource =
+  '<main data-composition-id="main" data-duration="10"><audio id="speech" src="speech.wav" data-start="0" data-duration="10"></audio></main>';
+
+async function prepareSpeech(path: string) {
+  await writeFile(join(path, "index.html"), spokenSource);
+  await writeFile(join(path, "speech.wav"), "fixture audio");
+  return { mediaPath: "speech.wav", sourceFile: "index.html", language: "en" };
+}
+
 test("a local transcription keeps timed words around a cluster of invalid spans and never replaces a script with an empty result", async () => {
   const fixture = await projectFixture();
   const service = createTranscriptService(fixture.store, fixture.editInWindow, {
@@ -910,15 +972,10 @@ test("a local transcription keeps timed words around a cluster of invalid spans 
   });
   try {
     const project = await fixture.store.create({ name: "Heard" });
-    await writeFile(join(project.path, "index.html"), source);
-    await writeFile(join(project.path, "footage.mp4"), "footage");
+    const input = await prepareSpeech(project.path);
     const transcribe = async (heard: typeof words) => {
       await writeFile(join(project.path, "heard.json"), JSON.stringify(heard));
-      const job = await service.start(project, {
-        mediaPath: "footage.mp4",
-        sourceFile: "index.html",
-        language: "en",
-      });
+      const job = await service.start(project, input);
       const deadline = Date.now() + 10_000;
       while (job.status === "running" && Date.now() < deadline)
         await Bun.sleep(10);
@@ -975,13 +1032,8 @@ test("a cancelled transcription cannot import a late successful engine result", 
   });
   try {
     const project = await fixture.store.create({ name: "Late transcription" });
-    await writeFile(join(project.path, "index.html"), source);
-    await writeFile(join(project.path, "footage.mp4"), "unchanged source");
-    const job = await service.start(project, {
-      mediaPath: "footage.mp4",
-      sourceFile: "index.html",
-      language: "en",
-    });
+    const input = await prepareSpeech(project.path);
+    const job = await service.start(project, input);
     await entered.waiting;
     service.cancel(job.id);
     engine.release();
@@ -989,7 +1041,7 @@ test("a cancelled transcription cannot import a late successful engine result", 
     expect(service.getJob(job.id).status).toBe("cancelled");
     expect((await fixture.store.document(project)).transcripts).toEqual([]);
     expect(await readFile(join(project.path, "index.html"), "utf8")).toBe(
-      source,
+      spokenSource,
     );
   } finally {
     engine.release();
@@ -2083,13 +2135,8 @@ test("a cancellation arriving after a transcript write commits still reports its
     const project = await fixture.store.create({
       name: "Committed transcription",
     });
-    await writeFile(join(project.path, "index.html"), source);
-    await writeFile(join(project.path, "footage.mp4"), "unchanged source");
-    const job = await service.start(project, {
-      mediaPath: "footage.mp4",
-      sourceFile: "index.html",
-      language: "en",
-    });
+    const input = await prepareSpeech(project.path);
+    const job = await service.start(project, input);
     await entered.waiting;
     const writeDocument = fixture.store.writeDocument;
     fixture.store.writeDocument = async (...args) => {
@@ -2148,13 +2195,8 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       const project = await fixture.store.create({
         name: "Read-only transcription scratch",
       });
-      await writeFile(join(project.path, "index.html"), source);
-      await writeFile(join(project.path, "footage.mp4"), "source");
-      const job = await service.start(project, {
-        mediaPath: "footage.mp4",
-        sourceFile: "index.html",
-        language: "en",
-      });
+      const input = await prepareSpeech(project.path);
+      const job = await service.start(project, input);
       await entered.waiting;
       service.cancel(job.id);
       await service.dispose();

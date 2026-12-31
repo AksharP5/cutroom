@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { canonicalSeconds } from "../../shared/timeline/apply";
 import type { TranscriptWord } from "../../shared/project";
 import { speechInput } from "./audio";
 import type { Levels } from "../media/levels";
@@ -60,9 +61,9 @@ export async function missingWords(
   for (const window of windows) {
     signal.throwIfAborted();
     const duration = window.end - window.start;
-    const file = await speechInput(path, scratch, signal, window);
+    const input = await speechInput(path, scratch, signal, window);
     const heard = await listen(
-      file,
+      input.file,
       // Adding the windows up in another order can round to just over the whole.
       (through) =>
         Math.min(1, (elapsed + Math.min(through, duration)) / seconds),
@@ -76,12 +77,10 @@ export async function missingWords(
       throw error;
     });
     elapsed += duration;
-    const sourceTime = (seconds: number) =>
-      Math.round((window.start + seconds) * 1e6) / 1e6;
     let i = 0;
     for (const word of heard) {
-      const start = sourceTime(word.start);
-      const end = sourceTime(word.end);
+      const start = canonicalSeconds(input.start + word.start);
+      const end = canonicalSeconds(input.start + word.end);
       const middle = (start + end) / 2;
       while (window.gaps[i] && window.gaps[i]!.end <= middle) i++;
       const gap = window.gaps[i];

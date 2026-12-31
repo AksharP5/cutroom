@@ -1,26 +1,63 @@
 import { join } from "node:path";
-import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
 import {
-  PCM_CLOCK_FILTER,
-  WAV_CODECS,
-} from "@hyperframes/parsers/media-streams";
-import { isMkvRecording } from "../../shared/media";
-import { localMediaInputOptions } from "../media/input";
+  exactAudioRead,
+  extractAudioMetadata,
+  ffmpegSeekSeconds,
+  runFfprobe,
+} from "@hyperframes/engine";
+import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
+import { mediaKind } from "../../shared/media";
+import { secondsOf } from "../../shared/timeline/piece";
+import { localMediaInputOptions, recordingFilter } from "../media/input";
+import {
+  firstSoundTime,
+  mediaClock,
+  mediaStreamsArgs,
+} from "../media/pictureIndex";
 
-/** Whisper's own MKV extraction drops missing packets and shifts every later word earlier. */
+type Window = { start: number; end: number };
+
+async function speechRead(path: string, signal: AbortSignal, window?: Window) {
+  if (window) {
+    const file = await extractAudioMetadata(path, { signal });
+    return {
+      audioStream: file.audioStream,
+      start: window.start,
+      ...exactAudioRead(
+        ffmpegSeekSeconds(file, window.start),
+        window.end - window.start,
+        file,
+      ),
+    };
+  }
+
+  // Begin at the microphone, preserving any later dropouts. Feeding Whisper
+  // initial silence can put its first words before the microphone starts.
+  const probe = (args: string[]) => runFfprobe(path, args, signal);
+  const streams = await probe(mediaStreamsArgs);
+  const audioStream = decodableAudioStream(mediaClock(streams).av);
+  if (audioStream === null)
+    throw new Error("The recording has no readable sound.");
+  const mic = await firstSoundTime(probe, { streams, audioStream });
+  const start = Math.max(0, secondsOf(mic.time));
+  return {
+    audioStream,
+    start,
+    input: ["-copyts"],
+    filter: recordingFilter(mic.discardSamples, start, "mic"),
+  };
+}
+
+/** The audio to transcribe and the time of its first sample in the recording. */
 export async function speechInput(
   path: string,
   scratch: string,
   signal: AbortSignal,
-  window?: { start: number; end: number },
+  window?: Window,
 ) {
-  if (!window && !isMkvRecording(path)) return path;
-  const metadata = await extractAudioMetadata(path, { signal });
-  if (!window && !WAV_CODECS.some((codec) => codec === metadata.audioCodec))
-    return path;
-  const read = window
-    ? exactAudioRead(window.start, window.end - window.start, metadata)
-    : { input: [], filter: PCM_CLOCK_FILTER };
+  if (!window && mediaKind(path)?.kind !== "video" && !/\.m4a$/i.test(path))
+    return { file: path, start: 0 };
+  const read = await speechRead(path, signal, window);
   const file = join(scratch, "speech.wav");
   const child = Bun.spawn(
     [
@@ -34,7 +71,7 @@ export async function speechInput(
       "-i",
       path,
       "-map",
-      `0:a:${metadata.audioStream}`,
+      `0:a:${read.audioStream}`,
       "-vn",
       "-af",
       read.filter,
@@ -53,5 +90,5 @@ export async function speechInput(
   signal.throwIfAborted();
   if (code !== 0)
     throw new Error(`Could not read the recording: ${error.trim() || code}`);
-  return file;
+  return { file, start: read.start };
 }
