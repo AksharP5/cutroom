@@ -21,11 +21,8 @@ import { audioClockFilter } from "@hyperframes/parsers/media-streams";
 import { hasCode } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
 import { localMediaPath, mediaKind, mediaName } from "../../shared/media";
-import {
-  EXPORT_NAME_LIMIT,
-  MAX_FILENAME_BYTES,
-  exportStem,
-} from "../../shared/export";
+import { EXPORT_NAME_LIMIT } from "../../shared/export";
+import { filenameStem, MAX_FILENAME_BYTES } from "../../shared/filename";
 import type { ResolveExport } from "../../shared/export";
 import type { Project } from "../../shared/project";
 import { isAudioKind } from "../../shared/timeline/schema";
@@ -79,7 +76,7 @@ import {
 
 /** A name Cutroom writes inside the export folder: one path segment, no hidden or control characters. */
 export const safeName = (name: string, fallback: string) =>
-  exportStem(
+  filenameStem(
     wellFormed(
       name
         .replace(/[/\\\x00-\x1f\x7f]/g, "-")
@@ -107,7 +104,7 @@ async function claimFolder(directory: string, name: string) {
     const suffix = number === 1 ? "" : ` ${number}`;
     const path = join(
       directory,
-      exportStem(name, MAX_FILENAME_BYTES - suffix.length) + suffix,
+      filenameStem(name, MAX_FILENAME_BYTES - suffix.length) + suffix,
     );
     try {
       await mkdir(path);

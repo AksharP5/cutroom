@@ -4,6 +4,8 @@ import { posix, relative } from "node:path";
 import type { ProjectStore } from "../projects/store";
 import { projectWritePath } from "../projects/path";
 import { HttpError } from "../../shared/errors";
+import { fitsOnDisk } from "../../shared/filename";
+import { mediaDestination } from "../media/convert";
 import { inFreezeAssets } from "../../shared/media";
 
 /** Uploads are written by HyperFrames' own handler; enforce Cutroom's write boundary before it runs. */
@@ -34,7 +36,11 @@ export function uploadGuard(store: ProjectStore): MiddlewareHandler {
       if (typeof value !== "string")
         names.push(value.name.split(/[\\/]/).at(-1) ?? "");
     });
-    for (const name of names) await check(`${dir}/${name}`);
+    for (const name of names) {
+      const saved = mediaDestination(name, "upload");
+      if (saved !== name && fitsOnDisk(name)) await check(`${dir}/${name}`);
+      await check(`${dir}/${saved}`);
+    }
     await next();
   };
 }

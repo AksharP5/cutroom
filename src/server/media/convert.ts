@@ -2,9 +2,29 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
-import { importedName } from "../../shared/media";
+import { filenameStem, MAX_FILENAME_BYTES } from "../../shared/filename";
+import { importedName, mediaKind } from "../../shared/media";
 import { heicToJpeg } from "./heic";
 import { localMediaInputOptions } from "./input";
+
+// HyperFrames adds a copy number up to (9999) and stages the upload beside it as .hfXXXXXX.tmp.
+const uploadRoom = " (9999).hf000000.tmp".length;
+
+/** Leave room for the converted extension and any copy number without splitting a character. */
+export function mediaDestination(name: string, copy: number | "upload") {
+  const original = importedName(name);
+  if (copy === "upload" && !mediaKind(original)) return original;
+  const extension = extname(original);
+  if (!extension) return original;
+  const suffix =
+    typeof copy === "number" && copy > 1 ? ` ${copy}${extension}` : extension;
+  const room =
+    MAX_FILENAME_BYTES -
+    Buffer.byteLength(suffix) -
+    (copy === "upload" ? uploadRoom : 0);
+  const stem = filenameStem(original.slice(0, -extension.length), room);
+  return (stem || "media") + suffix;
+}
 
 /** What a file needs before it is imported, by the name it gets, or undefined when nothing. */
 export const conversion = (name: string) =>
@@ -60,7 +80,8 @@ export async function convertUploads(form: FormData) {
     if (
       !values.some(
         (value) =>
-          value instanceof File && importedName(value.name) !== value.name,
+          value instanceof File &&
+          mediaDestination(value.name, "upload") !== value.name,
       )
     )
       continue;
@@ -74,7 +95,11 @@ export async function convertUploads(form: FormData) {
       const content = kind ? await convert(value, kind) : value;
       if (typeof content === "string")
         refused.push({ name: value.name, reason: content });
-      else form.append(field, new File([content], importedName(value.name)));
+      else
+        form.append(
+          field,
+          new File([content], mediaDestination(value.name, "upload")),
+        );
     }
   }
   return refused;

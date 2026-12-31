@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { filenameStem, fitsOnDisk } from "./filename.ts";
 import { FpsSchema } from "./timeline/schema.ts";
 import type { Fps, Timeline } from "./timeline/schema";
 import { frameTime } from "./timeline/time.ts";
@@ -63,11 +64,7 @@ export const exportLoudnessTargets = [-16, -14] as const;
 export const ExportLoudnessSchema = z.literal(exportLoudnessTargets);
 export type ExportLoudness = z.infer<typeof ExportLoudnessSchema>;
 
-const nameBytes = new TextEncoder();
 export const EXPORT_NAME_LIMIT = 200;
-export const MAX_FILENAME_BYTES = 255;
-const fitsOnDisk = (name: string) =>
-  nameBytes.encode(name).length <= MAX_FILENAME_BYTES;
 export const exportNameTooLong = (name: string) =>
   name.length > EXPORT_NAME_LIMIT || !fitsOnDisk(name);
 const shortenName = "Shorten the file name before exporting.";
@@ -78,19 +75,6 @@ const FilenameSchema = z
   .max(EXPORT_NAME_LIMIT, shortenName)
   .refine(fitsOnDisk, shortenName);
 
-/** Keep whole characters, including their combining marks. Generated names leave
- * room for companion files, angle labels and temporary files on a 255-byte drive. */
-export function exportStem(text: string, bytes: number, length = bytes) {
-  if (text.length <= length && nameBytes.encode(text).length <= bytes)
-    return text;
-  let end = 0;
-  for (const { segment } of new Intl.Segmenter().segment(text)) {
-    bytes -= nameBytes.encode(segment).length;
-    if (bytes < 0 || end + segment.length > length) break;
-    end += segment.length;
-  }
-  return text.slice(0, end).trimEnd();
-}
 const mediaFilename = /^[^/\\\x00-\x1f]+\.(mp4|mov|webm|gif|wav)$/i;
 const mediaFilenameMessage =
   "Use an MP4, MOV, WebM, GIF or WAV file name without folders.";
@@ -394,7 +378,7 @@ export const exportFilename = (
   const angle = scene === "camera" || scene === "screen" ? ` ${scene}` : "";
   const suffix = `${angle}.${format}`;
   const stem = name.replace(/[/\\\x00-\x1f]/g, "-").trim();
-  return `${exportStem(stem, EXPORT_NAME_LIMIT - suffix.length) || "Cut"}${suffix}`;
+  return `${filenameStem(stem, EXPORT_NAME_LIMIT - suffix.length) || "Cut"}${suffix}`;
 };
 
 /** A finished render Cutroom made for a project, wherever it was saved. */

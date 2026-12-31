@@ -29,6 +29,7 @@ import { previewDependencies } from "../src/server/hyperframes/previewTiming";
 import { importMedia, onCopyQueue } from "../src/server/projects/mediaImport";
 import { createReviewService } from "../src/server/projects/review";
 import type { Project } from "../src/shared/project";
+import { MediaImportResultSchema } from "../src/shared/media";
 
 const baseUrl = "http://127.0.0.1:4936";
 let root: string;
@@ -266,22 +267,7 @@ test("AIFF sound becomes FLAC with the same samples and Opus keeps its data as O
     invalid,
   });
 
-  const form = new FormData();
-  for (const path of [aiff, opus, broken])
-    form.append("file", new File([await readFile(path)], basename(path)));
-  const body = await new Response(form).blob();
-  const uploaded = await runtime.app.request(
-    `${baseUrl}/api/projects/${project.id}/upload?dir=assets`,
-    {
-      method: "POST",
-      headers: {
-        Origin: baseUrl,
-        "Content-Type": body.type,
-        "Content-Length": String(body.size),
-      },
-      body,
-    },
-  );
+  const uploaded = await uploadFiles([aiff, opus, broken]);
   expect(await uploaded.json()).toMatchObject({
     files: ["assets/whoosh (2).flac", "assets/voice (2).ogg"],
     invalid,
@@ -295,20 +281,12 @@ test("AIFF sound becomes FLAC with the same samples and Opus keeps its data as O
     expect(await readFile(assets(name))).toEqual(await readFile(opus));
 });
 
-test("a name loses the characters an address or FFmpeg reads as something else, from a path or an upload", async () => {
-  const paths = ["50% off #1 [x].png", "what?.jpg", "#.png"].map((name) =>
-    join(root, name),
-  );
-  for (const path of paths) await writeFile(path, path);
-  expect(await send(paths)).toEqual({
-    files: ["assets/50 off 1 [x].png", "assets/what.jpg", "assets/media.png"],
-  });
-
+async function uploadFiles(paths: string[]) {
   const form = new FormData();
   for (const path of paths)
-    form.append("file", new File([path], basename(path)));
+    form.append("file", new File([await readFile(path)], basename(path)));
   const body = await new Response(form).blob();
-  const uploaded = await runtime.app.request(
+  return runtime.app.request(
     `${baseUrl}/api/projects/${project.id}/upload?dir=assets`,
     {
       method: "POST",
@@ -320,11 +298,58 @@ test("a name loses the characters an address or FFmpeg reads as something else, 
       body,
     },
   );
+}
+
+test("a full-length AIFF name leaves room for FLAC and copy numbers without losing the batch", async () => {
+  const sound = join(root, `${"音".repeat(83)}ab.aif`);
+  expect(
+    Bun.spawnSync([
+      ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=0.2", sound],
+    ]).success,
+  ).toBe(true);
+  const still = join(root, "card.png");
+  await writeFile(still, "card");
+  const fromDisk = [
+    `assets/${"音".repeat(83)}a.flac`,
+    `assets/${"音".repeat(82)} 2.flac`,
+  ];
+  expect(await send([still, sound, sound])).toEqual({
+    files: ["assets/card.png", ...fromDisk],
+  });
+  const uploaded = await uploadFiles([sound, sound]);
+  expect(uploaded.status).toBe(201);
+  const { files } = MediaImportResultSchema.parse(await uploaded.json());
+  expect(files).toEqual([
+    expect.stringMatching(/^assets\/音+\.flac$/),
+    expect.stringMatching(/^assets\/音+ \(2\)\.flac$/),
+  ]);
+  for (const file of [...fromDisk, ...files])
+    expect(
+      (await readFile(join(project.path, file))).toString("ascii", 0, 4),
+    ).toBe("fLaC");
+});
+
+test("a name loses the characters an address or FFmpeg reads as something else, from a path or an upload", async () => {
+  const paths = ["50% off #1 [x].png", "what?.jpg", "#.png", "#.intro.png"].map(
+    (name) => join(root, name),
+  );
+  for (const path of paths) await writeFile(path, path);
+  expect(await send(paths)).toEqual({
+    files: [
+      "assets/50 off 1 [x].png",
+      "assets/what.jpg",
+      "assets/media.png",
+      "assets/intro.png",
+    ],
+  });
+
+  const uploaded = await uploadFiles(paths);
   expect(await uploaded.json()).toMatchObject({
     files: [
       "assets/50 off 1 [x] (2).png",
       "assets/what (2).jpg",
       "assets/media (2).png",
+      "assets/intro (2).png",
     ],
   });
   for (const name of ["what.jpg", "what (2).jpg"])
