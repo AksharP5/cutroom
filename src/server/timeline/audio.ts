@@ -14,7 +14,11 @@ import {
   audioGainToDb,
 } from "@hyperframes/core/audio-gain";
 import { analyseCarveBands, carveProfile } from "@hyperframes/core/audio-carve";
-import { exactAudioRead, extractAudioMetadata } from "@hyperframes/engine";
+import {
+  exactAudioRead,
+  extractAudioMetadata,
+  ffmpegSeekSeconds,
+} from "@hyperframes/engine";
 import type { z } from "zod";
 import type { Project } from "../../shared/project";
 import { HttpError } from "../../shared/errors";
@@ -127,10 +131,11 @@ export async function decodeSound(
   sound: SourceWindow,
   rate = ANALYSIS_RATE,
 ) {
+  const file = await probeSound(path);
   const read = exactAudioRead(
-    sound.from,
+    ffmpegSeekSeconds(file, sound.from),
     sound.seconds,
-    await probeSound(path),
+    file,
   );
   const { stdout } = await run(
     [
@@ -140,6 +145,8 @@ export async function decodeSound(
       ...read.input,
       "-i",
       path,
+      "-map",
+      `0:a:${file.audioStream}`,
       "-vn",
       "-af",
       read.filter,
@@ -272,7 +279,7 @@ async function measureLevels(
       const path = await sourceOf(project, composition, clip);
       const file = await probeSound(path);
       const { from, seconds } = soundWindow(clip, fps);
-      const read = exactAudioRead(from, seconds, file);
+      const read = exactAudioRead(ffmpegSeekSeconds(file, from), seconds, file);
       inputs.push(...localMediaInputOptions, ...read.input, "-i", path);
       const filters = [
         read.filter,
