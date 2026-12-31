@@ -116,6 +116,7 @@ import {
   isFreezeExport,
   stillMediaExtensions,
   localMediaPath,
+  mediaName,
   sourceUrl,
 } from "../../shared/media";
 import { pictureRevision } from "../media/cacheKeys";
@@ -965,6 +966,14 @@ export function createTimelineRoutes(
           onApply: (before, after, command) => {
             last = after;
             if (command.type === "join" && before === after) return;
+            if (
+              command.type === "insert" &&
+              command.clip.kind === "video" &&
+              addedMedia.unreadableAudio.has(command.clip.src)
+            )
+              notices.add(
+                `Cutroom can't read the audio in ${mediaName(command.clip.src)}. Only the picture was added.`,
+              );
             // A title or text clip given versions is lifted and replaced by a scene clip that
             // plays them. That reads as one change: the versions, not the lift and the insert.
             const [lift, insert] = applied.slice(-2);

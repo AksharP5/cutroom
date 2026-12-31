@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
 import { lacksPictureTimes, MEDIA_REFUSALS } from "@hyperframes/studio-server";
 import { browsersCannotDecode } from "@hyperframes/studio-server/media-codec-map";
 import { z } from "zod";
@@ -63,8 +64,8 @@ const ProbeSchema = z.object({
 interface Probe {
   /** Length in seconds, or null when the file reports none. */
   seconds: number | null;
-  /** The file was read and holds no audio stream. */
-  silent: boolean;
+  audioStream: number | null;
+  audioCount: number;
   rate?: number;
   /** The first moving picture stream as it plays, turned as a phone's rotation flag says. */
   picture: { width: number; height: number; fps: number | null } | null;
@@ -162,7 +163,9 @@ async function probe(path: string): Promise<Probe | null> {
       seconds !== undefined && Number.isFinite(seconds) && seconds > 0
         ? seconds
         : null,
-    silent: !streams.some((stream) => stream.codec_type === "audio"),
+    audioStream: decodableAudioStream(streams),
+    audioCount: streams.filter((stream) => stream.codec_type === "audio")
+      .length,
     footageRefusal,
   };
 }
@@ -181,7 +184,8 @@ export async function mediaRefusal(path: string) {
   if (result === null) return MEDIA_REFUSALS.damaged;
   if (kind === "video" && result && !result.picture)
     return MEDIA_REFUSALS.noPicture;
-  if (kind === "audio" && result?.silent) return MEDIA_REFUSALS.noSound;
+  if (kind === "audio" && result?.audioStream === null)
+    return MEDIA_REFUSALS.noSound;
   if (kind === "video" && lacksPictureTimes(path))
     return MEDIA_REFUSALS.noTimes;
 }
@@ -228,24 +232,37 @@ export async function mediaFileDetails(
     console.warn("Could not probe media:", error);
     return null;
   });
-  const still = mediaKind(path)?.kind === "image";
-  return {
+  const details = {
     bytes,
-    ...(!still && result?.seconds && { duration: result.seconds }),
     ...(result?.picture && {
       width: result.picture.width,
       height: result.picture.height,
     }),
-    ...(!still && result?.picture?.fps && { fps: result.picture.fps }),
-    ...(!still && result && { audio: !result.silent }),
+  };
+  if (!result || mediaKind(path)?.kind === "image") return details;
+  const { seconds, picture, audioCount: count, audioStream } = result;
+  const audio = audioStream !== null;
+  return {
+    ...details,
+    ...(seconds && { duration: seconds }),
+    ...(picture?.fps && { fps: picture.fps }),
+    audio,
+    ...((count > 1 || (count === 1 && !audio)) && {
+      audioTracks: {
+        count,
+        selected: audio ? audioStream + 1 : null,
+      },
+    }),
   };
 }
 
 export interface MediaFacts {
   /** Source lengths in seconds, by `src`. */
   lengths: Map<string, number>;
-  /** Every `src` that was read and holds no audio stream. */
+  /** Every `src` that was read and holds no usable audio stream. */
   silent: Set<string>;
+  /** Members of silent that do have audio tracks, all with unknown codecs. */
+  unreadableAudio: Set<string>;
   rates: Map<string, number>;
   /** Picture sizes in pixels, by `src`. */
   sizes: Map<string, { width: number; height: number }>;
@@ -264,6 +281,7 @@ export async function mediaFacts(
   const facts: MediaFacts = {
     lengths: new Map(),
     silent: new Set(),
+    unreadableAudio: new Set(),
     rates: new Map(),
     sizes: new Map(),
     files: new Set(),
@@ -289,7 +307,10 @@ export async function mediaFacts(
           width: result.picture.width,
           height: result.picture.height,
         });
-      if (result.silent) facts.silent.add(src);
+      if (result.audioStream === null) {
+        facts.silent.add(src);
+        if (result.audioCount) facts.unreadableAudio.add(src);
+      }
       if (result.colour) facts.footageColours.set(src, result.colour);
       if (result.footageRefusal)
         facts.footageRefusals.set(src, result.footageRefusal);

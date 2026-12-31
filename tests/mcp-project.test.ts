@@ -735,6 +735,75 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         bytes: await bytes("logo.png"),
       });
 
+      const take = join(assets, "take.mkv");
+      ffmpeg(
+        "-i",
+        join(assets, "talk.mp4"),
+        "-map",
+        "0:v",
+        "-map",
+        "0:a",
+        "-map",
+        "0:a",
+        "-c",
+        "copy",
+        "-write_crc32",
+        "0",
+        take,
+      );
+      // Replace the two Matroska audio codec IDs one at a time.
+      const recording = await readFile(take);
+      recording.write("A_NEW", recording.indexOf("A_AAC"));
+      await writeFile(take, recording);
+      files = await list();
+      expect(file("take.mkv")).toMatchObject({
+        audio: true,
+        audioTracks: { count: 2, selected: 2 },
+      });
+      recording.write("A_NEW", recording.indexOf("A_AAC"));
+      await writeFile(take, recording);
+      files = await list();
+      expect(file("take.mkv")).toMatchObject({
+        audio: false,
+        audioTracks: { count: 2, selected: null },
+      });
+      const result = z.object({
+        structuredContent: z.object({ result: TimelineViewSchema }),
+      });
+      const timeline = async (
+        name: "timeline_read" | "timeline_edit",
+        args: Record<string, unknown> = {},
+      ) =>
+        result.parse(
+          await client.callTool({
+            name,
+            arguments: { projectId: project.id, ...args },
+          }),
+        ).structuredContent.result;
+      const { revision } = await timeline("timeline_read");
+      const src = "assets/take.mkv";
+      const inserted = await timeline("timeline_edit", {
+        fullTimeline: true,
+        expectedRevision: revision,
+        commands: [
+            // A drop from Media marks the picture muted when the probe found no playable sound.
+            {
+              type: "insert",
+              at: 0,
+              track: 5,
+              clip: { src, kind: "video", duration: 10, muted: true },
+            },
+        ],
+      });
+      expect(
+        inserted.timeline.clips.filter((clip) => clip.src === src),
+      ).toEqual([
+        expect.objectContaining({ kind: "video", hasAudio: false, link: null }),
+      ]);
+      expect(inserted.notices).toEqual([
+        "Cutroom can't read the audio in take.mkv. Only the picture was added.",
+      ]);
+
       // A replacement of the same size that keeps the old modification time is probed again:
       // 2 s of mono and 1 s of stereo hold the same number of bytes.
       const music = join(assets, "music.wav");

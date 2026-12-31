@@ -486,7 +486,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_files",
     {
       description:
-        "Find video, audio, and image files in the project's Media panel, including files unused on any timeline. Search by file name or project-relative path. Use path for source_marks, and pass src and kind to timeline_edit insertion. Specify the same composition as the insert so src is relative to the right folder. Each file has its size in bytes; video and audio files also have duration in seconds and whether they hold audio, and video has width, height and fps. Stills and files that cannot be read have only their size. Returns 100 files at a time. Pass nextOffset as offset to read the next page.",
+        "Find video, audio, and image files in the project's Media panel, including files unused on any timeline. Search by file name or project-relative path. Use path for source_marks, and pass src and kind to timeline_edit insertion. Specify the same composition as the insert so src is relative to the right folder. Each file has its size in bytes. Video and audio files add duration in seconds and audio (whether Cutroom can read sound). For multiple or unreadable audio tracks, audioTracks gives the count and selected track (numbered from 1, null if none can play). Video also has width, height and fps. Returns 100 files at a time. Pass nextOffset as offset to read the next page.",
       inputSchema: {
         ...project,
         query: z.string().max(255).default(""),

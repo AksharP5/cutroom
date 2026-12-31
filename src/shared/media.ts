@@ -111,8 +111,15 @@ export const MediaFileDetailsSchema = z.object({
   width: z.int().positive().optional(),
   height: z.int().positive().optional(),
   fps: z.number().positive().optional(),
-  /** Whether a video or sound file holds an audio stream. */
+  /** Whether Cutroom recognizes an audio codec in the file. */
   audio: z.boolean().optional(),
+  /** Only for multiple tracks or unreadable sound. Track numbers start at one. */
+  audioTracks: z
+    .object({
+      count: z.int().positive(),
+      selected: z.int().positive().nullable(),
+    })
+    .optional(),
 });
 export type MediaFileDetails = z.infer<typeof MediaFileDetailsSchema>;
 
