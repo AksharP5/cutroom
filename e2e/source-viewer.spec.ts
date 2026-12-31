@@ -589,6 +589,37 @@ test("audio shows its waveform and a still runs five seconds, each on a track of
   await expect.poll(added).toEqual([["image", 0, 360, 150, null]]);
 });
 
+test("a delayed lossless M4A opens in Source and inserts through its last sound", async ({
+  page,
+  request,
+}) => {
+  const { project, read, source, clock, file } = await open(page, request);
+  await exec("ffmpeg", [
+    ...["-v", "error", "-itsoffset", "0.5", "-f", "lavfi"],
+    ...[
+      "-i",
+      "sine=d=2:r=48000",
+      "-c:a",
+      "alac",
+      join(project.path, "mic.m4a"),
+    ],
+  ]);
+  await page.reload();
+  await (await file("mic.m4a")).dblclick();
+  const audio = source.locator("audio");
+  await expect
+    .poll(() => audio.evaluate((el: HTMLAudioElement) => el.duration))
+    .toBeCloseTo(2.5, 3);
+  await page.keyboard.press("End");
+  await expect(clock).toHaveText("00:00:02:14");
+  await page.keyboard.press("F9");
+  await expect
+    .poll(async () =>
+      (await read()).clips.find((clip) => clip.src === "mic.m4a"),
+    )
+    .toMatchObject({ kind: "audio", mediaStart: 0, duration: 75 });
+});
+
 test("F matches the frame under the playhead in the source viewer, source offset included", async ({
   page,
   request,

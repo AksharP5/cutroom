@@ -78,17 +78,27 @@ export function readMediaTracks(header: string) {
   );
   const video = streams.find((stream) => stream.codec_type === "video");
   const reportedDuration = Number(probe.format.duration);
-  const duration =
+  const fileDuration =
     Number.isFinite(reportedDuration) && reportedDuration > 0
       ? reportedDuration
       : undefined;
   const { zero } = mediaClockOrigin(streams, probe.format.format_name);
+  const origin = secondsOf(zero);
   const formatStart = Number(probe.format.start_time) || 0;
+  // Some MOV and M4A files report only the recorded length. On Cutroom's
+  // clock, the mic starts after the initial silence and ends that much later.
+  const soundEnd = Number(audio?.start_time) - origin + Number(audio?.duration);
+  const duration =
+    formatStart > origin &&
+    Number.isFinite(soundEnd) &&
+    soundEnd > (fileDuration ?? 0)
+      ? soundEnd
+      : fileDuration;
   const reportedStart = Number(video?.start_time);
   const streamStart = Number.isFinite(reportedStart)
     ? reportedStart
     : formatStart;
-  const mediaStart = Math.max(0, streamStart - secondsOf(zero));
+  const mediaStart = Math.max(0, streamStart - origin);
   // Matroska can carry a track's end as a tag instead of a stream duration.
   const trackEnd = video?.tags?.DURATION?.split(":").reduce(
     (seconds, part) => seconds * 60 + Number(part),
@@ -103,10 +113,13 @@ export function readMediaTracks(header: string) {
     duration:
       Number.isFinite(streamDuration) && streamDuration > 0
         ? streamDuration
-        : Math.max(0, (duration ?? 0) - Math.max(0, streamStart - formatStart)),
+        : Math.max(
+            0,
+            (fileDuration ?? 0) - Math.max(0, streamStart - formatStart),
+          ),
     start: mediaStart,
-    ffmpegOffset: formatStart - secondsOf(zero),
-    proxyOffset: Math.max(0, formatStart) - secondsOf(zero),
+    ffmpegOffset: formatStart - origin,
+    proxyOffset: Math.max(0, formatStart) - origin,
   };
   const rotated =
     Math.abs(
@@ -137,6 +150,7 @@ export function readMediaTracks(header: string) {
     audio,
     video,
     duration,
+    fileDuration,
     formatStart,
     timing,
     rotated,

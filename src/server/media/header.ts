@@ -52,15 +52,26 @@ const copyableAudio = new Set<string>([
   "flac",
 ]);
 
-// Chromium clamps a Matroska seek to the first audio packet even when the
-// camera started earlier. The same packets in MP4 retain the opening pictures.
-function needsPlaybackCopy({
-  format,
-  streams = [],
-}: z.infer<typeof RecordingSchema>) {
+export const canUsePlaybackCopy = (path: string) =>
+  isMkvRecording(path) || /\.m4a$/i.test(path);
+
+function playbackCopyFor(
+  path: string,
+  { format, streams = [] }: z.infer<typeof RecordingSchema>,
+) {
+  if (!canUsePlaybackCopy(path)) return false;
+  const audio = streams.filter((s) => s.codec_type === "audio");
+  // Chromium skips the opening silence of a delayed M4A and cannot play ALAC.
+  if (!isMkvRecording(path)) {
+    const selected = decodableAudioStream(audio);
+    if (selected === null || !format.format_name.includes("mp4")) return false;
+    const track = audio[selected]!;
+    return track.codec_name === "alac" || Number(track.start_time) > 0;
+  }
+  // Chromium clamps a Matroska seek to the first audio packet even when the
+  // camera started earlier. The same packets in MP4 retain the opening pictures.
   if (!format.format_name.includes("matroska")) return false;
   const video = streams.find((s) => s.codec_type === "video");
-  const audio = streams.filter((s) => s.codec_type === "audio");
   return (
     video?.codec_name === "h264" &&
     !video.disposition?.attached_pic &&
@@ -109,13 +120,15 @@ async function read(ffprobe: string, path: string): Promise<Header | null> {
     formats.includes("mp4") &&
     streams.filter((stream) => stream.codec_type === "audio").length > 1;
   const still = !formats.some((name) => localMediaFormats.includes(name));
+  const playbackCopy = playbackCopyFor(path, parsed);
   return {
     json,
     still,
-    playbackCopy: needsPlaybackCopy(parsed),
-    selectedAudio: multiple
-      ? (decodableAudioStream(streams) ?? undefined)
-      : undefined,
+    playbackCopy,
+    selectedAudio:
+      multiple && !playbackCopy
+        ? (decodableAudioStream(streams) ?? undefined)
+        : undefined,
   };
 }
 
@@ -153,9 +166,10 @@ export async function footageHeader(path: string) {
   return header && !header.still ? header.json : null;
 }
 
-export async function needsMkvCopy(path: string) {
+export async function needsPlaybackCopy(path: string) {
   return (
-    isMkvRecording(path) && (await readMediaHeader(path))?.playbackCopy === true
+    canUsePlaybackCopy(path) &&
+    (await readMediaHeader(path))?.playbackCopy === true
   );
 }
 

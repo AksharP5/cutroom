@@ -32,7 +32,7 @@ import {
   mediaCacheKey,
   mediaFingerprint,
 } from "./cacheKeys";
-import { footageHeader, needsMkvCopy } from "./header";
+import { footageHeader, needsPlaybackCopy } from "./header";
 import {
   FilmstripSchema,
   MediaProbeSchema,
@@ -811,6 +811,7 @@ export function createMediaService(
     const requestSequence = sequence++;
     const source = await projectPath(project, path);
     const identity = await fingerprint(source);
+    const copyAudio = kind === "copy" && (await needsPlaybackCopy(source));
     let info: z.infer<typeof MediaProbeSchema> | undefined;
     let frame: number | undefined;
     if (kind !== "probe" && kind !== "ramp") {
@@ -824,7 +825,7 @@ export function createMediaService(
           kind === "scrub" ||
           kind === "proxy" ||
           kind === "pieces" ||
-          kind === "copy") &&
+          (kind === "copy" && !copyAudio)) &&
         !info.video
       )
         throw new HttpError(422, "The media has no video stream.");
@@ -833,8 +834,8 @@ export function createMediaService(
         !drawsFromProxy(info.video!)
       )
         throw new HttpError(422, "This video needs no editing proxy.");
-      if (kind === "copy") {
-        const { codec, alpha, hdr } = info.video!;
+      if (kind === "copy" && info.video) {
+        const { codec, alpha, hdr } = info.video;
         if (codec !== "h264" || alpha || hdr)
           throw new HttpError(422, "This video needs no editing proxy.");
       }
@@ -863,7 +864,6 @@ export function createMediaService(
     }
     // Editing and scrub proxies count from FFmpeg's start, never below zero. Those made before counted
     // from a start FFmpeg 7 put on Matroska's priming, before zero: only those are made again.
-    const copyAudio = kind === "copy" && (await needsMkvCopy(source));
     let variant: string | number = frame ?? "";
     if (ramp) variant = runKey(ramp);
     else if (copyAudio) variant = "with-audio";
@@ -1418,10 +1418,10 @@ export function createMediaService(
   };
   return {
     request,
-    /** Share the footage pipeline's MP4 when Chromium would skip the opening frames. */
+    /** Serve the same media clock in Source and the preview when Chromium skips the start. */
     async playbackCopy(project: Project, path: string) {
       const source = await projectPath(project, path);
-      if (!(await needsMkvCopy(source))) return null;
+      if (!(await needsPlaybackCopy(source))) return null;
       // A cold request can first return the probe job, then the copy job.
       let result = await request(project, path, "copy");
       for (const kind of ["probe", "copy"]) {

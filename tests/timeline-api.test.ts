@@ -12,6 +12,7 @@ import {
   MAX_AUDIO_GAIN_DB,
 } from "@hyperframes/core/audio-gain";
 import { volumePoints } from "../src/shared/timeline/mix";
+import { projectViews } from "../src/server/projects/view";
 import {
   ProjectDocumentSchema,
   ProjectSummarySchema,
@@ -1556,6 +1557,62 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         out: null,
         identity: { duration: 4 },
         videoRange: { in: 0.5, out: 2.5 },
+      });
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "inserting a delayed M4A after its opening silence keeps the whole recording",
+  async () => {
+    const fixture = await timelineFixture();
+    const { path, id } = fixture.project;
+    try {
+      const src = "mic.m4a";
+      const made = Bun.spawnSync([
+        "ffmpeg",
+        ...["-v", "error", "-itsoffset", "0.5", "-f", "lavfi"],
+        ...["-i", "sine=d=2:r=48000", "-c:a", "alac", join(path, src)],
+      ]);
+      expect(made.exitCode, made.stderr.toString()).toBe(0);
+      const root = `/projects/${id}`;
+      // Marks saved when this same file reported only its recorded length.
+      const size = Bun.file(join(path, src)).size;
+      await projectViews.saveSource(fixture.project, src, {
+        identity: { size, duration: 2 },
+        in: 0.5,
+        out: 1.5,
+      });
+      expect(
+        await (
+          await fixture.request(root + "/source-marks?path=" + src)
+        ).json(),
+      ).toEqual({
+        identity: { size, duration: 2.5 },
+        in: 0.5,
+        out: 1.5,
+      });
+      const { revision } = TimelineViewSchema.parse(
+        await (await fixture.request(root + "/timeline")).json(),
+      );
+      const response = await fixture.request(root + "/commands", "POST", {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "insert",
+            at: 0,
+            track: 8,
+            clip: { id: "mic", kind: "audio", src, mediaStart: 0.5 },
+          },
+        ],
+      });
+      const { timeline } = TimelineViewSchema.parse(await response.json());
+      expect(timeline.clips.find((clip) => clip.id === "mic")).toMatchObject({
+        mediaStart: 0.5,
+        duration: 60,
+        sourceDuration: 2.5,
       });
     } finally {
       await fixture.close();

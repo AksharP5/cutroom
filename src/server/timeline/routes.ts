@@ -159,7 +159,7 @@ import { moveAnimation } from "./moveAnimation";
 import { hasRamp } from "../../shared/timeline/speed";
 import {
   mediaFacts,
-  mediaFileDetails,
+  measureMediaFile,
   missingMediaPaths,
   picturesAt,
   undrawnClipFiles,
@@ -2223,24 +2223,26 @@ export function createTimelineRoutes(
     );
     if (still)
       return { identity: { size: info.size, duration: STILL_SECONDS } };
-    const details = await mediaFileDetails(project, path);
-    if (!details?.duration)
+    const file = await measureMediaFile(project, path);
+    if (!file?.result?.seconds)
       throw new HttpError(422, "The media duration could not be read.");
     return {
-      identity: { size: details.bytes, duration: details.duration },
-      videoRange: details.videoRange,
+      identity: { size: file.bytes, duration: file.result.seconds },
+      videoRange: file.result.videoRange,
+      fileDuration: file.result.fileDuration,
     };
   };
   api.get("/projects/:id/source-marks", async (c) => {
     const project = await store.get(c.req.param("id"));
     const path = c.req.query("path") ?? "";
-    const info = await sourceInfo(project, path);
+    const { fileDuration, ...info } = await sourceInfo(project, path);
     return c.json({
       ...info,
       ...(await views.readSource(
         project,
         canonicalProjectPath(path),
         info.identity,
+        fileDuration,
       )),
     });
   });

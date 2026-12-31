@@ -31,6 +31,8 @@ import { readMediaTracks } from "../media/probe";
 interface Probe {
   /** Length in seconds, or null when the file reports none. */
   seconds: number | null;
+  /** Container length used by older saved source marks. */
+  fileDuration?: number;
   videoRange?: VideoRange;
   audioStream: number | null;
   audioCount: number;
@@ -62,6 +64,7 @@ async function probe(path: string): Promise<Probe | null> {
     audioStream,
     audioCount,
     duration: seconds,
+    fileDuration,
     timing,
     rotated,
     reportedFps,
@@ -112,6 +115,7 @@ async function probe(path: string): Promise<Probe | null> {
       fullRange: range === "pc" ? true : range === "tv" ? false : undefined,
     },
     seconds: seconds ?? null,
+    fileDuration,
     videoRange,
     audioStream,
     audioCount,
@@ -167,20 +171,26 @@ async function probeFile(
   return { bytes: Number(info.size), result: cached.result };
 }
 
-/** Length, size, picture and sound of a project media file; null when it is missing. */
-export async function mediaFileDetails(
-  project: Project,
-  path: string,
-): Promise<MediaFileDetails | null> {
+export async function measureMediaFile(project: Project, path: string) {
   const ffprobe = findFfBinary("ffprobe", { configuredMustExist: true });
   const probed = await probeFile(project, path, ffprobe);
   if (!probed) return null;
-  const { bytes } = probed;
   // A file ffprobe stalls on or cannot read still has its size.
   const result = await probed.result.catch((error: unknown) => {
     console.warn("Could not probe media:", error);
     return null;
   });
+  return { bytes: probed.bytes, result };
+}
+
+/** Length, size, picture and sound of a project media file; null when it is missing. */
+export async function mediaFileDetails(
+  project: Project,
+  path: string,
+): Promise<MediaFileDetails | null> {
+  const file = await measureMediaFile(project, path);
+  if (!file) return null;
+  const { bytes, result } = file;
   const details = {
     bytes,
     ...(result?.picture && {

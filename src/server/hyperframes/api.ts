@@ -5,7 +5,6 @@ import {
   inMediaTrash,
   isFreezeExport,
   isMediaItem,
-  isMkvRecording,
   localMediaPath,
 } from "../../shared/media";
 import { editorFile } from "../media/cacheKeys";
@@ -251,7 +250,7 @@ import {
   proxySamplesPreview,
   scrubPreview,
 } from "../media/routes";
-import { mediaHeader } from "../media/header";
+import { canUsePlaybackCopy, mediaHeader } from "../media/header";
 import { convertUploads } from "../media/convert";
 import {
   emptyPicture,
@@ -2024,7 +2023,7 @@ export function createHyperframesApi(
       return { ordinal, stream: source.stream, args, filters };
     },
     async playbackCopy(project, path) {
-      if (!media || !isMkvRecording(path)) return null;
+      if (!media || !canUsePlaybackCopy(path)) return null;
       return media.playbackCopy(await store.get(project.id), path);
     },
     history: (project) => store.historyForDir(project.dir),

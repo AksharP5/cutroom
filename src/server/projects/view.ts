@@ -236,13 +236,20 @@ export function createProjectViewStore() {
         places: { [composition]: place },
       });
     },
-    async readSource(project: Project, path: string, identity: SourceIdentity) {
+    async readSource(
+      project: Project,
+      path: string,
+      identity: SourceIdentity,
+      fileDuration?: number,
+    ) {
       await writes.get(project.id);
       const entry =
         preferenceAt(scheduled.get(project.id)?.updates.sources ?? {}, path) ??
         preferenceAt((await readViews(project)).sources, path);
+      // Before delayed recordings included their lead, marks stored the container length.
       return entry?.identity.size === identity.size &&
         (entry.identity.duration === null ||
+          entry.identity.duration === fileDuration ||
           entry.identity.duration === identity.duration)
         ? { in: entry.in, out: entry.out }
         : emptySourceMarks();
