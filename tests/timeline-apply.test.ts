@@ -461,6 +461,21 @@ test("a millisecond video clock keeps the last picture without rounding up a par
   expect(insert(1.025)).toBe(30);
 });
 
+test("an untrimmed sound includes its last sample even when it ends inside a frame", () => {
+  const insert = (length: number, mediaStart = 0) => {
+    const clip = { kind: "audio", src: "click.wav", mediaStart };
+    return applyAll(
+      timeline([]),
+      [CommandSchema.parse({ type: "insert", track: 1, at: 0, clip })],
+      { mediaLengths: new Map([[clip.src, length]]) },
+    ).clips[0]!.duration;
+  };
+  expect(insert(0.02)).toBe(1);
+  expect(insert(2.499333, 0.5)).toBe(60);
+  expect(insert(1.025)).toBe(31);
+  expect(() => insert(0.02, 0.02)).toThrow("nothing plays");
+});
+
 test("a clip from a file with a very long name stays in a timeline the editor accepts", () => {
   const src = `media/${"long caption ".repeat(19)}.mp4`;
   const clip = { kind: "video", src: encodeURI(src), duration: 90 };
