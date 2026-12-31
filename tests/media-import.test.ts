@@ -184,6 +184,8 @@ test("broken recordings stay out of the project and say why, and the rest of the
   const soundOnly = join(root, "sound only.mp4");
   const timeless = join(root, "old camera.avi");
   const timed = join(root, "older camera.avi");
+  const card = join(root, "card.mxf");
+  const unfinished = join(root, "unfinished card.mxf");
   const ffmpeg = (...args: string[]) =>
     expect(
       Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", ...args]).exitCode,
@@ -192,21 +194,30 @@ test("broken recordings stay out of the project and say why, and the rest of the
   ffmpeg("-i", "sine=d=0.2", soundOnly);
   ffmpeg("-i", "testsrc=s=64x36:r=30:d=0.5", "-c:v", "libx264", timeless);
   ffmpeg("-i", "testsrc=s=64x36:r=30:d=0.5", "-c:v", "mjpeg", timed);
+  ffmpeg("-i", "testsrc=s=640x360:r=30:d=2", "-c:v", "libx264", card);
+  const recorded = await readFile(card);
+  await writeFile(unfinished, recorded.subarray(0, recorded.length / 2));
   await writeFile(cutOff, "the recorder lost power");
 
   const invalid = [
     { name: "cut off.mp4", reason: expect.stringContaining("damaged") },
     { name: "sound only.mp4", reason: expect.stringContaining("no picture") },
     { name: "old camera.avi", reason: expect.stringContaining("Convert it") },
+    {
+      name: "unfinished card.mxf",
+      reason: expect.stringContaining("Convert it"),
+    },
   ];
-  expect(await send([cutOff, good, soundOnly, timed, timeless])).toEqual({
-    files: ["assets/good.wav", "assets/older camera.avi"],
+  expect(
+    await send([cutOff, good, soundOnly, timed, timeless, card, unfinished]),
+  ).toEqual({
+    files: ["assets/good.wav", "assets/older camera.avi", "assets/card.mxf"],
     invalid,
   });
   expect(await mediaNames()).toEqual([
-    ...["fonts", "good.wav", "older camera.avi", "vendor"],
+    ...["card.mxf", "fonts", "good.wav", "older camera.avi", "vendor"],
   ]);
-  expect(await send([cutOff, soundOnly, timeless])).toEqual({
+  expect(await send([cutOff, soundOnly, timeless, unfinished])).toEqual({
     files: [],
     invalid,
   });
