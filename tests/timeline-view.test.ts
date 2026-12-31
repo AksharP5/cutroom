@@ -1041,6 +1041,32 @@ test("a ramped clip's filmstrip and waveform show the source it plays, not a str
   ).toBeNull();
 });
 
+test("a ramp whose curve starts before a clip at the top of its file reads no time before the file", () => {
+  const ramp = JSON.stringify({
+    version: 1,
+    lanes: [
+      {
+        target: "rate",
+        offset: 0.266667,
+        points: [
+          { t: 0, v: 1, ease: "in-out" },
+          { t: 0.266667, v: 0.25 },
+          { t: 1.266667, v: 0.25 },
+        ],
+      },
+    ],
+  });
+  const [first, second] = rampSourceSeconds(
+    clip("music", 0, 0, 150, { automation: ramp }),
+    fps30,
+    0,
+    1 / 30,
+    2,
+  )!;
+  expect(first).toBe(0);
+  expect(second).toBeCloseTo(0.25 / 30, 5);
+});
+
 test("gap keys stop where each unlocked auto-select track's empty time starts", () => {
   const state = timeline(
     [

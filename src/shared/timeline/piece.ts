@@ -642,7 +642,11 @@ export function rampSourceTimes(
   const elapsed = secondsOf(subtract(from, curveZero));
   const zero = piece.zero / Number(MICROS);
   return Float64Array.from({ length: count }, (_, index) =>
-    wrapRamp(piece.loop, zero + sourceTimeAt(rate, elapsed + index * step)),
+    // Rounding can put a clip's first moment a hair before its file.
+    Math.max(
+      0,
+      wrapRamp(piece.loop, zero + sourceTimeAt(rate, elapsed + index * step)),
+    ),
   );
 }
 
