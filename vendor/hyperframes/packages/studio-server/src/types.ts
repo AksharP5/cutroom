@@ -163,8 +163,12 @@ export interface StudioApiAdapter {
     options?: Pick<BundleOptions, "stampHfIds" | "onRead" | "privateFiles" | "entryFile">,
   ): Promise<string | null>;
 
-  /** Optional: a cached `createProjectSignature(dir)`; preview caching checks builds against it. */
-  getProjectSignature?: (projectDir: string) => string | Promise<string>;
+  /** Cached content signature. Report the matching file metadata fingerprint when
+   * available so a preview can detect an edit undone during compilation. */
+  getProjectSignature?: (
+    projectDir: string,
+    onFingerprint?: (fingerprint: string) => void,
+  ) => string | Promise<string>;
   invalidateProjectSignature?: (projectDir: string) => void;
 
   loadSharp?: () => Promise<typeof import("sharp").default>;

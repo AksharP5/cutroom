@@ -1,3 +1,4 @@
+// Modified by Cutroom to check which files a preview build read across Undo and Redo.
 import {
   readRenderOutputsOrNone,
   readRenderOutputsOrNoneAsync,
@@ -71,6 +72,7 @@ export function affectsProjectSignatureByName(projectDir: string, changedPath: s
 
 interface ProjectSignatureFile {
   file: string;
+  ino: number;
   mtimeMs: number;
   ctimeMs: number;
   size: number;
@@ -129,6 +131,7 @@ function signatureEntryStat(
 function signatureFileOf(file: string, stat: Stats): ProjectSignatureFile {
   return {
     file,
+    ino: stat.ino,
     mtimeMs: stat.mtimeMs,
     ctimeMs: stat.ctimeMs,
     size: stat.size,
@@ -392,9 +395,11 @@ async function walkedTo(
 export async function resolveProjectSignature(
   adapter: StudioApiAdapter,
   projectDir: string,
+  onFingerprint?: (fingerprint: string) => void,
 ): Promise<string> {
   return (
-    (await adapter.getProjectSignature?.(projectDir)) ?? createProjectSignatureAsync(projectDir)
+    (await adapter.getProjectSignature?.(projectDir, onFingerprint)) ??
+    createProjectSignatureAsync(projectDir, undefined, undefined, onFingerprint)
   );
 }
 
@@ -402,10 +407,14 @@ export async function resolveProjectSignature(
 export async function resolveProjectAndSignature(
   adapter: StudioApiAdapter,
   projectId: string,
-): Promise<{ project: ResolvedProject; signature: string } | null> {
+): Promise<{ project: ResolvedProject; signature: string; fingerprint?: string } | null> {
   const project = await adapter.resolveProject(projectId);
   if (!project) return null;
-  return { project, signature: await resolveProjectSignature(adapter, project.dir) };
+  let fingerprint: string | undefined;
+  const signature = await resolveProjectSignature(adapter, project.dir, (value) => {
+    fingerprint = value;
+  });
+  return { project, signature, fingerprint };
 }
 
 class SignatureFold {
@@ -430,7 +439,7 @@ class SignatureFold {
     if (this.excluding.size && this.excluding.has(sep === "/" ? rel : rel.split(sep).join("/")))
       return;
     this.fingerprintHash.update(
-      `${rel}\0${entry.size}\0${entry.mtimeMs}\0${entry.ctimeMs}\0${entry.textContentEligible ? "text\0" : "binary\0"}`,
+      `${rel}\0${entry.ino}\0${entry.size}\0${entry.mtimeMs}\0${entry.ctimeMs}\0${entry.textContentEligible ? "text\0" : "binary\0"}`,
     );
     this.newest = Math.max(this.newest, entry.mtimeMs, entry.ctimeMs);
     if (entry.textContentEligible) this.texts.push({ entry, rel });
@@ -447,8 +456,9 @@ class SignatureFold {
 
   private fingerprint?: string;
 
-  cached(): string | undefined {
+  cached(onFingerprint?: (fingerprint: string) => void): string | undefined {
     this.fingerprint = this.fingerprintHash.digest("hex").slice(0, 24);
+    onFingerprint?.(this.fingerprint);
     const key = this.cacheKey;
     const cached = projectSignatureCache.get(key);
     if (cached?.fingerprint !== this.fingerprint) return undefined;
@@ -511,11 +521,12 @@ export async function createProjectSignatureAsync(
   projectDir: string,
   excluding: ReadonlySet<string> = new Set(),
   signal?: AbortSignal,
+  onFingerprint?: (fingerprint: string) => void,
 ): Promise<string> {
   const fold = new SignatureFold(resolve(projectDir), excluding, Date.now());
   await walkProjectAsync(fold.dir, fold.add, signal);
   if (signal?.aborted) return "";
-  const cached = fold.cached();
+  const cached = fold.cached(onFingerprint);
   if (cached !== undefined) return cached;
   for (let at = 0; at < fold.texts.length; at += SIGNATURE_READ_BATCH) {
     if (signal?.aborted) return "";

@@ -1,4 +1,5 @@
-// Modified by Cutroom for other entries, host playback copies, indexed stills and bodyless HEAD.
+// Modified by Cutroom for other entries, rebuilds on Undo/Redo, host playback copies,
+// indexed stills and bodyless HEAD.
 import { responseBody } from "@hyperframes/core/failed-response";
 import { terminalFailure, terminalText } from "@hyperframes/core/terminal-text";
 import { referencedFontResponse } from "@hyperframes/share/referencedFont.mjs";
@@ -784,12 +785,13 @@ async function signatureMatchesWithinDeadline(
   signature: string,
   deadline: number,
   compPath: string,
+  onFingerprint: (fingerprint: string) => void,
 ): Promise<boolean> {
   const cancel = new AbortController();
   try {
     return (
       (await withinDeadline(
-        createProjectSignatureAsync(projectDir, undefined, cancel.signal),
+        createProjectSignatureAsync(projectDir, undefined, cancel.signal, onFingerprint),
         deadline,
         compPath,
       )) === signature
@@ -898,11 +900,14 @@ export function registerPreviewRoutes(
     capture: boolean,
     signature: string,
     entry: string,
+    fingerprint?: string,
+    retryDeadline?: number,
   ): Promise<BuiltPreview | null> {
     const diskMainFile = await resolveProjectMainFileOff(project.dir, project.id, entry);
     warmSubCompositionWorker();
     const timings: StepTiming[] = [];
-    const rootDeadline = performance.now() + (rootPreviewDeadlineMs ?? ROOT_PREVIEW_DEADLINE_MS);
+    const rootDeadline =
+      retryDeadline ?? performance.now() + (rootPreviewDeadlineMs ?? ROOT_PREVIEW_DEADLINE_MS);
     try {
       const reads: string[] = [];
       let bundled = await withinDeadline(
@@ -1022,12 +1027,29 @@ export function registerPreviewRoutes(
             ),
         );
       }
+      let after: string | undefined;
       const unchanged =
         !probed.timedOut &&
         performance.now() < rootDeadline &&
         (await runPreviewStep(adapter, timings, "post-signature", null, () =>
-          signatureMatchesWithinDeadline(project.dir, signature, rootDeadline, mainCompositionPath),
+          signatureMatchesWithinDeadline(
+            project.dir,
+            signature,
+            rootDeadline,
+            mainCompositionPath,
+            (value) => { after = value; },
+          ),
         ));
+      // Undo then Redo can restore the signed bytes while the compiler reads the
+      // intervening edit. Retry once for everyone sharing this build, within its deadline.
+      if (unchanged && fingerprint && after !== fingerprint) {
+        if (retryDeadline !== undefined || performance.now() >= rootDeadline) {
+          return { html: bundled, timings, cacheable: false };
+        }
+        return buildPreview(
+          project, previewVariables, builtKey, capture, signature, entry, after, rootDeadline,
+        );
+      }
       if (unchanged) {
         rememberPreview(builtKey, bundled);
         if (!capture) await adapter.previewDocuments?.write(builtKey, bundled);
@@ -1172,6 +1194,7 @@ export function registerPreviewRoutes(
         capture,
         signature,
         entry,
+        resolved.fingerprint,
       ).finally(() => previewBuilds.delete(builtKey));
       previewBuilds.set(builtKey, pending);
     }
