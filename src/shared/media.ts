@@ -142,13 +142,12 @@ const importedAs = new Map([
  * FFmpeg refuses some names with a `%`, so the copy goes without them.
  */
 export function importedName(name: string) {
-  const dot = name.lastIndexOf(".") + 1;
-  const extension = name.slice(dot);
-  const stem = name.slice(0, dot).replace(/[#%?]/g, "");
-  return (
-    (stem === "." && dot > 1 ? "media." : stem) +
-    (importedAs.get(extension.toLowerCase()) ?? extension)
-  );
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return name;
+  const extension = name.slice(dot + 1);
+  const clean = name.slice(0, dot).replace(/[#%?]/g, "");
+  const stem = name.startsWith(".") ? clean : clean.replace(/^\.+/, "");
+  return `${stem || "media"}.${importedAs.get(extension.toLowerCase()) ?? extension}`;
 }
 
 export const importable = (name: string) => !!mediaKind(importedName(name));

@@ -16,7 +16,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { extname, join, sep } from "node:path";
+import { join, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { z } from "zod";
 import {
@@ -30,10 +30,9 @@ import type {
   MediaImportProgress,
 } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
-import { importedName } from "../../shared/media";
 import type { MediaImportResult } from "../../shared/media";
 import type { Project } from "../../shared/project";
-import { conversion, soundToFlac } from "../media/convert";
+import { conversion, mediaDestination, soundToFlac } from "../media/convert";
 import { heicToJpeg } from "../media/heic";
 import { pooled } from "../pooled";
 import { SerialQueue } from "../serialQueue";
@@ -207,7 +206,7 @@ export async function importMedia(
       const temp = atomicTempPath(
         join(pinned, `.import-${process.pid}-${randomUUID()}`),
       );
-      const name = importedName(original.name);
+      const { name } = original;
       const convert = conversion(original.name);
       try {
         if (convert === "sound") {
@@ -456,17 +455,8 @@ async function copyMedia(
 }
 
 async function publishMedia(directory: string, temp: string, original: string) {
-  const extension = extname(original);
-  const stem = original.slice(0, -extension.length);
   for (let n = 1; ; n++) {
-    let name = original;
-    if (n > 1) {
-      const suffix = ` ${n}${extension}`;
-      const shortened = Array.from(stem);
-      while (Buffer.byteLength(shortened.join("") + suffix) > 255)
-        shortened.pop();
-      name = shortened.join("") + suffix;
-    }
+    const name = mediaDestination(original, n);
     const target = join(directory, name);
     try {
       // Publish without overwriting a file created after we picked its name.

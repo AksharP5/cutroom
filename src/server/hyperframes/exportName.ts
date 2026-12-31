@@ -1,11 +1,8 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { HttpError } from "../../shared/errors";
-import {
-  EXPORT_NAME_LIMIT,
-  MAX_FILENAME_BYTES,
-  exportStem,
-} from "../../shared/export";
+import { EXPORT_NAME_LIMIT } from "../../shared/export";
+import { filenameStem, MAX_FILENAME_BYTES } from "../../shared/filename";
 import type { ExportOptions } from "../../shared/export";
 import { loudnessStems } from "../../shared/timeline/loudness";
 
@@ -14,7 +11,7 @@ type Sidecars = Pick<ExportOptions, "chapters" | "captions" | "stems">;
 export function sidecarNames(filename: string, options: Sidecars) {
   const stem = filename.slice(0, -extname(filename).length);
   const companion = (suffix: string) =>
-    exportStem(stem, MAX_FILENAME_BYTES - suffix.length) + suffix;
+    filenameStem(stem, MAX_FILENAME_BYTES - suffix.length) + suffix;
   return {
     chapters: options.chapters ? companion(".chapters.txt") : undefined,
     captions: options.captions ? `${stem}.srt` : undefined,
@@ -77,7 +74,7 @@ export async function exportNames(
     for (let number = 2; ; number++) {
       const suffix = `${angle} ${number}${extension}`;
       const candidate =
-        exportStem(stem, EXPORT_NAME_LIMIT - suffix.length) + suffix;
+        filenameStem(stem, EXPORT_NAME_LIMIT - suffix.length) + suffix;
       if (take(candidate)) return candidate;
     }
   };
