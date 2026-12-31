@@ -113,6 +113,7 @@ function track(count: number, gop: number, reordered = false) {
   const value: VideoTrack = {
     width: 16,
     height: 16,
+    pixelAspect: 1,
     rotation: 0,
     codec: "test",
     description: new Uint8Array(),

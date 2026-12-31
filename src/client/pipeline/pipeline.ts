@@ -216,6 +216,7 @@ async function openSource(
     throw new Error(`This browser cannot decode ${track.codec}.`);
   signal.throwIfAborted();
   const turned = track.rotation % 180 !== 0;
+  const width = Math.round(track.width * track.pixelAspect);
   return {
     createDecoder: SourceDecoder.forTrack(
       track,
@@ -224,8 +225,8 @@ async function openSource(
       colourOf(track, colour),
     ),
     intrinsic: {
-      width: turned ? track.height : track.width,
-      height: turned ? track.width : track.height,
+      width: turned ? track.height : width,
+      height: turned ? width : track.height,
     },
   };
 }

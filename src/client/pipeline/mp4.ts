@@ -19,6 +19,8 @@ export interface VideoTrack {
   /** Stored picture size, before rotation. */
   width: number;
   height: number;
+  /** A stored pixel's width over its height: DV and HDV store narrower pictures than they show. */
+  pixelAspect: number;
   /** Clockwise quarter turns the track's matrix shows the picture with, in degrees. */
   rotation: 0 | 90 | 180 | 270;
   /** Tags from the container's `colr` box, or null when it has none. */
@@ -237,6 +239,9 @@ export async function readVideoTrack(
     (box) =>
       box.type === "colr" && ["nclx", "nclc"].includes(fourcc(box.data, 0)),
   );
+  const pasp = extensions.find((box) => box.type === "pasp")?.data;
+  const pixelAspect =
+    pasp && pasp.byteLength >= 8 ? pasp.getUint32(0) / pasp.getUint32(4) : 1;
   // Wide-gamut and HDR footage needs Chrome's tone mapping, so HyperFrames keeps it.
   if (
     colr &&
@@ -417,6 +422,7 @@ export async function readVideoTrack(
     ),
     width,
     height,
+    pixelAspect: pixelAspect > 0 && pixelAspect < Infinity ? pixelAspect : 1,
     rotation,
     colour,
     samples,
