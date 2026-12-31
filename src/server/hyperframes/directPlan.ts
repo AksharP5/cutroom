@@ -1757,7 +1757,10 @@ export function planDirectExport(
       ? foregrounds.map((clip) => clip.track)
       : [];
     const track = top ? top.track : Number.NaN;
-    const underneathTrack = underneath ? underneath.track : Number.NaN;
+    // Over nothing, the overlays draw on an empty picture beneath the lowest of them.
+    const underneathTrack = underneath
+      ? underneath.track
+      : Math.min(...overlayTracks) - 1;
     const effect = advanceEffects(start)[0];
     const fading = advanceDissolves(start);
     const dipping = advanceDips(start);
@@ -2001,7 +2004,20 @@ export function planDirectExport(
         foregrounds.findLast((clip) => clip.overlay) ??
         foregrounds.at(-1)!
       ).name;
-      const base = pictureStack(stacked, below + 1);
+      const base =
+        underneath || !colour
+          ? pictureStack(stacked, below + 1)
+          : [
+              {
+                ...EMPTY_PICTURE,
+                placement: { ...FULL_FRAME, beneath: colour },
+                clip: {
+                  ...foregrounds[0]!,
+                  track: underneathTrack,
+                  origin: start,
+                },
+              },
+            ];
       const lowest = Math.min(...overlayTracks);
       const unsupported =
         foregroundRefusal ??
@@ -2225,7 +2241,10 @@ export function planDirectExport(
   )
     return {
       reason: reason ?? "No frame shows a plain video",
-      captures: segments.filter((segment) => segment.kind === "capture"),
+      // The browser draws the empty runs too, so naming only the others would mislead.
+      captures: segments.every((segment) => segment.kind === "capture")
+        ? segments
+        : undefined,
     };
   return { width, height, durationFrames, frames, segments };
 }
