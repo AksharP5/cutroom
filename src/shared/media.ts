@@ -212,8 +212,8 @@ export const MediaRenameSchema = z.object({
     .min(1, "Enter a name.")
     .max(255, "Use a shorter name.")
     .refine(
-      (name) => !/[\\/:*?"<>|%\u0000-\u001f]/.test(name),
-      'A file name cannot contain / \\ : * ? " < > | %',
+      (name) => !/[\\/:*?"<>|\u0000-\u001f]/.test(name),
+      'A file name cannot contain / \\ : * ? " < > |',
     )
     .refine(
       (name) => !name.startsWith(".") && !/[. ]$/.test(name),
