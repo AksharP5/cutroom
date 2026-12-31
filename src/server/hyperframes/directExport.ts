@@ -71,7 +71,7 @@ import type { Fps } from "../../shared/timeline/schema.ts";
 import type { ExportStage } from "../../shared/export.ts";
 import { frames, pictureAt, sourceAt } from "../../shared/timeline/piece.ts";
 import { readPictureRevision } from "../media/cacheKeys.ts";
-import { localMediaInputOptions } from "../media/input.ts";
+import { localMediaInputOptions, withoutSourceTags } from "../media/input.ts";
 import { sourcePictures, type SourcePictures } from "../media/pictureIndex.ts";
 import {
   ordinalDecode,
@@ -1552,6 +1552,8 @@ export function partEncoderArgs({
         index === 0 ? args : ["-threads", String(decoder), ...args],
       ),
       ...["-filter_complex", graph, "-map", "[v]"],
+      // An MXF's timecode would also become a track that no other piece of the film has.
+      ...withoutSourceTags,
       ...["-frames:v", String(frames)],
       ...(encoder.useGpu ? ["-g", String(Math.max(frames, 6))] : []),
     ],

@@ -31,6 +31,7 @@ import {
 import { registerRenderIsolation } from "../hyperframes/renderIsolation.ts";
 import { workerAbort } from "../workerAbort.ts";
 import { mediaFingerprint } from "../media/cacheKeys.ts";
+import { withoutSourceTags } from "../media/input.ts";
 import {
   AUDIO_SAMPLE_RATE,
   audioFrameSample,
@@ -438,6 +439,7 @@ async function scan() {
         "2",
         "-c:a",
         codec,
+        ...withoutSourceTags,
         path,
       ]);
     progress("Writing WAV files", 85);
@@ -491,7 +493,11 @@ async function scan() {
         gainDb += shortfall;
         await limit();
       }
-      await ffmpeg(["-i", limited, "-c:a", "pcm_s24le", wav.outputPath]);
+      await ffmpeg([
+        ...["-i", limited, "-c:a", "pcm_s24le"],
+        ...withoutSourceTags,
+        wav.outputPath,
+      ]);
       const final = await meter(wav.outputPath);
       if (final.lufs === null || final.peak === null)
         throw new Error("Could not measure the WAV mix.");
