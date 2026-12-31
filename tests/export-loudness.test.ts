@@ -65,6 +65,37 @@ test.skipIf(!Bun.which("ffmpeg"))(
   30_000,
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a WAV mix keeps the last samples when the camera and mic both start late",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-camera-mix-"));
+    try {
+      const source = join(root, "camera.mov");
+      const output = join(root, "mix.wav");
+      const tone =
+        "aevalsrc=0.2*sin(2*PI*400*t)|0.1*cos(2*PI*700*t):s=48000:d=2";
+      await Bun.$`ffmpeg -v error -itsoffset 0.5 -f lavfi -i color=s=64x36:r=30:d=2 -itsoffset 0.5 -f lavfi -i ${tone} -fps_mode passthrough -c:v libx264 -c:a pcm_s24le ${source}`;
+      await writeFile(
+        join(root, "index.html"),
+        `<main data-composition-id="main" data-duration="2" data-fps="30">
+          <audio id="voice" src="camera.mov" data-start="0" data-media-start="0.5" data-duration="2"></audio>
+        </main>`,
+      );
+      await mix(root, 60);
+      await mix(root, 60, output);
+      const samples = async (path: string) =>
+        (await Bun.$`ffmpeg -v error -i ${path} -map 0:a -f s24le -`.quiet())
+          .stdout;
+      const original = await samples(source);
+      expect(original.length).toBe(96_000 * 2 * 3);
+      expect((await samples(output)).equals(original)).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "hot clip effects still saturate before the bus and Main turn them down",
   async () => {

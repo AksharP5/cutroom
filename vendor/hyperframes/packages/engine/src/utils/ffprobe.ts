@@ -415,6 +415,7 @@ export interface VideoMetadata {
 }
 
 export interface AudioMetadata {
+  /** End on the media clock, including a leading gap that the container duration omits. */
   durationSeconds: number;
   /** Audio stream's own duration (from `stream.duration`), falling back to
    *  container duration when the stream field is absent. Prefer this over
@@ -1752,7 +1753,8 @@ async function probeAudioMetadata(
   if (audioStreamIndex === null || !audioStream) throw new Error("[FFmpeg] No audio stream found");
 
   let durationSeconds = output.format.duration ? parseFloat(output.format.duration) : 0;
-  const streamDuration = audioStream.duration ? parseFloat(audioStream.duration) : undefined;
+  const reported = Number(audioStream.duration);
+  const streamDuration = Number.isFinite(reported) && reported > 0 ? reported : undefined;
   const sampleRate = audioStream.sample_rate ? parseInt(audioStream.sample_rate) : 44100;
   const audioCodec = audioStream.codec_name || "unknown";
   // The first playable sample and the decoded tail are independent. Probe both
@@ -1779,17 +1781,25 @@ async function probeAudioMetadata(
   if (decoded !== null)
     durationSeconds = reconcileAudioDuration(durationSeconds, decoded, output.format);
 
+  // MOV and MP4 can report two seconds for a track running from 0.5 to 2.5.
+  // Other muxers include the gap already. Never add it to the file length twice.
+  const offset = mediaTimeOffsetSeconds(output);
+  const lead = streamLeadSeconds(output, audioStream);
+  const length = streamDuration ?? decoded;
+  if (offset > 0 && length !== null && length > 0)
+    durationSeconds = Math.max(durationSeconds, offset + lead + length);
+
   return {
     durationSeconds,
-    streamDurationSeconds: streamDuration && streamDuration > 0 ? streamDuration : undefined,
+    streamDurationSeconds: streamDuration,
     sampleRate,
     channels: audioStream.channels || 2,
     audioCodec,
     bitsPerSample: Number(audioStream.bits_per_raw_sample) || audioStream.bits_per_sample,
     bitrate: output.format.bit_rate ? parseInt(output.format.bit_rate) : undefined,
     latestStreamLeadSeconds: latestStreamLeadSeconds(output),
-    audioStreamLeadSeconds: streamLeadSeconds(output, audioStream),
-    mediaTimeOffsetSeconds: mediaTimeOffsetSeconds(output),
+    audioStreamLeadSeconds: lead,
+    mediaTimeOffsetSeconds: offset,
     startSeconds: startSeconds(output),
     roundedAudioStartSeconds,
     audioStreamCount: audioStreams.length,
