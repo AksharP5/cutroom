@@ -1564,6 +1564,46 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "inserting a delayed M4A after its opening silence keeps the whole recording",
+  async () => {
+    const fixture = await timelineFixture();
+    const { path, id } = fixture.project;
+    try {
+      const src = "mic.m4a";
+      const made = Bun.spawnSync([
+        "ffmpeg",
+        ...["-v", "error", "-itsoffset", "0.5", "-f", "lavfi"],
+        ...["-i", "sine=d=2:r=48000", "-c:a", "alac", join(path, src)],
+      ]);
+      expect(made.exitCode, made.stderr.toString()).toBe(0);
+      const root = `/projects/${id}`;
+      const { revision } = TimelineViewSchema.parse(
+        await (await fixture.request(root + "/timeline")).json(),
+      );
+      const response = await fixture.request(root + "/commands", "POST", {
+        expectedRevision: revision,
+        commands: [
+          {
+            type: "insert",
+            at: 0,
+            track: 8,
+            clip: { id: "mic", kind: "audio", src, mediaStart: 0.5 },
+          },
+        ],
+      });
+      const { timeline } = TimelineViewSchema.parse(await response.json());
+      expect(timeline.clips.find((clip) => clip.id === "mic")).toMatchObject({
+        mediaStart: 0.5,
+        duration: 60,
+        sourceDuration: 2.5,
+      });
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "ordinary MCP video inserts create linked audio by default, with exact readback and one undo step",
   async () => {
     const fixture = await timelineFixture();
