@@ -15,3 +15,15 @@ export function filenameStem(text: string, bytes: number, length = bytes) {
   }
   return text.slice(0, end).trimEnd();
 }
+
+/** A copy number belongs before the extension, even when the original name fills the disk limit. */
+export function numberedFilename(
+  stem: string,
+  extension: string,
+  copy: number,
+  reserve = 0,
+) {
+  const suffix = copy > 1 ? ` ${copy}${extension}` : extension;
+  const room = MAX_FILENAME_BYTES - nameBytes.encode(suffix).length - reserve;
+  return (filenameStem(stem, room) || "media") + suffix;
+}

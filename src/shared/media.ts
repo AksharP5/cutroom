@@ -1,5 +1,6 @@
 import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
+import { fitsOnDisk, MAX_FILENAME_BYTES } from "./filename.ts";
 import { ProjectRateSchema } from "./projectFormat.ts";
 
 export const MediaInfoSchema = z.object({
@@ -203,13 +204,16 @@ const mediaPath = z
   .max(4096)
   .describe("Project-relative path of a video, audio, or image file");
 
+const nameTooLong = `Use a name of ${MAX_FILENAME_BYTES} bytes or fewer including the extension.`;
+
 export const MediaRenameSchema = z.object({
   path: mediaPath,
   name: z
     .string()
     .trim()
     .min(1, "Enter a name.")
-    .max(255, "Use a shorter name.")
+    .max(MAX_FILENAME_BYTES, { error: nameTooLong, abort: true })
+    .refine(fitsOnDisk, nameTooLong)
     .refine(
       (name) => !/[\\/:*?"<>|\u0000-\u001f]/.test(name),
       'A file name cannot contain / \\ : * ? " < > |',
@@ -219,7 +223,7 @@ export const MediaRenameSchema = z.object({
       "A file name cannot start with a dot or end with a dot or space.",
     )
     .describe(
-      "The new file name with the same extension. The file stays in its folder",
+      `The new file name with the same extension, up to ${MAX_FILENAME_BYTES} bytes. The file stays in its folder`,
     ),
 });
 

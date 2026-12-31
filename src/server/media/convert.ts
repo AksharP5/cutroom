@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
-import { filenameStem, MAX_FILENAME_BYTES } from "../../shared/filename";
+import { numberedFilename } from "../../shared/filename";
 import { importedName, mediaKind } from "../../shared/media";
 import { heicToJpeg } from "./heic";
 import { localMediaInputOptions } from "./input";
@@ -16,14 +16,12 @@ export function mediaDestination(name: string, copy: number | "upload") {
   if (copy === "upload" && !mediaKind(original)) return original;
   const extension = extname(original);
   if (!extension) return original;
-  const suffix =
-    typeof copy === "number" && copy > 1 ? ` ${copy}${extension}` : extension;
-  const room =
-    MAX_FILENAME_BYTES -
-    Buffer.byteLength(suffix) -
-    (copy === "upload" ? uploadRoom : 0);
-  const stem = filenameStem(original.slice(0, -extension.length), room);
-  return (stem || "media") + suffix;
+  return numberedFilename(
+    original.slice(0, -extension.length),
+    extension,
+    copy === "upload" ? 1 : copy,
+    copy === "upload" ? uploadRoom : 0,
+  );
 }
 
 /** What a file needs before it is imported, by the name it gets, or undefined when nothing. */
