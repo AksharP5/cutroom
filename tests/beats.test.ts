@@ -174,6 +174,63 @@ test("renaming the song in Media keeps its beats, and Undo puts both back", asyn
   ]);
 });
 
+test("Rename cannot give a song the beats of an earlier recording", async () => {
+  const destination = "beats/assets/theme.wav.json";
+  await mkdir(dirname(at(destination)), { recursive: true });
+  const other = JSON.stringify({
+    version: 1,
+    audio: "assets/theme.wav",
+    beats: [{ time: 4, strength: 1 }],
+  });
+  await writeFile(at(destination), other);
+  await adopt();
+  const rename = () =>
+    fixture.request(`/projects/${project.id}/media/rename`, "POST", {
+      path: "assets/my song.wav",
+      name: "theme.wav",
+    });
+  expect((await rename()).status).toBe(409);
+  await saveBeats([1.5, 2]);
+  const before = await readFile(at(BEATS), "utf8");
+  const conflict = await rename();
+  expect(conflict.status).toBe(409);
+  expect(await conflict.text()).toContain("Beats");
+  expect(await readFile(at(destination), "utf8")).toBe(other);
+  expect(await readFile(at(BEATS), "utf8")).toBe(before);
+  expect(await readFile(at("index.html"), "utf8")).toContain(
+    "assets/my%20song.wav",
+  );
+  expect(await labels()).not.toContain("Rename my song.wav to theme.wav");
+});
+
+test("recordings can have full-length names until a beat file needs room for .json", async () => {
+  await mkdir(dirname(at(BEATS)), { recursive: true });
+  const rename = (from: string, name: string) =>
+    fixture.request(`/projects/${project.id}/media/rename`, "POST", {
+      path: `assets/${from}`,
+      name,
+    });
+  const name = `${"カ".repeat(83)}ab.wav`;
+  expect((await rename("my song.wav", name)).ok).toBe(true);
+  const current = () =>
+    read(
+      ClipBeatsSchema,
+      fixture.request(`/projects/${project.id}/beats/music`),
+    );
+  expect((await current()).frames).toEqual([]);
+  const add = () => edit({ action: "add", frames: [75] });
+  const refused = await add();
+  expect(refused.status).toBe(422);
+  expect(await refused.text()).toContain("250 bytes");
+  expect((await rename(name, "short.wav")).ok).toBe(true);
+  expect((await read(ClipBeatsSchema, add())).frames).toEqual([75]);
+  const tooLong = await rename("short.wav", name);
+  expect(tooLong.status).toBe(400);
+  expect(await tooLong.text()).toContain("250 bytes");
+  expect((await current()).frames).toEqual([75]);
+  expect(await readFile(at("assets/short.wav"), "utf8")).toBe("");
+});
+
 test("a rename that changes only letter case takes the beats along on a disk that ignores it", async () => {
   await saveBeats([1.5, 2]);
   // Two links are two files to rewrite, so this one doesn't name its song.

@@ -8,11 +8,12 @@ import {
 } from "@hyperframes/core/beats";
 import type { MusicBeatAnalysis } from "@hyperframes/core/beats";
 import { HttpError } from "../../shared/errors";
+import { fitsOnDisk, MAX_FILENAME_BYTES } from "../../shared/filename";
 import { mediaName, sourceUrl } from "../../shared/media";
 import type { Project } from "../../shared/project";
 import { BEATS_DIRECTORY } from "../../shared/timeline/beats";
 import type { Beat, BeatFiles } from "../../shared/timeline/beats";
-import { projectPath, projectWritePath } from "../projects/path";
+import { isNameTooLong, projectPath, projectWritePath } from "../projects/path";
 import { isMissing } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { decodeSound, probeSound } from "../timeline/audio";
@@ -78,6 +79,11 @@ export function beatFilePath(path: string) {
   return file;
 }
 
+export const canSaveBeats = (path: string) =>
+  fitsOnDisk(posix.basename(beatFilePath(path)));
+
+export const BEAT_NAME_HINT = `To save beats, use a filename of ${MAX_FILENAME_BYTES - ".json".length} bytes or fewer including the extension.`;
+
 const parsed = (content: string): Beat[] | null => {
   const file = parseBeats(content);
   return (
@@ -95,6 +101,7 @@ async function readBeatFile(project: Project, path: string) {
     .catch((error: unknown) => {
       if (
         isMissing(error) ||
+        isNameTooLong(error) ||
         (error instanceof HttpError && error.status === 404)
       )
         return null;

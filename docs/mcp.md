@@ -411,7 +411,7 @@ Without `clipIds`, `path` or `jobId`, `audio_loudness` changes nothing and measu
 
 `beats_edit` takes a `clipId` with sound and an `edit`. `{ "action": "find" }` listens to the clip's whole file, up to 30 minutes, and saves its beats, replacing any it had. The reply gives the `bpm`, `count`, the beats in the file, and `frames`, the timeline frames of the beats that clip plays, so a cut or an insert can use them as they are. `steady: false` means the tempo is a guess, so check a few beats before cutting to them. Sound without a steady beat is refused with 422 and saves nothing.
 
-`{ "action": "add", "frames": [75, 90] }` and `{ "action": "remove", "frames": [75] }` take timeline frames inside the clip, and `{ "action": "clear" }` removes every beat in the file. Each call is one undo step. `beats_read` returns the same `path`, `count` and `frames` without changing anything; read again after moving, trimming or retiming the clip. Beats are saved in `beats/<media path>.json`, HyperFrames' own beat file.
+`{ "action": "add", "frames": [75, 90] }` and `{ "action": "remove", "frames": [75] }` take timeline frames inside the clip, and `{ "action": "clear" }` removes every beat in the file. Each call is one undo step. `beats_read` returns the same `path`, `count` and `frames` without changing anything; read again after moving, trimming or retiming the clip. Beats are saved in `beats/<media path>.json`, HyperFrames' own beat file. Before saving beats, use `media_rename` to shorten filenames over 250 bytes including the extension. A rename that would pick up another recording’s beats returns 409 and leaves both files unchanged.
 
 ### Titles
 

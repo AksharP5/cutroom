@@ -52,11 +52,12 @@ import { TimelineError } from "../../shared/timeline/errors";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { compositionScope, parseComposition } from "../timeline/composition";
 import { mediaPathPattern, MEDIA_PATTERN_HINT } from "../media/input";
-import { beatFilePath } from "../beats/beats";
+import { BEAT_NAME_HINT, beatFilePath, canSaveBeats } from "../beats/beats";
 import { compositionSources } from "./media";
 import { mediaRemoveLabel, mediaTrashPath } from "./mediaTrash";
 import {
   isMissing,
+  isNameTooLong,
   projectStatePath,
   projectWritePath,
   unavailableProjectFile,
@@ -116,16 +117,16 @@ async function mediaFile(project: Project, raw: string) {
   };
 }
 
-const isSameFile = async (a: string, b: string) => {
-  const [first, second] = await Promise.all([entryAt(a), entryAt(b)]);
-  return (
-    !!first && !!second && first.dev === second.dev && first.ino === second.ino
-  );
-};
+const isSameFile = (
+  first: BigIntStats | undefined,
+  second: BigIntStats | undefined,
+) =>
+  !!first && !!second && first.dev === second.dev && first.ino === second.ino;
 
 const entryAt = (path: string) =>
   lstat(path, { bigint: true }).catch((error: unknown) => {
-    if (!isMissing(error)) throw error;
+    if (isMissing(error)) return undefined;
+    throw error;
   });
 
 /** Count linked clips once, and retain a conservative use for shared CSS/script references. */
@@ -361,6 +362,19 @@ export function moveFiles(moves: Move[], writeSources?: () => void) {
   }
 }
 
+/** A valid recording name may already use the space needed for the .json suffix. */
+async function beatFile(project: Project, media: string) {
+  const path = beatFilePath(media);
+  try {
+    const absolute = await projectWritePath(project, path, {
+      allowMissing: true,
+    });
+    return { path, absolute, info: await entryAt(absolute) };
+  } catch (error) {
+    if (!isNameTooLong(error)) throw error;
+  }
+}
+
 /** Renames a file in its folder and points every source reference at the new name. */
 export async function renameMedia(
   store: ProjectStore,
@@ -386,9 +400,10 @@ export async function renameMedia(
     sourceOnly: false,
   });
   // A disk that ignores letter case answers for the new name with the file being renamed.
+  const taken = await entryAt(found);
   const recased =
     input.name.toLowerCase() === file.name.toLowerCase() &&
-    (await isSameFile(file.absolute, found));
+    isSameFile(file.info, taken);
   const absolute = recased ? join(dirname(file.absolute), input.name) : found;
   const exportPath = freezeExportPath(path);
   const exportAbsolute = !exportPath
@@ -398,8 +413,7 @@ export async function renameMedia(
       : await projectStatePath(project, exportPath, true);
   if (
     !recased &&
-    ((await entryAt(absolute)) ||
-      (exportAbsolute && (await entryAt(exportAbsolute))))
+    (taken || (exportAbsolute && (await entryAt(exportAbsolute))))
   )
     throw new HttpError(
       409,
@@ -410,36 +424,31 @@ export async function renameMedia(
     project,
     `Rename ${file.name} to ${input.name}`,
     async () => {
-      const names = new Map([
-        [file.canonical, posix.join(posix.dirname(file.canonical), input.name)],
-      ]);
+      const renamed = posix.join(posix.dirname(file.canonical), input.name);
+      const names = new Map([[file.canonical, renamed]]);
       const moves: Move[] = [{ ...file, destination: absolute }];
       if (file.companion && exportPath && exportAbsolute) {
         names.set(file.companion.path, exportPath);
         moves.push({ ...file.companion, destination: exportAbsolute });
       }
-      const beats = beatFilePath(file.canonical);
-      const beatsAbsolute = await projectWritePath(project, beats, {
-        allowMissing: true,
-      });
-      const renamedBeats = beatFilePath(
-        posix.join(posix.dirname(file.canonical), input.name),
-      );
-      const beatsFound = await projectWritePath(project, renamedBeats, {
-        allowMissing: true,
-      });
-      const beatsRecased =
-        recased && (await isSameFile(beatsAbsolute, beatsFound));
-      const renamedBeatsAbsolute = beatsRecased
-        ? join(dirname(beatsAbsolute), posix.basename(renamedBeats))
-        : beatsFound;
-      const info = await entryAt(beatsAbsolute);
-      if (info && (beatsRecased || !(await entryAt(renamedBeatsAbsolute)))) {
-        names.set(beats, renamedBeats);
+      const beats = await beatFile(project, file.canonical);
+      const target = await beatFile(project, renamed);
+      const sameBeats = recased && isSameFile(beats?.info, target?.info);
+      if (target?.info && !sameBeats)
+        throw new HttpError(
+          409,
+          `Beats are already saved for ${input.name}. Choose another name.`,
+        );
+      if (beats?.info) {
+        if (!target || !canSaveBeats(renamed))
+          throw new HttpError(400, BEAT_NAME_HINT);
+        names.set(beats.path, target.path);
         moves.push({
-          absolute: beatsAbsolute,
-          info,
-          destination: renamedBeatsAbsolute,
+          absolute: beats.absolute,
+          info: beats.info,
+          destination: sameBeats
+            ? join(dirname(beats.absolute), posix.basename(target.path))
+            : target.absolute,
         });
       }
       const edits = await referenceEdits(
