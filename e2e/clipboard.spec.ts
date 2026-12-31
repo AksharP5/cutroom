@@ -284,12 +284,18 @@ for (const moved of [true, false]) {
       );
       // The fresh read for Copy discovers an outside edit after the Paste presses.
       const gate = Promise.withResolvers<void>();
-      await page.route(`**${api}/timeline`, async (route) => {
-        await gate.promise;
-        await route.continue();
-      });
+      const reading = Promise.withResolvers<void>();
+      await page.route(
+        (url) => url.pathname === `${api}/timeline`,
+        async (route) => {
+          reading.resolve();
+          await gate.promise;
+          await route.continue();
+        },
+      );
       try {
         await page.keyboard.press("Control+c");
+        await reading.promise;
         if (moved) await page.keyboard.press("Control+v");
         else {
           await page.keyboard.press("Control+Shift+v");
