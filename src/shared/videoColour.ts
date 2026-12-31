@@ -1,12 +1,19 @@
-/** Chrome plays untagged VP9 and AV1 as BT.601, H.264 and VP8 as BT.709 from 720 coded lines. */
-const bt601Codecs = new Set(["vp9", "av1"]);
+/** Codecs whose untagged video Chrome plays the same at every size, unlike H.264 and VP8. */
+const sizelessCodecs = new Set(["vp9", "av1"]);
 
 export const SOFTWARE_RENDERER =
   /swiftshader|llvmpipe|softpipe|software|basic render/i;
 
-/** The matrix and primaries Chrome assumes for an untagged video. */
-export const chromeColourGuess = (height: number, codec: string) =>
-  height >= 720 && !bt601Codecs.has(codec) ? "bt709" : "smpte170m";
+/**
+ * The matrix and primaries Chrome assumes for an untagged video when it draws with the GPU. Drawing
+ * in software, as test machines do, it plays every untagged VP9 and AV1 as BT.601.
+ */
+export const chromeColourGuess = (
+  height: number,
+  codec: string,
+  alpha = false,
+) =>
+  (sizelessCodecs.has(codec) ? !alpha : height >= 720) ? "bt709" : "smpte170m";
 
 /** The primaries and transfers the editor's footage compositor draws with matrix arithmetic. */
 export function usesPreviewColourMatrix(primaries: string, transfer: string) {

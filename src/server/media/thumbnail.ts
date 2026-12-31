@@ -24,7 +24,11 @@ export const mediaFfmpeg = (path: string) => [
 
 export function videoColour(task: MediaTask, video: Video) {
   const stream = task.info?.colour;
-  const guess = chromeColourGuess(stream?.height ?? video.height, video.codec);
+  const guess = chromeColourGuess(
+    stream?.height ?? video.height,
+    video.codec,
+    video.alpha,
+  );
   const tag = (value: string | undefined, fallback: string) =>
     value &&
     value !== "unknown" &&

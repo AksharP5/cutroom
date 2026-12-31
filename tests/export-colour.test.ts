@@ -22,7 +22,8 @@ const hex = (colour: string) =>
   [0, 2, 4].map((at) => parseInt(colour.slice(at, at + 2), 16));
 // What Chromium's colour-managed preview (the capture browser) draws for each source,
 // sampled from its screenshots. Untagged H.264 under 720 lines is BT.601 there, gamut
-// included; from 720 lines it is BT.709, so these BT.601-encoded bars shift.
+// included; from 720 lines it is BT.709, so these BT.601-encoded bars shift. With a GPU,
+// untagged opaque VP9 is BT.709 at every size.
 const rows = [
   { name: "CSS", source: null, expected: colours.map(hex) },
   {
@@ -38,6 +39,22 @@ const rows = [
   {
     name: "untagged HD",
     source: { size: "1280x720", encode: "format=yuv420p" },
+    expected: [
+      [255, 24, 0],
+      [0, 214, 0],
+      [0, 15, 255],
+      [196, 131, 91],
+    ],
+  },
+  {
+    name: "untagged SD VP9",
+    source: {
+      size: "640x360",
+      encode:
+        "format=yuv420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown:range=unknown",
+      codec: ["-c:v", "libvpx-vp9", "-cpu-used", "8"],
+      extension: "webm",
+    },
     expected: [
       [255, 24, 0],
       [0, 214, 0],
@@ -70,12 +87,13 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const videos = await Promise.all(
         rows.map(async ({ source }, index) => {
           if (!source) return "";
-          const file = `source-${index}.mp4`;
+          const file = `source-${index}.${source.extension ?? "mp4"}`;
           await command([
             "ffmpeg",
             ...["-v", "error", "-nostdin", "-f", "lavfi", "-i"],
             `${bars.map((bar, at) => `${bar}:d=1[c${at}]`).join(";")};${colours.map((_, at) => `[c${at}]`).join("")}hstack=inputs=${colours.length},scale=${source.size}:flags=neighbor,format=rgb24`,
-            ...["-r", "30", "-c:v", "libx264", "-preset", "ultrafast"],
+            ...["-r", "30"],
+            ...(source.codec ?? ["-c:v", "libx264", "-preset", "ultrafast"]),
             ...["-crf", "8", "-vf", source.encode, join(root, file)],
           ]);
           return `<video class="clip" src="${file}" muted data-start="0" data-duration="1" data-media-start="0" data-track-index="${index}" style="position:absolute;left:0;top:${index * 90}px;width:640px;height:90px;object-fit:fill"></video>`;
@@ -89,7 +107,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         .join("");
       await writeFile(
         join(root, "index.html"),
-        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30/1" data-duration="1" style="position:relative;width:640px;height:360px">${css}${videos.join("")}</main></body></html>`,
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}</style></head><body><main data-composition-id="main" data-width="640" data-height="${rows.length * 90}" data-fps="30/1" data-duration="1" style="position:relative;width:640px;height:${rows.length * 90}px">${css}${videos.join("")}</main></body></html>`,
       );
       const outputPath = join(root, "export.mp4");
       const state = workers.start(
@@ -156,7 +174,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       await rm(scratchDir, { recursive: true, force: true });
     }
   },
-  // Encodes three sources, captures 30 Chromium frames, and decodes one.
+  // Encodes four sources, captures 30 Chromium frames, and decodes one.
   90_000,
 );
 

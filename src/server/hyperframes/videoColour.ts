@@ -59,6 +59,10 @@ const tagged = (value: string | undefined) =>
 
 export { chromeColourGuess };
 
+const mayHaveAlpha = ({ hasAlpha, videoCodec, alphaPlaneDecoded }: SdrSource) =>
+  hasAlpha ||
+  (sidecarAlphaCodecs.has(videoCodec) && alphaPlaneDecoded !== false);
+
 /**
  * FFmpeg's colorspace filter refuses an odd width or height, so an odd picture repeats its last
  * column or row for the conversion and loses it again afterwards.
@@ -90,7 +94,8 @@ export function chromeSdrColourFilters(
   metadata: SdrSource,
   output: "rgb" | "jpeg" = "rgb",
 ) {
-  const guess = chromeColourGuess(metadata.height, metadata.videoCodec);
+  const alpha = mayHaveAlpha(metadata);
+  const guess = chromeColourGuess(metadata.height, metadata.videoCodec, alpha);
   const taggedMatrix = tagged(metadata.colorSpace?.colorSpace);
   const matrix = taggedMatrix ?? guess;
   const primary =
@@ -99,12 +104,8 @@ export function chromeSdrColourFilters(
   const transfer = metadata.colorSpace?.colorTransfer ?? "";
   const drawnAsIs = primary === "bt709" && srgbTransfers.has(transfer);
   // FFmpeg's colorspace filter drops alpha, so transparent footage keeps the plain passthrough.
-  const mayHaveAlpha =
-    metadata.hasAlpha ||
-    (sidecarAlphaCodecs.has(metadata.videoCodec) &&
-      metadata.alphaPlaneDecoded !== false);
   const convertible =
-    !mayHaveAlpha &&
+    !alpha &&
     matrices.has(matrix) &&
     primaries.has(primary) &&
     transfers.has(transfer);
@@ -138,7 +139,11 @@ export function chromeSdrColourFilters(
 
 /** Match the footage compositor for the SDR footage it converts directly. */
 export function previewSdrColourFilters(metadata: SdrSource) {
-  const guess = chromeColourGuess(metadata.height, metadata.videoCodec);
+  const guess = chromeColourGuess(
+    metadata.height,
+    metadata.videoCodec,
+    mayHaveAlpha(metadata),
+  );
   const primaries = tagged(metadata.colorSpace?.colorPrimaries) ?? guess;
   const transfer = tagged(metadata.colorSpace?.colorTransfer) ?? guess;
   if (!usesPreviewColourMatrix(primaries, transfer))
