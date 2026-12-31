@@ -277,12 +277,13 @@ export async function prepareDirectExport(
     cutout,
     shape,
   }: SourceSegment): Promise<MediaInput | { reason: string }> => {
+    if (still?.painted) return { path: still.painted };
     const path = await projectSourcePath(projectDir, src).catch(
       () => undefined,
     );
     if (!path) return { reason: `${src} is not a file in the project` };
     // The server read the still's header when it planned the export.
-    if (still) return { path: still.painted ?? path };
+    if (still) return { path };
     signal.throwIfAborted();
     // Bind the cache to the file both probes read, before either can retain a result.
     const before = cacheSources.has(src)

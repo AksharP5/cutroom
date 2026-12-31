@@ -244,7 +244,8 @@ async function place(
     layer: Layer,
     lowest: boolean,
   ): Promise<{ layer: Layer; covers: boolean } | string> => {
-    if (!layer.still || !layer.placement) return { layer, covers: false };
+    if (!layer.still || layer.still.painted || !layer.placement)
+      return { layer, covers: false };
     const { placement } = layer;
     let still = stills.get(layer.src);
     if (still === undefined) {

@@ -286,13 +286,16 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ...["-c:a", "pcm_s16le", "-timecode", "01:02:03:04"],
         join(root, "card.mxf"),
       ]);
-      // The gap between them is drawn by the browser, so the film is joined from both kinds of part.
+      // The browser draws the card between them, so the film is joined from both kinds of part.
       await writeFile(
         join(root, "index.html"),
         project(fps, [
           { src: "phone.mp4", start: 0, frames: 20, mediaStart: 0 },
           { src: "card.mxf", start: 25, frames: 20, mediaStart: 0 },
-        ]).replace(/^<audio id="bed".*$/m, ""),
+        ]).replace(
+          /^<audio id="bed".*$/m,
+          `<div id="card" class="clip" data-start="0.7" data-duration="0.1" data-track-index="3">Card</div>`,
+        ),
       );
       const outputPath = join(root, "film.mp4");
       const state = workers.start(

@@ -1963,6 +1963,16 @@ export function planDirectExport(
     };
     let overlays: SourceSegment["overlays"];
     let drawn: PictureLayer[] | Refusal;
+    if (!top && !effect && colour && !activeBoxes.length) {
+      segments.push({
+        kind: "source",
+        start,
+        end,
+        ...EMPTY_PICTURE,
+        placement: { ...FULL_FRAME, beneath: colour },
+      });
+      continue;
+    }
     if (effect) drawn = effect;
     else if (
       activeAdjustments.length > 0 &&
@@ -2207,7 +2217,12 @@ export function planDirectExport(
       ...(finish.length && { finish }),
     });
   }
-  if (!segments.some((segment) => segment.kind === "source"))
+  if (
+    !segments.some(
+      (segment) =>
+        segment.kind === "source" && segment.src !== EMPTY_PICTURE.src,
+    )
+  )
     return {
       reason: reason ?? "No frame shows a plain video",
       captures: segments.filter((segment) => segment.kind === "capture"),
@@ -2582,6 +2597,20 @@ export function heldPlacements(
     ];
   });
 }
+
+/** One clear pixel, stretched over the page colour where no clip shows. */
+const EMPTY_PICTURE = {
+  src: "an empty frame",
+  mediaStart: 0,
+  still: {
+    fit: "fill",
+    width: 1,
+    height: 1,
+    translucent: true,
+    painted:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAC0lEQVR4nGNkAAIAAAoAAmxBs0IAAAAASUVORK5CYII=",
+  },
+} satisfies SourceLayer;
 
 /** A `background` or `background-color` that paints one opaque colour, as `#rrggbb`. */
 function solidColour(declaration: Declaration) {

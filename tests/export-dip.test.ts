@@ -20,7 +20,7 @@ import {
 } from "./export-fixture";
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "dips to black export from the sources as frame capture draws them",
+  "dips to black and empty frames export from the sources as frame capture draws them",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-dip-"));
     const scratchDir = `${root}-scratch`;
@@ -59,7 +59,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       ) =>
         `<video id="${id}" src="${track ? "b" : "a"}.mp4" muted style="${box}${style}" data-start="${seconds(start)}" data-duration="${seconds(end - start)}" data-media-start="${seconds(start)}" data-track-index="${track}"${extra}></video>`;
       const grade = ` data-color-grading="${JSON.stringify({ adjust: { exposure: 0.4, contrast: 0.2 } }).replaceAll('"', "&quot;")}"`;
-      const end = 90;
+      const end = 100;
       const html = `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
 <style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${transitionStyle()}</head>
@@ -70,7 +70,8 @@ ${[
   clip("b", 0, [12, 52], grade + dip("in", 15) + dip("out", 12)),
   `<img id="photo" class="clip" src="still.png" style="${box}" data-start="${seconds(40)}" data-duration="${seconds(22)}" data-track-index="0"${dip("in", 12)}>`,
   // An inset dips out over the clip beneath, which shows once the inset hides.
-  clip("c", 0, [62, end]),
+  // Nothing shows in the last ten frames.
+  clip("c", 0, [62, 90]),
   clip("inset", 1, [62, 84], dip("out", 16), ";scale:0.5"),
   `<div id="look" data-start="${seconds(44)}" data-duration="${seconds(end - 44)}" data-track-index="2" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":0.5}}'></div>`,
 ].join("\n")}
