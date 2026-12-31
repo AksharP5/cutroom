@@ -49,6 +49,8 @@ export interface MatteRequest {
   from: number;
   to: number;
   retry?: boolean;
+  /** Only an edit or an explicit request should restart a cutout someone stopped. */
+  resume?: boolean;
   composition?: string;
 }
 /** Status events are coalesced to at most four a second. */
@@ -467,7 +469,7 @@ export function createMatteService(options: MatteServiceOptions = {}) {
     // be a link; the finished matte is renamed to a free name.
     const output = join(folder, `.${ownerMark()}-${randomUUID()}.part.mp4`);
     await (await open(output, "wx")).close();
-    if (closed || !jobs.includes(job)) {
+    if (closed || job.status === "stopped" || !jobs.includes(job)) {
       await rm(output, { force: true });
       return;
     }
@@ -723,6 +725,8 @@ export function createMatteService(options: MatteServiceOptions = {}) {
           job.stop?.();
           jobs.splice(jobs.indexOf(job), 1);
         }
+      const overlaps = (job: Job) =>
+        job.first < end && job.first + job.frames > first;
       const busy = jobs.filter(
         (job) =>
           mine(job) &&
@@ -731,9 +735,16 @@ export function createMatteService(options: MatteServiceOptions = {}) {
       );
       if (request.composition)
         for (const job of busy)
-          if (job.first < end && job.first + job.frames > first)
-            job.compositions?.add(request.composition);
+          if (overlaps(job)) job.compositions?.add(request.composition);
       const covered = [...fresh(await readManifest(project), source), ...busy];
+      // A job can stop while the manifest is being read. An export must leave it stopped.
+      if (
+        request.resume === false &&
+        jobs.some(
+          (job) => mine(job) && job.status === "stopped" && overlaps(job),
+        )
+      )
+        return status(project);
       for (const [gapFirst, gapEnd] of missing(covered, first, end))
         jobs.push({
           id: randomUUID(),
@@ -755,7 +766,9 @@ export function createMatteService(options: MatteServiceOptions = {}) {
       // Finished jobs leave the list once asked about again; the manifest remembers them.
       for (const job of jobs.filter(
         (job) =>
-          mine(job) && (job.status === "done" || job.status === "stopped"),
+          mine(job) &&
+          (job.status === "done" ||
+            (job.status === "stopped" && overlaps(job))),
       ))
         jobs.splice(jobs.indexOf(job), 1);
       changed(project.id);
@@ -770,8 +783,8 @@ export function createMatteService(options: MatteServiceOptions = {}) {
       );
       if (!job) throw new HttpError(404, "That matte job is not running.");
       if (job.stop) job.stop();
-      else {
-        jobs.splice(jobs.indexOf(job), 1);
+      else if (job.status === "waiting" || job.status === "needs-model") {
+        job.status = "stopped";
         changed(projectId);
       }
     },

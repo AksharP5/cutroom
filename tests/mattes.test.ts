@@ -974,6 +974,46 @@ test.skipIf(!tools)(
   },
 );
 
+test.skipIf(!tools)(
+  "an export respects Stop on a queued cutout until the editor asks for that range again",
+  async () => {
+    const { project, model, modelFile } = await setup();
+    await alternating(join(project.path, "talk.mp4"));
+    process.env.STUB_SEGMENTER_DELAY_MS = "40";
+    cleanup.push(async () => delete process.env.STUB_SEGMENTER_DELAY_MS);
+    const service = createMatteService({ model, segmenter, modelFile });
+    cleanup.push(() => service.close());
+    const earlier = { src: "talk.mp4", from: 0, to: 1 };
+    const later = { src: "talk.mp4", from: 1.2, to: 1.7 };
+    await service.request(project, earlier);
+    const queued = (await service.request(project, later)).jobs[1]!;
+    expect(queued.status).toBe("waiting");
+    const html = exportHtml(later.src);
+    let stopped = false;
+    const exporting = prepareMatteExport({
+      project,
+      composition: "index.html",
+      html,
+      mattes: service,
+      signal: new AbortController().signal,
+      onWait: () => {
+        if (stopped) return;
+        stopped = true;
+        service.stop(project.id, queued.id);
+      },
+    });
+    await expect(exporting).rejects.toThrow("was stopped");
+    await service.request(project, earlier);
+    await expect(prepare(project, service, html)).rejects.toThrow(
+      "was stopped",
+    );
+    const { jobs } = await service.request(project, later);
+    const resumed = jobs.find((job) => job.first === 36);
+    expect(resumed?.frames).toBe(15);
+    expect(resumed?.id).not.toBe(queued.id);
+  },
+);
+
 test("an export refuses a speed ramp Cutroom saved on a clip with its background removed", () => {
   const ramp = JSON.stringify({
     version: 1,

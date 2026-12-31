@@ -415,9 +415,9 @@ export async function prepareMatteExport(options: {
       to: video.mediaStart + video.played,
     };
   });
-  // Ask for what is missing on every pass, so a range that lost its job is asked again, and stop
-  // with a reason when nothing will make it. A clip whose removal failed exports as shot, as the
-  // viewer shows it.
+  // Claim each range for this composition once. While waiting, only ask again for a range
+  // that lost its job. A clip whose removal failed exports as shot, as the viewer shows it.
+  let requested = false;
   let status: MatteStatus;
   for (;;) {
     if (options.signal.aborted) throw new Error("The export was cancelled.");
@@ -431,33 +431,39 @@ export async function prepareMatteExport(options: {
       throw new Error(
         `The background removal model could not be downloaded, so the export cannot show the cutout. ${model.error}`,
       );
-    const stopped = needs.find((need) =>
-      status.jobs.some(
-        (job) =>
-          job.status === "stopped" &&
-          job.src === need.src &&
-          job.first < Math.ceil((need.to - job.start) * job.rate) &&
-          job.first + job.frames >
-            Math.floor((need.from - job.start) * job.rate),
-      ),
-    );
-    if (stopped)
-      throw new Error(
-        `Background removal for ${stopped.src} was stopped, so the export cannot show its cutout. Turn Remove on again, or keep its background.`,
-      );
-    for (const need of needs)
+    for (const need of needs) {
+      if (requested) {
+        const state = clipMatte(status, need.src, need.from, need.to);
+        if (state.state !== "waiting" || state.job) continue;
+      }
       status = await options.mattes
         .request(options.project, {
           src: need.src,
           from: need.from,
           to: need.to,
           composition: options.composition,
+          resume: false,
         })
         .catch((error: unknown) => {
           throw new Error(
             `The background of ${need.src} cannot be removed: ${error instanceof Error ? error.message : String(error)}`,
           );
         });
+    }
+    requested = true;
+    const stopped = needs.find((need) =>
+      status.jobs.some(
+        (job) =>
+          job.status === "stopped" &&
+          job.src === need.src &&
+          job.first < Math.ceil((need.to - job.start) * job.rate - 1e-6) &&
+          job.first + job.frames > matteFrameAt(job, need.from),
+      ),
+    );
+    if (stopped)
+      throw new Error(
+        `Background removal for ${stopped.src} was stopped, so the export cannot show its cutout. Turn Remove on again, or keep its background.`,
+      );
     const states = needs.map((need) =>
       clipMatte(status, need.src, need.from, need.to),
     );
