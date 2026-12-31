@@ -159,6 +159,7 @@ import { previewPolicy } from "./isolation";
 import { APP_STATE_DIR } from "./previewTimingPolicy";
 import {
   captionStyleUpdate,
+  exportDependencies,
   previewDependencies,
   previewSourceTiming,
   sourceRegionCss,
@@ -851,15 +852,10 @@ export function createHyperframesApi(
   // A delayed render must not combine the requested range and sidecars with a later edit.
   const queue = new ExportQueue(async (id, composition) => {
     const project = await store.get(id);
-    const [source, document, dependencies] = await Promise.all([
+    const [source, document] = await Promise.all([
       readSource(project, composition),
       store.document(project),
-      previewDependencies(project.path, composition),
     ]);
-    if (dependencies === null)
-      throw new Error(
-        "Could not verify the queued export's files. Check the project and export again.",
-      );
     // A timeline can use media the project walk skips, including links and prior renders.
     const media = new Set<string>();
     for (const path of await playedCompositions(project.path, composition)) {
@@ -871,7 +867,14 @@ export function createHyperframesApi(
       source.version,
       document.timelines[composition],
       trackMixStamp(document),
-      dependencies,
+      await exportDependencies(project.path, composition, source.content).catch(
+        (cause: unknown) => {
+          throw new Error(
+            "Could not verify the queued export's files. Check the project and export again.",
+            { cause },
+          );
+        },
+      ),
       await projectFileVersions(project, media),
     ]);
   });

@@ -30,6 +30,29 @@ const fresh = timelinePage({
   duration: 12,
 });
 
+test("a sound fade on a clip without sound says the picture does not fade", () => {
+  const clip = (markup: string) =>
+    lintRootTimeline(
+      fresh.replace("</main>", `${markup}</main>`),
+      "index.html",
+    ).map(({ code, elementId, severity }) => ({ code, elementId, severity }));
+  const timing = 'data-start="1" data-duration="1" data-track-index="0"';
+  for (const markup of [
+    `<img id="x" class="clip" src="black.png" ${timing} data-fade-in="0.233333">`,
+    `<video id="x" src="roll.mp4" muted data-has-audio="false" ${timing} data-fade-out="0.5"></video>`,
+  ])
+    expect(clip(markup)).toEqual([
+      { code: "fade_without_sound", elementId: "x", severity: "warning" },
+    ]);
+  for (const markup of [
+    `<img id="x" class="clip" src="black.png" ${timing} data-fade-in="0">`,
+    `<video id="x" src="talk.mp4" muted data-has-audio="true" ${timing} data-fade-in="0.2"></video>`,
+    `<audio id="x" src="music.mp3" ${timing} data-fade-in="0.2"></audio>`,
+    `<div id="x" class="clip" data-composition-id="x" data-composition-src="compositions/x.html" ${timing} data-fade-in="0.2"></div>`,
+  ])
+    expect(clip(markup)).toEqual([]);
+});
+
 test("starter CSS, managed fonts and timeline edit output are valid on a root timeline", () => {
   expect(lintRootTimeline(fresh, "index.html")).toEqual([]);
   // A project made when new projects started on #111111 is still unedited.

@@ -1500,6 +1500,11 @@ test("agents queue other projects and cancel only the requested export", async (
     const changedMedia = await start(delta.id);
     await writeFile(cover, art("tan"));
     const next = await start(beta.id);
+    // Files this timeline does not use can change while it waits.
+    await mkdir(join(beta.path, "production"), { recursive: true });
+    await writeFile(join(beta.path, "production", "notes.md"), "Recut it");
+    await writeFile(join(beta.path, "production", "backup.html"), "<main>");
+    await writeFile(join(beta.path, "b-roll.mp4"), "not used yet");
     await cancel(first.jobId);
     for (
       let i = 0;
