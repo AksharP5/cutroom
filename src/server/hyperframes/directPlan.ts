@@ -240,6 +240,18 @@ const POSITION_ATTRIBUTES = [
   "data-hf-edit-base-x",
   "data-hf-edit-base-y",
 ];
+/** HTML attributes that authors write by habit and that change nothing an export draws. */
+const INERT_ATTRIBUTES = [
+  "alt",
+  "aria-hidden",
+  "aria-label",
+  "crossorigin",
+  "decoding",
+  "draggable",
+  "playsinline",
+  "preload",
+  "title",
+];
 /** Attributes a video clip may carry. Sound attributes are inert on a muted element. */
 const VIDEO_ATTRIBUTES = new Set([
   "id",
@@ -273,6 +285,7 @@ const VIDEO_ATTRIBUTES = new Set([
   VERSION_INDEX_ATTRIBUTE,
   "data-hf-id",
   ...POSITION_ATTRIBUTES,
+  ...INERT_ATTRIBUTES,
 ]);
 /** Attributes Cutroom writes on a clip whose speed was changed. */
 const SPEED_ATTRIBUTES = new Set([
@@ -293,6 +306,7 @@ const IMAGE_ATTRIBUTES = new Set([
   "data-timeline-label",
   "data-hf-id",
   ...POSITION_ATTRIBUTES,
+  ...INERT_ATTRIBUTES,
 ]);
 export const ROOT_ATTRIBUTES = new Set([
   "id",
