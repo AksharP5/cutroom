@@ -1,4 +1,4 @@
-import { transcriptPayload } from "../../shared/transcriptInput";
+import { decodeScript, transcriptPayload } from "../../shared/transcriptInput";
 import {
   Fragment,
   type ChangeEvent,
@@ -2068,8 +2068,9 @@ export const ScriptPanel = memo(function ScriptPanel({
       setNotice("");
       const format = /\.(srt|vtt)$/i.exec(file.name)?.[1]?.toLowerCase();
       void file
-        .text()
-        .then(async (text) => {
+        .bytes()
+        .then(async (bytes) => {
+          const text = decodeScript(bytes);
           const imported = await api(
             `/projects/${projectId}/transcripts/${format ? "subtitles" : "import"}`,
             TranscriptImportedSchema,

@@ -6,6 +6,7 @@ import {
 } from "../src/server/captions/subtitles";
 import { SUBTITLE_LIMITS } from "../src/shared/captions";
 import { WordSchema } from "../src/shared/project";
+import { decodeScript } from "../src/shared/transcriptInput";
 
 const refusal = (run: () => unknown) => {
   try {
@@ -31,6 +32,23 @@ test("an SRT with styling, CRLF and cues out of order reads as plain timed lines
   expect(formatSubtitles(cues, "srt")).toBe(
     "1\n00:00:01,500 --> 00:00:03,000\nFirst line wraps here\n\n2\n00:00:04,000 --> 00:00:05,250\nSecond & last\n",
   );
+});
+
+test("a subtitle file keeps its accents and curly quotes in every encoding Windows programs save", () => {
+  const line = "Don\u2019t skip the caf\u00e9";
+  const srt = `1\r\n00:00:01,000 --> 00:00:02,000\r\n${line}\r\n`;
+  const utf16 = Buffer.from(`\ufeff${srt}`, "utf16le");
+  const windows = Buffer.from(srt.replace("\u2019", "\x92"), "latin1");
+  for (const bytes of [
+    Buffer.from(srt),
+    Buffer.from(`\ufeff${srt}`),
+    utf16,
+    Buffer.from(utf16).swap16(),
+    windows,
+  ])
+    expect(parseSubtitles(decodeScript(bytes), "srt")).toEqual([
+      { start: 1, end: 2, text: line },
+    ]);
 });
 
 test("WebVTT notes, styles, identifiers, cue settings and voice tags are read the way players read them", () => {
