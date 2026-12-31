@@ -33,6 +33,7 @@ import {
   emptyTimelineSettings,
   isAudioKind,
 } from "../../shared/timeline/schema";
+import { retimeKeyframes } from "../../shared/timeline/keyframes";
 import { secondsOf } from "../../shared/timeline/piece";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
@@ -1114,6 +1115,43 @@ export async function captionsChange(
 }
 
 /**
+ * Where a time in captions `from` falls once they are laid out as `to`: as far from the nearest
+ * word start, or end of the captions, that both have, and still between the same two of them.
+ */
+function followWords(from: Captions, to: Captions) {
+  const starts = ({ groups }: Captions) => {
+    const times = new Map<string, number[]>();
+    for (const { words } of groups)
+      for (const { id, start } of words)
+        times.set(id, [...(times.get(id) ?? []), start]);
+    return times;
+  };
+  const after = starts(to);
+  const end = ({ groups }: Captions) => groups.at(-1)?.end ?? 0;
+  const anchors = [
+    { was: 0, now: 0 },
+    ...[...starts(from)]
+      .flatMap(([id, times]) =>
+        times.flatMap((was, index) => {
+          const now = after.get(id)?.[index];
+          return now === undefined ? [] : [{ was, now }];
+        }),
+      )
+      .sort((a, b) => a.was - b.was),
+    { was: end(from), now: end(to) },
+  ];
+  return (time: number) => {
+    const at = anchors.findIndex(({ was }) => was > time);
+    const next = anchors.at(at)!;
+    const last = anchors.at(at - 1)!;
+    if (at < 1) return next.now + time - next.was;
+    return time - last.was <= next.was - time
+      ? Math.min(last.now + time - last.was, next.now)
+      : Math.max(next.now + time - next.was, last.now);
+  };
+}
+
+/**
  * A transcript's placed captions laid out where its words play in `timeline`: the clips move to
  * hold the lines from their first frame, and the files get the new lines. `files` is empty when
  * the captions already show this layout. Returns null when no captions of this transcript are
@@ -1132,6 +1170,7 @@ export async function followCaptions(
     layout: settings,
     corrections,
     before,
+    previous = timeline,
     replaced,
     rewrite = false,
     keepStylesheets = false,
@@ -1142,6 +1181,8 @@ export async function followCaptions(
     corrections?: ReadonlyMap<string, string>;
     /** Clip ids before the edit these captions follow; a captions piece with a new id is its split. */
     before?: ReadonlySet<string>;
+    /** The timeline before the edit these captions follow, which may have moved their keyframes. */
+    previous?: Timeline;
     /**
      * The words a re-import replaced. Their ids name other words now, so the corrections and
      * transforms kept by those ids go; `cleared` counts the words that had any.
@@ -1274,14 +1315,30 @@ export async function followCaptions(
     if (split.has(clip.id)) return [];
     const span = spans.get(clip.id);
     if (!span || !placement) return [clip];
+    const mediaStart = canonicalSeconds(
+      toSeconds(span.start - placement.startFrame, fps),
+    );
+    const was = previous.clips.find(({ id }) => id === clip.id);
+    const piece = kept.find(({ clipId }) => clipId === clip.id)!;
+    const follow =
+      clip.keyframes &&
+      was?.mediaStart === clip.mediaStart &&
+      Bun.deepEquals(was.keyframes, clip.keyframes) &&
+      followWords(piece.captions, captions);
     return [
       {
         ...clip,
         start: span.start,
         duration: span.end - span.start,
-        mediaStart: canonicalSeconds(
-          toSeconds(span.start - placement.startFrame, fps),
-        ),
+        mediaStart,
+        ...(follow && {
+          keyframes: retimeKeyframes(clip.keyframes, (frame) =>
+            toFrames(
+              follow(piece.offset + toSeconds(frame, fps)) - mediaStart,
+              fps,
+            ),
+          ),
+        }),
       },
     ];
   });
@@ -1576,6 +1633,7 @@ export async function followEdit(
       parsed.html,
       {
         before: scripted ? script?.before : undefined,
+        previous: parsed.timeline,
         keepStylesheets,
       },
     );
