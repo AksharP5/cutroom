@@ -67,6 +67,7 @@ import type { MediaFacts } from "./probe";
 import { oneLine, wellFormed } from "./text";
 import { storedTimeline } from "../timeline/composition";
 import { tied } from "../tied";
+import { pooled } from "../pooled";
 import {
   RANDOM_NAME,
   ownerMark,
@@ -184,43 +185,88 @@ function freeName(taken: Set<string>, stem: string, extension: string) {
   return name;
 }
 
-/**
- * Copies each file once into `folder`, keeping its name unless another file took it. Clips in
- * `rendered` play from a render or WAV in the package, so their originals stay where they are.
- */
+/** Rewrap the original encoded pictures so Resolve can read frame zero of a delayed MOV or MP4. */
+async function copyPicture(
+  path: string,
+  target: string,
+  start: number,
+  signal?: AbortSignal,
+) {
+  const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
+  if (!ffmpeg) throw new Error("FFmpeg is needed to copy the picture.");
+  const child = Bun.spawn(
+    tied([
+      ffmpeg,
+      ...["-v", "error", "-nostdin", ...localMediaInputOptions],
+      ...["-copyts", "-itsoffset", String(-start), "-i", path],
+      ...["-map", "0:V:0", "-c:v", "copy", "-avoid_negative_ts", "disabled"],
+      "-n",
+      target,
+    ]),
+    { signal, stdout: "ignore", stderr: "pipe" },
+  );
+  const [error, code] = await Promise.all([
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  signal?.throwIfAborted();
+  if (code !== 0)
+    throw new Error(
+      `The picture of ${basename(path)} could not be copied: ${error.trim()}`,
+    );
+}
+
+/** Keep one copy per source, even when the same take supplies both sides of a split edit. */
 async function copyMedia(
   folder: string,
   media: Map<string, ClipMedia>,
-  rendered: ReadonlySet<string>,
+  clips: readonly Clip[],
+  options: Parameters<typeof exportResolve>[1],
 ) {
-  await mkdir(folder);
-  const copies = new Map<string, Promise<string>>();
+  const files = new Map<string, { target: string; copyFrom?: number }>();
   const taken = new Set<string>();
-  const copy = (path: string) => {
-    let copied = copies.get(path);
-    if (copied) return copied;
-    const extension = extname(path);
-    const stem = safeName(basename(path, extension), "Media");
-    const target = join(folder, freeName(taken, stem, extension));
-    copied = copyFile(
+  for (const { id, kind } of clips) {
+    const entry = media.get(id);
+    if (!entry) continue;
+    const lead =
+      kind === "video" && entry.kind === "file"
+        ? entry.facts.video?.lead
+        : undefined;
+    const copyFrom = lead && "copyFrom" in lead ? lead.copyFrom : undefined;
+    if (!options.copyMedia && !copyFrom) continue;
+    const path = entry.kind === "file" ? entry.facts.path : entry.path;
+    let copy = files.get(path);
+    if (!copy) {
+      const extension = extname(path);
+      const stem = safeName(basename(path, extension), "Media");
+      copy = {
+        target: join(folder, freeName(taken, stem, extension)),
+      };
+      files.set(path, copy);
+    }
+    if (copyFrom) copy.copyFrom = copyFrom;
+    if (entry.kind === "still") entry.path = copy.target;
+    else
+      entry.facts = {
+        ...entry.facts,
+        path: copy.target,
+        audio: copyFrom ? null : entry.facts.audio,
+      };
+  }
+  if (!files.size) return [];
+  options.onStage?.("Copying media");
+  await mkdir(folder);
+  await pooled([...files], async ([path, { target, copyFrom }]) => {
+    options.signal?.throwIfAborted();
+    if (copyFrom) return copyPicture(path, target, copyFrom, options.signal);
+    await copyFile(
       path,
       target,
       constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
-    ).then(() => target);
-    copies.set(path, copied);
-    return copied;
-  };
-  await Promise.all(
-    [...media].map(async ([id, entry]) => {
-      if (rendered.has(id)) return;
-      if (entry.kind === "still")
-        media.set(id, { kind: "still", path: await copy(entry.path) });
-      else
-        media.set(id, {
-          ...entry,
-          facts: { ...entry.facts, path: await copy(entry.facts.path) },
-        });
-    }),
+    );
+  });
+  return [...files].flatMap(([path, copy]) =>
+    copy.copyFrom ? [basename(path)] : [],
   );
 }
 
@@ -246,11 +292,14 @@ function soundCopies(
 ) {
   const files = new Map<string, SoundCopy>();
   for (const clip of clips) {
-    if (!clip.hasAudio || !clip.enabled || clip.audioMuted) continue;
+    if (!clip.hasAudio) continue;
     const entry = media.get(clip.id);
     if (entry?.kind !== "file") continue;
     const { audio, path, video, duration } = entry.facts;
-    if (!audio || !needsWav(audio)) continue;
+    if (!audio) continue;
+    // The recording clock keeps sound before a late picture, even on a split edit.
+    if (!video?.lead && (!clip.enabled || clip.audioMuted || !needsWav(audio)))
+      continue;
     const copy = files.get(path) ?? { ...audio };
     // The camera can outlast the mic. Cover every cut in the shared WAV
     // without adding silence for unused footage at the end of a long take.
@@ -272,7 +321,7 @@ function soundCopies(
 
 /**
  * Gives Resolve stereo WAVs for mono sound and decodes AAC on Linux, where Resolve plays it silent.
- * The WAV keeps the original's timing, and pictures still link the original files.
+ * The WAV keeps the recording's timing independently of its picture.
  */
 async function prepareSound(
   folder: string,
@@ -711,17 +760,16 @@ async function writePackage(
     options.onStage,
   );
   options.signal?.throwIfAborted();
-  if (options.copyMedia) {
-    options.onStage?.("Copying media");
-    await copyMedia(
-      join(folder, "Media"),
-      media,
-      new Set([
-        ...ramped,
-        ...layers.flatMap(({ clips }) => clips.map(({ id }) => id)),
-      ]),
-    );
-  }
+  const renderedIds = new Set([
+    ...ramped,
+    ...layers.flatMap(({ clips }) => clips.map(({ id }) => id)),
+  ]);
+  const copiedPictures = await copyMedia(
+    join(folder, "Media"),
+    media,
+    source.timeline.clips.filter((clip) => !renderedIds.has(clip.id)),
+    options,
+  );
   options.signal?.throwIfAborted();
   const { fps } = source.timeline;
   const replaced = new Map<string, Clip>();
@@ -899,7 +947,12 @@ async function writePackage(
     ...offline.map((path) => `${path} is offline, so its clips are left out.`),
     ...(decoded.length
       ? [
-          `Sound from ${decoded.join(", ")} uses WAV copies in the Sound folder. Keep it with the timeline. Video clips still link to their original picture.`,
+          `Sound from ${decoded.join(", ")} uses WAV copies in the Sound folder. Keep it with the timeline.`,
+        ]
+      : []),
+    ...(copiedPictures.length
+      ? [
+          `To keep the first frame of ${copiedPictures.join(", ")}, Cutroom copied the picture into the Media folder without re-encoding it. Keep this folder with the timeline.`,
         ]
       : []),
     ...(source.timeline.look
@@ -970,7 +1023,9 @@ async function writePackage(
       `Timeline: ${source.size.width} x ${source.size.height} at ${describeRate(fps)} fps, ${formatTimecode(source.timeline.duration, fps)} long.`,
       options.copyMedia
         ? "Media: copied into the Media folder beside the timeline."
-        : "Media: linked where it is in the project.",
+        : copiedPictures.length
+          ? "Media: linked originals and timing-corrected pictures in the Media folder."
+          : "Media: linked where it is in the project.",
       ...(importer.notes.length
         ? ["", "Grades:", ...importer.notes.map((note) => `- ${note}`)]
         : []),

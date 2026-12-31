@@ -22,6 +22,8 @@ export interface MediaFacts {
     height: number;
     /** The source's constant-rate grid or the actual timestamps of variable-rate pictures. */
     pictures: PictureIndex;
+    /** Resolve counts a late picture's lead on the original. Reordered MP4 frames need a copy starting at zero. */
+    lead?: { frames: number } | { copyFrom: number };
     /** Actual picture timestamps depart from the reported frame cadence. */
     variableFrameRate?: boolean;
     /** Frames before the first one, from the file's timecode; Resolve numbers source frames from it. */
@@ -46,6 +48,8 @@ const ProbeSchema = z.object({
       z.object({
         codec_type: z.string().optional(),
         codec_name: z.string().optional(),
+        start_time: z.string().optional(),
+        has_b_frames: z.number().optional(),
         r_frame_rate: z.string().optional(),
         width: z.number().optional(),
         height: z.number().optional(),
@@ -90,7 +94,7 @@ export async function probeMedia(
       ffprobe,
       ...["-v", "error", ...localMediaInputOptions],
       "-show_entries",
-      "stream=codec_type,codec_name,r_frame_rate,width,height,channels,sample_rate:stream_disposition=attached_pic:stream_tags=timecode:format=format_name,start_time,duration:format_tags=timecode",
+      "stream=codec_type,codec_name,start_time,has_b_frames,r_frame_rate,width,height,channels,sample_rate:stream_disposition=attached_pic:stream_tags=timecode:format=format_name,start_time,duration:format_tags=timecode",
       ...["-of", "json", path],
     ],
     { stdout: "pipe", stderr: "ignore" },
@@ -110,6 +114,18 @@ export async function probeMedia(
   const sound = stream === undefined ? undefined : tracks[stream];
   const start = Number(format.start_time);
   const rate = parseRate(picture?.r_frame_rate);
+  const fromZero = playsFromZero(format.format_name);
+  const first = Number(picture?.start_time);
+  const frames =
+    rate && fromZero ? Math.round((first * rate.num) / rate.den) : 0;
+  // Resolve shows black until the first MP4 presentation timestamp but then
+  // counts pictures from the decode timestamp, skipping the opening B-frame delay.
+  const lead =
+    frames > 0
+      ? picture?.has_b_frames && format.format_name?.split(",").includes("mp4")
+        ? { copyFrom: first }
+        : { frames }
+      : undefined;
   const indexed =
     picture && rate ? await sourcePictures(path, { projectDir }) : null;
   // The preview prefers packet timestamps when the reported average rate differs. Resolve needs
@@ -145,6 +161,7 @@ export async function probeMedia(
             width: picture.width,
             height: picture.height,
             pictures,
+            lead,
             variableFrameRate,
             timecode: (timecode && timecodeFrames(timecode, rate)) || 0,
           }
@@ -156,10 +173,7 @@ export async function probeMedia(
             sampleRate: sound.sample_rate,
             codec: sound.codec_name ?? "",
             stream: tracks.length > 1 ? stream : undefined,
-            ffmpegOffset:
-              start > 0 && playsFromZero(format.format_name)
-                ? start
-                : undefined,
+            ffmpegOffset: start > 0 && fromZero ? start : undefined,
           }
         : null,
     duration: format.duration ?? 0,
