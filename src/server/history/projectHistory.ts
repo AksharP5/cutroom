@@ -28,6 +28,7 @@ import {
   sep,
 } from "node:path";
 import {
+  atomicTempPrefix,
   isAtomicTempPath,
   replaceFileAtomically,
 } from "@hyperframes/core/atomic-file";
@@ -1709,7 +1710,7 @@ class Engine {
             );
           // A write cut off before its rename leaves its temp file beside the path.
           const absolute = join(this.root, path);
-          const temp = `${basename(absolute)}.hf`;
+          const temp = atomicTempPrefix(basename(absolute));
           const folder = dirname(absolute);
           for (const name of (existsSync(folder)
             ? readdirSync(folder)
