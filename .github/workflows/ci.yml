@@ -153,6 +153,8 @@ jobs:
           chmod +x ffmpeg ffprobe
           ./ffmpeg -version | head -1
           echo "$PWD" >> "$GITHUB_PATH"
+          # This static build crashes on every MPEG-TS file when it loads the runner's charset modules.
+          echo "GCONV_PATH=/nonexistent" >> "$GITHUB_ENV"
       # The runner image already ships Chromium's system libraries, so skip --with-deps and its apt-get.
       # The download barely uses the processor, so jobs that open the app build it meanwhile.
       - name: Install Chromium and build the app
