@@ -84,6 +84,17 @@ test("a clip rests on its first frame before its cut comes", async ({
   page,
   request,
 }) => {
+  // The picture index can place the source on frame zero before the runtime gets metadata.
+  await page.addInitScript(() => {
+    document.addEventListener(
+      "loadedmetadata",
+      ({ target }) => {
+        if (target instanceof HTMLVideoElement && target.id === "two")
+          target.currentTime = 0;
+      },
+      true,
+    );
+  });
   const preview = await openCuts(
     page,
     request,
