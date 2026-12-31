@@ -2976,6 +2976,26 @@ test("captions trimmed to end with the last word stay that short through edits a
   }
 });
 
+test("changing frame rate keeps the chosen end of the last caption", async () => {
+  const f = await handEditedCaptions((html) => html);
+  try {
+    await f.edit({ type: "trim", clipId: f.clipId, edge: "end", to: 255 });
+    for (const num of [24, 60]) {
+      await f.edit({
+        type: "setFormat",
+        width: 1080,
+        height: 1920,
+        fps: { num, den: 1 },
+      });
+      const view = await f.read();
+      expect(view.cues.at(-1)?.end).toBe(8.5);
+      expect(view.stale).toBe(false);
+    }
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 test("captions trimmed after the last word show a word the footage now ends in, and keep their fade", async () => {
   const f = await handEditedCaptions((html) => html);
   try {
