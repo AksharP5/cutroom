@@ -142,6 +142,11 @@ export function adjustmentCapture(index: typeof spanIndex) {
      * made or resized, so clips move into it a frame later.
      */
     drawn: boolean;
+    /**
+     * The frame in which its clips moved back, while its last picture still covers them. Chromium
+     * shows a video a frame after it moves, so without the cover the page would show through.
+     */
+    leaving?: CSSNumberish | null;
   };
   const scenes = new Map<HTMLElement, Scene>();
   /** Canvases without clips, kept for the next look that needs as many of the same size. */
@@ -417,7 +422,9 @@ export function adjustmentCapture(index: typeof spanIndex) {
     return items;
   };
 
-  const detach = ({ bands, capture }: Scene) => {
+  const detach = (scene: Scene) => {
+    const { bands, capture } = scene;
+    delete scene.leaving;
     for (const band of bands) {
       if (band.value !== undefined)
         win.__hf?.colorGrading?.setGrading(band.source.id, null);
@@ -593,6 +600,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
 
   /** Moves the clips under each look into the scene, and shows it. */
   function show(scene: Scene, looks: Looks) {
+    delete scene.leaving;
     attach(scene, looks);
     const { root, bands, moved } = scene;
     const children = [...root.children].filter(
@@ -675,8 +683,21 @@ export function adjustmentCapture(index: typeof spanIndex) {
       preparedOwner = pipelineRoot;
       wanted = select(active);
     }
+    const covers =
+      !required && !suspended && !bypassed && win.__player?.isPlaying();
     for (const [root, scene] of scenes)
       if (!wanted.has(root)) {
+        if (covers && root !== pipelineRoot) {
+          // Looks can be asked for twice in one frame.
+          const frame = document.timeline.currentTime;
+          if (scene.leaving === undefined) {
+            empty(scene);
+            scene.capture.remove();
+            scene.looks = new Map();
+            scene.leaving = frame;
+          }
+          if (scene.leaving === frame) continue;
+        }
         restore(scene);
         scenes.delete(root);
         spare.set(root, scene);
