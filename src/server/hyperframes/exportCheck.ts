@@ -1,4 +1,6 @@
-import { lstat } from "node:fs/promises";
+import { lstat, mkdtempDisposable, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
 import type { RenderStats } from "./renders";
 import { diagnostics } from "./renderFailure";
 import { sameRender } from "./renders";
@@ -142,8 +144,14 @@ export async function checkExport(
   await unchanged();
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg) throw new Error("FFmpeg is needed to check the export.");
+  // Check the published file's identity at its real path, but give FFmpeg a literal name.
+  await using folder = path.includes("%")
+    ? await mkdtempDisposable(join(tmpdir(), "cutroom-check-"))
+    : null;
+  const input = folder ? join(folder.path, `video${extname(path)}`) : path;
+  if (folder) await symlink(path, input);
   const raw = await runFfprobe(
-    path,
+    input,
     ["-show_entries", "stream=width,height", ...mediaStreamsArgs],
     signal,
   );
@@ -163,7 +171,7 @@ export async function checkExport(
     throw new Error("Could not read the exported video stream.");
   const audioStart =
     sound &&
-    (await firstSoundTime((args) => runFfprobe(path, args, signal), raw));
+    (await firstSoundTime((args) => runFfprobe(input, args, signal), raw));
   const child = Bun.spawn(
     [
       ffmpeg,
@@ -179,7 +187,7 @@ export async function checkExport(
       "1",
       ...localMediaInputOptions,
       "-i",
-      path,
+      input,
       "-map",
       "0:V:0",
       "-vf",

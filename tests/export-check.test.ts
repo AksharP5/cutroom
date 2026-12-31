@@ -12,7 +12,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-readback-"));
     try {
-      const path = join(root, "short.mp4");
+      const path = join(root, "100% [final].mp4");
       const picture =
         "color=white:s=320x240:r=30:d=1,drawbox=color=black:t=fill:enable='between(n,3,4)'";
       await Bun.$`ffmpeg -v error -f lavfi -i ${picture} -itsoffset 0.125 -f lavfi -i anullsrc=r=48000:cl=stereo:d=0.85 -c:v libx264 -c:a aac ${path}`;
