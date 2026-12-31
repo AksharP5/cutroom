@@ -288,7 +288,7 @@ const MediaRow = memo(function MediaRow({
       path,
       seconds: probed?.duration ?? audioDuration ?? STILL_SECONDS,
       start: probed?.start,
-      codec: probed?.codec,
+      browserPlays: probed?.browserPlays,
       hasAudio: kind === "audio" || info?.channels !== undefined,
       format: mediaFormat(probed, changed),
     };

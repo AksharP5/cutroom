@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { browsersCannotDecode } from "@hyperframes/studio-server/media-codec-map";
 import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { matchProjectRate } from "../../shared/projectFormat";
@@ -135,6 +136,11 @@ export async function writeMediaProbe(directory: string, header: string) {
       proxyOffset: Math.max(0, formatStart) - secondsOf(zero),
       matchFps: matchProjectRate(reportedFps),
       codec: video.codec_name ?? "unknown",
+      browserPlays: !browsersCannotDecode(
+        video.codec_name ?? "unknown",
+        video.pix_fmt,
+        probe.format.format_name,
+      ),
       alpha: transparent(video),
       hdr: ["smpte2084", "arib-std-b67"].includes(video.color_transfer ?? ""),
     },

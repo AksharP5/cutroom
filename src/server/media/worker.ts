@@ -376,6 +376,9 @@ try {
           pictures.packets.map(({ pts }) => Number(pts - startTicks) * tick),
         ),
       ];
+      const sound = av.find(
+        ({ codec_type }) => codec_type === "audio",
+      )?.codec_name;
       const { sampleOffsets, ...plan } = cutPieces(times, 1 / video.fps);
       const samples = new Float64Array(sampleOffsets.length + times.length);
       samples.set(sampleOffsets);
@@ -389,9 +392,11 @@ try {
               ?.time_base,
             start,
             ffmpegStart,
+            // MPEG-TS wraps each AAC packet in a header MP4 cannot hold, so it is not copied as AAC.
             audio:
-              av.find(({ codec_type }) => codec_type === "audio")?.codec_name ??
-              null,
+              sound && format?.format_name === "mpegts"
+                ? `${sound}_ts`
+                : (sound ?? null),
             ...plan,
           }),
         ),

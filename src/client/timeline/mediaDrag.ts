@@ -41,8 +41,8 @@ export interface MediaDrag {
   seconds: number;
   /** Seconds into the file where that part begins. */
   start?: number;
-  /** The probed video codec, if already known when opening the Source viewer. */
-  codec?: string;
+  /** Whether the browser plays the video file itself, if already known when opening the Source viewer. */
+  browserPlays?: boolean;
   hasAudio: boolean;
   format?: MediaFormat;
   /** A Library item, which the server copies into the project as it lands. */

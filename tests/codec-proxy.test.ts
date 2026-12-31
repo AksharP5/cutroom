@@ -43,12 +43,12 @@ const tools = !!Bun.which("ffmpeg") && !!Bun.which("ffprobe");
 async function numbered(
   path: string,
   codec: "prores" | "h264",
-  { seconds = 2, size = "1280x720", start = 0 } = {},
+  { seconds = 2, size = "1280x720", start = 0, pixels = "yuv420p" } = {},
 ) {
   const encoder =
     codec === "prores"
       ? ["-c:v", "prores_ks", "-profile:v", "1"]
-      : ["-c:v", "libx264", "-preset", "ultrafast"];
+      : ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", pixels];
   const sound =
     path.endsWith(".mkv") || codec === "h264"
       ? ["-c:a", "aac"]
@@ -222,7 +222,7 @@ test.skipIf(!tools)(
 );
 
 test.skipIf(!tools)(
-  "a video the browser cannot decode gets an H.264 editing proxy with every frame at its source time, tagged as Chrome draws the source; one it decodes gets none",
+  "a video the browser cannot decode gets an H.264 editing proxy with every frame at its source time, tagged as Chrome draws the source; one it plays gets none",
   async () => {
     const fixture = await projectFixture();
     // CI has no GPU; the same recipe encodes with libx264.
@@ -283,7 +283,22 @@ test.skipIf(!tools)(
       expect(original.numbers).toEqual(original.numbers.map((_, at) => at));
       expect(await frames(proxy)).toEqual(original);
 
-      // HyperFrames plays H.264 itself, so nothing is made for it.
+      // A browser plays H.264 only in the containers and pixel format it knows.
+      await numbered(join(project.path, "avchd.m2ts"), "h264");
+      await numbered(join(project.path, "sony.mp4"), "h264", {
+        pixels: "yuv422p10le",
+      });
+      for (const path of ["avchd.m2ts", "sony.mp4"]) {
+        const made = await ready(proxyOf(path));
+        expect([made.status, made.ok || (await made.text())]).toEqual([
+          200,
+          true,
+        ]);
+        const copy = join(fixture.directory, `${path}.mp4`);
+        await writeFile(copy, Buffer.from(await made.arrayBuffer()));
+        expect((await frames(copy)).numbers).toEqual(original.numbers);
+      }
+      // The browser plays this one itself, so nothing is made for it.
       expect((await ready(proxyOf("screen.mp4"))).status).toBe(422);
     } finally {
       await routes.dispose();

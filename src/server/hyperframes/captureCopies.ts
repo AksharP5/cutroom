@@ -1,5 +1,5 @@
 import type { Project } from "../../shared/project";
-import { MediaInfoSchema, needsVideoProxy } from "../../shared/media";
+import { MediaInfoSchema } from "../../shared/media";
 import type { MediaService } from "../media/service";
 import { scrubWidth } from "../media/settings";
 
@@ -72,7 +72,7 @@ export async function captureCopies(
           !video ||
           video.alpha ||
           video.hdr ||
-          needsVideoProxy(video.codec) ||
+          !video.browserPlays ||
           scrubWidth(video) < width
         )
           return null;
