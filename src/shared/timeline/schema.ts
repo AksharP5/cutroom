@@ -376,7 +376,7 @@ export const VersionSchema = z.object({
     .nonnegative()
     .optional()
     .describe(
-      "In point in source seconds. Defaults to the clip's In for its own file, otherwise zero",
+      "In point in source seconds. Defaults to the current In for the same file, the first picture for a different video or zero for new audio",
     ),
 });
 /**

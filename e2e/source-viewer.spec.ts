@@ -746,6 +746,34 @@ test("timeline edit keys immediately edit and reveal Timeline while Source is sh
   }
 });
 
+test("Add as version in Media starts a linked take at its first picture without an In mark", async ({
+  page,
+  request,
+}) => {
+  const { project, read, file } = await open(page, request);
+  await exec("ffmpeg", [
+    ...[
+      "-v",
+      "error",
+      "-itsoffset",
+      "0.5",
+      "-i",
+      join(project.path, "talk.mp4"),
+    ],
+    ...["-c", "copy", join(project.path, "late.mp4")],
+  ]);
+  await page.reload();
+  await page.locator('[data-clip="picture"]').click();
+  await (await file("late.mp4")).click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Add as version of/ }).click();
+  await expect
+    .poll(async () => (await read()).clips)
+    .toMatchObject([
+      { src: "late.mp4", mediaStart: 0.5 },
+      { src: "late.mp4", mediaStart: 0.5 },
+    ]);
+});
+
 test("source marks survive reload and project switches without entering undo history", async ({
   page,
   request,

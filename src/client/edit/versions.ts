@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { mediaKind, sourceUrl } from "../../shared/media";
+import { mediaKind, sourceUrl, VideoRangeSchema } from "../../shared/media";
 import { clipName } from "../../shared/timeline/labels";
 import type { Clip } from "../../shared/timeline/schema";
 import { frameTime } from "../../shared/timeline/time";
@@ -71,6 +71,10 @@ export function addClipVersion(
   ]);
 }
 
+const SourceInfoSchema = SourceViewSchema.safeExtend({
+  videoRange: VideoRangeSchema.optional(),
+});
+
 export async function addMediaVersion(
   projectId: string,
   clip: Clip,
@@ -80,7 +84,7 @@ export async function addMediaVersion(
   try {
     const marks = await api(
       `/projects/${encodeURIComponent(projectId)}/source-marks?path=${encodeURIComponent(path)}`,
-      SourceViewSchema,
+      SourceInfoSchema,
     );
     if (!stillOpen(composition)) return;
     const state = useTimeline.getState();
@@ -90,7 +94,10 @@ export async function addMediaVersion(
       kind &&
       versionMediaTarget(state, kind)?.id === clip.id
     )
-      addClipVersion(clip, { path, start: marks.in ?? 0 });
+      addClipVersion(clip, {
+        path,
+        start: marks.in ?? marks.videoRange?.in ?? 0,
+      });
   } catch (error) {
     showToast(error instanceof Error ? error.message : String(error));
   }

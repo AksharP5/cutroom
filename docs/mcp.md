@@ -863,7 +863,7 @@ For several takes on one thing, such as "give me 5 different animations for this
 
 A scene clip keeps its id. A title or text clip becomes a scene clip in its place, and the reply's `clipId` names it. An image clip takes image files.
 
-For footage, music or voiceover, give versions of the clip's own kind with an optional `sourceIn`, the In in source seconds, which defaults to the clip's current In for its own file and 0 for another: `{ "name": "Wide", "src": "cam-b.mp4", "sourceIn": 0.5 }`. The clip keeps its timing, speed, effects and look. Send versions for a linked picture and sound to the picture. Reads give each media version's `sourceIn` and `fits`; a version too short for the clip stays listed with a warning, and an offline one reads `offline: true`.
+For footage, music or voiceover, give versions of the clip's own kind with an optional `sourceIn`, the In in source seconds, which defaults to the current In for the same file, the first picture for a different video or zero for new audio. For example, `{ "name": "Wide", "src": "cam-b.mp4", "sourceIn": 0.5 }`. The clip keeps its timing, speed, effects and look. Send versions for a linked picture and sound to the picture. Reads give each media version's `sourceIn` and `fits`; a version too short for the clip stays listed with a warning, and an offline one reads `offline: true`.
 
 `clip_versions_list` returns the timeline `revision`, the `active` index and each version's `index`, `name` and `src`. Pass that revision as `expectedRevision` to `clip_versions_set`, `clip_version_show` or `clip_version_keep` to refuse a choice after another edit. If the revision changed, list the versions again and find the intended take by name.
 
