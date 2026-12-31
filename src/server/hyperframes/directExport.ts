@@ -25,6 +25,7 @@ import {
   rangeAudioProgress,
 } from "./rangeAudio.ts";
 import type { RenderProgress } from "@hyperframes/engine/render-host";
+import { videoHasAlpha } from "@hyperframes/parsers/media-alpha";
 import { ExportStageError } from "./renderFailure.ts";
 import { pooled } from "../pooled.ts";
 import { projectSourcePath } from "../projects/path.ts";
@@ -301,8 +302,11 @@ export async function prepareDirectExport(
     if (
       cutout
         ? !metadata.hasAlpha || metadata.videoCodec !== "prores"
-        : metadata.hasAlpha ||
-          ["vp8", "vp9", "prores"].includes(metadata.videoCodec)
+        : videoHasAlpha(
+            metadata.videoCodec,
+            metadata.hasAlpha,
+            metadata.alphaPlaneDecoded,
+          )
     )
       return { reason: `${src} needs alpha compositing` };
     const toneMap = isHdrColorSpace(metadata.colorSpace)
