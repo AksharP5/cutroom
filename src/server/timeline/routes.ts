@@ -1760,6 +1760,36 @@ export function createTimelineRoutes(
 
   const api = new Hono();
   api.use("/projects/:id/*", projectMutationGuard(reviews));
+  const inspectorRows = (
+    { clipEdits = [], timeline }: Pick<TimelineView, "timeline" | "clipEdits">,
+    clipIds?: string[],
+  ) => {
+    if (!clipEdits.length) return [];
+    const selected = clipIds && new Set(clipIds);
+    const order = new Map(
+      timeline.clips
+        .toSorted((a, b) => a.start - b.start)
+        .map((clip, index) => [clip.id, { clip, index }]),
+    );
+    const rows: InspectorChange[] = ledgerChanges(clipEdits, selected).map(
+      ({ members, ...row }) => {
+        // The row reveals its earliest clip, or for a change at a frame, the first one from there.
+        const clips = members
+          .flatMap(({ clipId }) =>
+            clipId === null ? [] : (order.get(clipId) ?? []),
+          )
+          .toSorted((a, b) => a.index - b.index)
+          .map(({ clip }) => clip);
+        const revealClipId = (
+          clips.find(
+            (clip) => row.frame === undefined || clip.start >= row.frame,
+          ) ?? clips[0]
+        )?.id;
+        return { ...row, revealClipId };
+      },
+    );
+    return rows;
+  };
   const timelineSnapshot = (
     project: Project,
     composition: string,
@@ -1818,11 +1848,20 @@ export function createTimelineRoutes(
               .map((track) => track && Number(track)),
           })
         : null;
+    const inspect =
+      !read && query.clipEdits !== "1" ? c.req.queries("inspect") : undefined;
     const snapshot = await timelineSnapshot(project, composition, {
-      details: query.clipEdits === "1",
+      details: !!inspect || query.clipEdits === "1",
       cutWords: !read,
     });
     if (snapshot.error !== undefined) return c.json(snapshot, 422);
+    if (inspect) {
+      const { clipEdits, ...view } = snapshot;
+      return revalidatedJson(c, {
+        ...view,
+        inspector: inspectorRows(snapshot, inspect),
+      });
+    }
     // Clips with removed backgrounds use the bridge to combine the view with live matte status.
     if (read && !snapshot.timeline.clips.some((clip) => clip.background))
       return c.json({ result: readTimelineReply(snapshot, read) });
@@ -1940,35 +1979,12 @@ export function createTimelineRoutes(
       input.view === "overview" ? "human" : "all",
     );
     if (snapshot.error) return refused(c, snapshot.error);
-    const { clipEdits = [], timeline } = snapshot;
-    if (!clipEdits.length) return c.json({ rows: [] });
-    const selected =
-      input.view === "inspector" && input.clipIds
-        ? new Set(input.clipIds)
-        : undefined;
-    const order = new Map(
-      timeline.clips
-        .toSorted((a, b) => a.start - b.start)
-        .map((clip, index) => [clip.id, { clip, index }]),
-    );
-    const rows: InspectorChange[] = ledgerChanges(clipEdits, selected).map(
-      ({ members, ...row }) => {
-        // The row reveals its earliest clip, or for a change at a frame, the first one from there.
-        const clips = members
-          .flatMap(({ clipId }) =>
-            clipId === null ? [] : (order.get(clipId) ?? []),
-          )
-          .toSorted((a, b) => a.index - b.index)
-          .map(({ clip }) => clip);
-        const revealClipId = (
-          clips.find(
-            (clip) => row.frame === undefined || clip.start >= row.frame,
-          ) ?? clips[0]
-        )?.id;
-        return { ...row, revealClipId };
-      },
-    );
-    return c.json({ rows });
+    return c.json({
+      rows: inspectorRows(
+        snapshot,
+        input.view === "inspector" ? input.clipIds : undefined,
+      ),
+    });
   });
   // The code panel follows the selection to each clip's element in the composition's source.
   api.get("/projects/:id/timeline/sources", async (c) => {
