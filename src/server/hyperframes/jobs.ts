@@ -7,6 +7,7 @@ import {
   rm,
   rmdir,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
@@ -1276,10 +1277,16 @@ export function createRenderWorkers(configuration: {
         // owned folder on the destination's filesystem lets cancellation remove all of it, and the
         // finished file is linked into place without replacing anything that appeared meanwhile.
         staging = await createStaging(dirname(outputPath));
-        // FFmpeg refuses some names with a "%", so only the finished file has it.
+        // A % anywhere in the path can turn FFmpeg's working files into a sequence.
+        // Keep them on the destination drive even when its folder needs a plain name.
+        let directory = staging;
+        if (staging.includes("%")) {
+          directory = join(scratch, "delivery");
+          await symlink(staging, directory, "junction");
+        }
         const rendered = join(
-          staging,
-          basename(outputPath).replaceAll("%", ""),
+          directory,
+          basename(outputPath).replaceAll("%", "_"),
         );
         if (isCancelling()) return;
         const config: Omit<RenderRequestOptions, "engineConfig"> = {

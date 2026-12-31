@@ -266,6 +266,8 @@ for (const range of [null, { start: 30, end: 60 }])
 
 test("a finished export moves into place and leaves no scratch beside it, even under a name FFmpeg refuses", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-export-done-"));
+  const directory = join(root, "100% [done]");
+  await mkdir(directory);
   const workerPath = join(root, "worker.mjs");
   await writeFile(
     workerPath,
@@ -285,17 +287,18 @@ test("a finished export moves into place and leaves no scratch beside it, even u
         quality: "standard",
         jobId: "test",
       },
-      { filename: "My cut, 100% [final].mp4", directory: root, range: null },
+      { filename: "My cut, 100% [final].mp4", directory, range: null },
     );
     await until(() => state.status !== "rendering");
     expect(state.status).toBe("complete");
     expect(state.sizeBytes).toBe(5);
     expect(state.stage).toBe("Finished");
-    expect(await readFile(join(root, "My cut, 100% [final].mp4"), "utf8")).toBe(
-      "video",
-    );
+    expect(
+      await readFile(join(directory, "My cut, 100% [final].mp4"), "utf8"),
+    ).toBe("video");
+    expect(await readdir(directory)).toEqual(["My cut, 100% [final].mp4"]);
     expect((await readdir(root)).sort()).toEqual([
-      "My cut, 100% [final].mp4",
+      "100% [done]",
       "internal.meta.json",
       "scratch",
       "worker.mjs",
