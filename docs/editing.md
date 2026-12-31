@@ -81,7 +81,7 @@ You can open a finished MP4, MOV or WebM while Cutroom checks the saved file. Th
 
 The dialog looks over the timeline while you choose settings. **Things to check on screen** lists text that runs past the edge of the frame, text on top of other text, and stretches with no picture, within the range you export. Click a time to go there. Nothing stops you exporting, because a pause on black can be on purpose.
 
-Click a **Possible flash** time to move the playhead there in the exported timeline. Cutroom looks for one frame that differs sharply from two similar neighbours. It can flag intentional flashes and miss a stray frame between different shots. A warning or an incomplete check leaves the saved file alone.
+Click a **Possible flash** time to move the playhead there in the exported timeline. Cutroom looks for one frame that differs sharply from two similar neighbours, in the whole picture or in its top, bottom, left or right half. It can flag intentional flashes and miss a stray frame between different shots. A warning or an incomplete check leaves the saved file alone.
 
 **Stop** ends the render and removes its partial file. If it fails, the dialog shows why and keeps your settings.
 
