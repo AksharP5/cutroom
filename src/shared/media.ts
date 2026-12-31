@@ -137,11 +137,18 @@ const importedAs = new Map([
   ["wma", "flac"],
 ]);
 
-/** The name a file is imported under. */
+/**
+ * The name a file is imported under. `#`, `%` and `?` mean something else in an address, and
+ * FFmpeg refuses some names with a `%`, so the copy goes without them.
+ */
 export function importedName(name: string) {
   const dot = name.lastIndexOf(".") + 1;
-  const extension = importedAs.get(name.slice(dot).toLowerCase());
-  return extension ? name.slice(0, dot) + extension : name;
+  const extension = name.slice(dot);
+  const stem = name.slice(0, dot).replace(/[#%?]/g, "");
+  return (
+    (stem === "." && dot > 1 ? "media." : stem) +
+    (importedAs.get(extension.toLowerCase()) ?? extension)
+  );
 }
 
 export const importable = (name: string) => !!mediaKind(importedName(name));
