@@ -116,6 +116,63 @@ async function ready(request: () => Promise<Response> | Response) {
 }
 
 test.skipIf(!tools)(
+  "a see-through copy of an untagged HD clip keeps its colours, detail and soft edges",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "see-through-copy-"));
+    const run = (...args: string[]) => {
+      const { exitCode, stdout, stderr } = Bun.spawnSync(args);
+      if (exitCode !== 0) throw new Error(stderr.toString());
+      return stdout;
+    };
+    // The picture as BT.709 numbers, which untagged HD footage means.
+    const pixels = (path: string, decoder: string[]) =>
+      run(
+        ...["ffmpeg", "-v", "error", ...decoder, "-i", path],
+        ...["-vf", "select=eq(n\\,20),format=yuva420p", "-frames:v", "1"],
+        ...["-f", "rawvideo", "-"],
+      );
+    try {
+      const source = join(directory, "overlay.mov");
+      run(
+        ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i"],
+        "mandelbrot=s=1280x720:r=30,scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le",
+        ...["-f", "lavfi", "-i"],
+        "gradients=s=1280x720:r=30:speed=0.02:c0=black:c1=white,format=gray10le",
+        ...["-filter_complex"],
+        "[0][1]alphamerge,format=yuva444p10le,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown",
+        ...["-t", "1", "-c:v", "prores_ks", "-profile:v", "4", source],
+      );
+      const copy = await resolveProxy(directory, source, "vp8");
+      expect(
+        run(
+          ...["ffprobe", "-v", "error", "-of", "csv=p=0", "-show_entries"],
+          ...["stream=color_space,color_transfer,color_primaries", copy],
+        )
+          .toString()
+          .trim(),
+      ).toBe("bt709,bt709,bt709");
+      const before = pixels(source, []);
+      const after = pixels(copy, ["-c:v", "libvpx"]);
+      const luma = 1280 * 720;
+      const planes = {
+        brightness: [0, luma],
+        colour: [luma, luma * 1.5],
+        transparency: [luma * 1.5, luma * 2.5],
+      };
+      for (const [name, [from, to]] of Object.entries(planes)) {
+        let off = 0;
+        for (let at = from!; at < to!; at++)
+          off += Math.abs(before[at]! - after[at]!);
+        expect(off / (to! - from!), name).toBeLessThan(1);
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!tools)(
   "the Source Viewer can read a warm alpha proxy while the cache is over budget",
   async () => {
     const fixture = await projectFixture();

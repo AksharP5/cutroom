@@ -1,3 +1,4 @@
+// Modified by Cutroom to salt a copy's ETag with its variant's recipe.
 import { resolve } from "node:path";
 import { formatPreviewProxyBox, type PreviewProxyBox } from "@hyperframes/core";
 import { injectTagsAtHeadStart } from "@hyperframes/core/compiler/html-document";
@@ -12,7 +13,7 @@ import {
   type ProjectMediaScan,
   type MediaCodecProbeCache,
 } from "./mediaCodecMap.js";
-import { resolveProxy, PROXY_PARAMS_VERSION } from "./proxyTranscoder.js";
+import { resolveProxy, proxyRecipe, PROXY_PARAMS_VERSION } from "./proxyTranscoder.js";
 
 /**
  * Transparent-media-proxy wiring shared by `routes/preview.ts`
@@ -81,7 +82,7 @@ export function resolvePreviewMediaCodecProbeCache(
  */
 export function proxyEtagSalt(raw: string | undefined, box?: PreviewProxyBox): string {
   if (raw === undefined) return "";
-  return `:proxy:${raw}:${PROXY_PARAMS_VERSION}${box ? `:${formatPreviewProxyBox(box)}` : ""}`;
+  return `:proxy:${proxyRecipe(raw)}:${PROXY_PARAMS_VERSION}${box ? `:${formatPreviewProxyBox(box)}` : ""}`;
 }
 
 /**
