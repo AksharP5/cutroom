@@ -39,6 +39,51 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test("Source and timeline playback select the exported sound even across range requests", async () => {
+  const project = await store.create({ name: "Two microphones" });
+  const file = join(project.path, "two.mp4");
+  execFileSync("ffmpeg", [
+    ...["-v", "error", "-i", join(root, "media.mp4")],
+    ...["-f", "lavfi", "-i", "sine=frequency=870:duration=2"],
+    ...["-map", "0:v", "-map", "0:a", "-map", "1:a", "-t", "2"],
+    ...["-c:v", "copy", "-c:a", "aac", "-disposition:a:0", "0"],
+    ...["-disposition:a:1", "default", file],
+  ]);
+  const original = await readFile(file);
+  const url = `/api/projects/${project.id}/preview/two.mp4`;
+  const tracks = (input: Buffer) =>
+    execFileSync(
+      "ffprobe",
+      [
+        ...["-v", "error", "-select_streams", "a"],
+        ...[
+          "-show_entries",
+          "stream_disposition=default",
+          "-of",
+          "csv=p=0",
+          "-",
+        ],
+      ],
+      { input, encoding: "utf8" },
+    ).trim();
+  expect(tracks(original)).toBe("0\n1");
+  const first = Math.floor(original.length / 2);
+  const range = async (destination: string, bytes: string) => {
+    const response = await app.request(url, {
+      headers: { "Sec-Fetch-Dest": destination, Range: `bytes=${bytes}` },
+    });
+    expect(response.status).toBe(206);
+    return Buffer.from(await response.arrayBuffer());
+  };
+  for (const destination of ["audio", "video"]) {
+    const start = await range(destination, `0-${first - 1}`);
+    const end = await range(destination, `${first}-`);
+    expect(tracks(Buffer.concat([start, end]))).toBe("1\n0");
+  }
+  expect(await range("empty", "0-")).toEqual(original);
+  expect(await readFile(file)).toEqual(original);
+});
+
 type Clip = Record<string, string | number | null>;
 const sound = (id: string, start: number, duration: number, more: Clip = {}) =>
   element("audio", { id, start, duration, "media-start": start, ...more });

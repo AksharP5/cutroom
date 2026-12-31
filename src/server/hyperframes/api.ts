@@ -233,6 +233,7 @@ import { prepareRampPreview, rampSliceResponse } from "./rampPreview";
 import { mixSceneSound } from "./sceneSound";
 import {
   SOUND_PARAM,
+  playbackSound,
   previewSound,
   soundPreview,
   soundResponse,
@@ -745,6 +746,20 @@ export function createHyperframesApi(
   };
   api.use("/projects/:id/preview", inertDocument);
   api.use("/projects/:id/preview/*", inertDocument);
+  api.use("/projects/:id/preview/*", async (c, next) => {
+    await next();
+    const destination = c.req.header("Sec-Fetch-Dest");
+    if (
+      (destination !== "video" && destination !== "audio") ||
+      !c.res.ok ||
+      c.req.query("hf-proxy") !== undefined
+    )
+      return;
+    const file = requestSubPath(c.req.url, "projects/:id/preview");
+    if (!file || !/\.(?:mp4|mov|m4v|m4a)$/i.test(file)) return;
+    const path = await projectPath(await store.get(c.req.param("id")), file);
+    c.res = await playbackSound(path, c.res);
+  });
   // Upstream signs the project, then compiles. A body compiled from files that changed in
   // between must not carry the older signature's ETag: after an undo back to that version,
   // a browser revalidating with it would get a 304 and keep showing the newer picture.
