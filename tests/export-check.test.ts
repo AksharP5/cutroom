@@ -71,6 +71,47 @@ test.skipIf(!Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg"))(
+  "a frame left between two different shots is a flash, and a stepped animation is not",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cutroom-between-"));
+    try {
+      const flashes = async (name: string, ...tops: [string, string][]) => {
+        const path = join(root, name);
+        const picture = [
+          "color=gray:s=180x320:r=30:d=1.5",
+          ...tops.map(
+            ([color, when]) =>
+              `drawbox=h=ih/2:color=${color}:t=fill:enable='${when}'`,
+          ),
+        ].join(",");
+        await Bun.$`ffmpeg -v error -f lavfi -i ${picture} -c:v libx264 -crf 10 ${path}`;
+        const checks = await checkExport(
+          path,
+          { start: 0, end: 45 },
+          await stat(path),
+          new AbortController().signal,
+        );
+        return checks.status === "complete" && checks.flashes;
+      };
+      expect(
+        await flashes("cut.mp4", ["black", "gte(n,20)"], ["white", "eq(n,20)"]),
+      ).toEqual([20]);
+      expect(
+        await flashes(
+          "steps.mp4",
+          ["black", "gte(n,20)"],
+          ["white", "eq(n,20)"],
+          ["gray", "gte(n,26)"],
+          ["white", "eq(n,26)"],
+        ),
+      ).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
   "a deleted export reports that the file is no longer available",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-deleted-"));

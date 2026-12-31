@@ -45,14 +45,21 @@ function differences(a: Uint8Array, b: Uint8Array) {
   ];
 }
 
+/**
+ * Finds single frames that stand out: one that differs from two similar
+ * neighbours, or one alone between two shots that are otherwise still.
+ */
 async function scan(stream: ReadableStream<Uint8Array>, start: number) {
   let left = new Uint8Array(pixels);
   let middle = new Uint8Array(pixels);
   let right = new Uint8Array(pixels);
   let filled = 0;
   let frames = 0;
+  let earlier: number[] = [];
   let previous: number[] = [];
+  let between: { jump: number; before: number }[] = [];
   const flashes: number[] = [];
+  const shots: { frame: number; jump: number }[] = [];
   for await (const chunk of stream) {
     for (let pos = 0; pos < chunk.length;) {
       const n = Math.min(pixels - filled, chunk.length - pos);
@@ -64,6 +71,14 @@ async function scan(stream: ReadableStream<Uint8Array>, start: number) {
       const jumps = adjacent.map((jump, part) =>
         Math.min(previous[part] ?? 0, jump),
       );
+      const shot = Math.max(
+        0,
+        ...between.map(({ jump, before }, part) =>
+          Math.max(before, adjacent[part]!) <= jump / 8 ? jump : 0,
+        ),
+      );
+      if (shot) shots.push({ frame: start + frames - 2, jump: shot });
+      between = [];
       if (frames >= 2 && jumps.some((jump) => jump >= 12)) {
         const apart = differences(left, right);
         // A split screen can flash in one half alone.
@@ -73,14 +88,39 @@ async function scan(stream: ReadableStream<Uint8Array>, start: number) {
           )
         )
           flashes.push(start + frames - 1);
+        else if (frames >= 3)
+          between = jumps.map((jump, part) => ({
+            before: earlier[part]!,
+            // Halfway through one movement, the two changes add up instead.
+            jump:
+              jump >= 12 &&
+              apart[part]! <= 0.7 * (previous[part]! + adjacent[part]!)
+                ? jump
+                : 0,
+          }));
       }
       [left, middle, right] = [middle, right, left];
+      earlier = previous;
       previous = adjacent;
       filled = 0;
       frames++;
     }
   }
-  return { frames, flashes, filled };
+  // An animation that moves in steps looks the same, but repeats within half a second.
+  const alone = shots.filter(
+    ({ frame, jump }) =>
+      jump >= 24 &&
+      !shots.some(
+        (other) => other.frame !== frame && Math.abs(other.frame - frame) <= 15,
+      ),
+  );
+  return {
+    frames,
+    flashes: [...flashes, ...alone.map(({ frame }) => frame)].sort(
+      (a, b) => a - b,
+    ),
+    filled,
+  };
 }
 
 export async function checkExport(
