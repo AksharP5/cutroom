@@ -794,8 +794,9 @@ const MARGIN = 2;
 
 // Normalize every input before concat. Older FFmpeg versions use the first input's
 // matrix for a scale after concat, even when later inputs carry different tags.
+// Without full chroma, changing BT.601 to BT.709 rounds greys towards magenta.
 const deliveryMatrix =
-  "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd";
+  "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int";
 const deliveryFormat = "format=yuv420p";
 // The probe treats near-square pixels as square. Concat compares the exact ratios.
 const deliveryTags =
@@ -1863,7 +1864,7 @@ async function encodePartAttempt(
         // 4:2:0 cannot be cut at an odd pixel, so the chroma is kept whole until the frame is.
         ...(whole && !even
           ? [
-              `scale=${target.width}:${target.height}:out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd`,
+              `scale=${target.width}:${target.height}:out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int`,
               "format=yuv444p",
             ]
           : [

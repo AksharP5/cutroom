@@ -13,6 +13,7 @@ type SdrSource = Pick<
   | "videoCodec"
   | "colorSpace"
   | "colorRange"
+  | "pixelFormat"
   | "hasAlpha"
   | "alphaPlaneDecoded"
 >;
@@ -109,20 +110,29 @@ export function chromeSdrColourFilters(
     transfers.has(transfer);
   if ((drawnAsIs && output === "rgb") || !convertible)
     return taggedMatrix ? [] : [`setparams=colorspace=${matrix}`];
-  const range = metadata.colorRange === "pc" ? "pc" : "tv";
+  const full = metadata.colorRange === "pc";
   const sourceTransfer = srgbTransfers.has(transfer) ? "srgb" : transfer;
-  // Browsers decode a JPEG as full-range BT.601, regardless of the source's matrix.
-  const destination =
-    output === "jpeg"
-      ? "space=smpte170m:primaries=bt709:trc=srgb:range=pc"
-      : "space=bt709:primaries=bt709:trc=srgb:range=tv";
-  const colorspace = `colorspace=ispace=${matrix}:iprimaries=${primary}:itrc=${sourceTransfer}:irange=${range}:${destination}`;
-  if (output === "rgb") return atEvenSize(metadata, colorspace);
+  const colorspace = `colorspace=ispace=${matrix}:iprimaries=${primary}:itrc=${sourceTransfer}`;
+  // A yuvj format always means full range. The colorspace filter would keep it on the limited
+  // picture it makes, and the next filter would squeeze the range a second time.
+  const limited =
+    full && metadata.pixelFormat?.startsWith("yuvj")
+      ? metadata.pixelFormat.replace("yuvj", "yuv")
+      : undefined;
+  if (output === "rgb")
+    return [
+      ...(limited ? ["scale=out_range=tv", `format=${limited}`] : []),
+      ...atEvenSize(
+        metadata,
+        `${colorspace}:irange=${full && !limited ? "pc" : "tv"}:space=bt709:primaries=bt709:trc=srgb:range=tv`,
+      ),
+    ];
   return [
     // FFmpeg 7 can negotiate full-range JPEG pixels at the preceding scale.
     // Keep limited-range input limited until colorspace expands it.
-    ...(range === "tv" ? ["format=yuv420p"] : []),
-    colorspace,
+    ...(full ? [] : ["format=yuv420p"]),
+    // Browsers decode a JPEG as full-range BT.601, regardless of the source's matrix.
+    `${colorspace}:irange=${full ? "pc" : "tv"}:space=smpte170m:primaries=bt709:trc=srgb:range=pc`,
   ];
 }
 

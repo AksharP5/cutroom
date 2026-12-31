@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
+import { decode, project, WIDTH } from "./export-fixture";
 
 async function command(args: string[]) {
   const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
@@ -352,4 +353,69 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   90_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "greys export unchanged from full-range and BT.601 footage",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-greys-"));
+    const workers = createRenderWorkers({ scratchDir: `${root}-scratch` });
+    const greys = [0, 64, 128, 192, 255];
+    const fps = { num: 30, den: 1 };
+    try {
+      for (const { name, size, range, format } of [
+        { name: "webcam", size: "640x360", range: "pc", format: "yuvj420p" },
+        { name: "recording", size: "1280x720", range: "tv", format: "yuv420p" },
+      ]) {
+        await command([
+          "ffmpeg",
+          ...["-v", "error", "-nostdin", "-f", "lavfi", "-i"],
+          `${greys.map((grey, at) => `color=c=0x${grey.toString(16).padStart(2, "0").repeat(3)}:s=128x360:r=30:d=1,format=gbrp[g${at}]`).join(";")};${greys.map((_, at) => `[g${at}]`).join("")}hstack=inputs=${greys.length}`,
+          ...["-f", "lavfi", "-i", "anullsrc=d=1"],
+          "-vf",
+          `scale=${size}:flags=neighbor,scale=out_color_matrix=bt601:out_range=${range}:flags=accurate_rnd+full_chroma_int,format=${format}`,
+          ...["-c:v", "libx264", "-crf", "8", "-colorspace", "smpte170m"],
+          join(root, `${name}.mp4`),
+        ]);
+        await writeFile(
+          join(root, "index.html"),
+          project(fps, [
+            { src: `${name}.mp4`, start: 0, frames: 30, mediaStart: 0 },
+          ]).replace(/^<audio id="bed".*$/m, ""),
+        );
+        const filename = `${name}-export.mp4`;
+        const outputPath = join(root, filename);
+        const state = workers.start(
+          {
+            project: { id: name, dir: root },
+            outputPath,
+            format: "mp4",
+            fps,
+            quality: "high",
+            jobId: name,
+          },
+          { filename, directory: root, range: null },
+        );
+        const deadline = Date.now() + 30_000;
+        while (state.status === "rendering" && Date.now() < deadline)
+          await Bun.sleep(25);
+        expect(state.error).toBeUndefined();
+        expect(state.renderer).toBe("direct");
+        const frame = await decode(outputPath);
+        for (const [at, grey] of greys.entries()) {
+          const pixel = (180 * WIDTH + at * 128 + 64) * 3;
+          const drawn = [...frame.subarray(pixel, pixel + 3)];
+          expect(
+            Math.max(...drawn.map((value) => Math.abs(value - grey))),
+            `${name} drew ${drawn} for ${grey}`,
+          ).toBeLessThanOrEqual(2);
+        }
+      }
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-scratch`, { recursive: true, force: true });
+    }
+  },
+  60_000,
 );
