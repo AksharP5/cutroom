@@ -433,3 +433,27 @@ test("last edited uses the newest composition or document mtime, not registry ac
     await f.close();
   }
 });
+
+test("a cutroom.json written with a wrong value says where it is", async () => {
+  const f = await projectFixture();
+  try {
+    const p = await f.store.create({ name: "Hand written" });
+    const path = join(p.path, "cutroom.json");
+    const document = await f.store.document(p);
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...document,
+        timelines: {
+          "index.html": { ...emptyTimelineSettings(), range: null },
+        },
+      }),
+    );
+    await expect(f.store.document(p)).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining('timelines["index.html"].range'),
+    });
+  } finally {
+    await f.close();
+  }
+});
