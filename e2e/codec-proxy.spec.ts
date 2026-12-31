@@ -825,6 +825,74 @@ test("the temporary picture of a trimmed recording matches its first decoded fra
   expect(await shownFrame(page, 16)).toBe(17);
 });
 
+test("a recording over a see-through clip appears once its copy is made, though the page asked for it too soon", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "First opening", width: 640, height: 360, duration: 2 },
+      })
+    ).json(),
+  );
+  await makeHevcRecording(join(project.path, "take.mkv"), 2);
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i"],
+    "color=red@0.5:s=640x360:r=30:d=2,format=yuva420p",
+    ...["-c:v", "libvpx-vp9", join(project.path, "glow.webm")],
+  ]);
+  // The see-through clip leaves the frames it shares with the recording to the page.
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#111111}</style></head><body>
+      <main data-composition-id="main" data-width="640" data-height="360" data-duration="2" data-fps="30">
+        <video id="glow" muted src="glow.webm" data-start="0" data-duration="1" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%"></video>
+        <video id="take" muted src="take.mkv" data-start="0.5" data-duration="1.5" data-track-index="1" style="position:absolute;inset:0;width:100%;height:100%"></video>
+      </main></body></html>`,
+  );
+  let encoding = true;
+  const asked = Promise.withResolvers<void>();
+  await page.route(
+    (url) =>
+      url.pathname.includes("take.mkv") && url.searchParams.has("hf-proxy"),
+    (route) => {
+      asked.resolve();
+      return encoding
+        ? route.fulfill({
+            status: 202,
+            headers: {
+              "access-control-allow-origin": "*",
+              "cache-control": "no-store",
+              "retry-after": "0.25",
+            },
+          })
+        : route.continue();
+    },
+  );
+  await page.goto("/#project/" + project.id);
+  await asked.promise;
+  const take = page.frameLocator("iframe[data-live]").locator("#take");
+  await expect
+    .poll(() =>
+      take.evaluate(
+        (video: HTMLVideoElement) =>
+          (
+            window as Window & {
+              __cutroomParkedMedia?: ReadonlyMap<Element, unknown>;
+            }
+          ).__cutroomParkedMedia?.has(video) ?? false,
+      ),
+    )
+    .toBe(true);
+  // The page's next look for the copy comes while the recording is parked.
+  await page.waitForTimeout(500);
+  encoding = false;
+  await seekFrame(page, 24);
+  await expect(take).toHaveAttribute("src", /hf-proxy=h264/);
+  await expect.poll(() => shownFrame(page, 16)).toBe(9);
+});
+
 /** Four minutes, made once for both pipeline settings. */
 let longRecording: Promise<string> | undefined;
 const makeLongRecording = () =>
