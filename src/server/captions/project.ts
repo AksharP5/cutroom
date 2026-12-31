@@ -75,8 +75,10 @@ import {
   captionLayout,
   carryChange,
   groupWords,
+  handStylesheet,
   readCaptions,
   renderCaptions,
+  withStylesheet,
   wordsWhenBroken,
   writtenByCutroom,
 } from "./captions";
@@ -1028,6 +1030,8 @@ export async function captionsWrite(
   size: Size = placed.frame,
   /** The words `captions` were just laid out from. */
   laidOutFrom?: Transcript["words"],
+  /** The stylesheet someone gave the file, to keep instead of Cutroom's. */
+  stylesheet?: string,
 ): Promise<FileMutationInput> {
   const frame = { id: placed.frame.id, width: size.width, height: size.height };
   const ratio =
@@ -1044,13 +1048,16 @@ export async function captionsWrite(
         },
       }),
   };
-  const after = renderCaptions(written, frame, duration, page);
+  const rendered = renderCaptions(written, frame, duration, page);
+  const after =
+    stylesheet === undefined ? rendered : withStylesheet(rendered, stylesheet);
   remember(fileContentVersion(after), {
     captions: written,
     frame,
     fileDuration: duration,
   });
-  if (laidOutFrom) asLaidOut.set(written, laidOutFrom);
+  if (laidOutFrom && stylesheet === undefined)
+    asLaidOut.set(written, laidOutFrom);
   return {
     sourceFile: placed.file,
     absPath: await projectWritePath(project, placed.file),
@@ -1127,6 +1134,7 @@ export async function followCaptions(
     before,
     replaced,
     rewrite = false,
+    keepStylesheets = false,
   }: {
     style?: CaptionStyle;
     layout?: CaptionLayout;
@@ -1141,6 +1149,8 @@ export async function followCaptions(
     replaced?: Transcript["words"];
     /** Write the files again even when they show this layout, as hand-edited styling needs. */
     rewrite?: boolean;
+    /** Keep the stylesheets someone gave the files. */
+    keepStylesheets?: boolean;
   } = {},
 ): Promise<{
   timeline: Timeline;
@@ -1293,6 +1303,9 @@ export async function followCaptions(
             duration,
             frame,
             transcript.words,
+            keepStylesheets
+              ? handStylesheet(file.content, file, page)
+              : undefined,
           ),
         ),
       )
@@ -1380,8 +1393,9 @@ export async function followTranscript(
  * A Script edit's own captions, named in `script.captions`, follow regardless, merging pieces the
  * edit split from the clips `script.before` held.
  *
- * Captions someone changed by hand never follow: laying them out again would replace those
- * changes. `behind` names the files that showed their words where they play until this edit.
+ * Captions someone changed by hand never follow, as laying them out again would replace those
+ * changes, unless only their stylesheet changed, which they keep. `behind` names the files that
+ * showed their words where they play until this edit.
  *
  * An edit that gives the picture a new `size` lays every captions file out for it. Captions that
  * can't follow their words keep their lines, and `kept` names the files styled by hand, which
@@ -1507,15 +1521,23 @@ export async function followEdit(
       (size ? !playing.length : Bun.deepEquals(plays(parsed.timeline), playing))
     )
       continue;
-    if (
-      handEdits(
-        captions,
-        played,
-        parsed.timeline,
-        frameOf(parsed.timeline),
-        parsed.html,
-      ).length
-    ) {
+    const edited = handEdits(
+      captions,
+      played,
+      parsed.timeline,
+      frameOf(parsed.timeline),
+      parsed.html,
+    );
+    const keepStylesheets =
+      edited.length > 0 &&
+      !size &&
+      !edited.includes("lines") &&
+      captions.every(
+        (item) =>
+          writtenByCutroom(item.content, item, parsed.html) ||
+          handStylesheet(item.content, item, parsed.html) !== undefined,
+      );
+    if (edited.length && !keepStylesheets) {
       const inStep = (timeline: Timeline) =>
         showsWords(
           placedIn(timeline).filter(
@@ -1552,7 +1574,10 @@ export async function followEdit(
       { ...captionsFrame(parsed, result.timeline), ...size },
       captions,
       parsed.html,
-      { before: scripted ? script?.before : undefined },
+      {
+        before: scripted ? script?.before : undefined,
+        keepStylesheets,
+      },
     );
     if (!followed) continue;
     result.timeline = followed.timeline;

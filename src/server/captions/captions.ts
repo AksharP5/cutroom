@@ -473,6 +473,40 @@ export function writtenByCutroom(
   );
 }
 
+const STYLESHEET = /(?<=<style>\n)[^]*?(?=\n<\/style>\n)/;
+
+export const withStylesheet = (html: string, css: string) =>
+  html.replace(STYLESHEET, () => css);
+
+/**
+ * The stylesheet someone gave a captions file whose lines are still as Cutroom writes them, which
+ * new lines can take as it is. Undefined when Cutroom wrote the stylesheet, when more than it
+ * changed, or when it styles lines by number, as new lines number differently.
+ */
+export function handStylesheet(
+  source: string,
+  {
+    captions,
+    frame,
+    fileDuration,
+  }: NonNullable<ReturnType<typeof readCaptions>>,
+  page: string,
+) {
+  const css = STYLESHEET.exec(source)?.[0];
+  if (
+    !css ||
+    /-line-\d|:nth-/.test(css) ||
+    stylesheets(captions, frame, page).includes(css)
+  )
+    return;
+  const written = renderCaptions(captions, frame, fileDuration, page);
+  const ours = withStylesheet(written, css);
+  return source === ours ||
+    source === ours.replace(/ data-caption-layout="[^"]*"/, "")
+    ? css
+    : undefined;
+}
+
 /** The stylesheet of captions written before their lines ran one clock. */
 function wordAnimations(style: CaptionStyle, frame: CaptionsFrame) {
   const scope = `[data-composition-id="${frame.id}"]`;
