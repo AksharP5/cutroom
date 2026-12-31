@@ -75,6 +75,7 @@ import {
 } from "../../shared/timeline/tracks";
 import { readTimeline } from "../timeline/read";
 import {
+  CaptionTimingError,
   HOLD,
   LINE_HEIGHT,
   PAUSE,
@@ -132,21 +133,21 @@ function remember(version: string, read: ReturnType<typeof readCaptions>) {
   return read;
 }
 
-const readCaptionsAt = (version: string, content: string) =>
+const readCaptionsAt = (version: string, content: string, file: string) =>
   readBack.has(version)
     ? remember(version, readBack.get(version)!)
-    : remember(version, readCaptions(content));
+    : remember(version, readCaptions(content, file));
 
 /**
  * The captions clips in a composition: hosts marked as a captions track whose file Cutroom wrote.
- * Other scenes and files that cannot be read as captions are not captions, unless `strict`:
- * then a captions track whose file is missing or unreadable refuses, since it may be one of these.
+ * Strict reads refuse missing or unreadable files. A transcript read reports a bad word delay
+ * only when the file belongs to that transcript.
  */
 export async function placedCaptions(
   project: Project,
   sourceFile: string,
   source: string | ParsedComposition,
-  strict = false,
+  strict: boolean | "matching" = false,
   transcripts: readonly Transcript[] = [],
 ): Promise<PlacedCaptions[]> {
   if (typeof source === "string" && !/data-track-kind/i.test(source)) return [];
@@ -176,11 +177,18 @@ export async function placedCaptions(
       files.get(file) ?? (await readSource(project, file).catch(() => null));
     let read: ReturnType<typeof readCaptions> = null;
     try {
-      read = written && readCaptionsAt(written.version, written.content);
+      read = written && readCaptionsAt(written.version, written.content, file);
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
+      if (
+        error instanceof CaptionTimingError &&
+        strict &&
+        (strict === true ||
+          transcripts.some(({ id }) => id === error.transcriptId))
+      )
+        throw error;
     }
-    if (strict && !read)
+    if (strict === true && !read)
       throw new HttpError(
         409,
         `The captions file ${file} is missing or was changed outside Cutroom, so it cannot be read back. Undo that change, or remove its captions clip, then try again.`,
@@ -996,6 +1004,21 @@ export function captionsView(
   };
 }
 
+export async function transcriptPieces(
+  project: Project,
+  transcript: Transcript,
+  source: string | ParsedComposition,
+) {
+  const placed = await placedCaptions(
+    project,
+    transcript.sourceFile,
+    source,
+    "matching",
+    [transcript],
+  );
+  return placed.filter((item) => item.captions.transcriptId === transcript.id);
+}
+
 /** A transcript's captions as placed in its composition, or null when it has none. */
 export async function transcriptCaptions(
   project: Project,
@@ -1003,11 +1026,11 @@ export async function transcriptCaptions(
   parsed: ParsedComposition,
   range?: CaptionsRange,
 ) {
-  const [placed, ...pieces] = (
-    await placedCaptions(project, transcript.sourceFile, parsed, false, [
-      transcript,
-    ])
-  ).filter((item) => item.captions.transcriptId === transcript.id);
+  const [placed, ...pieces] = await transcriptPieces(
+    project,
+    transcript,
+    parsed,
+  );
   if (!placed) return null;
   return captionsView(
     [placed, ...pieces],
@@ -1625,7 +1648,7 @@ export async function followEdit(
         // A version that is not captions, or can't be read back, has no lines to lay out.
         const version = await readSource(project, file)
           .then(({ version, content }) => {
-            const read = readCaptionsAt(version, content);
+            const read = readCaptionsAt(version, content, file);
             return read && { ...item, file, version, content, ...read };
           })
           .catch(() => null);

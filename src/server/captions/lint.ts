@@ -5,6 +5,7 @@ import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { readTimeline } from "../timeline/read";
+import { CaptionTimingError } from "./captions";
 import { transcriptCaptions } from "./project";
 
 /** A warning for each transcript whose captions differ from what its timeline plays. */
@@ -27,7 +28,20 @@ export async function lintCaptions(
   const { clips, tracks } = parsed.timeline;
   const findings: HyperframeLintFinding[] = [];
   for (const transcript of own) {
-    const captions = await transcriptCaptions(project, transcript, parsed);
+    const captions = await transcriptCaptions(
+      project,
+      transcript,
+      parsed,
+    ).catch((error: unknown) => {
+      if (!(error instanceof CaptionTimingError)) throw error;
+      findings.push({
+        code: "caption_word_delay",
+        severity: "warning",
+        file,
+        message: error.message,
+      });
+      return null;
+    });
     if (!captions?.stale) continue;
     const at = clips.find(({ id }) => id === captions.clipId)?.track;
     // Captions on a track kept from following edits are meant to stay as they are.

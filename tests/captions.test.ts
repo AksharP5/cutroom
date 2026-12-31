@@ -24,6 +24,7 @@ import {
 import { createCaptionRoutes } from "../src/server/captions/routes";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { createLinter } from "../src/server/hyperframes/lint";
+import { lintCaptions } from "../src/server/captions/lint";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { createTranscriptService } from "../src/server/transcript/service";
 import { NearbyCaptionsSchema } from "../src/shared/captionLines";
@@ -2950,9 +2951,59 @@ test("a hand-timed word uses the active CSS delay, including milliseconds", asyn
     const changed = f.edited.replace("500ms !important", ".5s");
     const word = readCaptions(changed)!.captions.groups[0]!.words[1]!;
     expect(word.start).toBe(0);
-    expect(() =>
-      readCaptions(changed.replace(".5s; --a:0s;", ".5s; --a:0seconds;")),
-    ).toThrow("cannot be read back");
+  } finally {
+    await f.fixture.close();
+  }
+});
+
+test("a broken word delay identifies the file and word and prevents duplicate captions", async () => {
+  const f = await handEditedCaptions((html) =>
+    html.replace("--a:0.5s;", "--a:0.5sec;"),
+  );
+  try {
+    const base = `/projects/${f.project.id}`;
+    const page = await f.page();
+    const findings = await lintCaptions(
+      f.fixture.store,
+      f.project,
+      "index.html",
+    );
+    const warning = findings.find(({ code }) => code === "caption_word_delay");
+    expect(warning?.message).toContain("compositions/captions.html");
+    expect(warning?.message).toContain('"room" (w2)');
+    expect(warning?.message).toContain("--a");
+    for (const response of [
+      await f.fixture.request(
+        `${base}/captions?transcriptId=${f.transcriptId}`,
+      ),
+      await f.fixture.request(
+        `${base}/captions/${f.transcriptId}/export?format=srt`,
+      ),
+      await f.fixture.request(`${base}/captions`, "POST", {
+        action: "generate",
+        transcriptId: f.transcriptId,
+      }),
+    ]) {
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toBe(warning!.message);
+    }
+    expect(await f.page()).toBe(page);
+    expect(await f.captions()).toBe(f.edited);
+    const other = TranscriptSchema.parse(
+      await f.json("/transcripts/import", "POST", {
+        mediaPath: "bed.mp3",
+        words,
+      }),
+    );
+    await f.json("/captions", "POST", {
+      action: "generate",
+      transcriptId: other.id,
+    });
+    expect(
+      await f.json(`/captions/${other.id}/export?format=srt`),
+    ).toMatchObject({
+      text: expect.stringContaining("Make room"),
+    });
   } finally {
     await f.fixture.close();
   }

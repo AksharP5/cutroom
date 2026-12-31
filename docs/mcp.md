@@ -1008,6 +1008,8 @@ Captions follow edits:
 - `style`, `font`, `word`, `words` and `transform` keep hand edits, or refuse with 409 when the change would have to replace one. Correcting a name to fewer words than it was heard as lays the lines out again.
 - Regenerating rewrites the file and keeps word corrections, the style, the font and the clip's look. A captions file Cutroom cannot read back is refused rather than overwritten.
 
+If Cutroom can't read a word's inline `--a` delay, `project_lint` reports `caption_word_delay` with the file, word and word ID. `captions_list` with that transcript ID, `captions_edit` and `captions_export` report the same problem until you fix the delay. Other transcripts remain available.
+
 `captions_export` returns `{ format, filename, text }` for `format` `srt` or `vtt`: one cue per line, in the composition's seconds, from every piece of a split captions clip and clipped to each piece's edges. A line a split divides stays one cue while its pieces meet, and becomes one cue per part once they are moved apart.
 
 Import the entire recording in source seconds, including words left out of the edit. For a rough cut, use `transcripts_list` to read the word IDs and `transcript_edit` to cut or restore them. A partial import leaves those words out of Script until [local transcription](transcription.md) finds them. The import reply includes `wordCount`, `cutCount` and a `next` reminder.
