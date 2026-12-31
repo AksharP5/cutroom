@@ -7,6 +7,7 @@ import type { FootageColour } from "../../shared/pipeline";
 import type { Project } from "../../shared/project";
 import {
   FOOTAGE_PIXEL_LIMIT,
+  importedName,
   isWebAddress,
   localMediaPath,
   makesProxy,
@@ -157,7 +158,7 @@ async function probe(path: string): Promise<Probe | null> {
  * is missing or stalls and cannot say.
  */
 export async function mediaRefusal(path: string) {
-  const kind = mediaKind(path)?.kind;
+  const kind = mediaKind(importedName(path))?.kind;
   const ffprobe = findFfBinary("ffprobe", { configuredMustExist: true });
   if (kind === "image" || !ffprobe) return;
   const result = await probe(path).catch((error: unknown) => {

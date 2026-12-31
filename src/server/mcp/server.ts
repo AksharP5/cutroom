@@ -434,7 +434,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_import",
     {
       description:
-        "Import video, audio, or images by absolute path through the local stdio bridge. An external file can be hard linked on its first import. Reused media and files from other drives are copied. An iPhone .heic photo becomes a JPEG. Returns project-relative paths in assets/, and under `invalid` any file left out because it cannot be read, with the reason. Imported files stay in Media when you undo timeline edits. This reads outside the project and always asks in Cutroom.",
+        "Import video, audio, or images by absolute path through the local stdio bridge. An external file can be hard linked on its first import. Reused media and files from other drives are copied. An iPhone .heic photo becomes a JPEG, .aiff, .caf and .wma sound becomes FLAC, and .opus is named .ogg. Returns project-relative paths in assets/, and under `invalid` any file left out because it cannot be read, with the reason. Imported files stay in Media when you undo timeline edits. This reads outside the project and always asks in Cutroom.",
       inputSchema: { ...project, ...MediaImportSchema.shape },
       annotations: edit,
     },

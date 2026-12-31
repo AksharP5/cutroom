@@ -15,7 +15,7 @@ import {
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { HttpError } from "../shared/errors";
-import { isHeic, MediaImportResultSchema, mediaKind } from "../shared/media";
+import { importable, MediaImportResultSchema } from "../shared/media";
 import { protectedPath } from "../shared/sourcePaths";
 
 export const importSocketPath = (
@@ -70,8 +70,7 @@ export const sourceIdentity = (info: {
 export async function openImportSource(
   path: string,
   expected?: string,
-  accepts: (name: string) => boolean = (name) =>
-    mediaKind(name) !== undefined || isHeic(name),
+  accepts: (name: string) => boolean = importable,
 ) {
   const name = basename(path);
   if (

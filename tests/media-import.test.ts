@@ -203,6 +203,58 @@ test("broken recordings stay out of the project and say why, and the rest of the
   expect((await runtime.projects.history(project)).list()).toHaveLength(1);
 });
 
+test("AIFF sound becomes FLAC with the same samples and Opus keeps its data as Ogg, from a path or an upload", async () => {
+  const aiff = join(root, "whoosh.AIFF");
+  const opus = join(root, "voice.opus");
+  const broken = join(root, "cut off.aif");
+  for (const path of [aiff, opus])
+    expect(
+      Bun.spawnSync([
+        ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i"],
+        ...["sine=duration=1:sample_rate=48000", "-ac", "2", path],
+      ]).success,
+    ).toBe(true);
+  await writeFile(broken, (await readFile(aiff)).subarray(0, 10));
+  const samples = (path: string) =>
+    Bun.spawnSync([
+      ...["ffmpeg", "-v", "error", "-i", path],
+      ...["-f", "s16le", "pipe:1"],
+    ]).stdout;
+  const invalid = [{ name: "cut off.aif", reason: expect.any(String) }];
+  expect(await send([aiff, opus, broken])).toEqual({
+    files: ["assets/whoosh.flac", "assets/voice.ogg"],
+    invalid,
+  });
+
+  const form = new FormData();
+  for (const path of [aiff, opus, broken])
+    form.append("file", new File([await readFile(path)], basename(path)));
+  const body = await new Response(form).blob();
+  const uploaded = await runtime.app.request(
+    `${baseUrl}/api/projects/${project.id}/upload?dir=assets`,
+    {
+      method: "POST",
+      headers: {
+        Origin: baseUrl,
+        "Content-Type": body.type,
+        "Content-Length": String(body.size),
+      },
+      body,
+    },
+  );
+  expect(await uploaded.json()).toMatchObject({
+    files: ["assets/whoosh (2).flac", "assets/voice (2).ogg"],
+    invalid,
+  });
+
+  const original = samples(aiff);
+  expect(original.length).toBe(48_000 * 4);
+  for (const name of ["whoosh.flac", "whoosh (2).flac"])
+    expect(samples(assets(name)).equals(original)).toBe(true);
+  for (const name of ["voice.ogg", "voice (2).ogg"])
+    expect(await readFile(assets(name))).toEqual(await readFile(opus));
+});
+
 test("an iPhone photo becomes an upright JPEG with its own colour profile, from a path or an upload", async () => {
   const photo = await readFile(
     join(import.meta.dir, "fixtures/iphone-photo.heic"),
