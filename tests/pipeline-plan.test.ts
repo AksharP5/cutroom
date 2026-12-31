@@ -497,6 +497,31 @@ test("lookahead includes transition handles and keeps ownership outside its wind
   ).toEqual([{ frame: 145, id: "b-rest", fit: "cover" }]);
 });
 
+test("footage keeps its full opacity beneath a still that dissolves in over it", () => {
+  const html = edit(page(), [
+    { type: "remove", clipIds: ["b"], ripple: false },
+    {
+      type: "insert",
+      track: 0,
+      at: 90,
+      clip: { kind: "image", id: "still", src: "still.png", duration: 60 },
+    },
+    {
+      type: "setTransition",
+      from: "a",
+      to: "still",
+      transition: { kind: "dissolve", duration: 10, alignment: "center" },
+    },
+  ]);
+  const { timeline } = parseComposition(html, emptyTimelineSettings());
+  expect(
+    shownAt(timeline, drawable(html), 90)!.map(({ clip, opacity }) => [
+      clip.id,
+      opacity,
+    ]),
+  ).toEqual([["a", 1]]);
+});
+
 test("lookahead prepares the pipeline’s return after an unclassified clip", () => {
   const html = page();
   const plan = drawable(html);

@@ -271,7 +271,6 @@ function layerQuery(
         timeline.clips.find(
           (other) =>
             other.track === clip.track &&
-            other.kind === "video" &&
             (edge === "in"
               ? other.start + other.duration === clip.start &&
                 other.transitionOut
