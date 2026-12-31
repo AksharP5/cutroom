@@ -2764,6 +2764,9 @@ function installPreviewBridge(
     // The runtime waits for a play it asked of the stand-in to answer before asking again. The
     // element is paused, as a real one would report once that request ended.
     if (entry.asked && media.paused) media.dispatchEvent(new Event("pause"));
+    // The runtime gives up waiting for the copy of a file the browser cannot play while it is
+    // parked. The error it answers by asking for that copy came before then, or was ignored.
+    if (media.error) media.dispatchEvent(new Event("error"));
   };
   const nativePreload = Object.getOwnPropertyDescriptor(
     HTMLMediaElement.prototype,
