@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { numberedFilename } from "../../shared/filename";
 import type { HistoryEntry } from "../history/historyLog";
 import {
   FREEZE_EXPORT_DIR,
@@ -15,10 +16,11 @@ export const mediaRemoveLabel = (path: string) =>
 
 export function mediaTrashPath(source: string, copy: number) {
   const name = posix.basename(source);
+  const directory = isFreezeExport(source) ? exportTrash : MEDIA_TRASH;
+  if (copy === 1) return `${directory}/${name}`;
   const extension = posix.extname(name);
   const stem = name.slice(0, name.length - extension.length);
-  const directory = isFreezeExport(source) ? exportTrash : MEDIA_TRASH;
-  return `${directory}/${stem}${copy === 1 ? "" : ` ${copy}`}${extension}`;
+  return `${directory}/${numberedFilename(stem, extension, copy)}`;
 }
 
 /** Only a recorded Media Remove can match its own source to a trash path. */

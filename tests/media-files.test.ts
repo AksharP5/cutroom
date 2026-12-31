@@ -387,7 +387,13 @@ test("a rename refuses names that would lose or replace a file", async () => {
     400,
     "Keep the .mp4 extension. Renaming does not convert the file.",
   ]);
-  for (const name of ["../escape.mp4", "nested/clip.mp4", ".hidden.mp4", " "])
+  for (const name of [
+    "../escape.mp4",
+    "nested/clip.mp4",
+    ".hidden.mp4",
+    " ",
+    `${"音".repeat(84)}.mp4`,
+  ])
     expect((await refused({ path: "assets/my clip.mp4", name }))[0]).toBe(400);
   // Only media is renamed here; sources and protected files have their own routes.
   for (const path of ["index.html", "cutroom.json", "../outside.mp4"])
@@ -488,6 +494,24 @@ test("remove moves an unused file to the project trash and undo brings it back",
   ).toMatchObject({ trash: "trash/unused 2.mp3" });
   expect(await readFile(at("trash/unused.mp3"))).toEqual(audio);
   expect(await readFile(at("trash/unused 2.mp3"), "utf8")).toBe("second");
+});
+
+test("Remove leaves room for the copy number without splitting a character or replacing an earlier take", async () => {
+  const stem = "a".repeat(248);
+  const name = `${stem}e\u0301.mp4`;
+  const path = `assets/${name}`;
+  await mkdir(at("trash"));
+  await writeFile(at(path), VIDEO);
+  await writeFile(at(`trash/${name}`), "earlier");
+  await writeFile(at(`trash/${stem} 2.mp4`), "second");
+  await (await fixture.store.history(project)).checkpoint();
+
+  const response = await post("remove", { path });
+  const trash = `trash/${stem} 3.mp4`;
+  expect(await response.json()).toMatchObject({ trash });
+  expect(await readFile(at(trash))).toEqual(VIDEO);
+  expect(await readFile(at(`trash/${name}`), "utf8")).toBe("earlier");
+  expect(await readFile(at(`trash/${stem} 2.mp4`), "utf8")).toBe("second");
 });
 
 test("emptying the trash frees its files, and Undo goes on to the edits before it", async () => {
