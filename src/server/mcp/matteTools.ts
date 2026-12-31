@@ -40,7 +40,7 @@ export function registerMatteTools(
     "matte_cancel",
     {
       description:
-        "Stop a matte job by its id from matte_status. The frames already made are kept, so asking again makes only the rest. The clip keeps background.mode remove; set it to keep with setClip if the owner wanted the background back.",
+        "Stop queued or running background removal by job id from matte_status. An export that needs the stopped cutout fails. Finished frames are kept. The clip stays in Remove mode. Use setClip to keep its background, then turn Remove on again to resume.",
       inputSchema: { projectId, jobId: z.string().min(1).max(200) },
       annotations: {
         readOnlyHint: false,
