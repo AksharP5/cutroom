@@ -80,7 +80,18 @@ export async function loadPicture(
     image.src = source;
     await image.decode();
     signal.throwIfAborted();
-    return await createImageBitmap(image, options);
+    // An SVG without a width and height only becomes a bitmap at a size given here.
+    const { naturalWidth, naturalHeight } = image;
+    const resizeHeight = options?.resizeHeight ?? naturalHeight;
+    const resizeWidth = Math.max(
+      1,
+      Math.round((naturalWidth * resizeHeight) / naturalHeight),
+    );
+    return await createImageBitmap(image, {
+      ...options,
+      resizeWidth,
+      resizeHeight,
+    });
   } finally {
     URL.revokeObjectURL(source);
   }

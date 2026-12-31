@@ -10,6 +10,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHyperframesApi } from "../src/server/hyperframes/api";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { createRenderWorkers } from "../src/server/hyperframes/jobs";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { createMcpHttpHandler } from "../src/server/mcp/server";
 import { createReviewService } from "../src/server/projects/review";
@@ -155,6 +156,95 @@ test.skipIf(!browserExecutable())(
     }
   },
   15_000,
+);
+
+test.skipIf(!browserExecutable())(
+  "a graded SVG that names no size draws",
+  async () => {
+    const { default: puppeteer } = await import("puppeteer-core");
+    const browser = await puppeteer.launch({
+      executablePath: browserExecutable(),
+      headless: true,
+      args: ["--no-sandbox", "--mute-audio", "--enable-unsafe-swiftshader"],
+    });
+    try {
+      const page = await browser.newPage();
+      const logo = encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><rect width="16" height="9" fill="red"/></svg>',
+      );
+      await page.setContent(`<!doctype html>
+<main data-composition-id="main" data-no-timeline data-width="320" data-height="180" data-duration="1">
+  <img src="data:image/svg+xml,${logo}" style="width:320px;height:180px" data-color-grading='{"adjust":{"saturation":-1}}'>
+</main>`);
+      const runtime = new URL(
+        "hyperframe.runtime.iife.js",
+        import.meta.resolve("@hyperframes/producer"),
+      );
+      await page.addScriptTag({ path: fileURLToPath(runtime) });
+      await page.waitForSelector("[data-hf-color-grading-canvas]", {
+        visible: true,
+      });
+      const [red, green, blue, alpha] = await page.$eval(
+        "[data-hf-color-grading-canvas]",
+        (canvas) => {
+          const context = new OffscreenCanvas(1, 1).getContext("2d")!;
+          context.drawImage(canvas as HTMLCanvasElement, -160, -90);
+          return [...context.getImageData(0, 0, 1, 1).data];
+        },
+      );
+      expect(alpha).toBe(255);
+      expect(red).toBeGreaterThan(20);
+      expect([green, blue]).toEqual([red, red]);
+    } finally {
+      await browser.close();
+    }
+  },
+  15_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a graded logo keeps its transparency in a direct export",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "graded-logo-"));
+    const workers = createRenderWorkers({ scratchDir: `${root}-scratch` });
+    try {
+      await run([
+        ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i"],
+        "color=white@0.5:s=320x240,format=rgba",
+        ...["-frames:v", "1", join(root, "logo.png")],
+      ]);
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;background:#000}main{position:relative;width:100%;height:100%;overflow:hidden}</style></head><body><main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="1">
+<img id="logo" class="clip" src="logo.png" data-color-grading='{"adjust":{"saturation":-1}}' style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" data-start="0" data-duration="1" data-track-index="0">
+</main></body></html>`,
+      );
+      const outputPath = join(root, "out.mp4");
+      const state = workers.start(
+        {
+          project: { id: "logo", dir: root },
+          outputPath,
+          format: "mp4",
+          fps: { num: 30, den: 1 },
+          quality: "high",
+          jobId: "logo",
+        },
+        { filename: "out.mp4", directory: root, range: null },
+      );
+      const deadline = Date.now() + 30_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(25);
+      expect(state.error).toBeUndefined();
+      expect(state.renderer).toBe("direct");
+      const frame = await pixels(await Bun.file(outputPath).bytes(), 15);
+      expect(frame[(120 * WIDTH + 160) * 3]).toBeWithin(124, 132);
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-scratch`, { recursive: true, force: true });
+    }
+  },
+  40_000,
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(

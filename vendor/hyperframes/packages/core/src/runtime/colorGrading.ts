@@ -1,7 +1,8 @@
 import { createStillImageTracker, type StillImageTracker } from "./imageStillness";
 // Modified by Cutroom to skip media its footage pipeline parked, regrade one clip at a time, redraw a
 // playing video once per frame, read a captured video's opacity from the video, keep a playing video's
-// fade and motion on time between its own frames, and draw the source picture a frame capture supplies.
+// fade and motion on time between its own frames, draw the source picture a frame capture supplies, and
+// paint an SVG at the size it is shown before grading it.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
@@ -3504,16 +3505,47 @@ function drawsGated(): boolean {
   return typeof gate === "object" && gate !== null && Reflect.get(gate, "skip") === true;
 }
 
+const paintedSvgs = new WeakMap<HTMLImageElement, { canvas: HTMLCanvasElement; src: string }>();
+
+/** WebGL refuses an SVG that names no width and height, and would stretch a small one until it blurs. */
+function paintSvg(source: TexImageSource, shown: { width: number; height: number }) {
+  if (!isImageElement(source) || !/^data:image\/svg|\.svg(?:[?#]|$)/i.test(source.currentSrc))
+    return source;
+  const { naturalWidth, naturalHeight, currentSrc: src } = source;
+  const scale = Math.max(shown.width / naturalWidth, shown.height / naturalHeight);
+  const width = Math.ceil(naturalWidth * scale);
+  const height = Math.ceil(naturalHeight * scale);
+  const painted = paintedSvgs.get(source);
+  if (painted?.src === src && painted.canvas.width === width && painted.canvas.height === height)
+    return painted.canvas;
+  const canvas = source.ownerDocument.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return source;
+  context.drawImage(source, 0, 0, width, height);
+  paintedSvgs.set(source, { canvas, src });
+  return canvas;
+}
+
 function uploadSourceTexture(
   gl: WebGLRenderingContext,
   texture: WebGLTexture,
   source: TexImageSource,
+  shown: { width: number; height: number },
 ): void {
   if (drawsGated()) return;
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    paintSvg(source, shown),
+  );
 }
 
 function bindProgramTextures(
@@ -3717,7 +3749,7 @@ function renderGradedFrame(
   fitSharedCanvas(entry, layout);
   // Browser media elements are top-left oriented; WebGL texture coordinates
   // are bottom-left oriented unless the upload is flipped.
-  uploadSourceTexture(gl, program.texture, pixels);
+  uploadSourceTexture(gl, program.texture, pixels, layout);
   const hasAnimatedKuwahara = readAnimatedValue(entry.element, ANIMATED_KUWAHARA_PROPERTY) !== null;
   const prepared = prepareEffectTextures(entry, grading, layout, uv, {
     preserveKuwahara: hasAnimatedKuwahara,
@@ -3890,7 +3922,7 @@ function preparePreviewFrame(
     style.objectFit,
     style.objectPosition,
   );
-  uploadSourceTexture(renderer.gl, renderer.program.texture, pixels);
+  uploadSourceTexture(renderer.gl, renderer.program.texture, pixels, dimensions);
   return {
     dimensions,
     uv,
