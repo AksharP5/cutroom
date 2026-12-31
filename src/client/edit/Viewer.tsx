@@ -184,6 +184,45 @@ function nativeSoundMatches(before: Timeline, after: Timeline, from: number) {
   return sameValue(before.tracks.filter(mixed), after.tracks.filter(mixed));
 }
 
+/** How long a page can play an edit whose graphics it does not have yet, before its replacement. */
+const STALE_GRAPHICS_SECONDS = 2;
+/** How long Play lets the open page answer whether it can take an edit in place. */
+const UPDATE_PATIENCE_MS = 350;
+
+/** A saved timeline and the clips the canvas drew of it; the page draws the others. */
+type DrawnTimeline = { timeline: Timeline; drawn: readonly string[] };
+
+/** Whether an edit left alone every picture the page itself draws soon after `from`. */
+function pageGraphicsMatch(
+  before: DrawnTimeline,
+  after: DrawnTimeline,
+  from: number,
+) {
+  const { fps } = after.timeline;
+  const until = from + (STALE_GRAPHICS_SECONDS * fps.num) / fps.den;
+  const graphics = ({ timeline: { clips, tracks }, drawn }: DrawnTimeline) => {
+    const onCanvas = new Set(drawn);
+    const hidden = new Set(
+      tracks.filter(({ enabled }) => !enabled).map(({ index }) => index),
+    );
+    return clips
+      .filter(
+        (clip) =>
+          clip.enabled &&
+          !hidden.has(clip.track) &&
+          !isAudioKind(clip.kind) &&
+          clip.start < until &&
+          clip.start + clip.duration > from &&
+          !onCanvas.has(clip.id),
+      )
+      .toSorted((a, b) => a.id.localeCompare(b.id));
+  };
+  return (
+    sameValue(before.timeline.fps, fps) &&
+    sameValue(graphics(before), graphics(after))
+  );
+}
+
 /**
  * Warm one candidate over the last confirmed picture. Only a visible paint can
  * confirm its replacement; a failed or superseded candidate is retired.
@@ -206,7 +245,13 @@ export function Viewer({
   /** The composition to show: the project's root, or a sub-composition opened from it. */
   composition: string;
   /** The preview watcher owns invalidation, including edits from other tabs and disk. */
-  change: { revision: number; path: string; version: string | null };
+  change: {
+    revision: number;
+    path: string;
+    version: string | null;
+    /** The last change to a file other than the timeline's own, such as a stylesheet or captions. */
+    outsideTimeline: number;
+  };
   scriptRevision: ScriptRevision;
   zoom: Zoom;
   onZoom(zoom: Zoom): void;
@@ -796,6 +841,8 @@ export function Viewer({
   const refresh = useRef<ReturnType<
     typeof previewRefresh<typeof change>
   > | null>(null);
+  /** Settles once the open page has refused the latest edit, so only its replacement shows it whole. */
+  const refusal = useRef(Promise.withResolvers<void>());
   /** The composition each document shows, fixed when it is requested. */
   const shownComposition = useRef(composition);
   shownComposition.current = composition;
@@ -810,6 +857,8 @@ export function Viewer({
   /** Each root save's file version, by revision. */
   const rootVersions = useRef(new Map<number, string>());
   const seenChange = useRef(revision);
+  const latestChange = useRef(change);
+  latestChange.current = change;
   /** The variable overrides each document was requested with, as HyperFrames' query. */
   const documentVariables = useRef(new Map<number, string>());
   /** The clip whose versions each document carries, to switch them within a frame. */
@@ -935,6 +984,7 @@ export function Viewer({
     const closing = new AbortController();
     refresh.current = previewRefresh(
       async (change, isLatest) => {
+        refusal.current = Promise.withResolvers();
         await afterEditBurst(projectId, shownComposition.current);
         await editSaved();
         if (!pipeline.current?.loadedRevision)
@@ -1107,6 +1157,7 @@ export function Viewer({
               checking.current ??= attempt;
             }
           }
+          refusal.current.resolve();
           let pictureAndSoundChanged = false;
           if (
             preview &&
@@ -1423,6 +1474,8 @@ export function Viewer({
     preview: ReturnType<typeof connectPreview>;
     timeline: Timeline;
   } | null>(null);
+  /** The timelines open pages show, by root file. An edit outside the timeline forgets them. */
+  const drawnTimelines = useRef(new Map<string, DrawnTimeline>());
   const soundRead = useRef<{
     preview: ReturnType<typeof connectPreview>;
     revision: string;
@@ -1488,6 +1541,50 @@ export function Viewer({
     const done = join();
     joining.current = { preview, revision, done };
     return done;
+  };
+  /**
+   * Resolves once the open page can play an edit it does not have: the canvas draws the saved
+   * picture, the page can take the saved sounds, and its own graphics near the playhead have not
+   * changed. Its replacement then loads during playback. Stays pending when only the replacement
+   * will do.
+   */
+  const openPagePlaysEdit = async (
+    gen: number,
+    preview: ReturnType<typeof connectPreview>,
+    signal: AbortSignal,
+  ) => {
+    await Promise.race([
+      refusal.current.promise,
+      new Promise((resolve) => setTimeout(resolve, UPDATE_PATIENCE_MS)),
+    ]);
+    const plays = async () => {
+      const sounds = await readSavedSounds(preview);
+      await pipeline.current?.planning;
+      const view = savedView();
+      const shown = drawnTimelines.current.get(preview.shownSource ?? "");
+      const page = shownHandoff.current.confirmed;
+      return (
+        !!sounds &&
+        !!view &&
+        !!shown &&
+        !!page &&
+        latestChange.current.outsideTimeline <= page.revision &&
+        sounds.version === pipeline.current?.drawnSource &&
+        !pipeline.current.holding &&
+        mayTakeSounds(gen) &&
+        pageGraphicsMatch(
+          shown,
+          { timeline: view.timeline, drawn: usePipeline.getState().drawn },
+          useTransport.getState().frame,
+        )
+      );
+    };
+    await pipeline.current?.planning;
+    const { path, version } = latestChange.current;
+    // An outside edit, such as an agent's, that the timeline may have yet to show.
+    if (path !== ROOT_COMPOSITION || version !== pipeline.current?.drawnSource)
+      await readOutsideEdit(projectId);
+    if (signal.aborted || !(await plays())) await new Promise(() => {});
   };
   const shownPreview = () => {
     const gen = shownHandoff.current.confirmed?.gen;
@@ -1679,6 +1776,7 @@ export function Viewer({
             revision: nativeEdit,
             path: view.composition,
             version: null,
+            outsideTimeline: latestChange.current.outsideTimeline,
           });
         nativeEdit = null;
       }
@@ -1694,9 +1792,22 @@ export function Viewer({
           ));
       ahead = false;
       if (edited) {
+        const source = last && pipeline.current?.plannedSource(last.revision);
+        if (last && source) {
+          const shown = new Set(
+            [...connections.current.values()].map((page) => page.shownSource),
+          );
+          for (const old of drawnTimelines.current.keys())
+            if (!shown.has(old)) drawnTimelines.current.delete(old);
+          drawnTimelines.current.set(source, {
+            timeline: last.timeline,
+            drawn: usePipeline.getState().drawn,
+          });
+        }
         keepOwn();
         previousView.current = last;
-      }
+      } else if (view.revision !== last?.revision)
+        drawnTimelines.current.clear();
       last = view;
       if (!edited || !usePipeline.getState().active) return;
       // Paused, the whole update shows the edit. Play may not wait for it to end.
@@ -1845,9 +1956,15 @@ export function Viewer({
       return (async () => {
         await saving;
         const shown = shownPreview();
-        if (shown && usePipeline.getState().active)
-          void readSavedSounds(shown.preview);
-        await refresh.current?.idle();
+        if (!shown || !usePipeline.getState().active) {
+          await refresh.current?.idle();
+          return;
+        }
+        void readSavedSounds(shown.preview);
+        await Promise.race([
+          refresh.current?.idle(),
+          openPagePlaysEdit(shown.gen, shown.preview, closing.signal),
+        ]);
       })();
     });
     if (scriptRevision === "saving") transport.waitForEdit();

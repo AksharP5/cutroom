@@ -14,6 +14,7 @@ import {
   FilmStrip,
 } from "@phosphor-icons/react";
 import { z } from "zod";
+import { PROJECT_DOCUMENT_PATH } from "../../shared/project";
 import type { ReviewItem } from "../../shared/review";
 import { clipEnd, frameTime, toFrames } from "../../shared/timeline/apply";
 import type { Timeline } from "../../shared/timeline/schema";
@@ -82,6 +83,7 @@ import {
   loadTimeline,
   openTimeline,
   refreshTimeline,
+  ROOT_COMPOSITION,
   savedView,
   showKeyRefusal,
   stepHistory,
@@ -251,7 +253,8 @@ export function EditPage({
     revision: number;
     path: string;
     version: string | null;
-  }>({ revision: 0, path: "", version: null });
+    outsideTimeline: number;
+  }>({ revision: 0, path: "", version: null, outsideTimeline: 0 });
   const [scriptRevision, setScriptRevision] = useState<ScriptRevision>(0);
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [fullscreen, setFullscreen] = useState(false);
@@ -302,13 +305,16 @@ export function EditPage({
     transport.seek(0);
     let revision = 0;
     let sourceRevision = 0;
+    let outsideTimeline = 0;
     let required = 0;
     let latest: ReturnType<typeof scriptEdits.getState> = null;
     const refreshPreview = (path: string, version: string | null) => {
       revision++;
       if (path === useTimeline.getState().composition)
         sourceRevision = revision;
-      setPreviewChange({ revision, path, version });
+      if (path !== ROOT_COMPOSITION && path !== PROJECT_DOCUMENT_PATH)
+        outsideTimeline = revision;
+      setPreviewChange({ revision, path, version, outsideTimeline });
     };
     const unsubscribe = useTimeline.subscribe(
       ({ view, composition }, previous) => {
