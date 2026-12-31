@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
-import { MEDIA_REFUSALS } from "@hyperframes/studio-server";
+import { lacksPictureTimes, MEDIA_REFUSALS } from "@hyperframes/studio-server";
 import { browsersCannotDecode } from "@hyperframes/studio-server/media-codec-map";
 import { z } from "zod";
 import { FootageColourSchema } from "../../shared/pipeline";
@@ -182,6 +182,8 @@ export async function mediaRefusal(path: string) {
   if (kind === "video" && result && !result.picture)
     return MEDIA_REFUSALS.noPicture;
   if (kind === "audio" && result?.silent) return MEDIA_REFUSALS.noSound;
+  if (kind === "video" && lacksPictureTimes(path))
+    return MEDIA_REFUSALS.noTimes;
 }
 
 /** A project file's cached probe and its size in bytes; null when it is missing or not a file. */

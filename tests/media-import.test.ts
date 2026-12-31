@@ -182,24 +182,34 @@ test("broken recordings stay out of the project and say why, and the rest of the
   const good = join(root, "good.wav");
   const cutOff = join(root, "cut off.mp4");
   const soundOnly = join(root, "sound only.mp4");
+  const timeless = join(root, "old camera.avi");
+  const timed = join(root, "older camera.avi");
   const ffmpeg = (...args: string[]) =>
     expect(
       Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", ...args]).exitCode,
     ).toBe(0);
   ffmpeg("-i", "sine=d=0.2", good);
   ffmpeg("-i", "sine=d=0.2", soundOnly);
+  ffmpeg("-i", "testsrc=s=64x36:r=30:d=0.5", "-c:v", "libx264", timeless);
+  ffmpeg("-i", "testsrc=s=64x36:r=30:d=0.5", "-c:v", "mjpeg", timed);
   await writeFile(cutOff, "the recorder lost power");
 
   const invalid = [
     { name: "cut off.mp4", reason: expect.stringContaining("damaged") },
     { name: "sound only.mp4", reason: expect.stringContaining("no picture") },
+    { name: "old camera.avi", reason: expect.stringContaining("Convert it") },
   ];
-  expect(await send([cutOff, good, soundOnly])).toEqual({
-    files: ["assets/good.wav"],
+  expect(await send([cutOff, good, soundOnly, timed, timeless])).toEqual({
+    files: ["assets/good.wav", "assets/older camera.avi"],
     invalid,
   });
-  expect(await mediaNames()).toEqual(["fonts", "good.wav", "vendor"]);
-  expect(await send([cutOff, soundOnly])).toEqual({ files: [], invalid });
+  expect(await mediaNames()).toEqual([
+    ...["fonts", "good.wav", "older camera.avi", "vendor"],
+  ]);
+  expect(await send([cutOff, soundOnly, timeless])).toEqual({
+    files: [],
+    invalid,
+  });
   expect((await runtime.projects.history(project)).list()).toHaveLength(1);
 });
 
