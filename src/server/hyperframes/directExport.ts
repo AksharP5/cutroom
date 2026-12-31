@@ -590,8 +590,8 @@ const decoded = "scale=flags=accurate_rnd+full_chroma_int";
 const decodedAt = ({ width, height }: { width: number; height: number }) =>
   `scale=${width}:${height}:flags=bicubic+accurate_rnd+full_chroma_int,setsar=1`;
 
-const gradeFilters = (cubes: string[], cutout = false, decode = decoded) => {
-  const format = cutout ? "format=gbrap" : "format=gbrp";
+const gradeFilters = (cubes: string[], clear = false, decode = decoded) => {
+  const format = clear ? "format=gbrap" : "format=gbrp";
   return cubes.length
     ? [decode, `${format}16`, ...cubes.map(gradeLookup), format]
     : [];
@@ -1693,7 +1693,7 @@ async function encodePartAttempt(
       width * height < stored.width * stored.height;
     const graded = gradeFilters(
       piece.cubes,
-      piece.cutout,
+      piece.cutout || piece.still?.translucent,
       shrinks ? decodedAt(frame) : decoded,
     );
     const dimmed = piece.dip ? dipFade(piece.dip, piece.start, fps) : [];
