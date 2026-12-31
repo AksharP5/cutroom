@@ -264,9 +264,12 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
-test.skipIf(!Bun.which("ffmpeg"))(
-  "Resolve's WAV reaches the last source frame used when a camera outlasts its mic",
-  async () => {
+test.skipIf(!Bun.which("ffmpeg")).each([
+  { file: "camera.mkv", delay: 0, length: 3 },
+  { file: "camera.mov", delay: 0.5, length: 2 },
+])(
+  "Resolve's WAV covers the last cut of $file when a camera outlasts its mic",
+  async ({ file, delay, length }) => {
     const f = await projectFixture();
     f.app.route("/api", createHyperframesApi(f.store, f.review));
     try {
@@ -278,17 +281,20 @@ test.skipIf(!Bun.which("ffmpeg"))(
         "ffmpeg",
         "-v",
         "error",
-        ...["-f", "lavfi", "-i", "color=s=320x240:r=24:d=3"],
+        ...["-itsoffset", String(delay)],
+        ...["-f", "lavfi", "-i", `color=s=320x240:r=24:d=${length}`],
+        ...["-itsoffset", String(delay)],
         ...["-f", "lavfi", "-i", "aevalsrc=0.25:s=48000:d=1.5"],
+        ...["-fps_mode", "passthrough"],
         ...["-c:v", "libx264", "-c:a", "pcm_s16le"],
-        join(project.path, "camera.mkv"),
+        join(project.path, file),
       ]);
-      // The later source range comes first. The last second of picture is unused.
+      // The later source range comes first. The last second of the MKV is unused.
       await writeFile(
         join(project.path, "index.html"),
         `<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="2">
-          <audio id="end" src="camera.mkv" data-media-start="1" data-start="0" data-duration="1" data-track-index="0"></audio>
-          <audio id="start" src="camera.mkv" data-start="1" data-duration="1" data-track-index="0"></audio>
+          <audio id="end" src="${file}" data-media-start="${delay + 1}" data-start="0" data-duration="1" data-track-index="0"></audio>
+          <audio id="start" src="${file}" data-media-start="${delay}" data-start="1" data-duration="1" data-track-index="0"></audio>
         </main>`,
       );
       const response = await f.app.request(
@@ -302,9 +308,14 @@ test.skipIf(!Bun.which("ffmpeg"))(
       const exported = ResolveExportSchema.parse(await response.json());
       const wav = join(exported.outputPath, "Sound", "camera sound.wav");
       const samples = await readSamples(wav);
-      expect(samples.length).toBe(2 * 96000);
-      expect(samples[2 * 72000 - 1]).toBe(1 << 29);
-      expect(samples.subarray(2 * 72000).every((v) => v === 0)).toBe(true);
+      const first = 2 * 48000 * delay;
+      expect(samples.length).toBe(first + 2 * 96000);
+      expect(samples.subarray(0, first).every((v) => v === 0)).toBe(true);
+      expect(samples[first]).toBe(1 << 29);
+      expect(samples[first + 2 * 72000 - 1]).toBe(1 << 29);
+      expect(samples.subarray(first + 2 * 72000).every((v) => v === 0)).toBe(
+        true,
+      );
     } finally {
       await f.close();
     }
