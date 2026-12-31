@@ -1,5 +1,6 @@
 // Modified by Cutroom to release handoff protection once serveWhileOpen tracks the open stream and
-// name the AAC search method. An indexed poster uses the same picture as export.
+// name the AAC search method. An indexed poster uses the same picture as export. See-through copies
+// read untagged footage as export does, carry complete colour tags and keep their detail.
 import type { PreviewStill, StudioApiAdapter } from "../types.js";
 import { terminalText } from "@hyperframes/core/terminal-text";
 import { spawn } from "node:child_process";
@@ -30,6 +31,7 @@ import {
   localContainerInputArgs,
 } from "@hyperframes/parsers/ff-binaries";
 import { alphaDecoderFor } from "@hyperframes/parsers/media-alpha";
+import { untaggedVideoMatrix } from "@hyperframes/parsers/media-streams";
 import { ffmpegHasHdrFilters } from "./hdrFilters.js";
 import { mediaInputArgs, NOT_MEDIA } from "./mediaExtensions.js";
 import {
@@ -80,6 +82,8 @@ import {
  */
 
 export const PROXY_PARAMS_VERSION = "v9";
+/** Names a variant's recipe, so changing one leaves the other variant's copies in use. */
+export const proxyRecipe = (variant: string) => (variant === "vp8" ? "vp8-20m" : variant);
 const STILL_ENCODING = "jpeg-matrix";
 
 export const CACHE_DIR_NAME = ".transcode-cache";
@@ -328,8 +332,9 @@ function lengthArgs(seconds: number | undefined): string[] {
 }
 
 function keyVariant(variant: ProxyVariant, limitSeconds?: number, fromSeconds?: number): string {
-  if (limitSeconds === undefined) return variant;
-  return fromSeconds ? `${variant}@${fromSeconds}-${limitSeconds}s` : `${variant}@${limitSeconds}s`;
+  const recipe = proxyRecipe(variant);
+  if (limitSeconds === undefined) return recipe;
+  return fromSeconds ? `${recipe}@${fromSeconds}-${limitSeconds}s` : `${recipe}@${limitSeconds}s`;
 }
 
 export function proxyWindowStart(usedFromSeconds: number): number | undefined {
@@ -1029,13 +1034,14 @@ const PIECE_MEMORY_BYTES = 3 * 1024 ** 3;
 const ALPHA_PIECE_GATE = createPieceGate(
   Math.max(1, Math.min(4, CORES - 1, Math.floor(totalmem() / PIECE_MEMORY_BYTES))),
 );
+// VP8 has no quality-only mode: at a bitrate of 0, crf still starves the picture and its alpha into blocks.
 const VP8_ARGS = [
   "-c:v",
   "libvpx",
   "-b:v",
-  "0",
+  "20M",
   "-crf",
-  "23",
+  "10",
   "-deadline",
   "good",
   "-pix_fmt",
@@ -1047,7 +1053,7 @@ const VP8_ARGS = [
   "-color_trc",
   "bt709",
   "-cpu-used",
-  "4",
+  "8",
   "-auto-alt-ref",
   "0",
   "-metadata:s:v:0",
@@ -1067,22 +1073,34 @@ async function buildVideoFilter(
   probeRunner?: FfprobeRunner,
   signal?: AbortSignal,
 ): Promise<string> {
+  const evenScale = proxyScaleFilter(box);
+  if (keepsAlpha) {
+    const { codecName = "", colorSpace = "unknown" } = metadata.color;
+    // FFmpeg 8 reads untagged pictures of any size as BT.601, and Chrome shifts partly tagged ones.
+    const inputMatrix =
+      colorSpace === "unknown"
+        ? `:in_color_matrix=${untaggedVideoMatrix(codecName, metadata.source?.height ?? 0)}`
+        : "";
+    return [
+      `${evenScale}${inputMatrix}:out_color_matrix=bt709:out_range=tv`,
+      "format=yuva420p",
+      "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+    ].join(",");
+  }
   const { hdrTransfer } = metadata.color;
-  const toneMap = (hdrTransfer === "pq" || hdrTransfer === "hlg") && !keepsAlpha;
+  const toneMap = hdrTransfer === "pq" || hdrTransfer === "hlg";
   if (toneMap) await ensureHdrFilters(ffmpegPath);
   const firstFrame = toneMap
     ? await probeFirstFrameColour(sourcePath, metadata.color.codecName, probeRunner, signal)
     : {};
-  const evenScale = proxyScaleFilter(box);
-  const pixelFormat = keepsAlpha ? "yuva420p" : "yuv420p";
   // The tone map ends in RGB; older ffmpeg (seen on 5.1) converts it with BT.601 unless the matrix is named.
   return toneMap
     ? [
         hdrToSdrToneMapFilter(metadata.color, firstFrame, box && proxyScaleSize(box)),
         `${evenScale}:out_color_matrix=bt709:out_range=tv`,
-        `format=${pixelFormat}`,
+        "format=yuv420p",
       ].join(",")
-    : [evenScale, `format=${pixelFormat}`].join(",");
+    : [evenScale, "format=yuv420p"].join(",");
 }
 
 /** The bytes a copy is made from: `openBoundInput` binds one child process to the verified inode, and `stillChecked`
