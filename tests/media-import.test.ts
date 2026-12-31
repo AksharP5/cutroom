@@ -452,7 +452,9 @@ test("absolute regular media only, with no links escaping through the project's 
   await expect(send([alias])).rejects.toThrow("regular file");
   await expect(send([fifo])).rejects.toThrow("regular file");
   await expect(send(["original.png"])).rejects.toThrow("full path");
-  await expect(send([join(root, "code.ts")])).rejects.toThrow("full path");
+  await expect(send([join(root, "code.ts")])).rejects.toThrow(
+    'Cannot import "code.ts"',
+  );
   for (const control of ["\u202e", "\u0085", "\u2028", "\u2029"]) {
     const name = join(root, `footage${control}.png`);
     await writeFile(name, "footage");
