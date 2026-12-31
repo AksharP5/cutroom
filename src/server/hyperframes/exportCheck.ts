@@ -14,22 +14,52 @@ import {
 } from "../media/pictureIndex";
 import { secondsOf } from "../../shared/timeline/piece";
 
-const pixels = 240 * 135;
+const width = 240;
+const height = 136;
+const pixels = width * height;
 
-function difference(a: Uint8Array, b: Uint8Array) {
-  let sum = 0;
-  for (let i = 0; i < pixels; i++) sum += Math.abs(a[i]! - b[i]!);
-  return sum / pixels;
+/** The mean difference of the whole picture, then of its top, bottom, left and right halves. */
+function differences(a: Uint8Array, b: Uint8Array) {
+  const quarters = [0, 0, 0, 0];
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x += width / 2) {
+      const from = y * width + x;
+      let sum = 0;
+      for (let i = from; i < from + width / 2; i++)
+        sum += Math.abs(a[i]! - b[i]!);
+      quarters[(y < height / 2 ? 0 : 2) + (x ? 1 : 0)]! += sum;
+    }
+  const [topLeft, topRight, bottomLeft, bottomRight] = quarters as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  const half = pixels / 2;
+  return [
+    (topLeft + topRight + bottomLeft + bottomRight) / pixels,
+    (topLeft + topRight) / half,
+    (bottomLeft + bottomRight) / half,
+    (topLeft + bottomLeft) / half,
+    (topRight + bottomRight) / half,
+  ];
 }
 
+/**
+ * Finds single frames that stand out: one that differs from two similar
+ * neighbours, or one alone between two shots that are otherwise still.
+ */
 async function scan(stream: ReadableStream<Uint8Array>, start: number) {
   let left = new Uint8Array(pixels);
   let middle = new Uint8Array(pixels);
   let right = new Uint8Array(pixels);
   let filled = 0;
   let frames = 0;
-  let previous = 0;
+  let earlier: number[] = [];
+  let previous: number[] = [];
+  let between: { jump: number; before: number }[] = [];
   const flashes: number[] = [];
+  const shots: { frame: number; jump: number }[] = [];
   for await (const chunk of stream) {
     for (let pos = 0; pos < chunk.length;) {
       const n = Math.min(pixels - filled, chunk.length - pos);
@@ -37,21 +67,60 @@ async function scan(stream: ReadableStream<Uint8Array>, start: number) {
       pos += n;
       filled += n;
       if (filled !== pixels) continue;
-      const adjacent = difference(middle, right);
-      const jump = Math.min(previous, adjacent);
-      if (
-        frames >= 2 &&
-        jump >= 12 &&
-        difference(left, right) <= Math.min(8, jump / 3)
-      )
-        flashes.push(start + frames - 1);
+      const adjacent = differences(middle, right);
+      const jumps = adjacent.map((jump, part) =>
+        Math.min(previous[part] ?? 0, jump),
+      );
+      const shot = Math.max(
+        0,
+        ...between.map(({ jump, before }, part) =>
+          Math.max(before, adjacent[part]!) <= jump / 8 ? jump : 0,
+        ),
+      );
+      if (shot) shots.push({ frame: start + frames - 2, jump: shot });
+      between = [];
+      if (frames >= 2 && jumps.some((jump) => jump >= 12)) {
+        const apart = differences(left, right);
+        // A split screen can flash in one half alone.
+        if (
+          jumps.some(
+            (jump, part) => jump >= 12 && apart[part]! <= Math.min(8, jump / 3),
+          )
+        )
+          flashes.push(start + frames - 1);
+        else if (frames >= 3)
+          between = jumps.map((jump, part) => ({
+            before: earlier[part]!,
+            // Halfway through one movement, the two changes add up instead.
+            jump:
+              jump >= 12 &&
+              apart[part]! <= 0.7 * (previous[part]! + adjacent[part]!)
+                ? jump
+                : 0,
+          }));
+      }
       [left, middle, right] = [middle, right, left];
+      earlier = previous;
       previous = adjacent;
       filled = 0;
       frames++;
     }
   }
-  return { frames, flashes, filled };
+  // An animation that moves in steps looks the same, but repeats within half a second.
+  const alone = shots.filter(
+    ({ frame, jump }) =>
+      jump >= 24 &&
+      !shots.some(
+        (other) => other.frame !== frame && Math.abs(other.frame - frame) <= 15,
+      ),
+  );
+  return {
+    frames,
+    flashes: [...flashes, ...alone.map(({ frame }) => frame)].sort(
+      (a, b) => a - b,
+    ),
+    filled,
+  };
 }
 
 export async function checkExport(
@@ -103,7 +172,7 @@ export async function checkExport(
       "error",
       "-xerror",
       // This check can run alongside the next export. Keep its full-size
-      // decoder small and write the 240 × 135 raw frames on one thread.
+      // decoder small and write the small raw frames on one thread.
       "-threads",
       String(Math.min(4, Math.ceil(cpuBudget() / 4))),
       "-filter_threads",
@@ -114,7 +183,7 @@ export async function checkExport(
       "-map",
       "0:V:0",
       "-vf",
-      "scale=240:135:flags=neighbor,format=gray",
+      `scale=${width}:${height}:flags=neighbor,format=gray`,
       "-fps_mode",
       "passthrough",
       "-threads",
