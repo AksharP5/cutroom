@@ -86,13 +86,12 @@ export async function missingWords(
       const gap = window.gaps[i];
       if (!gap) break;
       if (middle <= gap.start || end <= start) continue;
+      // Whisper can assign a neighbouring word the pause on either side.
+      // A repeat wholly inside the gap still belongs to the script.
       if (
-        (start < gap.start &&
-          gap.before &&
-          spelling(gap.before) === spelling(word.text)) ||
-        (end > gap.end &&
-          gap.after &&
-          spelling(gap.after) === spelling(word.text))
+        (start < gap.start || end > gap.end) &&
+        ((gap.before && spelling(gap.before) === spelling(word.text)) ||
+          (gap.after && spelling(gap.after) === spelling(word.text)))
       )
         continue;
       added.push({

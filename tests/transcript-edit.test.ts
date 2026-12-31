@@ -512,6 +512,14 @@ test.skipIf(!Bun.which("ffmpeg"))(
       expect(await samples({ start: 1, end: 2 })).toEqual(
         full.subarray(0.5 * bytesPerSecond, 1.5 * bytesPerSecond),
       );
+      const added = await missingWords(
+        path,
+        fixture.directory,
+        [{ start: 0, end: 1.2 }],
+        signal,
+        async () => [{ id: "one", text: "First", start: 0, end: 0.3 }],
+      );
+      expect(added[0]).toMatchObject({ text: "First", start: 0.5, end: 0.8 });
     } finally {
       await fixture.close();
     }
@@ -890,6 +898,36 @@ test("a large Whisper model on its own is enough to transcribe", async () => {
     await fixture.close();
   }
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "Find missing words skips a neighbour shifted across a pause and keeps a repeat inside it",
+  async () => {
+    const fixture = await projectFixture();
+    try {
+      const path = join(fixture.directory, "voice.wav");
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-f", "lavfi", "-i", "sine=d=4", path],
+      ]);
+      const added = await missingWords(
+        path,
+        fixture.directory,
+        [
+          { start: 1, end: 2.1, before: "not", after: "what" },
+          { start: 2.3, end: 3.1, before: "what", after: "now" },
+        ],
+        new AbortController().signal,
+        async () => [
+          { id: "one", text: "not", start: 0.7, end: 0.99 },
+          { id: "two", text: "What,", start: 0.99, end: 1.8 },
+          { id: "three", text: "what", start: 2.4, end: 2.7 },
+        ],
+      );
+      expect(added).toMatchObject([{ text: "what", start: 2.4, end: 2.7 }]);
+    } finally {
+      await fixture.close();
+    }
+  },
+);
 
 test.skipIf(!Bun.which("ffmpeg"))(
   "the search for missing words never reports more than the whole",

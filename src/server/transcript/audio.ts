@@ -15,24 +15,32 @@ import {
   mediaStreamsArgs,
 } from "../media/pictureIndex";
 
-type Window = { start: number; end: number };
+type SpeechWindow = { start: number; end: number };
 
-async function speechRead(path: string, signal: AbortSignal, window?: Window) {
+// Keep the recording's gaps, but leave out the silence before its microphone
+// starts. Whisper can assign the opening words to any silence we give it.
+async function speechRead(
+  path: string,
+  signal: AbortSignal,
+  window?: SpeechWindow,
+) {
   if (window) {
     const file = await extractAudioMetadata(path, { signal });
+    const first =
+      file.roundedAudioStartSeconds ??
+      (file.mediaTimeOffsetSeconds ?? 0) + (file.audioStreamLeadSeconds ?? 0);
+    const start = Math.max(window.start, first);
     return {
       audioStream: file.audioStream,
-      start: window.start,
+      start,
       ...exactAudioRead(
-        ffmpegSeekSeconds(file, window.start),
-        window.end - window.start,
+        ffmpegSeekSeconds(file, start),
+        window.end - start,
         file,
       ),
     };
   }
 
-  // Begin at the microphone, preserving any later dropouts. Feeding Whisper
-  // initial silence can put its first words before the microphone starts.
   const probe = (args: string[]) => runFfprobe(path, args, signal);
   const streams = await probe(mediaStreamsArgs);
   const audioStream = decodableAudioStream(mediaClock(streams).av);
@@ -53,7 +61,7 @@ export async function speechInput(
   path: string,
   scratch: string,
   signal: AbortSignal,
-  window?: Window,
+  window?: SpeechWindow,
 ) {
   if (!window && mediaKind(path)?.kind !== "video" && !/\.m4a$/i.test(path))
     return { file: path, start: 0 };
