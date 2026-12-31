@@ -292,7 +292,8 @@ await worker.exited;`,
       await server.exited;
       const killed = Date.now();
       await closed();
-      expect(Date.now() - killed).toBeLessThan(6000);
+      // Left to itself, the check runs 10 more seconds. Chrome's own exit has taken over 4 on CI.
+      expect(Date.now() - killed).toBeLessThan(9000);
 
       // Killed itself, the worker cannot remove what its browser wrote.
       ({ server, worker } = await scan(600));
