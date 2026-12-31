@@ -77,6 +77,35 @@ beforeEach(async () => {
 });
 afterEach(() => fixture.close());
 
+test("renaming a recording cannot turn it into a file pattern for export", async () => {
+  const path = "assets/my clip.mp4";
+  const before = await readFile(at("index.html"), "utf8");
+  for (const name of ["shot %03d.mp4", "50% [final].mp4"]) {
+    const refused = await post("rename", { path, name });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("Remove the %");
+  }
+  expect(await readFile(at("index.html"), "utf8")).toBe(before);
+  expect(await entries()).toHaveLength(0);
+  expect((await post("rename", { path, name: "50% done.mp4" })).ok).toBe(true);
+});
+
+test("fixing a recording name updates both literal and encoded percent references", async () => {
+  const path = "assets/50% [take].mp4";
+  await writeFile(at(path), VIDEO);
+  const page = (await readFile(at("index.html"), "utf8"))
+    .replace("assets/my%20clip.mp4", "assets/50%25%20%5Btake%5D.mp4")
+    .replaceAll("assets/my clip.mp4", path);
+  await writeFile(at("index.html"), page);
+  await (await fixture.store.history(project)).checkpoint();
+
+  expect((await post("rename", { path, name: "fixed.mp4" })).ok).toBe(true);
+  const fixed = await readFile(at("index.html"), "utf8");
+  expect(fixed.match(/assets\/fixed\.mp4/g)).toHaveLength(3);
+  expect((await step("undo")).ok).toBe(true);
+  expect(await readFile(at("index.html"), "utf8")).toBe(page);
+});
+
 test("review: rename resolves references from their declaring file without changing another folder's media", async () => {
   await mkdir(at("other"));
   await writeFile(at("other/my clip.mp4"), "other video");
