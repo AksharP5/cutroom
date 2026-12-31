@@ -1,7 +1,8 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to time reads from the file's earliest audio or video timestamp, clamped at
 // zero, so they agree across FFmpeg versions that disagree on a Matroska file's start,
-// to report the selected audio stream's sample depth, and to say where a Matroska file's sound starts.
+// to report the selected audio stream's sample depth, to say where a Matroska file's sound starts,
+// and to know FFmpeg 9.1's name for an animated WebP.
 import { ffmpegCwd, localContainerInputArgs } from "@hyperframes/parsers/ff-binaries";
 import { spawn } from "child_process";
 import { createReadStream, mkdtempSync, rmSync, statSync } from "fs";
@@ -516,6 +517,7 @@ const STILL_IMAGE_DEMUXERS = new Set([
   "sgi_pipe",
   "svg_pipe",
   "tiff_pipe",
+  "webp_anim",
   "webp_pipe",
 ]);
 

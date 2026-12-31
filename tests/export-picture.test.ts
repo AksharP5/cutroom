@@ -539,6 +539,45 @@ test.skipIf(!ready)(
 );
 
 test.skipIf(!ready)(
+  "an animated GIF or WebP plays on the clip's clock in an export",
+  async () => {
+    await fixture(async (root, render) => {
+      await source(join(root, "moving.mp4"), "10", 12);
+      const moving = (name: string, ...args: string[]) =>
+        ffmpeg("-i", join(root, "moving.mp4"), ...args, join(root, name));
+      await moving("moving.gif", "-loop", "0");
+      const webp = ["-c:v", "libwebp_anim", "-lossless", "1"];
+      await moving("moving.webp", ...webp, "-loop", "0");
+      await moving("once.webp", ...webp, "-loop", "1");
+      const page = (name: string) =>
+        html("moving.mp4", thirty, 60).replace(
+          /<video id="picture"[^>]*><\/video>/,
+          `<img id="picture" src="${name}" data-start="0.5" data-duration="1.5" style="position:absolute;inset:0;width:100%;height:100%">`,
+        );
+      const shown = (picture: (index: number) => number) =>
+        sequence(45, (i) => picture(Math.floor(i / 3)));
+      const range = { start: 15, end: 60 };
+      for (const name of ["moving.gif", "moving.webp"])
+        await render(
+          page(name),
+          thirty,
+          shown((index) => index % 12),
+          "capture",
+          range,
+        );
+      await render(
+        page("once.webp"),
+        thirty,
+        shown((index) => Math.min(index, 11)),
+        "capture",
+        range,
+      );
+    });
+  },
+  60_000,
+);
+
+test.skipIf(!ready)(
   "a cut take with a title exports, marked or whole, extracting only the pictures under the title",
   async () => {
     await fixture(async (root, render) => {
