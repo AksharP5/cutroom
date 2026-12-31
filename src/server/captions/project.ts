@@ -17,6 +17,7 @@ import type {
 } from "../../shared/captions";
 import type { Project, Transcript, TranscriptView } from "../../shared/project";
 import { localMediaPath } from "../../shared/media";
+import { sameRate } from "../../shared/projectFormat";
 import {
   canonicalSeconds,
   durationAfter,
@@ -37,7 +38,7 @@ import {
   retimeKeyframes,
   shiftKeyframes,
 } from "../../shared/timeline/keyframes";
-import { secondsOf } from "../../shared/timeline/piece";
+import { frames, nearestFrame, secondsOf } from "../../shared/timeline/piece";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
@@ -1336,7 +1337,7 @@ export async function followCaptions(
     : trimmedEnd(placedAll, transcript.id, previous);
   let fileEnd: { was: number; now: number } | undefined;
   if (placement && trimmed) {
-    const spokenEnd = (view: TranscriptView, { duration }: Timeline) =>
+    const spokenEnd = (view: TranscriptView, { duration, fps }: Timeline) =>
       toFrames(
         Math.max(
           ...playedWords(view, edits, toSeconds(duration, fps)).map(
@@ -1356,7 +1357,15 @@ export async function followCaptions(
       );
     // One trimmed into its last word shows it whole again.
     if (after >= 0) {
-      captionsEnd = Math.min(captionsEnd, spokenEnd(view, timeline) + after);
+      const spoken = spokenEnd(view, timeline);
+      // A format change snaps the chosen out-point, not the length of the hold.
+      const end = sameRate(previous.fps, fps)
+        ? spoken + after
+        : Math.max(
+            spoken,
+            Number(nearestFrame(frames(trimmed.end, previous.fps), fps)),
+          );
+      captionsEnd = Math.min(captionsEnd, end);
       fileEnd = {
         was: trimmed.inFile,
         now: toSeconds(captionsEnd - placement.startFrame, fps),
