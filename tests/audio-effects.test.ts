@@ -626,6 +626,65 @@ test.skipIf(!Bun.which("ffmpeg"))(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "ducking and loudness hear the first word on the track and clock the editor plays",
+  async () => {
+    const path = await mkdtemp(join(tmpdir(), "cutroom-first-word-"));
+    try {
+      // Both tracks start at 0.5 s. Only the first 480 ms of the non-default track have sound.
+      expect(
+        Bun.spawnSync([
+          "ffmpeg",
+          "-v",
+          "error",
+          "-itsoffset",
+          "0.5",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc='0.1*sin(2*PI*440*t)*lt(t,0.48)':s=48000:d=3,asplit[out0][a];[a]volume=0[out1]",
+          "-map",
+          "0:a",
+          "-disposition:a:0",
+          "0",
+          "-disposition:a:1",
+          "default",
+          "-c:a",
+          "pcm_s16le",
+          join(path, "voice.mov"),
+        ]).exitCode,
+      ).toBe(0);
+      const { timeline } = parseComposition(
+        page(`<audio id="voice" src="voice.mov" data-start="0" data-media-start="0.5" data-duration="3" data-track-index="0"></audio>
+<audio id="music" src="music.wav" data-start="0" data-duration="3" data-track-index="1"></audio>`),
+        emptyTimelineSettings(),
+        {
+          mediaLengths: new Map([
+            ["voice.mov", 3.5],
+            ["music.wav", 3],
+          ]),
+        },
+      );
+      const duck = await duckPlan(
+        { path },
+        "index.html",
+        timeline,
+        DuckRequestSchema.parse({ bed: "music" }),
+      );
+      expect(duck.speech).toBe(1);
+      const levels = await loudnessPlan(
+        { path },
+        "index.html",
+        timeline,
+        LoudnessRequestSchema.parse({ clipIds: ["voice"] }),
+      );
+      expect(levels.clips[0]?.reaches).toBe(-16);
+    } finally {
+      await rm(path, { recursive: true, force: true });
+    }
+  },
+);
+
 test.skipIf(!Bun.which("ffmpeg"))(
   "normalizing leaves silent clips at their own gain and says so, and still levels a clip shorter than the meter's window",
   async () => {
