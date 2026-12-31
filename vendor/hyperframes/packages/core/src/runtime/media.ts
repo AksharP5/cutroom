@@ -883,8 +883,20 @@ export function syncRuntimeMedia(params: {
     if (!params.playing) leading.delete(el);
     const clipSource = mediaSourceTimeAt(clip, clip.start);
     const soundRate = clip.playbackRate * params.playbackRate;
+    // A short source can end and wind back repeatedly before its gate opens.
+    const remaining =
+      lead > 0 && clip.sourceDuration != null
+        ? (clip.sourceDuration - clipSource) / clip.playbackRate
+        : Infinity;
+    const shortSound = remaining <= lead;
+    const sourceEnd = clip.start + remaining;
+    const naturalEnd = shortSound && (sourceEnd <= clip.end || sameInstant(sourceEnd, clip.end));
     const leadDue =
-      !inWindow && dueIn > 0 && dueIn <= lead && el.readyState >= el.HAVE_FUTURE_DATA;
+      !inWindow &&
+      !shortSound &&
+      dueIn > 0 &&
+      dueIn <= lead &&
+      el.readyState >= el.HAVE_FUTURE_DATA;
     // Resting at its clip's start, a sound whose early start the page misses is still in place when it is due.
     if (leadDue && !leading.has(el)) {
       const runUp = Math.min(soundRunUp(clip, params.clips), dueIn * clip.playbackRate);
@@ -959,7 +971,12 @@ export function syncRuntimeMedia(params: {
       if (params.playing && el.tagName === "AUDIO") {
         const opensIn = dueIn > 0 ? dueIn / params.playbackRate : null;
         const closesIn = (clip.end - params.timeSeconds) / params.playbackRate;
-        params.gateElement?.(el, opensIn, closesIn <= SOUND_LEAD_SECONDS ? closesIn : null);
+        // Play on the cut can start a block late. Let an untrimmed click finish at its own end.
+        params.gateElement?.(
+          el,
+          opensIn,
+          !naturalEnd && closesIn <= SOUND_LEAD_SECONDS ? closesIn : null,
+        );
       }
       const userVol = clampVolume(params.userVolume ?? 1);
       const fallbackAuthorVolume = clampAudioGain(clip.volume ?? 1);
@@ -1364,7 +1381,16 @@ export function syncRuntimeMedia(params: {
     const remainsInsideAuthoredWindow = isInClipWindow(params.timeSeconds, clip.start, clip.end);
     evictMediaSyncState(el, params.isWebAudioRouted?.(el) === true);
     if (remainsInsideAuthoredWindow) lastRelativeTime.set(el, relTime);
-    if (!el.paused) el.pause();
+    // On the first tick past a whole sound, its last audio block can still be on its way.
+    if (!el.paused) {
+      const finishing =
+        naturalEnd &&
+        !params.forceSync &&
+        previousRelativeTime !== undefined &&
+        params.timeSeconds >= clip.end &&
+        el.duration - el.currentTime <= MEDIA_SYNC_TOLERANCE_SECONDS * soundRate;
+      if (!finishing) el.pause();
+    }
     if (!leadDue)
       prepareUpcomingMedia(
         clip,
