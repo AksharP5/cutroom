@@ -4,7 +4,7 @@ import {
 } from "@hyperframes/studio-server";
 import { scopeCssToComposition } from "@hyperframes/core/compiler";
 import { readClipTiming } from "@hyperframes/parsers";
-import { unfingerprinted } from "./previewTimingPolicy";
+import { isPinnedGsap, unfingerprinted } from "./previewTimingPolicy";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { isAtomicTempPath } from "@hyperframes/core/atomic-file";
 import { join } from "node:path";
@@ -1309,49 +1309,69 @@ export async function captionStyleUpdate(
   }
 }
 
+/** A project file, with its text left to read: `identity` is null for text. */
+type ProjectFile = { path: string; size: number; identity: string | null };
+
+/** The project's files, without app state, history and `composition` itself. */
+async function projectFiles(
+  dir: string,
+  composition: string,
+  relative = "",
+): Promise<ProjectFile[]> {
+  const entries = await readdir(join(dir, relative), { withFileTypes: true });
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  const found = await Promise.all(
+    entries.map(async (entry): Promise<ProjectFile[]> => {
+      if (unfingerprinted(entry.name)) return [];
+      const path = relative ? `${relative}/${entry.name}` : entry.name;
+      // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
+      if (
+        path === composition ||
+        path === "cutroom.json" ||
+        isAtomicTempPath(entry.name)
+      )
+        return [];
+      if (entry.isDirectory()) return projectFiles(dir, composition, path);
+      if (!entry.isFile()) return [];
+      const info = await Bun.file(join(dir, path)).stat();
+      const text = TEXT_FILE.test(path) && info.size <= 2_000_000;
+      return [
+        {
+          path,
+          size: info.size,
+          identity: text
+            ? null
+            : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
+        },
+      ];
+    }),
+  );
+  return found.flat();
+}
+
+/** Fingerprints of the hidden manifests that affect compiled animation and are not ordinary app state. */
+async function studioManifests(dir: string) {
+  const fingerprints: string[] = [];
+  for (const path of STUDIO_SIGNATURE_MANIFEST_PATHS) {
+    const info = await lstat(join(dir, path)).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT")
+        return null;
+      throw error;
+    });
+    if (info?.isFile())
+      fingerprints.push(fingerprint(path, await readFile(join(dir, path))));
+  }
+  return fingerprints;
+}
+
 /** App state/history must not invalidate timing; every other project file does.
  * An unavailable fingerprint disables live timing without blocking a full preview.
  */
 export async function previewDependencies(dir: string, composition: string) {
-  /** One line per file, so a document's structure can leave out the files its scenes are. */
-  type Found = { path: string; size: number; identity: string | null };
-  const visit = async (relative: string): Promise<Found[]> => {
-    const entries = await readdir(join(dir, relative), { withFileTypes: true });
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    const found = await Promise.all(
-      entries.map(async (entry): Promise<Found[]> => {
-        if (unfingerprinted(entry.name)) return [];
-        const path = relative ? `${relative}/${entry.name}` : entry.name;
-        // An atomic write's temp sibling is renamed over its file mid-scan; the file itself is hashed.
-        if (
-          path === composition ||
-          path === "cutroom.json" ||
-          isAtomicTempPath(entry.name)
-        )
-          return [];
-        if (entry.isDirectory()) return visit(path);
-        if (!entry.isFile()) return [];
-        const info = await Bun.file(join(dir, path)).stat();
-        const text =
-          /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i.test(path) &&
-          info.size <= 2_000_000;
-        return [
-          {
-            path,
-            size: info.size,
-            identity: text
-              ? null
-              : `${info.mtimeMs}:${info.ctimeMs}:${info.ino}:${info.dev}`,
-          },
-        ];
-      }),
-    );
-    return found.flat();
-  };
   try {
     const fingerprints: string[] = [];
     // Text is read one file at a time, so memory stays bounded by the largest file.
-    for (const { path, size, identity } of await visit(""))
+    for (const { path, size, identity } of await projectFiles(dir, composition))
       fingerprints.push(
         fingerprint(
           path,
@@ -1359,20 +1379,7 @@ export async function previewDependencies(dir: string, composition: string) {
           identity ?? (await readFile(join(dir, path))),
         ),
       );
-    // These hidden manifests affect compiled animation and are not ordinary app state.
-    for (const path of STUDIO_SIGNATURE_MANIFEST_PATHS) {
-      const info = await lstat(join(dir, path)).catch((error: unknown) => {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          error.code === "ENOENT"
-        )
-          return null;
-        throw error;
-      });
-      if (info?.isFile())
-        fingerprints.push(fingerprint(path, await readFile(join(dir, path))));
-    }
+    fingerprints.push(...(await studioManifests(dir)));
     return fingerprints.join("\n");
   } catch (error) {
     console.warn(
@@ -1381,4 +1388,98 @@ export async function previewDependencies(dir: string, composition: string) {
     );
     return null;
   }
+}
+
+const ENTITIES: Record<string, string> = {
+  "&quot;": '"',
+  "&#34;": '"',
+  "&apos;": "'",
+  "&#39;": "'",
+  "&amp;": "&",
+};
+
+/**
+ * The file names some text mentions, and the starts of paths a script finishes itself, by folder.
+ * `any` when it puts the folder together too, so it could mean any file.
+ */
+function mentions(source: string) {
+  const text = source.replace(
+    /&(?:quot|apos|amp|#34|#39);/g,
+    (entity) => ENTITIES[entity]!,
+  );
+  const names = new Set<string>();
+  for (const part of text.split(/[/\\"'`()?#<>=\n]+/)) {
+    names.add(part.trim());
+    // A srcset lists its files between spaces and commas.
+    if (/[\s,]/.test(part))
+      for (const name of part.split(/[\s,]+/)) names.add(name);
+  }
+  for (const name of names)
+    if (name.includes("%"))
+      try {
+        names.add(decodeURIComponent(name));
+      } catch {
+        // Not an encoded name.
+      }
+  const inFolder = text.matchAll(/([^/"'`\s(]+)\/([^/"'`$\s.]*)(?=["'`$])/g);
+  const atRoot = text.matchAll(/["'`]()([\w-]+)(?:\$\{|["']\s*\+)/g);
+  return {
+    names,
+    unfinished: [...inFolder, ...atRoot].map(([, folder, start]) => ({
+      folder: folder!,
+      start: start!,
+    })),
+    any: /\}\/(?![/*])|["'`]\/["'`$]/.test(text),
+  };
+}
+
+const TEXT_FILE = /\.(html?|css|m?[jt]sx?|json|svg|srt|vtt)$/i;
+const DOCUMENT = /\.(md|txt|log|pdf|docx?)$/i;
+
+/**
+ * Fingerprints of the files an export of `composition` can load: those its source names, and the
+ * ones they name in turn. A script can put a name together, so files it could mean count too.
+ * Notes, backups, other timelines and unused media do not.
+ */
+export async function exportDependencies(
+  dir: string,
+  composition: string,
+  source: string,
+) {
+  const fingerprints: string[] = [];
+  let rest = await projectFiles(dir, composition);
+  const texts = [source];
+  let unread = false;
+  for (const text of texts) {
+    const { names, unfinished, any } = mentions(text);
+    const left: ProjectFile[] = [];
+    for (const file of rest) {
+      const { path, size, identity } = file;
+      const parts = ["", ...path.split("/")];
+      const loads =
+        names.has(parts.at(-1)!) ||
+        ((any || unread) && !DOCUMENT.test(path)) ||
+        unfinished.some(({ folder, start }) =>
+          parts.some(
+            (part, at) =>
+              part === folder && parts[at + 1]?.startsWith(start) === true,
+          ),
+        );
+      if (!loads) {
+        left.push(file);
+        continue;
+      }
+      const content = identity ?? (await readFile(join(dir, path), "utf8"));
+      fingerprints.push(fingerprint(path, `${size}\0`, content));
+      if (identity === null) {
+        if (!isPinnedGsap(content)) texts.push(content);
+      } else if (TEXT_FILE.test(path) && !unread) {
+        // Too long to read, so what it names is unknown.
+        unread = true;
+        texts.push("");
+      }
+    }
+    rest = left;
+  }
+  return [...fingerprints.sort(), ...(await studioManifests(dir))].join("\n");
 }
