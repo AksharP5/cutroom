@@ -1004,6 +1004,19 @@ test("a dissolve into or out of a still plans the still for the server to size",
   });
 });
 
+test("a linked clip held on one frame exports from its still", () => {
+  const linked = `<video id="v" class="clip" src="v.mp4" muted data-start="0" data-duration="2" data-media-start="1" data-track-index="0" data-link="take" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video><audio id="sound" src="v.mp4" data-start="0" data-duration="2" data-media-start="1" data-track-index="1" data-link="take"></audio>`;
+  const held = edit(page({ body: linked }), [
+    { type: "freeze", clipId: "v", at: 5, mode: "replace", id: "held" },
+  ]);
+  expect(held).toContain('data-link="take" data-timeline-label="Freeze"');
+  expect(planDirectExport(held, fps, null)).toMatchObject({
+    segments: [
+      { kind: "source", src: "assets/freeze/held.png", start: 0, end: 60 },
+    ],
+  });
+});
+
 test("page styles that only reach inside a scene leave its footage on the source", () => {
   const captions = `<div id="captions" class="clip" data-composition-id="captions" data-composition-src="captions.html" data-start="0" data-duration="2" data-track-index="2"></div>`;
   const plan = (rule: string) =>

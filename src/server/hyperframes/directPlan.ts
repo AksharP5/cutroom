@@ -252,6 +252,22 @@ const INERT_ATTRIBUTES = [
   "preload",
   "title",
 ];
+/** What Cutroom writes about where a clip came from and what goes with it, which draws nothing. */
+const BOOKKEEPING_ATTRIBUTES = [
+  "data-link",
+  "data-label",
+  "data-timeline-label",
+  // Script's bookkeeping: the transcript a piece was cut from, for a linked clip its lane, and
+  // where a piece's settings began before its first words were cut.
+  "data-cutroom-transcript",
+  "data-cutroom-partner",
+  "data-cutroom-lane",
+  "data-cutroom-from",
+  // The scene that placed it, which only names the position, scale, crop and enabled written.
+  SCENE_ATTRIBUTE,
+  PORTRAIT_LAYOUT,
+  "data-hf-id",
+];
 /** Attributes a video clip may carry. Sound attributes are inert on a muted element. */
 const VIDEO_ATTRIBUTES = new Set([
   "id",
@@ -263,27 +279,15 @@ const VIDEO_ATTRIBUTES = new Set([
   "data-duration",
   "data-track-index",
   "data-media-start",
-  "data-link",
-  "data-label",
-  "data-timeline-label",
   "data-has-audio",
   "data-volume",
   "data-fade-in",
   "data-fade-out",
   "data-cutroom-muted",
   "data-cutroom-audio-muted",
-  // Script's bookkeeping: the transcript a piece was cut from, for a linked clip its lane, and
-  // where a piece's settings began before its first words were cut.
-  "data-cutroom-transcript",
-  "data-cutroom-partner",
-  "data-cutroom-lane",
-  "data-cutroom-from",
-  // The scene that placed it, which only names the position, scale, crop and enabled written.
-  SCENE_ATTRIBUTE,
-  PORTRAIT_LAYOUT,
   VERSIONS_ATTRIBUTE,
   VERSION_INDEX_ATTRIBUTE,
-  "data-hf-id",
+  ...BOOKKEEPING_ATTRIBUTES,
   ...POSITION_ATTRIBUTES,
   ...INERT_ATTRIBUTES,
 ]);
@@ -302,9 +306,7 @@ const IMAGE_ATTRIBUTES = new Set([
   "data-start",
   "data-duration",
   "data-track-index",
-  "data-label",
-  "data-timeline-label",
-  "data-hf-id",
+  ...BOOKKEEPING_ATTRIBUTES,
   ...POSITION_ATTRIBUTES,
   ...INERT_ATTRIBUTES,
 ]);
