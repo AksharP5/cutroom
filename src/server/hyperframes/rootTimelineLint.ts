@@ -23,6 +23,7 @@ import {
 } from "../timeline/joinSource";
 import { KEYFRAME_STYLE_ATTRIBUTE } from "../timeline/keyframes";
 import { TRANSITION_STYLE_ATTRIBUTE } from "../timeline/transitions";
+import { VERSION_SILENT_ATTRIBUTE } from "./silentVersions";
 
 const compiledStyleMarkers = new Set([
   "data-cutroom-titles",
@@ -197,6 +198,25 @@ export function lintRootTimeline(
         elementId: values.id,
         message,
         fixHint,
+      });
+    const silent =
+      tagName === "video"
+        ? values["data-has-audio"] === "false" &&
+          values[VERSION_SILENT_ATTRIBUTE] === undefined
+        : tagName !== "audio" && values["data-composition-src"] === undefined;
+    const fade = ["data-fade-in", "data-fade-out"].find(
+      (name) => Number(values[name]) > 0,
+    );
+    if (silent && fade)
+      findings.push({
+        code: "fade_without_sound",
+        severity: "warning",
+        file,
+        line: location.attrs?.[fade]?.startLine ?? location.startLine,
+        elementId: values.id,
+        message: `${fade} fades sound only, and this clip has none, so its picture does not fade.`,
+        fixHint:
+          "Fade the picture with opacity keyframes, or set a title's entrance and exit.",
       });
     const content =
       tagName === "style" || tagName === "script"
