@@ -2938,6 +2938,44 @@ test("a line can show before its words, and one whose words moved with it says w
   }
 });
 
+test("captions trimmed to end with the last word stay that short through edits and updates", async () => {
+  const f = await handEditedCaptions((html) => html);
+  try {
+    const { clips } = (await f.timeline()).timeline;
+    const { start, duration } = clips.find(({ id }) => id === f.clipId)!;
+    const end = async () => {
+      const clip = (await f.timeline()).timeline.clips.find(
+        ({ id }) => id === f.clipId,
+      )!;
+      return clip.start + clip.duration;
+    };
+    const full = start + duration;
+    await f.edit({
+      type: "trim",
+      clipId: f.clipId,
+      edge: "end",
+      to: full - 10,
+    });
+    expect(await end()).toBe(full - 10);
+    const cut = (action: string) =>
+      f.json(`/transcripts/${f.transcriptId}/cuts`, "POST", {
+        wordIds: ["w2"],
+        action,
+      });
+    await cut("cut");
+    expect(await end()).toBeLessThan(full - 10);
+    await cut("restore");
+    expect(await end()).toBe(full - 10);
+    await f.json("/captions", "POST", {
+      action: "generate",
+      transcriptId: f.transcriptId,
+    });
+    expect(await end()).toBe(full - 10);
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 test("a fade keyframed at the end of captions stays on the last words through a cut and its restore", async () => {
   const f = await handEditedCaptions((html) => html);
   try {

@@ -1168,6 +1168,37 @@ function followWords(from: Captions, to: Captions) {
 }
 
 /**
+ * How many frames someone trimmed from the moment a transcript's last line stays up after its last
+ * word. That line also makes way for another transcript's captions, which nobody chose.
+ */
+function trimmedEnd(
+  placed: readonly PlacedCaptions[],
+  transcriptId: string,
+  { clips, fps }: Timeline,
+) {
+  const pieces = placed.flatMap((item) => {
+    const clip = clips.find(({ id }) => id === item.clipId);
+    return clip ? [{ clip, captions: item.captions }] : [];
+  });
+  const last = pieces
+    .filter(({ captions }) => captions.transcriptId === transcriptId)
+    .toSorted((a, b) => a.clip.start - b.clip.start)
+    .at(-1);
+  const line = last?.captions.groups.at(-1);
+  if (!last || !line || cueOf(line.words.at(-1)!.id)) return 0;
+  const { start, duration, mediaStart } = last.clip;
+  const trimmed = toFrames(line.end - (mediaStart ?? 0), fps) - duration;
+  const madeWay = pieces.some(
+    ({ clip, captions }) =>
+      captions.transcriptId !== transcriptId &&
+      lineStarts(clip, captions, fps).includes(start + duration),
+  );
+  return trimmed > 0 && trimmed <= toFrames(HOLD, fps) && !madeWay
+    ? trimmed
+    : 0;
+}
+
+/**
  * A transcript's placed captions laid out where its words play in `timeline`: the clips move to
  * hold the lines from their first frame, and the files get the new lines. `files` is empty when
  * the captions already show this layout. Returns null when no captions of this transcript are
@@ -1284,6 +1315,11 @@ export async function followCaptions(
       split.add(kept.splice(0, 1, piece)[0]!.clipId);
     else kept.push(piece);
   }
+  const captionsEnd = placement
+    ? placement.startFrame +
+      placement.durationFrames -
+      trimmedEnd(placedAll, transcript.id, previous)
+    : 0;
   // Each piece plays until the next one starts, and the last until the captions end, so a cut
   // and its restore leave every piece as long as it was.
   const spans = new Map(
@@ -1297,9 +1333,7 @@ export async function followCaptions(
             span.id,
             {
               start: span.start,
-              end:
-                all[at + 1]?.start ??
-                placement.startFrame + placement.durationFrames,
+              end: all[at + 1]?.start ?? Math.max(span.start + 1, captionsEnd),
             },
           ])
       : [],

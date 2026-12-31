@@ -40,7 +40,7 @@ export async function lintCaptions(
       file,
       elementId: captions.clipId,
       message: `The captions for ${transcript.mediaPath} are out of date. ${staleReason ?? "They don't match the words the timeline plays."}`,
-      fixHint: `Choose Update captions in Script or Export, or call captions_edit with action generate and transcriptId ${transcript.id}${handEdits.length ? ` and replaceHandEdits true, which replaces their ${handEditsText(handEdits)}` : ""}.${handEdits.includes("lines") ? " To show a line early on purpose, start it sooner and lengthen it, then add as much to its --l and to each word's --a, so the words keep their times." : ""}`,
+      fixHint: `Choose Update captions in Script or Export, or call captions_edit with action generate and transcriptId ${transcript.id}${handEdits.length ? ` and replaceHandEdits true, which replaces their ${handEditsText(handEdits)}` : ""}.${handEdits.includes("lines") ? " To show a line early on purpose, start it sooner and lengthen it, then add as much to its --l and to each word's --a, so the words keep their times." : ""} To keep these captions exactly as they are, lock their track or turn off its Sync lock.`,
     });
   }
   return findings;
