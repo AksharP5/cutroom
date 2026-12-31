@@ -7,6 +7,7 @@ import {
   micros,
   pictureAt,
   resolvePiece,
+  secondsOf,
   sourceAt,
 } from "../../shared/timeline/piece.ts";
 import { nativeTimestamp } from "../media/pictureIndex.ts";
@@ -115,7 +116,10 @@ export function ordinalDecode(
   const late = start + 3_000_000n / 23n + 1n;
   const wanted = back ? start : micros(first);
   const reach = wanted > late ? wanted : late;
-  const limit = next === undefined ? reach : micros(next) - 1n;
+  // FFmpeg rounds the time to the stream's ticks, which can be as long as a picture.
+  const { n, d } = source.tick;
+  const limit =
+    next === undefined ? reach : micros(next) - (n * 1_000_000n + d - 1n) / d;
   const seekUs = reach < limit ? reach : limit > start ? limit : start;
   const seek = anchor > 0 && seekUs > 0n;
   // Seconds halfway between a picture and the next, so a decoded timestamp compares far from
@@ -153,11 +157,15 @@ export function ordinalDecode(
     const after = between(ranges[mid]!.start - 1)!;
     return String.raw`if(lt(t\,${after})\,${select(start, mid)}\,${select(mid, end)})`;
   };
-  const last = between(ordinals.at(-1)!);
+  const last = ordinals.at(-1)!;
   const name = `showinfo@cutroom${tag}`;
   const filters = [
     // Ends the input after the last wanted picture, so a part never decodes the rest of the file.
-    ...(last === undefined ? [] : [`trim=end=${last}`]),
+    // `trim` rounds its end to the stream's ticks and drops a picture on it, so it names the next
+    // picture's own time: halfway there can round back to the wanted one.
+    ...(last + 1 < source.packets.length
+      ? [`trim=end=${secondsOf(nativeTimestamp(source, last + 1)).toFixed(9)}`]
+      : []),
     `select=${select(0, ranges.length)}`,
     `${name}=checksum=0`,
   ];
