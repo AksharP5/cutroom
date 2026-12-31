@@ -259,6 +259,24 @@ test("editing a carved bed keeps the carve's marks on its nodes, and a clip with
   ).toThrow("has no sound to process");
 });
 
+test("one command fades several sound clips, or none when one of them has no sound", () => {
+  const html = page(
+    [0, 2]
+      .map(
+        (start) =>
+          `<audio id="voice-${start}" src="voice.wav" data-start="${start}" data-duration="2" data-track-index="1"></audio>`,
+      )
+      .join("") +
+      `<div id="line" class="clip" data-start="0" data-duration="2" data-track-index="0">Hi</div>`,
+  );
+  const fade = (...clipIds: string[]) =>
+    edit(html, [{ type: "setClips", clipIds, fadeIn: 3, fadeOut: 6 }]).output;
+  const faded = fade("voice-0", "voice-2");
+  expect(faded.match(/data-fade-in="0\.1"/g)).toHaveLength(2);
+  expect(faded.match(/data-fade-out="0\.2"/g)).toHaveLength(2);
+  expect(() => fade("voice-0", "line")).toThrow("has no sound to fade");
+});
+
 test("a clip without sound refuses a fade, and a cut never turns one it already has into automation", () => {
   const silent = (attributes = "") =>
     page(
