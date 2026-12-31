@@ -1,9 +1,13 @@
 import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
-import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
+import {
+  decodableAudioStream,
+  WAV_CODECS,
+} from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { isMkvRecording } from "../../shared/media";
 import { pictureRevision } from "./cacheKeys";
+import { playbackTrackFlags } from "./filmstrip";
 import { localMediaFormats } from "./input";
 
 /** ffprobe reads only headers; a file that takes longer is on a stalled disk or malformed. */
@@ -24,10 +28,8 @@ const FORMATS = [
   ...["bmp_pipe", "tiff_pipe"],
 ].join(",");
 
-const FormatSchema = z.object({
+const RecordingSchema = z.object({
   format: z.object({ format_name: z.string() }),
-});
-const RecordingSchema = FormatSchema.extend({
   streams: z
     .array(
       z.object({
@@ -69,7 +71,13 @@ function needsPlaybackCopy({
   );
 }
 /** `still` is an image, which Cutroom does not take for footage; null is a file ffprobe cannot read. */
-type Header = { json: string; still: boolean; playbackCopy: boolean };
+type Header = {
+  json: string;
+  still: boolean;
+  playbackCopy: boolean;
+  selectedAudio?: number;
+  flags?: ReturnType<typeof playbackTrackFlags>;
+};
 const headers = new Map<
   string,
   { version: string; read: Promise<Header | null> }
@@ -94,16 +102,20 @@ async function read(ffprobe: string, path: string): Promise<Header | null> {
     );
   if (code !== 0) return null;
   const raw: unknown = JSON.parse(json);
-  const parsed: z.infer<typeof RecordingSchema> = isMkvRecording(path)
-    ? RecordingSchema.parse(raw)
-    : FormatSchema.parse(raw);
-  const still = !parsed.format.format_name
-    .split(",")
-    .some((name) => localMediaFormats.includes(name));
+  const parsed = RecordingSchema.parse(raw);
+  const streams = parsed.streams ?? [];
+  const formats = parsed.format.format_name.split(",");
+  const multiple =
+    formats.includes("mp4") &&
+    streams.filter((stream) => stream.codec_type === "audio").length > 1;
+  const still = !formats.some((name) => localMediaFormats.includes(name));
   return {
     json,
     still,
     playbackCopy: needsPlaybackCopy(parsed),
+    selectedAudio: multiple
+      ? (decodableAudioStream(streams) ?? undefined)
+      : undefined,
   };
 }
 
@@ -126,6 +138,13 @@ async function readMediaHeader(path: string) {
   if (headers.size > HEADER_CACHE_SIZE)
     headers.delete(headers.keys().next().value!);
   return entry.read;
+}
+
+/** Only alternate-track movies need their MP4 header read, once across all playback seeks. */
+export async function playbackFlags(path: string) {
+  const header = await readMediaHeader(path);
+  if (header?.selectedAudio === undefined) return [];
+  return (header.flags ??= playbackTrackFlags(path, header.selectedAudio));
 }
 
 /** A video or sound file's header; null when ffprobe cannot read it as one. */

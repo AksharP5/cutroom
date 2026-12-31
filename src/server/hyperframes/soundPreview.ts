@@ -4,7 +4,35 @@ import { requestSubPath } from "@hyperframes/studio-server";
 import { isPrivateProjectFile } from "@hyperframes/studio-server/safe-path";
 import { mediaKind } from "../../shared/media";
 import type { Project } from "../../shared/project";
+import { playbackFlags } from "../media/header";
 import type { MediaService, SoundOptions } from "../media/service";
+
+/** Serve the same audio track as export, preserving the file, its timestamps and all byte ranges. */
+export async function playbackSound(path: string, response: Response) {
+  if (!response.body) return response;
+  const range = response.headers
+    .get("Content-Range")
+    ?.match(/^bytes (\d+)-(\d+)\//);
+  let start = Number(range?.[1] ?? 0);
+  const end = Number(range?.[2] ?? Infinity);
+  const flags = (await playbackFlags(path)).filter(
+    ({ offset }) => offset >= start && offset <= end,
+  );
+  if (!flags.length) return response;
+  const body = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        for (const { offset, value } of flags) {
+          const at = offset - start;
+          if (at >= 0 && at < chunk.length) chunk[at] = value;
+        }
+        start += chunk.length;
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+  return new Response(body, response);
+}
 
 /** The query that asks for a preview video's sound alone. */
 export const SOUND_PARAM = "cutroom-sound";

@@ -60,8 +60,8 @@ export type AllIntraCadence = {
   readonly maxDelta: number;
 };
 
-/** The movie header of an ISO BMFF (MP4/MOV) file, or null when none comes before its media. */
-async function readMovie(path: string): Promise<Box | null> {
+/** The movie header of an ISO BMFF (MP4/MOV) file, with the file offset of its payload. */
+async function readMovie(path: string) {
   const file = Bun.file(path);
   const fileSize = file.size;
   if (fileSize < 16) return null;
@@ -95,12 +95,38 @@ async function readMovie(path: string): Promise<Box | null> {
       );
       return {
         type: "moov",
+        offset: at + header,
         data: new DataView(body.buffer, body.byteOffset, body.byteLength),
       };
     }
     at += length;
   }
   return null;
+}
+
+/** The track header's low flag bit enables a track. Chromium follows it even when export plays another. */
+export async function playbackTrackFlags(path: string, selected: number) {
+  const movie = await readMovie(path);
+  if (!movie) return [];
+  const flags: { offset: number; value: number }[] = [];
+  let audio = 0;
+  for (const track of readBoxes(movie.data)) {
+    if (track.type !== "trak") continue;
+    const handler = boxPath(track, "mdia", "hdlr")?.data;
+    if (!handler || handler.byteLength < 12 || fourcc(handler, 8) !== "soun")
+      continue;
+    const header = childBox(track, "tkhd")?.data;
+    if (!header || header.byteLength < 4) return [];
+    const current = header.getUint8(3);
+    const value = audio === selected ? current | 1 : current & ~1;
+    audio++;
+    if (value !== current)
+      flags.push({
+        offset: movie.offset + header.byteOffset - movie.data.byteOffset + 3,
+        value,
+      });
+  }
+  return audio > selected ? flags : [];
 }
 
 /** Whether an MP4 or MOV keeps its samples in fragments, which its header does not list. */
