@@ -2938,6 +2938,58 @@ test("a line can show before its words, and one whose words moved with it says w
   }
 });
 
+test("a fade keyframed at the end of captions stays on the last words through a cut and its restore", async () => {
+  const f = await handEditedCaptions((html) => html);
+  try {
+    const clip = async () =>
+      (await f.timeline()).timeline.clips.find(({ id }) => id === f.clipId)!;
+    const cut = (action: string) =>
+      f.json(`/transcripts/${f.transcriptId}/cuts`, "POST", {
+        wordIds: ["w2"],
+        action,
+      });
+    const fromEnd = async () => {
+      const { duration, keyframes } = await clip();
+      return keyframes?.opacity?.map(({ frame }) => frame - duration);
+    };
+    const whole = (await clip()).duration;
+    await cut("cut");
+    const { duration } = await clip();
+    expect(duration).toBeLessThan(whole);
+    await f.edit({
+      type: "setKeyframes",
+      clipId: f.clipId,
+      property: "opacity",
+      points: [
+        { frame: 0, value: 0 },
+        { frame: 6, value: 1 },
+        { frame: duration - 15, value: 1 },
+        { frame: duration - 1, value: 0 },
+      ],
+    });
+    await cut("restore");
+    expect((await clip()).duration).toBe(whole);
+    expect((await fromEnd())?.slice(2)).toEqual([-15, -1]);
+    expect(
+      (await clip()).keyframes?.opacity?.slice(0, 2).map(({ frame }) => frame),
+    ).toEqual([0, 6]);
+    await cut("cut");
+    expect((await clip()).duration).toBe(duration);
+    expect((await fromEnd())?.slice(2)).toEqual([-15, -1]);
+    await cut("restore");
+    // The last line goes with its footage, and the one before it takes the fade.
+    const talk = (await f.timeline()).timeline.clips
+      .filter(({ kind }) => kind === "video")
+      .toSorted((a, b) => a.start - b.start)
+      .at(-1)!;
+    await f.edit({ type: "trim", clipId: talk.id, edge: "end", to: 185 });
+    expect((await clip()).duration).toBeLessThan(whole - 15);
+    expect((await fromEnd())?.slice(2)).toEqual([-15, -1]);
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 /** A style on one numbered line, which names another line once a cut numbers them again. */
 const oneLineStyled = (html: string) =>
   html.replace("\n</style>", "\n#captions-line-2{color:red}\n</style>");
