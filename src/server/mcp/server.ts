@@ -657,7 +657,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_rename",
     {
       description:
-        "Rename a media, CSS, script or JSON file, or a scene in a folder, and point every reference in the project's sources at the new name, as one undo step. Keep the file extension. Agent instructions, tool configuration, and hidden files are never rewritten.",
+        "Rename a media, CSS, script or JSON file, or a scene in a folder, and point every reference in the project's sources at the new name, as one undo step. Keep the file extension. For video and audio, avoid names FFmpeg reads as patterns such as take %03d.mp4 or 50% [mix].wav. Agent instructions, tool configuration, and hidden files are never rewritten.",
       inputSchema: MediaRenameSchema.extend(project),
       annotations: edit,
     },

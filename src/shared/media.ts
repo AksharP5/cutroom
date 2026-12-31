@@ -1,3 +1,4 @@
+import { decodedUrlPath } from "@hyperframes/parsers/url-path";
 import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { ProjectRateSchema } from "./projectFormat.ts";
@@ -279,18 +280,13 @@ export function fileFingerprint(
 export const isWebAddress = (src: string) => /^(?:https?:)?\/\//i.test(src);
 
 /**
- * The project file a `src` in `sourceFile` names, relative to the project root; null for remote
- * media and malformed escapes. A `src` is always taken relative to its file's folder, leading
- * slash or not, and a path that climbs out of the project keeps its `..` for the caller to refuse.
+ * A local `src` relative to the project root, or null for remote media. As in the renderer, a
+ * bare % belongs to the name. Resolve from the declaring folder even with a leading slash.
+ * Keep any `..` beyond the project root for the caller to refuse.
  */
 export function localMediaPath(sourceFile: string, src: string): string | null {
   if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("//")) return null;
-  let path: string;
-  try {
-    path = decodeURIComponent(src.split(/[?#]/, 1)[0]!);
-  } catch {
-    return null;
-  }
+  const path = decodedUrlPath(src);
   const parts: string[] = [];
   for (const part of [
     ...sourceFile.split("/").slice(0, -1),

@@ -1,5 +1,22 @@
 import { PCM_CLOCK_FILTER } from "@hyperframes/parsers/media-streams";
-import type { MediaInfo } from "../../shared/media";
+import { assertLiteralMediaInput } from "@hyperframes/parsers/literal-media-input";
+import { mediaKind } from "../../shared/media.ts";
+import type { MediaInfo } from "../../shared/media.ts";
+
+export const MEDIA_PATTERN_HINT = "Remove the % from the file or folder name.";
+
+/** FFmpeg treats some names as a sequence. Stills displayed by the browser can keep those names. */
+export function mediaPathPattern(path: string) {
+  if (!path.includes("%")) return false;
+  const kind = mediaKind(path)?.kind;
+  if (kind !== "video" && kind !== "audio") return false;
+  try {
+    assertLiteralMediaInput(path);
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 export const isMatroska = (path: string) => /\.(mkv|webm)$/i.test(path);
 

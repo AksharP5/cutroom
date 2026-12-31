@@ -846,6 +846,15 @@ test("a failed plan reaches the editor without the renderer's internals", () => 
   );
 });
 
+test("a media pattern that stops the mix during browser startup says what to rename", () => {
+  const message = renderFailure(
+    "start_browsers",
+    'Render blocked by 1 correctness warning:\n- audio_processing_failed: Audio mix failed: [FFmpeg] refused media path "50% [file]": a "%" followed by "d", another "%" or a wildcard, …',
+  );
+  expect(message).toContain("Remove the %");
+  expect(message).not.toContain("Chromium");
+});
+
 test("a page that stops answering is not blamed on the Chromium installation", () => {
   expect(
     renderFailure(
