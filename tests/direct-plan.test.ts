@@ -1491,6 +1491,16 @@ test("Main effects and gain leave the picture on the source", () => {
   );
 });
 
+test("attributes that change nothing drawn leave an authored video on the source", () => {
+  expect(
+    planDirectExport(
+      page({ body: video(' playsinline preload="auto" aria-hidden="true"') }),
+      fps,
+      null,
+    ),
+  ).toEqual(planDirectExport(page(), fps, null));
+});
+
 test("volume automation on a silent video leaves the picture on the source", () => {
   const automation = `data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":1},{"t":1,"v":0}]}]}'`;
   for (const speed of ["", ' data-playback-rate="2"'])
