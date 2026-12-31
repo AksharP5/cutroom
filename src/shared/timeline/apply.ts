@@ -1,4 +1,4 @@
-import { frameTime, mediaFrames } from "./time";
+import { frameTime, mediaFrames, toFrames } from "./time";
 import { groupClips } from "./tailShift";
 import {
   framesAfterOut,
@@ -450,17 +450,10 @@ function carveChain(chain: readonly FxNode[], bands: readonly HfCarveBand[]) {
 export const canonicalSeconds = (value: number) =>
   Math.round(value * 1e6) / 1e6;
 const round6 = canonicalSeconds;
-export { frameTime } from "./time";
+export { frameTime, toFrames } from "./time";
 /** Frame time rounded to six decimals, as written to HTML and `cutroom.json`. */
 export const toSeconds = (frames: number, fps: Fps) =>
   round6(frameTime(frames, fps));
-/**
- * The first frame at or after a time, as the runtime shows clips: a boundary within a thousandth
- * of a frame counts as on that frame (core `exportClipWindow`).
- */
-export const toFrames = (seconds: number, fps: Fps) =>
-  // Adding zero turns the -0 that ceil returns just below zero into 0.
-  Math.ceil((seconds * fps.num) / fps.den - 1e-3) + 0;
 export const clipEnd = (clip: Clip) => clip.start + clip.duration;
 
 /**
@@ -861,7 +854,7 @@ function insertTiming(
   if (input.duration !== undefined) return { duration: input.duration };
   const told = (name: string, frames: number, why: string) => {
     onNotice(
-      `${name} was given no duration and takes ${frames} frames, ${why}.`,
+      `${name} was given no duration and takes ${frameCount(frames)}, ${why}.`,
     );
     return { duration: frames };
   };
