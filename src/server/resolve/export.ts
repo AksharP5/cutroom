@@ -256,7 +256,10 @@ function soundCopies(
     // without adding silence for unused footage at the end of a long take.
     if (video) {
       const { end } = soundSource(resolveClip(clip, fps, true));
-      const until = Math.min(duration, sourceSeconds(end));
+      const until = Math.min(
+        duration + (audio.ffmpegOffset ?? 0),
+        sourceSeconds(end),
+      );
       copy.minimumSamples = Math.max(
         copy.minimumSamples ?? 0,
         Math.round(until * audio.sampleRate),
@@ -311,7 +314,7 @@ async function prepareSound(
       tied([
         ffmpeg,
         ...["-nostdin", "-v", "error", ...localMediaInputOptions],
-        ...(mic ? ["-copyts"] : []),
+        ...(mic || audio.ffmpegOffset ? ["-copyts"] : []),
         "-i",
         path,
         ...["-map", `0:a:${audioStream}`, "-af", filters.join(",")],

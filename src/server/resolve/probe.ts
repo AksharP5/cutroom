@@ -1,7 +1,11 @@
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
-import { picturesOnGrid, sourcePictures } from "../media/pictureIndex";
+import {
+  picturesOnGrid,
+  playsFromZero,
+  sourcePictures,
+} from "../media/pictureIndex";
 import { fraction } from "../../shared/timeline/piece";
 import type { PictureIndex } from "../../shared/timeline/piece";
 import { localMediaInputOptions } from "../media/input";
@@ -29,6 +33,8 @@ export interface MediaFacts {
     codec: string;
     /** Zero-based audio stream to extract when the recording has multiple tracks. */
     stream?: number;
+    /** Leading seconds FFmpeg would remove from a WAV copy. */
+    ffmpegOffset?: number;
   } | null;
   /** Length in seconds. */
   duration: number;
@@ -54,6 +60,8 @@ const ProbeSchema = z.object({
     .default([]),
   format: z
     .object({
+      format_name: z.string().optional(),
+      start_time: z.string().optional(),
       duration: z.coerce.number().optional(),
       tags: z.object({ timecode: z.string().optional() }).optional(),
     })
@@ -82,7 +90,7 @@ export async function probeMedia(
       ffprobe,
       ...["-v", "error", ...localMediaInputOptions],
       "-show_entries",
-      "stream=codec_type,codec_name,r_frame_rate,width,height,channels,sample_rate:stream_disposition=attached_pic:stream_tags=timecode:format=duration:format_tags=timecode",
+      "stream=codec_type,codec_name,r_frame_rate,width,height,channels,sample_rate:stream_disposition=attached_pic:stream_tags=timecode:format=format_name,start_time,duration:format_tags=timecode",
       ...["-of", "json", path],
     ],
     { stdout: "pipe", stderr: "ignore" },
@@ -100,6 +108,7 @@ export async function probeMedia(
   const tracks = streams.filter((stream) => stream.codec_type === "audio");
   const stream = decodableAudioStream(tracks) ?? undefined;
   const sound = stream === undefined ? undefined : tracks[stream];
+  const start = Number(format.start_time);
   const rate = parseRate(picture?.r_frame_rate);
   const indexed =
     picture && rate ? await sourcePictures(path, { projectDir }) : null;
@@ -147,6 +156,10 @@ export async function probeMedia(
             sampleRate: sound.sample_rate,
             codec: sound.codec_name ?? "",
             stream: tracks.length > 1 ? stream : undefined,
+            ffmpegOffset:
+              start > 0 && playsFromZero(format.format_name)
+                ? start
+                : undefined,
           }
         : null,
     duration: format.duration ?? 0,

@@ -149,7 +149,8 @@ export function mediaClock(raw: string) {
   return { av, format, ...mediaClockOrigin(av, format?.format_name) };
 }
 
-const playsFromZero = (format?: string) => /\b(mp4|webm)\b/.test(format ?? "");
+export const playsFromZero = (format?: string) =>
+  /\b(mp4|webm)\b/.test(format ?? "");
 
 /** Media time of a file's first decoded sound, after any priming the container trims. */
 export async function firstSoundTime(
