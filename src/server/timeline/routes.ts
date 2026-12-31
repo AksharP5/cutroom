@@ -159,6 +159,7 @@ import { moveAnimation } from "./moveAnimation";
 import { hasRamp } from "../../shared/timeline/speed";
 import {
   mediaFacts,
+  mediaFileDetails,
   missingMediaPaths,
   picturesAt,
   undrawnClipFiles,
@@ -1081,6 +1082,7 @@ export function createTimelineRoutes(
             ]),
           ),
           mediaLengths: lengths,
+          videoRanges: addedMedia.videoRanges,
           sceneLengths: new Map(
             [...hosted].map(([src, { seconds }]) => [src, seconds]),
           ),
@@ -2212,34 +2214,33 @@ export function createTimelineRoutes(
       return refused(c, error);
     }
   });
-  const sourceIdentity = async (project: Project, path: string) => {
+  const sourceInfo = async (project: Project, path: string) => {
     const absolute = await projectPath(project, path);
     const info = await stat(absolute);
     if (!info.isFile()) throw new HttpError(400, "Choose a media file.");
     const still = stillMediaExtensions.some(
       (extension) => `.${extension}` === extname(path).toLowerCase(),
     );
-    const src = canonicalProjectPath(path)
-      .split("/")
-      .map(encodeURIComponent)
-      .join("/");
-    const duration = still
-      ? STILL_SECONDS
-      : (await mediaFacts(project, "index.html", [src])).lengths.get(src);
-    if (duration === undefined)
+    if (still)
+      return { identity: { size: info.size, duration: STILL_SECONDS } };
+    const details = await mediaFileDetails(project, path);
+    if (!details?.duration)
       throw new HttpError(422, "The media duration could not be read.");
-    return { size: info.size, duration };
+    return {
+      identity: { size: details.bytes, duration: details.duration },
+      videoRange: details.videoRange,
+    };
   };
   api.get("/projects/:id/source-marks", async (c) => {
     const project = await store.get(c.req.param("id"));
     const path = c.req.query("path") ?? "";
-    const identity = await sourceIdentity(project, path);
+    const info = await sourceInfo(project, path);
     return c.json({
-      identity,
+      ...info,
       ...(await views.readSource(
         project,
         canonicalProjectPath(path),
-        identity,
+        info.identity,
       )),
     });
   });
@@ -2247,7 +2248,7 @@ export function createTimelineRoutes(
     const project = await store.get(c.req.param("id"));
     const path = c.req.query("path") ?? "";
     const entry = parseInput(SourceMarksSaveSchema, await c.req.json());
-    const identity = await sourceIdentity(project, path);
+    const { identity } = await sourceInfo(project, path);
     if (!Bun.deepEquals(entry.identity, identity))
       throw new HttpError(
         409,

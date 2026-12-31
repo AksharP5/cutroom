@@ -132,6 +132,7 @@ import {
   mediaName,
   sourceUrl,
 } from "../media";
+import type { VideoRange } from "../media";
 import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import {
   fitSlowMoHit,
@@ -252,6 +253,7 @@ interface Batch {
   onCreate: OnCreate;
   /** Measured source lengths in seconds, by `src`, for inserted media. */
   mediaLengths: ReadonlyMap<string, number>;
+  videoRanges?: ReadonlyMap<string, VideoRange>;
   /** How long each inserted scene plays by itself, in seconds, by `src`. */
   sceneLengths: ReadonlyMap<string, number>;
   /** Every inserted `src` known to hold no audio stream. */
@@ -303,7 +305,8 @@ interface ApplyOptions {
   /** Clips a ripple range may take whole from a track that only follows through sync lock. */
   rippleTakes?: Batch["rippleTakes"];
   onCreate?: OnCreate;
-  mediaLengths?: ReadonlyMap<string, number>;
+  mediaLengths?: Batch["mediaLengths"];
+  videoRanges?: Batch["videoRanges"];
   sceneLengths?: Batch["sceneLengths"];
   silentMedia?: ReadonlySet<string>;
   mediaRates?: Batch["mediaRates"];
@@ -807,6 +810,7 @@ export function apply(
     rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
+    videoRanges,
     sceneLengths = new Map(),
     silentMedia = new Set(),
     mediaRates = new Map(),
@@ -834,6 +838,7 @@ export function apply(
     rippleTakes,
     onCreate,
     mediaLengths,
+    videoRanges,
     sceneLengths,
     silentMedia,
     mediaRates,
@@ -847,17 +852,18 @@ export function apply(
     : settleTaken(updateVersionFits(fitTransitions(next)));
 }
 
-/** How many frames a clip inserted without a duration takes, and a notice that says which length it got. */
-function ownLength(
+/** Default a video to the pictures Source places, keeping the file's full length for audio. */
+function insertTiming(
   input: InsertClip | InsertTitle | InsertComposition | InsertAdjustment,
   fps: Fps,
-  { mediaLengths, sceneLengths, onNotice }: Batch,
+  { mediaLengths, videoRanges, sceneLengths, onNotice }: Batch,
 ) {
+  if (input.duration !== undefined) return { duration: input.duration };
   const told = (name: string, frames: number, why: string) => {
     onNotice(
       `${name} was given no duration and takes ${frames} frames, ${why}.`,
     );
-    return frames;
+    return { duration: frames };
   };
   const usual = (name: string, seconds: number) =>
     told(name, toFrames(seconds, fps), `the usual ${seconds} seconds`);
@@ -868,28 +874,29 @@ function ownLength(
   const name = mediaName(input.src);
   if (input.kind === "image") return usual(name, STILL_SECONDS);
   const scene = input.kind === "composition";
-  const length = (scene ? sceneLengths : mediaLengths).get(input.src);
+  const picture =
+    input.kind === "video" ? videoRanges?.get(input.src) : undefined;
+  const length =
+    picture?.out ?? (scene ? sceneLengths : mediaLengths).get(input.src);
   if (!length)
     throw new TimelineError(
       "unsupported",
       `Cutroom could not read how long ${name} is. Give the clip a duration in frames.`,
     );
   if (scene) return told(name, toFrames(length, fps), "its own length");
-  const frames = Math.floor(
-    ((length - input.mediaStart) * fps.num) / fps.den + 1e-6,
-  );
+  const mediaStart = input.mediaStart ?? picture?.in ?? 0;
+  const frames = Math.floor(((length - mediaStart) * fps.num) / fps.den + 1e-6);
   if (frames < 1)
     throw new TimelineError(
       "out_of_bounds",
-      `${name} ends at ${Number(length.toFixed(3))} seconds, so nothing plays from mediaStart ${input.mediaStart}.`,
+      `${picture ? "The picture in " : ""}${name} ends at ${Number(length.toFixed(3))} seconds, so nothing plays from mediaStart ${mediaStart}.`,
     );
-  return told(
-    name,
-    frames,
-    input.mediaStart
+  const why = picture
+    ? `the picture from ${mediaStart} to ${length} seconds`
+    : mediaStart
       ? "the rest of the file from mediaStart"
-      : "the whole file",
-  );
+      : "the whole file";
+  return { ...told(name, frames, why), mediaStart };
 }
 
 /** Applies a batch atomically: the first failure throws with its command index. */
@@ -912,6 +919,7 @@ export function applyAll(
     rippleTakes = new Set(),
     onCreate = () => {},
     mediaLengths = new Map(),
+    videoRanges,
     sceneLengths = new Map(),
     silentMedia = new Set(),
     mediaRates = new Map(),
@@ -939,6 +947,7 @@ export function applyAll(
     onRippleShorten,
     rippleTakes,
     mediaLengths,
+    videoRanges,
     sceneLengths,
     silentMedia,
     mediaRates,
@@ -2504,7 +2513,7 @@ function run(
       const { track, at, mode } = command;
       const input = {
         ...command.clip,
-        duration: command.clip.duration ?? ownLength(command.clip, fps, batch),
+        ...insertTiming(command.clip, fps, batch),
       };
       if (command.linkedAudio && input.kind !== "video")
         throw new TimelineError(
@@ -2663,7 +2672,7 @@ function run(
       onCreate(id, { insert: video });
       const added = placed({
         kind: input.kind,
-        mediaStart: input.kind === "image" ? null : input.mediaStart,
+        mediaStart: input.kind === "image" ? null : (input.mediaStart ?? 0),
         src: input.src,
         sourceDuration:
           input.kind === "image"

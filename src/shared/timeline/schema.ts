@@ -883,15 +883,15 @@ export const InsertClipSchema = z.object({
   duration: frames
     .optional()
     .describe(
-      "Length on the timeline in frames; when omitted, the rest of the file from mediaStart, or 5 seconds for an image",
+      "Length in timeline frames. Omit to use the remaining picture for video, the remaining file for audio or 5 seconds for an image",
     ),
   mediaStart: z
     .number()
     .nonnegative()
-    .default(0)
     .overwrite((seconds) => Math.round(seconds * 1e6) / 1e6)
+    .optional()
     .describe(
-      "Seconds into the source where the clip begins, to the microsecond. With duration, this places part of a file, as marks in the source viewer do",
+      "Seconds into the source where the clip begins, to the microsecond. Defaults to the first picture for a video with no duration, otherwise zero",
     ),
   label: label.optional(),
   volume: volume.optional(),

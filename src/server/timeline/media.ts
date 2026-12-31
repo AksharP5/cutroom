@@ -1,9 +1,6 @@
 import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
-import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
 import { lacksPictureTimes, MEDIA_REFUSALS } from "@hyperframes/studio-server";
-import { browsersCannotDecode } from "@hyperframes/studio-server/media-codec-map";
-import { z } from "zod";
 import { FootageColourSchema } from "../../shared/pipeline";
 import type { FootageColour } from "../../shared/pipeline";
 import type { Project } from "../../shared/project";
@@ -16,7 +13,8 @@ import {
   mediaKind,
 } from "../../shared/media";
 import { pictureRevision } from "../media/cacheKeys";
-import type { MediaFileDetails } from "../../shared/media";
+import type { MediaFileDetails, VideoRange } from "../../shared/media";
+import { canonicalSeconds } from "../../shared/timeline/apply";
 import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip } from "../../shared/timeline/schema";
 import { variableDefaultValue } from "../../shared/variables";
@@ -28,42 +26,12 @@ import { projectPath, unavailableProjectFile } from "../projects/path";
 import { elementBounds } from "../../shared/timeline/clipTiming";
 import { compositionScope, mediaSources } from "./composition";
 import { footageHeader } from "../media/header";
+import { readMediaTracks } from "../media/probe";
 
-const ProbeSchema = z.object({
-  streams: z
-    .array(
-      z.object({
-        codec_type: z.string().optional(),
-        codec_name: z.string().optional(),
-        width: z.number().optional(),
-        height: z.number().optional(),
-        avg_frame_rate: z.string().optional(),
-        r_frame_rate: z.string().optional(),
-        disposition: z
-          .object({ attached_pic: z.number().optional() })
-          .optional(),
-        pix_fmt: z.string().optional(),
-        color_primaries: z.string().optional(),
-        color_space: z.string().optional(),
-        color_range: z.string().optional(),
-        color_transfer: z.string().optional(),
-        tags: z.object({ alpha_mode: z.string().optional() }).optional(),
-        side_data_list: z
-          .array(z.object({ rotation: z.number().optional() }))
-          .optional(),
-      }),
-    )
-    .default([]),
-  format: z
-    .object({
-      format_name: z.string().optional(),
-      duration: z.coerce.number().optional(),
-    })
-    .default({}),
-});
 interface Probe {
   /** Length in seconds, or null when the file reports none. */
   seconds: number | null;
+  videoRange?: VideoRange;
   audioStream: number | null;
   audioCount: number;
   rate?: number;
@@ -89,35 +57,30 @@ const PROBE_CACHE_SIZE = 4096;
 async function probe(path: string): Promise<Probe | null> {
   const header = await footageHeader(path);
   if (header === null) return null;
-  const { streams, format } = ProbeSchema.parse(JSON.parse(header));
-  const seconds = format.duration;
-  // A song's cover art is a video stream too, and never plays.
-  const picture = streams.find(
-    (stream) =>
-      stream.codec_type === "video" && !stream.disposition?.attached_pic,
-  );
-  const alpha =
-    /^(yuva|rgba|bgra|argb|abgr|gbrap|ya)/.test(picture?.pix_fmt ?? "") ||
-    picture?.tags?.alpha_mode === "1";
-  const hdr =
-    picture?.color_transfer === "smpte2084" ||
-    picture?.color_transfer === "arib-std-b67";
+  const {
+    video: picture,
+    audioStream,
+    audioCount,
+    duration: seconds,
+    timing,
+    rotated,
+    reportedFps,
+    display,
+  } = readMediaTracks(header);
+  const start = canonicalSeconds(timing.start);
+  const end = canonicalSeconds(timing.start + timing.duration);
+  const videoRange =
+    picture && end > start && (start > 0 || end !== seconds)
+      ? { in: start, out: end }
+      : undefined;
   let footageRefusal: string | undefined;
-  if (alpha) footageRefusal = "its source has alpha";
-  else if (hdr) footageRefusal = "its source is HDR";
+  if (display.alpha) footageRefusal = "its source has alpha";
+  else if (display.hdr) footageRefusal = "its source is HDR";
   else if (
     picture?.width &&
     picture.height &&
     picture.width * picture.height > FOOTAGE_PIXEL_LIMIT &&
-    !makesProxy({
-      browserPlays: !browsersCannotDecode(
-        picture.codec_name ?? "unknown",
-        picture.pix_fmt,
-        format.format_name,
-      ),
-      alpha,
-      hdr,
-    })
+    !makesProxy(display)
   )
     footageRefusal = `its source is ${picture.width} × ${picture.height}, above the pipeline's 1080p limit`;
 
@@ -131,26 +94,15 @@ async function probe(path: string): Promise<Probe | null> {
     picture?.color_space,
   );
   const range = picture?.color_range;
-  const turn = picture?.side_data_list?.find(
-    ({ rotation }) => rotation !== undefined,
-  )?.rotation;
-  const sideways = Math.abs(turn ?? 0) % 180 === 90;
-  const [num, den] = (picture?.avg_frame_rate ?? "").split("/").map(Number);
-  // Versions count source frames, so keep the stream's exact rate.
-  const rate = [picture?.avg_frame_rate, picture?.r_frame_rate]
-    .map((value) => {
-      const [num, den] = value?.split("/").map(Number) ?? [];
-      return (num ?? 0) / (den ?? 0);
-    })
-    .find((value) => Number.isFinite(value) && value > 0);
   return {
-    rate,
+    // Versions count source frames, so keep the stream's exact rate.
+    rate: reportedFps || undefined,
     picture:
       picture?.width && picture.height
         ? {
-            width: sideways ? picture.height : picture.width,
-            height: sideways ? picture.width : picture.height,
-            fps: num && den ? Math.round((num / den) * 1000) / 1000 : null,
+            width: rotated ? picture.height : picture.width,
+            height: rotated ? picture.width : picture.height,
+            fps: reportedFps ? Math.round(reportedFps * 1000) / 1000 : null,
           }
         : null,
     colour: picture && {
@@ -159,13 +111,10 @@ async function probe(path: string): Promise<Probe | null> {
       matrix: matrix.data,
       fullRange: range === "pc" ? true : range === "tv" ? false : undefined,
     },
-    seconds:
-      seconds !== undefined && Number.isFinite(seconds) && seconds > 0
-        ? seconds
-        : null,
-    audioStream: decodableAudioStream(streams),
-    audioCount: streams.filter((stream) => stream.codec_type === "audio")
-      .length,
+    seconds: seconds ?? null,
+    videoRange,
+    audioStream,
+    audioCount,
     footageRefusal,
   };
 }
@@ -246,6 +195,7 @@ export async function mediaFileDetails(
     ...details,
     ...(seconds && { duration: seconds }),
     ...(picture?.fps && { fps: picture.fps }),
+    ...(result.videoRange && { videoRange: result.videoRange }),
     audio,
     ...((count > 1 || (count === 1 && !audio)) && {
       audioTracks: {
@@ -257,8 +207,9 @@ export async function mediaFileDetails(
 }
 
 export interface MediaFacts {
-  /** Source lengths in seconds, by `src`. */
+  /** Last usable out-point on each source's media clock, in seconds. */
   lengths: Map<string, number>;
+  videoRanges: Map<string, VideoRange>;
   /** Every `src` that was read and holds no usable audio stream. */
   silent: Set<string>;
   /** Members of silent that do have audio tracks, all with unknown codecs. */
@@ -280,6 +231,7 @@ export async function mediaFacts(
   const ffprobe = findFfBinary("ffprobe", { configuredMustExist: true });
   const facts: MediaFacts = {
     lengths: new Map(),
+    videoRanges: new Map(),
     silent: new Set(),
     unreadableAudio: new Set(),
     rates: new Map(),
@@ -300,7 +252,10 @@ export async function mediaFacts(
         return null;
       });
       if (!result) return;
-      if (result.seconds) facts.lengths.set(src, result.seconds);
+      // A two-second MP4 that starts at 0.5 s has pictures through 2.5 s.
+      const end = Math.max(result.seconds ?? 0, result.videoRange?.out ?? 0);
+      if (end) facts.lengths.set(src, end);
+      if (result.videoRange) facts.videoRanges.set(src, result.videoRange);
       if (result.rate) facts.rates.set(src, result.rate);
       if (result.picture)
         facts.sizes.set(src, {

@@ -103,6 +103,13 @@ export const mediaKinds = [
   },
 ] as const;
 
+/** First picture and exclusive end on the file's media clock, in seconds. */
+export const VideoRangeSchema = z.object({
+  in: z.number().nonnegative(),
+  out: z.number().positive(),
+});
+export type VideoRange = z.infer<typeof VideoRangeSchema>;
+
 /** What an agent needs to plan a cut from a media file without probing it. Missing facts are left out. */
 export const MediaFileDetailsSchema = z.object({
   bytes: z.int().nonnegative(),
@@ -111,6 +118,8 @@ export const MediaFileDetailsSchema = z.object({
   width: z.int().positive().optional(),
   height: z.int().positive().optional(),
   fps: z.number().positive().optional(),
+  /** Present when the picture does not fill the whole recording. */
+  videoRange: VideoRangeSchema.optional(),
   /** Whether Cutroom recognizes an audio codec in the file. */
   audio: z.boolean().optional(),
   /** Only for multiple tracks or unreadable sound. Track numbers start at one. */
