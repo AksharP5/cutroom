@@ -859,7 +859,19 @@ export function createHyperframesApi(
     string,
     { started: number; announced: number; queue: Promise<void> }
   >();
-  const signatures = new Map<string, Promise<string>>();
+  const signProject = async (dir: string) => {
+    let fingerprint: string | undefined;
+    const signature = await createProjectSignatureAsync(
+      dir,
+      undefined,
+      undefined,
+      (value) => {
+        fingerprint = value;
+      },
+    );
+    return { signature, fingerprint };
+  };
+  const signatures = new Map<string, ReturnType<typeof signProject>>();
   const thumbnails = createThumbnailRenderer();
   const renderIndex = createRenderIndex();
   let openWindows = 0;
@@ -2117,18 +2129,19 @@ export function createHyperframesApi(
         { fetchImpl: fontFetch, keptCharacters },
       );
     },
-    async getProjectSignature(dir) {
+    async getProjectSignature(dir, onFingerprint) {
       // Closed projects have no watcher to invalidate cached signatures.
       const watched = watchers.has(dir);
       let signature = watched ? signatures.get(dir) : undefined;
       if (!signature) {
-        signature = createProjectSignatureAsync(dir).catch((error: unknown) => {
+        signature = signProject(dir).catch((error: unknown) => {
           signatures.delete(dir);
           throw error;
         });
         if (watched) signatures.set(dir, signature);
       }
-      const value = await signature;
+      const { signature: value, fingerprint } = await signature;
+      if (fingerprint) onFingerprint?.(fingerprint);
       const build = timingBuild.getStore();
       if (build) build.signature = value;
       return value;

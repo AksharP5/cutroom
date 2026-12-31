@@ -13,6 +13,7 @@ const composition = (color: string) =>
 
 test.each([
   ["preview", "index.html", ""],
+  ["preview of a nested scene", "scene.html", ""],
   ["sub-composition preview", "scene.html", "/comp/scene.html"],
 ])(
   "a %s compiled while its source changed is never revalidated as the signed version",
@@ -44,6 +45,14 @@ test.each([
         duration: 4,
       });
       const source = join(project.path, file);
+      if (!route && file !== "index.html")
+        await writeFile(
+          join(project.path, "index.html"),
+          composition("black").replace(
+            'id="fill"',
+            'id="host" data-composition-src="scene.html"',
+          ),
+        );
       await writeFile(source, composition("green"));
       const url = `/api/projects/${project.id}/preview${route}`;
       // The route signs green, then an edit lands before the compiler reads the file.
@@ -59,6 +68,27 @@ test.each([
       });
       expect(revalidated.status).toBe(200);
       expect(await revalidated.text()).toContain("background:green");
+
+      if (!route) {
+        // An agent edit, Undo and Redo can all land within one build. The final
+        // source has its original signature, but the compiler read the Undo.
+        await writeFile(source, composition("purple"));
+        let restored = false;
+        afterSignature = async () => {
+          await writeFile(source, composition("orange"));
+          afterSignature = async () => {
+            await writeFile(source, composition("purple"));
+            restored = true;
+          };
+        };
+        const during = await app.request(url);
+        expect(restored).toBe(true);
+        const reopened = await app.request(url);
+        for (const response of [during, reopened]) {
+          const body = await response.text();
+          expect(body.match(/background:(purple|orange)/)?.[1]).toBe("purple");
+        }
+      }
     } finally {
       spy.mockRestore();
       await editor.dispose();
