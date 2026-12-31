@@ -323,6 +323,7 @@ test.skipIf(process.platform === "win32")(
             fps: 30,
             duration: 12,
             codec: "hevc",
+            browserPlays: false,
             alpha: false,
             hdr: false,
           },

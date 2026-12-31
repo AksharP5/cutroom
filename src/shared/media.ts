@@ -22,6 +22,8 @@ export const MediaInfoSchema = z.object({
       /** Subtract this from a media time for the editing proxy's time. */
       proxyOffset: z.number().optional(),
       codec: z.string(),
+      /** Whether Chromium plays the file itself: its codec, pixel format and container. */
+      browserPlays: z.boolean(),
       alpha: z.boolean(),
       hdr: z.boolean(),
     })
@@ -31,19 +33,17 @@ export type MediaInfo = z.infer<typeof MediaInfoSchema>;
 
 export const isMkvRecording = (path: string) => /\.mkv$/i.test(path);
 
-/** Codecs Chromium decodes in software on every platform it ships on. */
-const browserCodecs = new Set(["h264", "vp8", "vp9", "av1"]);
-export const needsVideoProxy = (codec: string) => !browserCodecs.has(codec);
 /**
- * Whether the preview plays this video from Cutroom's editing proxy: an opaque SDR video in a
- * codec Chromium cannot decode, such as HEVC, ProRes or DNxHR. HyperFrames' own transcoder keeps
- * transparent and HDR video, since its proxies keep alpha and tone-map as export does.
+ * Whether the preview plays this video from Cutroom's editing proxy: an opaque SDR video Chromium
+ * cannot play, such as HEVC, ProRes, or a camera's H.264 in MPEG-TS or MXF. HyperFrames' own
+ * transcoder keeps transparent and HDR video, since its proxies keep alpha and tone-map as export
+ * does.
  */
 export const makesProxy = (video: {
-  codec: string;
+  browserPlays: boolean;
   alpha: boolean;
   hdr: boolean;
-}) => needsVideoProxy(video.codec) && !video.alpha && !video.hdr;
+}) => !video.browserPlays && !video.alpha && !video.hdr;
 
 /** The containers the viewer's footage pipeline demuxes, by extension. */
 const SOURCE_TYPES = new Map([

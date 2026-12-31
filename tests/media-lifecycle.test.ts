@@ -42,7 +42,7 @@ const task = await Bun.stdin.json();
 console.log(JSON.stringify({type:"started"}));
 const source = basename(task.source);
 if(task.kind === "probe") {
- await Bun.write(join(task.directory,"probe.json"), JSON.stringify(${JSON.stringify(mode)} === "no-stream" ? {} : {channels:1,video:{width:160,height:90,pixelAspect:1,fps:30,duration:source.startsWith("short-") ? 20 : 600,codec:"h264",alpha:false,hdr:false}}));
+ await Bun.write(join(task.directory,"probe.json"), JSON.stringify(${JSON.stringify(mode)} === "no-stream" ? {} : {channels:1,video:{width:160,height:90,pixelAspect:1,fps:30,duration:source.startsWith("short-") ? 20 : 600,codec:"h264",browserPlays:true,alpha:false,hdr:false}}));
 } else {
  await appendFile(${JSON.stringify(log)}, JSON.stringify({kind:task.kind,source:task.source,time:task.time})+"\\n");
  const mode = ${JSON.stringify(mode)};

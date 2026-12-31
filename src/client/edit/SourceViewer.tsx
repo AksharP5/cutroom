@@ -5,7 +5,7 @@ import { X } from "@phosphor-icons/react";
 import { z } from "zod";
 import { libraryTitle } from "../../shared/library";
 import type { LibraryItem } from "../../shared/library";
-import { makesProxy, needsVideoProxy } from "../../shared/media";
+import { makesProxy } from "../../shared/media";
 import { RuntimeStateSchema } from "../../shared/preview";
 import { pictureTime } from "../../shared/timeline/pictureSource";
 import type { PictureSource } from "../../shared/timeline/pictureSource";
@@ -285,8 +285,8 @@ function SourceMedia({
     let proxyOffset = 0;
     let pictures: PictureSource | null = null;
     let attached = false;
-    const native = !file.codec || !needsVideoProxy(file.codec);
-    let canAttach = !video || (native && file.codec !== undefined);
+    const native = file.browserPlays !== false;
+    let canAttach = !video || (native && file.browserPlays !== undefined);
     let confirmed = false;
     const ready = () => {
       if (!canAttach || attached) return;
@@ -350,7 +350,7 @@ function SourceMedia({
           sourceStart = probe.video.start ?? 0;
           setSourceVideoTiming(probe.video, version);
         }
-        if (!probe?.video || !needsVideoProxy(probe.video.codec)) {
+        if (!probe?.video || probe.video.browserPlays) {
           confirmed = canAttach = true;
           if (!native) video.src = src;
           else if (video.error) failed();

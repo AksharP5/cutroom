@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { MEDIA_REFUSALS } from "@hyperframes/studio-server";
+import { browsersCannotDecode } from "@hyperframes/studio-server/media-codec-map";
 import { z } from "zod";
 import { FootageColourSchema } from "../../shared/pipeline";
 import type { FootageColour } from "../../shared/pipeline";
@@ -52,7 +53,12 @@ const ProbeSchema = z.object({
       }),
     )
     .default([]),
-  format: z.object({ duration: z.coerce.number().optional() }).default({}),
+  format: z
+    .object({
+      format_name: z.string().optional(),
+      duration: z.coerce.number().optional(),
+    })
+    .default({}),
 });
 interface Probe {
   /** Length in seconds, or null when the file reports none. */
@@ -102,7 +108,15 @@ async function probe(path: string): Promise<Probe | null> {
     picture?.width &&
     picture.height &&
     picture.width * picture.height > FOOTAGE_PIXEL_LIMIT &&
-    !makesProxy({ codec: picture.codec_name ?? "unknown", alpha, hdr })
+    !makesProxy({
+      browserPlays: !browsersCannotDecode(
+        picture.codec_name ?? "unknown",
+        picture.pix_fmt,
+        format.format_name,
+      ),
+      alpha,
+      hdr,
+    })
   )
     footageRefusal = `its source is ${picture.width} × ${picture.height}, above the pipeline's 1080p limit`;
 

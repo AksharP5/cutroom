@@ -99,7 +99,7 @@ export function openSource(file: MediaDrag, frame?: number) {
   const previous = useSource.getState().file;
   const loaded = previous?.path === file.path;
   const media =
-    loaded && file.kind === "video" && file.codec === undefined
+    loaded && file.kind === "video" && file.browserPlays === undefined
       ? previous
       : file;
   openingFrame = loaded ? null : (frame ?? null);
@@ -156,7 +156,7 @@ export function setSourceVideoTiming(
   if (
     start !== file.start ||
     seconds !== file.seconds ||
-    video.codec !== file.codec ||
+    video.browserPlays !== file.browserPlays ||
     version !== file.format?.matchSourceVersion
   )
     useSource.setState({
@@ -164,7 +164,7 @@ export function setSourceVideoTiming(
         ...file,
         start,
         seconds,
-        codec: video.codec,
+        browserPlays: video.browserPlays,
         format: mediaFormat(video, version),
       },
     });

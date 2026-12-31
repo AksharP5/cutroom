@@ -70,7 +70,7 @@ async function importedMedia(
     path,
     seconds,
     start: info.video?.start,
-    codec: info.video?.codec,
+    browserPlays: info.video?.browserPlays,
     hasAudio: info.channels !== undefined,
     format: mediaFormat(info.video, version),
   };

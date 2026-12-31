@@ -32,7 +32,7 @@ const wait = async (name) => {
 };
 if (task.kind === "probe") {
   const codec = task.source.endsWith("plain.mp4") ? "h264" : "hevc";
-  await write("probe.json", JSON.stringify({ duration: 12, video: { width: 160, height: 90, pixelAspect: 1, fps: 30, duration: 12, codec, alpha: false, hdr: false } }));
+  await write("probe.json", JSON.stringify({ duration: 12, video: { width: 160, height: 90, pixelAspect: 1, fps: 30, duration: 12, codec, browserPlays: codec === "h264", alpha: false, hdr: false } }));
 } else if (task.kind === "pieces") {
   await write("pieces.json", JSON.stringify({ timeBase: "1/30", start: 0, audio: null, videoStart: 0, cuts: [4, 8], starts: [4, 8], end: 12 }));
   await write("samples.f64", new Float64Array([0, 1, 2, 3, 0, 4, 8]));

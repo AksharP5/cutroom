@@ -101,6 +101,8 @@ export interface MediaMetadata {
   hasAlpha?: boolean;
   durationSeconds?: number;
   source?: PreviewSourceFacts;
+  /** ffprobe's `format_name`. */
+  container?: string;
   /** Every stream as `type:codec[flags]`, for a failure report. */
   streams?: string[];
   probeError?: string;
@@ -303,7 +305,7 @@ function summarizeStream(stream: FfprobeStream): string {
 
 type ProbeOutput = {
   streams?: FfprobeStream[];
-  format?: { duration?: string; bit_rate?: string };
+  format?: { format_name?: string; duration?: string; bit_rate?: string };
 };
 
 function audioOf(streams: FfprobeStream[]): Pick<MediaMetadata, "hasAudio" | "audioStream"> {
@@ -327,6 +329,7 @@ function metadataFromProbe(kind: MediaMetadata["kind"], parsed: ProbeOutput): Me
     const duration = Number(parsed.format?.duration);
     if (Number.isFinite(duration) && duration > 0) metadata.durationSeconds = duration;
     metadata.source = sourceFactsOf(stream, parsed.format?.bit_rate);
+    metadata.container = parsed.format?.format_name;
   }
   return metadata;
 }
@@ -444,7 +447,7 @@ export async function probeMediaMetadata(
       "-v",
       "error",
       "-show_entries",
-      "stream=codec_type,codec_name,profile,pix_fmt,color_space,color_transfer,color_primaries,bits_per_raw_sample,width,height,sample_aspect_ratio,bit_rate,r_frame_rate,avg_frame_rate:stream_disposition:stream_tags=alpha_mode,rotate:stream_side_data_list:format=duration,bit_rate",
+      "stream=codec_type,codec_name,profile,pix_fmt,color_space,color_transfer,color_primaries,bits_per_raw_sample,width,height,sample_aspect_ratio,bit_rate,r_frame_rate,avg_frame_rate:stream_disposition:stream_tags=alpha_mode,rotate:stream_side_data_list:format=format_name,duration,bit_rate",
       "-of",
       "json",
       ...mediaInputArgs(filePath),

@@ -855,6 +855,7 @@ if (task.kind === "probe") {
         fps: 10,
         duration: 1,
         codec: "h264",
+        browserPlays: true,
         alpha: false,
         hdr: false,
       },

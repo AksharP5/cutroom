@@ -1,3 +1,4 @@
+// Modified by Cutroom to keep the container a file came in.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
@@ -17,7 +18,7 @@ import type { AssetCodecFacts, CachedAssetProbe, MediaCodecProbeCache } from "./
 
 const CACHE_DIR = ".hyperframes";
 const CACHE_FILE = "media-codec-cache.json";
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 const MAX_CACHE_BYTES = 2 * 1024 * 1024;
 const MAX_DISK_ENTRIES = 512;
 const VERSION_TIMEOUT_MS = 2_000;
@@ -134,6 +135,7 @@ function isValidCodecFacts(value: unknown): value is AssetCodecFacts {
   return (
     isNullableString(value.representativeMime) &&
     isOptionalString(value.pixelFormat) &&
+    isOptionalString(value.container) &&
     (value.source === undefined || isValidSourceFacts(value.source))
   );
 }

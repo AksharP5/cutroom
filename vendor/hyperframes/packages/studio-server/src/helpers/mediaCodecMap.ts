@@ -1,4 +1,4 @@
-// Modified by Cutroom to look up each named video once per page.
+// Modified by Cutroom to look up each named video once per page, and to know which containers browsers read.
 import { scanHtmlOpeningTags, decodeAuthoredAttribute } from "@hyperframes/parsers";
 import { type BigIntStats } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -46,6 +46,8 @@ export interface AssetCodecFacts {
   source?: PreviewSourceFacts;
   /** ffprobe's `pix_fmt`: H.264 plays in browsers only as 8-bit 4:2:0. */
   pixelFormat?: string;
+  /** ffprobe's `format_name`: a browser that decodes H.264 still cannot open it in AVI, MPEG-TS or MXF. */
+  container?: string;
 }
 
 /** Server-root-relative URL pathname -> that asset's codec facts. */
@@ -95,26 +97,37 @@ const UNLISTED_HOSTILE: BrowserHostileCodec = { representativeMime: null, prewar
 /** The only H.264 pixel formats browsers decode: 8-bit 4:2:0. A 10-bit or 4:2:2/4:4:4 H.264 file shows blank. */
 const BROWSER_H264_PIXEL_FORMATS: ReadonlySet<string> = new Set(["yuv420p", "yuvj420p"]);
 
+/** The container families browsers open, by one of the names in ffprobe's comma-separated `format_name`. */
+const BROWSER_CONTAINERS: ReadonlySet<string> = new Set(["mp4", "matroska", "ogg"]);
+const browsersOpen = (container: string) =>
+  container.split(",").some((name) => BROWSER_CONTAINERS.has(name));
+
 /** `Object.hasOwn` rather than a bare index: a codec named `constructor` or
  * `toString` would otherwise resolve against `Object.prototype`. */
 function hostileCodecEntry(
   codecName: string,
   pixelFormat?: string,
+  container?: string,
 ): BrowserHostileCodec | undefined {
+  if (container && !browsersOpen(container)) return UNLISTED_HOSTILE;
   if (Object.hasOwn(BROWSER_HOSTILE_CODECS, codecName)) return BROWSER_HOSTILE_CODECS[codecName];
   if (codecName === "h264" && pixelFormat && !BROWSER_H264_PIXEL_FORMATS.has(pixelFormat))
     return UNLISTED_HOSTILE;
   return BROWSER_PLAYABLE_CODECS.has(codecName) ? undefined : UNLISTED_HOSTILE;
 }
 
-export function browsersCannotDecode(codecName: string, pixelFormat?: string): boolean {
-  return hostileCodecEntry(codecName, pixelFormat)?.prewarm === true;
+export function browsersCannotDecode(
+  codecName: string,
+  pixelFormat?: string,
+  container?: string,
+): boolean {
+  return hostileCodecEntry(codecName, pixelFormat, container)?.prewarm === true;
 }
 
 /** The pre-warm gate: true only for codecs with no cross-platform browser
  * decode, so some client will ask. See `BrowserHostileCodec.prewarm`. */
 export function shouldPrewarmProxy(facts: AssetCodecFacts): boolean {
-  return browsersCannotDecode(facts.codecName, facts.pixelFormat);
+  return browsersCannotDecode(facts.codecName, facts.pixelFormat, facts.container);
 }
 
 // Per process, and deliberately in one unit — a call to `resolveProxy` — so
@@ -245,8 +258,9 @@ function codecFactsFor(
   source?: PreviewSourceFacts,
   toneMapsToSdr = false,
   pixelFormat?: string,
+  container?: string,
 ): AssetCodecFacts {
-  const hostile = hostileCodecEntry(codecName, pixelFormat);
+  const hostile = hostileCodecEntry(codecName, pixelFormat, container);
   return {
     codecName,
     browserHostile: hostile !== undefined || toneMapsToSdr,
@@ -255,6 +269,7 @@ function codecFactsFor(
     hasAlpha,
     ...(source && { source }),
     ...(pixelFormat && { pixelFormat }),
+    ...(container && { container }),
   };
 }
 
@@ -283,7 +298,14 @@ async function probeCodecFacts(
   const hasAlpha = videoHasAlpha(codecName, metadata.hasAlpha === true, decodedPlane);
   const toneMaps = !hasAlpha && (await toneMapsHdr(metadata.color.hdrTransfer));
   const source = metadata.source && withSoundAndSize(metadata.source, metadata.hasAudio, bytes);
-  return codecFactsFor(codecName, hasAlpha, source, toneMaps, metadata.color.pixelFormat);
+  return codecFactsFor(
+    codecName,
+    hasAlpha,
+    source,
+    toneMaps,
+    metadata.color.pixelFormat,
+    metadata.container,
+  );
 }
 
 /** The facts with whether the file has sound and its size on disk: what the preview's trouble counts read. */
