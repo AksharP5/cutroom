@@ -1033,6 +1033,8 @@ export function planDirectExport(
   held?: ReadonlyMap<string, SceneSteps>,
   /** The pixel size of each video whose shape differs from the frame's, by `src`. */
   shapes?: ReadonlyMap<string, Size>,
+  /** Why only the browser can draw a video, by `src`. */
+  refusals?: ReadonlyMap<string, string>,
 ): DirectPlan | DirectPlanRefusal {
   const document = parse(html);
   const page = elements(document).find((element) => element.tagName === "html");
@@ -1621,6 +1623,12 @@ export function planDirectExport(
   const basePlacement = (clip: Clip): PlacedClipResult => {
     const kept = placedCache.get(clip.element);
     if (kept) return kept;
+    const refusal =
+      !clip.cutout && refusals?.get(attribute(clip.element, "src") ?? "");
+    if (refusal)
+      return {
+        reason: `"${clip.name}" needs the whole frame because ${refusal}`,
+      };
     const picture = withoutMutedAutomation(clip.element);
     const playbackRate = clip.cutout ? undefined : speedOf(picture);
     const element =

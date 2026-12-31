@@ -21,6 +21,7 @@ import { adjustmentSources } from "../src/server/hyperframes/adjustmentCapture";
 import type { Grade } from "../src/shared/timeline/grade";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
 import { prepareDirectExport } from "../src/server/hyperframes/directExport";
+import { planWithShapes } from "../src/server/hyperframes/directShapes";
 import {
   parseComposition,
   patchComposition,
@@ -181,7 +182,7 @@ async function cachedExports() {
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-  "VP9 and ProRes footage exports without the browser unless it is see-through",
+  "VP9 and ProRes footage exports without the browser, except while a see-through clip shows",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-opaque-"));
     const fps = { num: 30, den: 1 };
@@ -217,11 +218,39 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         await refusal("camera.mov", "yuv422p10le", [...prores, "2"]),
       ).toBeNull();
       expect(await refusal("logo.webm", "yuva420p", vp9)).toBe(
-        "logo.webm needs alpha compositing",
+        "logo.webm needs the whole frame because it is see-through",
       );
       expect(await refusal("logo.mov", "yuva444p10le", [...prores, "4"])).toBe(
-        "logo.mov needs alpha compositing",
+        "logo.mov needs the whole frame because it is see-through",
       );
+
+      const cut = project(fps, [
+        { src: "camera.mov", start: 0, frames: 30, mediaStart: 0 },
+        { src: "logo.webm", start: 30, frames: 20, mediaStart: 0 },
+        { src: "web.webm", start: 50, frames: 30, mediaStart: 0 },
+      ]);
+      const plan = await planWithShapes(
+        (shapes, refusals) =>
+          planDirectExport(
+            cut,
+            fps,
+            null,
+            undefined,
+            undefined,
+            undefined,
+            shapes,
+            refusals,
+          ),
+        root,
+      );
+      if ("reason" in plan) throw new Error(plan.reason);
+      expect(
+        plan.segments.map(({ kind, start, end }) => [kind, start, end]),
+      ).toEqual([
+        ["source", 0, 30],
+        ["capture", 30, 50],
+        ["source", 50, 80],
+      ]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

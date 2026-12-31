@@ -417,7 +417,7 @@ async function directPlan(
     captions?.hosts,
   );
   const planned = await planWithShapes(
-    (shapes) =>
+    (shapes, refusals) =>
       planDirectExport(
         html,
         options.fps,
@@ -426,6 +426,7 @@ async function directPlan(
         scenes.refusals,
         output?.heldLayouts,
         shapes,
+        refusals,
       ),
     options.project.dir,
   );
