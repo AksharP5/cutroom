@@ -545,13 +545,13 @@ test.skipIf(!ready)(
   "a mixed export that falls back to capture keeps every shot",
   async () => {
     await fixture(async (root, render) => {
-      // Pixels that are not square pass the HTML planner and are refused by the media probe.
-      await source(join(root, "tall.mp4"), "30", 30, ["-vf", "setsar=100/99"]);
+      // An AVI has no presentation times, which only the render worker finds out.
+      await source(join(root, "timeless.avi"), "30", 30, ["-bf", "0"]);
       await source(join(root, "wide.mp4"), "30", 90);
-      const page = html("tall.mp4", thirty, 90)
+      const page = html("timeless.avi", thirty, 90)
         .replace(
-          '<video id="picture" src="tall.mp4" muted data-start="0" data-duration="3.000000"',
-          '<video id="picture" src="tall.mp4" muted data-start="0" data-duration="1"',
+          '<video id="picture" src="timeless.avi" muted data-start="0" data-duration="3.000000"',
+          '<video id="picture" src="timeless.avi" muted data-start="0" data-duration="1"',
         )
         .replace(
           "</main>",

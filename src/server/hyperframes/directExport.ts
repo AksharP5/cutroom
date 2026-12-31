@@ -25,7 +25,7 @@ import {
   rangeAudioProgress,
 } from "./rangeAudio.ts";
 import type { RenderProgress } from "@hyperframes/engine/render-host";
-import { videoHasAlpha } from "@hyperframes/parsers/media-alpha";
+import { browserOnly } from "./directShapes.ts";
 import { ExportStageError } from "./renderFailure.ts";
 import { pooled } from "../pooled.ts";
 import { projectSourcePath } from "../projects/path.ts";
@@ -290,25 +290,13 @@ export async function prepareDirectExport(
       : undefined;
     const metadata = await extractMediaMetadata(path);
     signal.throwIfAborted();
-    if (metadata.sampleAspectRatio && metadata.sampleAspectRatio !== 1)
-      return { reason: `${src} has non-square pixels` };
-    // FFmpeg turns each picture as it decodes, in quarter turns as a phone records them.
-    if ((metadata.rotation ?? 0) % 90)
-      return { reason: `${src} is turned by part of a quarter turn` };
+    const refusal = browserOnly(metadata, cutout);
+    if (refusal)
+      return { reason: `${src} needs the whole frame because ${refusal}` };
     const size = displaySize(metadata);
     const { width, height } = shape ?? plan;
     if (size.width * height !== size.height * width)
       return { reason: `${src} is not the shape it was planned at` };
-    if (
-      cutout
-        ? !metadata.hasAlpha || metadata.videoCodec !== "prores"
-        : videoHasAlpha(
-            metadata.videoCodec,
-            metadata.hasAlpha,
-            metadata.alphaPlaneDecoded,
-          )
-    )
-      return { reason: `${src} needs alpha compositing` };
     const toneMap = isHdrColorSpace(metadata.colorSpace)
       ? await hdrCanvasColourFilters(path, metadata)
       : undefined;
