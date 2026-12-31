@@ -329,6 +329,7 @@ const ClipBody = memo(function ClipBody({
   clip,
   row,
   gap,
+  narrowSound,
   selected,
   offline,
   preparing,
@@ -337,6 +338,7 @@ const ClipBody = memo(function ClipBody({
   clip: Clip;
   row: Row;
   gap: number;
+  narrowSound: boolean;
   selected: boolean;
   offline: boolean;
   /** Sound linked to a picture, drawn in its picture's colours. */
@@ -354,6 +356,7 @@ const ClipBody = memo(function ClipBody({
       className={`tl-clip ${clip.kind} on-${row.track.kind}${pictured ? " pictured" : ""}${clip.title ? " titled" : ""}${gap ? "" : " notched"}${offline ? " offline" : ""}${row.track.locked ? " locked" : ""}${clip.enabled ? "" : " disabled"}${selected ? " selected" : ""}${preparing === undefined ? "" : " preparing"}`}
       data-clip={clip.id}
       data-look={look}
+      data-narrow-sound={narrowSound || undefined}
       title={clip.label ?? clip.id}
       style={{
         ...spanBox(clip.start, clip.duration, gap),
@@ -2815,6 +2818,11 @@ export function Timeline({
                           clip={clip}
                           row={row}
                           gap={clipGap(clip.duration, zoom)}
+                          narrowSound={
+                            row.track.kind === "audio" &&
+                            zoom < CLIP_EDGE_MIN_WIDTH / clip.duration &&
+                            !namedByRun.has(clip.id)
+                          }
                           selected={selection.ids.has(clip.id)}
                           offline={offline.has(clip.id)}
                           preparing={preparingSlot(clip)}
