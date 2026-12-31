@@ -308,14 +308,13 @@ export async function readVideoTrack(
   const toChunk = rows(table.child("stsc"), 3);
 
   // One edit whose media time is where presentation starts, as encoders and phone trims write.
-  let shift = 0;
+  let played: number | undefined;
+  let delay = 0;
   const elst = track.path("edts", "elst");
   if (elst) {
     const wide = elst.data.getUint8(0) === 1;
     const edits = elst.data.getUint32(4);
     if (8 + edits * (wide ? 20 : 12) > elst.data.byteLength) throw cut();
-    let played: number | undefined;
-    let delay = 0;
     for (let index = 0, at = 8; index < edits; index++, at += wide ? 20 : 12) {
       const duration = wide
         ? Number(elst.data.getBigUint64(at))
@@ -349,7 +348,6 @@ export async function readVideoTrack(
         );
       if (mediaTime >= 0) played = mediaTime;
     }
-    shift = (played ?? 0) - delay;
   }
 
   const samples: Sample[] = [];
@@ -358,6 +356,7 @@ export async function readVideoTrack(
   let durationIndex = 0;
   let offsetRun = 0;
   let offsetIndex = 0;
+  let first = Infinity;
   // Sample-to-chunk runs are sorted by first chunk, so one pointer walks them.
   let run = -1;
   for (
@@ -373,14 +372,13 @@ export async function readVideoTrack(
       const length = sizeOf(sample);
       if (length > LIMITS.sample || at + length > size)
         throw new Error("A sample lies outside the file.");
+      const time =
+        decodeTime + (offsetIndex < offsets.count ? offsetAt(offsetIndex) : 0);
+      if (played !== undefined && time >= played && time < first) first = time;
       samples.push({
         offset: at,
         size: length,
-        time:
-          (decodeTime +
-            (offsetIndex < offsets.count ? offsetAt(offsetIndex) : 0) -
-            shift) /
-          timescale,
+        time,
         key: keys ? keys.has(sample) : true,
       });
       at += length;
@@ -403,6 +401,10 @@ export async function readVideoTrack(
     }
   }
   if (!samples.length) throw new Error("The video track has no samples.");
+  // A trim can start partway through a picture. FFmpeg, which export and the picture index use,
+  // drops that picture and starts on the next.
+  const shift = (first === Infinity ? (played ?? 0) : first) - delay;
+  for (const sample of samples) sample.time = (sample.time - shift) / timescale;
   const shown = samples
     .map((_, index) => index)
     .sort((a, b) => samples[a]!.time - samples[b]!.time);
