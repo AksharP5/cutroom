@@ -6,7 +6,10 @@ import {
 
 type SdrSource = Pick<
   VideoMetadata,
+  | "width"
   | "height"
+  | "rotation"
+  | "sampleAspectRatio"
   | "videoCodec"
   | "colorSpace"
   | "colorRange"
@@ -56,6 +59,27 @@ const tagged = (value: string | undefined) =>
 export { chromeColourGuess };
 
 /**
+ * FFmpeg's colorspace filter refuses an odd width or height, so an odd picture repeats its last
+ * column or row for the conversion and loses it again afterwards.
+ */
+function atEvenSize(
+  { width, height, rotation, sampleAspectRatio }: SdrSource,
+  colorspace: string,
+) {
+  // Every caller stretches non-square pixels to an even width first.
+  const stored = [sampleAspectRatio ? 0 : width % 2, height % 2];
+  const [right, bottom] =
+    Math.abs(rotation ?? 0) % 180 === 90 ? stored.toReversed() : stored;
+  if (!right && !bottom) return [colorspace];
+  return [
+    `pad=iw+${right}:ih+${bottom}`,
+    `fillborders=right=${right}:bottom=${bottom}:mode=smear`,
+    colorspace,
+    `crop=iw-${right}:ih-${bottom}:0:0:exact=1`,
+  ];
+}
+
+/**
  * FFmpeg filters that give extracted SDR frames the colours Chrome draws for the same video.
  * Chrome uses a tagged BT.709 matrix to resolve missing primaries, then converts the gamut and
  * transfer to sRGB. HyperFrames copies only the matrix guess, so BT.601 footage, including every
@@ -92,11 +116,13 @@ export function chromeSdrColourFilters(
     output === "jpeg"
       ? "space=smpte170m:primaries=bt709:trc=srgb:range=pc"
       : "space=bt709:primaries=bt709:trc=srgb:range=tv";
+  const colorspace = `colorspace=ispace=${matrix}:iprimaries=${primary}:itrc=${sourceTransfer}:irange=${range}:${destination}`;
+  if (output === "rgb") return atEvenSize(metadata, colorspace);
   return [
     // FFmpeg 7 can negotiate full-range JPEG pixels at the preceding scale.
     // Keep limited-range input limited until colorspace expands it.
-    ...(output === "jpeg" && range === "tv" ? ["format=yuv420p"] : []),
-    `colorspace=ispace=${matrix}:iprimaries=${primary}:itrc=${sourceTransfer}:irange=${range}:${destination}`,
+    ...(range === "tv" ? ["format=yuv420p"] : []),
+    colorspace,
   ];
 }
 

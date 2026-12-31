@@ -517,6 +517,28 @@ test.skipIf(!ready)(
 );
 
 test.skipIf(!ready)(
+  "a video with an odd width and height exports",
+  async () => {
+    await fixture(async (root, render) => {
+      const path = join(root, "odd.mp4");
+      await source(path, "30", 20, [
+        "-vf",
+        "crop=95:53:0:0:exact=1",
+        "-pix_fmt",
+        "yuv444p",
+      ]);
+      expect(await probe(path, "-show_entries", "stream=width,height")).toBe(
+        "95,53",
+      );
+      const page = html("odd.mp4", thirty, 20);
+      for (const renderer of ["direct", "capture"] as const)
+        await render(page, thirty, sequence(20), renderer);
+    });
+  },
+  120_000,
+);
+
+test.skipIf(!ready)(
   "a cut take with a title exports, marked or whole, extracting only the pictures under the title",
   async () => {
     await fixture(async (root, render) => {
