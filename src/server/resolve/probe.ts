@@ -1,4 +1,5 @@
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
+import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { picturesOnGrid, sourcePictures } from "../media/pictureIndex";
 import { fraction } from "../../shared/timeline/piece";
@@ -22,7 +23,13 @@ export interface MediaFacts {
     /** Frames before the first one, from the file's timecode; Resolve numbers source frames from it. */
     timecode: number;
   } | null;
-  audio: { channels: number; sampleRate: number; codec: string } | null;
+  audio: {
+    channels: number;
+    sampleRate: number;
+    codec: string;
+    /** Zero-based audio stream to extract when the recording has multiple tracks. */
+    stream?: number;
+  } | null;
   /** Length in seconds. */
   duration: number;
 }
@@ -90,7 +97,9 @@ export async function probeMedia(
     (stream) =>
       stream.codec_type === "video" && !stream.disposition?.attached_pic,
   );
-  const sound = streams.find((stream) => stream.codec_type === "audio");
+  const tracks = streams.filter((stream) => stream.codec_type === "audio");
+  const stream = decodableAudioStream(tracks) ?? undefined;
+  const sound = stream === undefined ? undefined : tracks[stream];
   const rate = parseRate(picture?.r_frame_rate);
   const indexed =
     picture && rate ? await sourcePictures(path, { projectDir }) : null;
@@ -137,6 +146,7 @@ export async function probeMedia(
             channels: sound.channels,
             sampleRate: sound.sample_rate,
             codec: sound.codec_name ?? "",
+            stream: tracks.length > 1 ? stream : undefined,
           }
         : null,
     duration: format.duration ?? 0,

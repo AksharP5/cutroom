@@ -199,6 +199,71 @@ test.skipIf(!Bun.which("ffmpeg")).each(["pcm_s24le", "flac"])(
   },
 );
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "Resolve keeps the timing and both channels of a recording's first readable track",
+  async () => {
+    const f = await projectFixture();
+    f.app.route("/api", createHyperframesApi(f.store, f.review));
+    try {
+      const project = await f.store.create({ name: "Second mic" });
+      const take = join(project.path, "take.mkv");
+      await run([
+        "ffmpeg",
+        "-v",
+        "error",
+        ...["-f", "lavfi", "-i", "color=s=320x240:r=24:d=2"],
+        ...["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2"],
+        ...[
+          "-itsoffset",
+          "0.25",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=0.25|0.125:s=48000:d=1",
+        ],
+        ...["-map", "0", "-map", "1", "-map", "2"],
+        ...["-c:v", "libx264", "-c:a:0", "flac", "-c:a:1", "pcm_s16le"],
+        "-write_crc32",
+        "0",
+        take,
+      ]);
+      const bytes = await readFile(take);
+      bytes.write("A_NONE", bytes.indexOf("A_FLAC"));
+      await writeFile(take, bytes);
+      await writeFile(
+        join(project.path, "index.html"),
+        `<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="2">
+          <video id="picture" src="take.mkv" data-start="0" data-duration="2" data-track-index="0" muted></video>
+          <audio id="mic" src="take.mkv" data-start="0" data-duration="2" data-track-index="1"></audio>
+        </main>`,
+      );
+      const response = await f.app.request(
+        `/api/projects/${project.id}/export`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ format: "resolve" }),
+        },
+      );
+      const body: unknown = await response.json();
+      expect(response.ok, JSON.stringify(body)).toBe(true);
+      const exported = ResolveExportSchema.parse(body);
+      const xml = await readFile(exported.timeline, "utf8");
+      expect(xml).toContain("Sound/take%20sound.wav");
+      const samples = await readSamples(
+        join(exported.outputPath, "Sound", "take sound.wav"),
+      );
+      expect(samples.subarray(0, 2 * 12000).every((value) => value === 0)).toBe(
+        true,
+      );
+      expect(samples[2 * 12000]).toBe(1 << 29);
+      expect(samples[2 * 12000 + 1]).toBe(1 << 28);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
 test.skipIf(!Bun.which("ffmpeg"))(
   "Resolve's WAV reaches the last source frame used when a camera outlasts its mic",
   async () => {
