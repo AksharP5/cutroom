@@ -16,7 +16,14 @@ import type { ReviewService } from "../projects/review";
 import { historyWho, parseInput } from "../projects/routes";
 import type { ProjectStore } from "../projects/store";
 import type { createTimelineRoutes } from "../timeline/routes";
-import { findBeats, listBeats, readBeats, writeBeats } from "./beats";
+import {
+  BEAT_NAME_HINT,
+  canSaveBeats,
+  findBeats,
+  listBeats,
+  readBeats,
+  writeBeats,
+} from "./beats";
 
 export function createBeatRoutes(
   store: ProjectStore,
@@ -72,6 +79,8 @@ export function createBeatRoutes(
     const { clipId, edit } = parseInput(BeatsEditSchema, await c.req.json());
     const played = await clipOf(project, clipId, c.req.query("composition"));
     const { clip, fps, path } = played;
+    if (!canSaveBeats(path))
+      throw new HttpError(422, `Rename the file in Media. ${BEAT_NAME_HINT}`);
     const save = (label: string, change: (beats: Beat[]) => Beat[]) =>
       store.mutate(
         project,

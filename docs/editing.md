@@ -575,7 +575,7 @@ Right-click a song and choose **Beats > Find beats** to mark its beats, up to 30
 
 When a beat is missing or wrong, put the playhead there and choose **Add beat at playhead** or **Remove beat at playhead**. You can also place every beat by hand this way. **Remove all beats** clears the song. Each is one undo step. Sound without a steady beat, such as speech, is left as it was.
 
-Beats belong to the song's file, so they stay on the sound when you move, trim, split or change the speed of the clip, and every clip of that song shows them. They are saved in the project as `beats/<song>.json`, the file HyperFrames uses, and follow the song when you rename it in Media. Agents use [`beats_read` and `beats_edit`](mcp.md#beats).
+Beats belong to the song's file, so they stay on the sound when you move, trim, split or change the speed of the clip, and every clip of that song shows them. They are saved in the project as `beats/<song>.json`, the file HyperFrames uses, and follow the song when you rename it in Media. To leave room for `.json`, the filename including its extension can use up to 250 bytes. If another recording already has beats saved under the new name, choose a different name to keep both sets of beats. Agents use [`beats_read` and `beats_edit`](mcp.md#beats).
 
 ## Review
 
