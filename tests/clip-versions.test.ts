@@ -294,6 +294,7 @@ test("video versions bind native source frames to both linked elements through s
           "ffmpeg",
           "-v",
           "error",
+          ...(name === "short" ? ["-itsoffset", "0.5"] : []),
           "-f",
           "lavfi",
           "-i",
@@ -308,6 +309,8 @@ test("video versions bind native source frames to both linked elements through s
                 "aac",
               ]
             : []),
+          "-fps_mode",
+          "passthrough",
           "-c:v",
           "libx264",
           "-threads",
@@ -363,7 +366,11 @@ test("video versions bind native source frames to both linked elements through s
       },
     ]);
     expect(await clip("picture")).toMatchObject({
-      versions: [{ fits: true }, { fits: true }, { fits: false, shortBy: 30 }],
+      versions: [
+        { fits: true },
+        { fits: true },
+        { sourceIn: 15, fits: false, shortBy: 30 },
+      ],
     });
     await edit([{ type: "setVersion", clipId: "picture", version: 1 }]);
     expect(await clip("picture")).toMatchObject({
@@ -388,7 +395,7 @@ test("video versions bind native source frames to both linked elements through s
       },
     ]);
     expect(await clip("picture")).toMatchObject({
-      versions: [{ sourceIn: 30 }, { sourceIn: 36 }, { sourceIn: 0 }],
+      versions: [{ sourceIn: 30 }, { sourceIn: 36 }, { sourceIn: 15 }],
     });
     expect(await clip("tail")).toMatchObject({
       duration: 45,
@@ -397,12 +404,12 @@ test("video versions bind native source frames to both linked elements through s
       versions: [
         { sourceIn: 45 },
         { sourceIn: 48 },
-        { sourceIn: 15, fits: false },
+        { sourceIn: 30, fits: false },
       ],
     });
     await edit([{ type: "trim", clipId: "tail", edge: "start", to: 51 }]);
     expect(await clip("tail")).toMatchObject({
-      versions: [{ sourceIn: 51 }, { sourceIn: 52.8 }, { sourceIn: 21 }],
+      versions: [{ sourceIn: 51 }, { sourceIn: 52.8 }, { sourceIn: 36 }],
     });
     await edit([{ type: "setVersion", clipId: "tail", version: 0 }]);
     expect(await clip("tail-sound")).toMatchObject({

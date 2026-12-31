@@ -4395,18 +4395,14 @@ function editVersions(
         sourceFps: batch.mediaRates.get(version.src),
       }),
     };
-    // A take of the clip's own file without an In keeps the clip's current In.
-    const current =
-      version.src === target.src && target.mediaStart !== null
-        ? versionOffset(rated, target.mediaStart, fps)
-        : 0;
+    const start =
+      version.src === target.src
+        ? target.mediaStart
+        : batch.videoRanges?.get(version.src)?.in;
     return versionMedia(
       {
         ...rated,
-        sourceIn:
-          version.sourceIn === undefined
-            ? current
-            : versionOffset(rated, version.sourceIn, fps),
+        sourceIn: versionOffset(rated, version.sourceIn ?? start ?? 0, fps),
       },
       batch.mediaLengths,
       batch.silentMedia,
