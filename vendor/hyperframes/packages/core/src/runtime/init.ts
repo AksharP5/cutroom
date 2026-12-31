@@ -16,7 +16,7 @@
 // The clip list is sent to the parent only when it asks. A scene the playhead comes back to waits a
 // second at most for its caption overrides, takes later ones once they arrive, and has the size a
 // fresh page gives it. While playback waits for a clip, another clip's metadata does not place that
-// clip again. Playback on a parent's clock waits for no media.
+// clip again. Playback on a parent's clock waits for no media. Animated images follow the timeline.
 import { readMediaStart } from "./playbackRate";
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
@@ -266,6 +266,7 @@ import {
 import { playsProxyPlaylist } from "./proxyWait";
 import { stillStandsIn, unheldPoster, unproxiedSrc } from "./proxySrc";
 import { applyVariableBindings, unproxiedMediaSrc } from "./applyVariableBindings";
+import { followMovingImages } from "./movingImages";
 import { holdRenderUntilRuntimeGifsAreRead, scriptSetGifs } from "./runtimeGif";
 import { createColorGradingRuntime } from "./colorGrading";
 import type { RuntimeColorGradingApi } from "./colorGradingApi";
@@ -796,6 +797,7 @@ export function initSandboxRuntimeModular(): void {
     if (window.__hfRuntimeGifs === listRuntimeGifs) delete window.__hfRuntimeGifs;
   });
   holdRenderUntilRuntimeGifsAreRead(listRuntimeGifs);
+  runtimeCleanupCallbacks.push(followMovingImages());
   // `_auto` is a Studio-internal keyframe marker (an auto-tracked endpoint the
   // parser reads back), NOT an animatable property. Register it as a no-op GSAP
   // plugin so GSAP doesn't log "Invalid property _auto" on every tween build —
