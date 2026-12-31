@@ -84,7 +84,7 @@ export async function openImportSource(
   )
     throw new HttpError(
       400,
-      "Choose a video, audio, or image file by its full path.",
+      `Cannot import "${name.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "?")}". Choose a video, audio, or image file by its full path.`,
     );
 
   const unavailable = (error: unknown): never => {
