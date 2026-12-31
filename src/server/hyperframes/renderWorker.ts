@@ -38,10 +38,12 @@ import { sampleGridAudio } from "./audioClock.ts";
 import { diskFull, ExportRefusal, ExportStageError } from "./renderFailure.ts";
 import { lockFrameCache } from "./renderCache.ts";
 import { losslessFrames } from "./pngFrameBytes.ts";
+import { mountRenderSources } from "./renderPaths.ts";
 import { workerAbort } from "../workerAbort.ts";
 
 const Input = z.object({
   projectDir: z.string(),
+  originalDir: z.string().optional(),
   outputPath: z.string(),
   options: z.looseObject({
     fps: FpsSchema,
@@ -785,6 +787,12 @@ async function runOverlayBatch(batch: OverlayBatch) {
 
 async function runExport(raw: unknown) {
   const input = Input.parse(raw);
+  const { originalDir, projectDir } = input;
+  if (originalDir) {
+    mountRenderSources(input.sources, originalDir, projectDir);
+    for (const hold of Object.values(input.direct?.layers?.holds ?? {}))
+      mountRenderSources(hold.sources, originalDir, projectDir);
+  }
   let cacheDir: string | undefined;
   if (input.frameCacheDir) {
     try {
@@ -870,7 +878,7 @@ async function runExport(raw: unknown) {
   // The span runs again when NVENC fails, so the last mix's gain is the delivered one.
   let deliveredGain: ExportDeliveryGain | undefined;
   registerRenderIsolation(
-    { dir: input.projectDir, sources: input.sources },
+    { dir: input.projectDir, originalDir, sources: input.sources },
     {
       range: range ? { fps: input.options.fps, frames: range } : undefined,
       progress: (job) => spanProgress(job),

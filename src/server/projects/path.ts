@@ -78,10 +78,16 @@ export async function projectPath(
   return fileAddress(project.path, resolved);
 }
 
+/** Keep the worker's project folder name after resolving each link inside it. */
+export async function renderMediaPath(projectDir: string, path: string) {
+  const file = await resolveProjectPath({ path: projectDir }, path);
+  return join(projectDir, file.path);
+}
+
 /** A leading slash in a media URL refers to the project root. Decode the filename once. */
 export async function projectSourcePath(projectDir: string, src: string) {
-  return projectPath(
-    { path: projectDir },
+  return renderMediaPath(
+    projectDir,
     decodeURIComponent(src.replace(/^\//, "")),
   );
 }

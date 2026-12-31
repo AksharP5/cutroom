@@ -29,6 +29,11 @@ import {
   createOwnedDirectory,
 } from "../hyperframes/ownedDirectories.ts";
 import { registerRenderIsolation } from "../hyperframes/renderIsolation.ts";
+import {
+  mountRenderSources,
+  projectFolderPath,
+  renderProjectFolder,
+} from "../hyperframes/renderPaths.ts";
 import { workerAbort } from "../workerAbort.ts";
 import { mediaFingerprint } from "../media/cacheKeys.ts";
 import { withoutSourceTags } from "../media/input.ts";
@@ -112,6 +117,17 @@ async function scan() {
   const progress = (stage: string, progress: number) => {
     if (wav) send({ type: "progress", stage, progress });
   };
+  // Audio effects run in a browser. Its temporary files are kept in a folder named for this
+  // worker, so the next one can clear them if this one is killed.
+  temporary = await createOwnedDirectory(tmpdir(), "cutroom-loudness");
+  const projectDir = await renderProjectFolder(input.projectDir, temporary);
+  mountRenderSources(input.sources, input.projectDir, projectDir);
+  input.cacheDir = projectFolderPath(
+    input.cacheDir,
+    input.projectDir,
+    projectDir,
+  );
+  input.projectDir = projectDir;
   registerRenderIsolation({ dir: input.projectDir, sources: input.sources });
   // They import the engine, so they load only once the isolation hooks are registered.
   const { compileForRender } = await import("@hyperframes/producer");
@@ -128,9 +144,6 @@ async function scan() {
   await mkdirWithinProjectAsync(input.projectDir, input.cacheDir);
   const dir = await mkdtemp(join(input.cacheDir, `.work-${ownerMark()}-`));
   work = dir;
-  // Audio effects run in a browser. Its temporary files are kept in a folder named for this
-  // worker, so the next one can clear them if this one is killed.
-  temporary = await createOwnedDirectory(tmpdir(), "cutroom-loudness");
   if (chromiumSocketPathFits(temporary))
     for (const name of ["TMPDIR", "TEMP", "TMP"]) process.env[name] = temporary;
   const downloads = join(dir, "downloads");

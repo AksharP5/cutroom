@@ -2156,7 +2156,7 @@ async function encodePartAttempt(
   const cached =
     input.cache &&
     !retry.size &&
-    input.cache.path([
+    input.cache.path(
       pieces.map(({ video, start, end, clipStart, mediaStart }) => [
         video?.revision,
         start,
@@ -2165,7 +2165,7 @@ async function encodePartAttempt(
         mediaStart,
       ]),
       args.slice(0, -1).map((arg) => maskInputs.get(arg)?.digest ?? arg),
-    ]);
+    );
   const fresh = async () => {
     if (input.signal.aborted) return false;
     const [runtimeMatches, revisions] = await Promise.all([

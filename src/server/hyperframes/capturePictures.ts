@@ -16,7 +16,7 @@ import {
 import type { PlacedMedia } from "../../shared/timeline/piece.ts";
 import { placedMedia } from "../../shared/timeline/placedMedia.ts";
 import { frameCacheSource } from "./frameCache.ts";
-import { projectPath } from "../projects/path.ts";
+import { renderMediaPath } from "../projects/path.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
 import {
   ordinalDecode,
@@ -77,7 +77,7 @@ export async function capturePictures(
   const local = projectDir && original ? relative(projectDir, original) : "";
   const reusable =
     projectDir && local && !isAbsolute(local) && !/^\.\.(?:[\\/]|$)/.test(local)
-      ? await projectPath({ path: projectDir }, local).catch(() => undefined)
+      ? await renderMediaPath(projectDir, local).catch(() => undefined)
       : undefined;
   const indexed = await sourcePictures(reusable ?? path, {
     signal,

@@ -12,6 +12,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { getFfmpegBinary, runFfmpeg, runFfprobe } from "@hyperframes/engine";
+import { projectFolderPath } from "./renderPaths.ts";
 import { readPictureRevision } from "../media/cacheKeys.ts";
 
 async function linkOrCopy(from: string, to: string) {
@@ -78,9 +79,13 @@ export async function sourcePartCache(
     availableParallelism(),
   ];
   return {
-    path(recipe: unknown) {
+    path(pieces: unknown, args: string[]) {
+      // A render can open the same project through a different temporary folder each time.
+      const inputs = args.map((arg) =>
+        projectFolderPath(arg, projectDir, project),
+      );
       const key = createHash("sha256")
-        .update(JSON.stringify([project, runtime, recipe]))
+        .update(JSON.stringify([project, runtime, [pieces, inputs]]))
         .digest("hex");
       return join(dir, `cutroom-source-v1-${key}.mp4`);
     },

@@ -117,9 +117,9 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 /** A half-second project that exports straight from its source, through the frame cache it is given. */
-async function cachedExports() {
+async function cachedExports(folder = "project") {
   const root = await mkdtemp(join(tmpdir(), "export-source-cache-"));
-  const projectDir = join(root, "project");
+  const projectDir = join(root, folder);
   const cache = join(root, "frames");
   const fps = { num: 30, den: 1 };
   const active: ReturnType<typeof createRenderWorkers>[] = [];
@@ -329,7 +329,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "a repeated direct export restores its source part, and matches exports without the cache",
   async () => {
-    const f = await cachedExports();
+    const f = await cachedExports("Interview 100% [final]");
     try {
       const workers = f.workers("scratch");
       const first = await f.run(workers, "first.mp4");

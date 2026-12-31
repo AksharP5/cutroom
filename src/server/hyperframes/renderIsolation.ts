@@ -8,6 +8,7 @@ import type {
   RenderHost,
   RenderProgress,
 } from "@hyperframes/engine/render-host";
+import { projectFolderPath } from "./renderPaths.ts";
 import { mountedCaptions } from "../captions/mounted.ts";
 import { projectPath } from "../projects/path.ts";
 import { rebasePreviewSceneSources } from "../projects/sceneSources.ts";
@@ -329,7 +330,11 @@ ${adjustment ? "window.__cutroomAdjustmentCapture = (" + adjustmentCapture.toStr
 
 /** Installs the render host and the remaining browser-launch hooks before loading the producer. */
 export function registerRenderIsolation(
-  project: { dir?: string; sources?: Record<string, string> } = {},
+  project: {
+    dir?: string;
+    originalDir?: string;
+    sources?: Record<string, string>;
+  } = {},
   range?: {
     range:
       { fps: Fps; frames: NonNullable<ExportOptions["range"]> } | undefined;
@@ -356,6 +361,7 @@ export function registerRenderIsolation(
   };
   registerPuppeteerLaunch(range?.scratchDir);
   const span = range?.range;
+  const originalDir = project.originalDir;
   // The sound mixes while the browser draws. Drawing is the step to show until it is done.
   let drawing: "waiting" | "running" | "done" = "waiting";
   let mixing: RenderProgress | undefined;
@@ -544,10 +550,16 @@ export function registerRenderIsolation(
     // The server prunes under an exclusive lock. An age-based sweep during capture can remove
     // files the current render still needs.
     prunesExtractionCache: true,
-    ...(range?.range && {
-      extractionCacheSource: (path: string) =>
-        frameCacheSource(path, range.projectDir),
-    }),
+    ...(range &&
+      (span || originalDir) && {
+        extractionCacheSource: (path: string) => {
+          const source = span ? frameCacheSource(path, range.projectDir) : path;
+          // Each render has a new working folder. Cache under the same recording across renders.
+          return originalDir
+            ? projectFolderPath(source, range.projectDir, originalDir)
+            : source;
+        },
+      }),
     beforeFrame: async (page, time) => {
       await holdCaptureSound(page);
       if (!adjustment) return;
