@@ -290,13 +290,6 @@ function SourceMedia({
     let confirmed = false;
     const ready = () => {
       if (!canAttach || attached) return;
-      // Video length comes from its picture stream. The element still reports audio length.
-      if (
-        !video &&
-        Number.isFinite(element.duration) &&
-        element.duration !== file.seconds
-      )
-        useSource.setState({ file: { ...file, seconds: element.duration } });
       if (video?.videoWidth) setShape(video.videoWidth / video.videoHeight);
       attached = true;
       sourcePlayer.attach(

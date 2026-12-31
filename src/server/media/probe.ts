@@ -150,6 +150,7 @@ export function readMediaTracks(header: string) {
     audio,
     video,
     duration,
+    fileDuration,
     formatStart,
     timing,
     rotated,

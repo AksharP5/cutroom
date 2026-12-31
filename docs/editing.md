@@ -17,6 +17,8 @@ For a video with a separate audio clip, Cutroom caches a copy of the sound when 
 
 If the mic starts after the camera in an H.264 MKV, Cutroom can make a local MP4 for playback. It keeps the original picture and fills missing audio with silence so later words stay in sync. This works with a single PCM, AAC, Opus, MP3 or FLAC track. The first playback can take longer and needs room for the picture and uncompressed or lossless audio. Browsing the Media panel skips this step.
 
+For an M4A with a delayed start or Apple Lossless audio, Cutroom makes a local playback copy when you first open or play it. The copy keeps the silence before the first sound. Source, the timeline and the agent all count that silence in the file's length. Your original file stays intact.
+
 ## Project format
 
 **New project** remembers your last size and frame rate. Choose 1080p or 4K landscape, 1080 × 1920 vertical, 1080 × 1080 square, or a custom size. Custom dimensions are even, from 240 to 7680 pixels per side, up to 7680 × 4320 pixels total. The rate menu offers 16 to 120 fps and saves fractional rates exactly. A new project opens on an empty timeline, V1 over A1, and its first clips set its length. Until then the picture area says how to start: drop files on it or click **Import media** to add them to Media, then drag them to the timeline, or open the agent.

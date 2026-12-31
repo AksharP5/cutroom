@@ -12,6 +12,7 @@ import {
   MAX_AUDIO_GAIN_DB,
 } from "@hyperframes/core/audio-gain";
 import { volumePoints } from "../src/shared/timeline/mix";
+import { projectViews } from "../src/server/projects/view";
 import {
   ProjectDocumentSchema,
   ProjectSummarySchema,
@@ -1577,6 +1578,22 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       ]);
       expect(made.exitCode, made.stderr.toString()).toBe(0);
       const root = `/projects/${id}`;
+      // Marks saved when this same file reported only its recorded length.
+      const size = Bun.file(join(path, src)).size;
+      await projectViews.saveSource(fixture.project, src, {
+        identity: { size, duration: 2 },
+        in: 0.5,
+        out: 1.5,
+      });
+      expect(
+        await (
+          await fixture.request(root + "/source-marks?path=" + src)
+        ).json(),
+      ).toEqual({
+        identity: { size, duration: 2.5 },
+        in: 0.5,
+        out: 1.5,
+      });
       const { revision } = TimelineViewSchema.parse(
         await (await fixture.request(root + "/timeline")).json(),
       );

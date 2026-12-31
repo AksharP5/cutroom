@@ -199,8 +199,8 @@ try {
       join(task.directory, mediaArtifacts.sound),
     ]);
   } else if (task.kind === "copy") {
-    // Keep the original picture packets and clock. Only a late mic needs
-    // sound in this copy. Preserve PCM depth and store decoded speech as FLAC.
+    // Keep any picture packets and the recording clock. Preserve PCM depth
+    // and store decoded sound as FLAC, including the silence before the mic.
     const sound = task.copyAudio
       ? await firstSoundTime(probeFile, { audioStream })
       : null;
@@ -211,10 +211,7 @@ try {
       "-copyts",
       "-i",
       task.source,
-      "-map",
-      "0:v:0",
-      "-c:v",
-      "copy",
+      ...(task.info?.video ? ["-map", "0:v:0", "-c:v", "copy"] : []),
       ...(sound
         ? [
             "-map",

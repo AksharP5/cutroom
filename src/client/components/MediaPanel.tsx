@@ -226,7 +226,6 @@ const MediaRow = memo(function MediaRow({
     findMissing(path: string): void;
   }>;
 }) {
-  const [audioDuration, setAudioDuration] = useState<number | null>(null);
   // How much of the file's editing copy is made, while it is being made. The row redraws only
   // when its own whole percent changes.
   const percent = usePreparation((state) => {
@@ -262,9 +261,8 @@ const MediaRow = memo(function MediaRow({
   // it now would only show a broken picture until the row goes.
   const gone = offline || changed === null;
   const prepared = gone ? null : percent;
-  useEffect(() => setAudioDuration(null), [changed]);
   const probeUrl =
-    !gone && kind === "video"
+    !gone && kind !== "image"
       ? mediaAssetUrl(projectId, "probe", path, changed)
       : null;
   const { current: probeEntry, latestRef: probeEntryRef } = useMediaProbeEntry(
@@ -275,18 +273,20 @@ const MediaRow = memo(function MediaRow({
   const goneRef = useRef(gone);
   goneRef.current = gone;
   const video = probe?.video;
-  const duration = video?.duration ?? audioDuration;
+  const length = (info: MediaInfo | null | undefined) =>
+    kind === "audio" ? info?.duration : info?.video?.duration;
+  const duration = length(probe);
   const src = mediaUrl(projectId, path, changed);
   const thumbnail = mediaAssetUrl(projectId, "thumbnail", path, changed);
   // Placement uses the original's length even while its picture is being made.
   const placeable = !gone && (kind === "image" || (duration ?? 0) > 0);
-  const pendingProbe = !gone && kind === "video" && probe === undefined;
+  const pendingProbe = !!probeUrl && probe === undefined;
   const dragFromProbe = (info: MediaInfo | null | undefined): MediaDrag => {
     const probed = info?.video;
     return {
       kind,
       path,
-      seconds: probed?.duration ?? audioDuration ?? STILL_SECONDS,
+      seconds: length(info) ?? STILL_SECONDS,
       start: probed?.start,
       browserPlays: probed?.browserPlays,
       hasAudio: kind === "audio" || info?.channels !== undefined,
@@ -329,7 +329,7 @@ const MediaRow = memo(function MediaRow({
       useWorkspace.getState().fileChanges[path] !== fileVersion
     )
       return null;
-    if (!probed?.info.video || !(probed.info.video.duration > 0)) {
+    if (!probed || !length(probed.info)) {
       tell("could not be read.");
       return null;
     }
@@ -594,21 +594,7 @@ const MediaRow = memo(function MediaRow({
     >
       <span className="media-thumb" aria-hidden="true">
         {video && <VideoFrameThumbnail key={thumbnail} url={thumbnail} />}
-        {!gone && kind === "audio" && (
-          <>
-            <Waveform size={14} />
-            {seen && audioDuration === null && (
-              <audio
-                src={src}
-                preload="metadata"
-                onLoadedMetadata={({ currentTarget }) => {
-                  if (Number.isFinite(currentTarget.duration))
-                    setAudioDuration(currentTarget.duration);
-                }}
-              />
-            )}
-          </>
-        )}
+        {!gone && kind === "audio" && <Waveform size={14} />}
         {kind === "image" && !gone && <img src={src} alt="" loading="lazy" />}
       </span>
       {renaming && !gone ? (
@@ -644,7 +630,7 @@ const MediaRow = memo(function MediaRow({
             ? `${prepared}%`
             : kind === "image"
               ? "Still"
-              : duration !== null && durationLabel(duration)}
+              : duration !== undefined && durationLabel(duration)}
       </span>
     </li>
   );
