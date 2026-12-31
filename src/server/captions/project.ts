@@ -35,6 +35,7 @@ import {
 } from "../../shared/timeline/schema";
 import { retimeKeyframes } from "../../shared/timeline/keyframes";
 import { secondsOf } from "../../shared/timeline/piece";
+import { formatTimecode } from "../../shared/timeline/timecode";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { projectWritePath } from "../projects/path";
@@ -669,15 +670,16 @@ export const handEdits = (
 ];
 
 /**
- * Whether captions show each word the timeline plays, and no other, where it plays. How their
- * lines break and how long they hold is theirs to choose.
+ * The first way captions don't show each word the timeline plays, and no other, where it plays, or
+ * null when they do. How their lines break, and how long they show around their words, is theirs
+ * to choose.
  */
-function showsWords(
+function outOfStep(
   pieces: readonly PlacedCaptions[],
   view: TranscriptView,
   edits: ReadonlyMap<string, string>,
   { fps, duration }: Pick<CompositionFrame, "fps" | "duration">,
-) {
+): string | null {
   const words = playedWords(view, edits, duration).map((word, index) => ({
     ...word,
     index,
@@ -686,6 +688,7 @@ function showsWords(
   for (const word of words)
     played.set(word.id, [...(played.get(word.id) ?? []), word]);
   const near = toSeconds(1, fps) / 2;
+  const at = (seconds: number) => formatTimecode(toFrames(seconds, fps), fps);
   const shown = new Set<(typeof words)[number]>();
   const ordered = pieces.toSorted((a, b) => a.start - b.start);
   const ends = ordered.map((piece) => piece.start + piece.duration);
@@ -694,26 +697,36 @@ function showsWords(
     for (const group of piece.captions.groups) {
       const from = Math.max(piece.start, offset + group.start);
       if (Math.min(ends[index]!, offset + group.end) - from < 0.001) continue;
-      for (const { id, start } of group.words) {
+      for (const { id, text, start } of group.words) {
         const plays = played.get(id);
         // A line shows all its words, so one the timeline no longer plays is on screen too.
-        if (!plays) return false;
-        const at = offset + start;
+        const shows = offset + start;
+        if (!plays) return `"${text}" at ${at(shows)} is not played there.`;
         // A split line's other words belong to the piece that plays them.
-        if (at < piece.start - near || at >= ends[index]!) continue;
-        const word = plays.find((play) => Math.abs(at - play.start) <= near);
-        if (!word || (!shown.has(word) && word.index !== shown.size))
-          return false;
+        if (shows < piece.start - near || shows >= ends[index]!) continue;
+        const word = plays.toSorted(
+          (a, b) => Math.abs(shows - a.start) - Math.abs(shows - b.start),
+        )[0]!;
+        const early = word.start - shows;
+        if (Math.abs(early) > near)
+          return `"${text}" at ${at(shows)} shows ${Math.round(Math.abs(early) * 1000)} ms ${early > 0 ? "before" : "after"} it is spoken.`;
+        if (!shown.has(word) && word.index !== shown.size) {
+          const missed = words[shown.size]!;
+          return `"${missed.text}", spoken at ${at(missed.start)}, is missing before "${text}".`;
+        }
         if (
           word.end > ends[index]! + 2 * near &&
           !pieces.some((next) => Math.abs(next.start - ends[index]!) < near)
         )
-          return false;
+          return `"${text}" at ${at(shows)} is cut off by the end of its captions clip.`;
         shown.add(word);
       }
     }
   }
-  return shown.size === words.length;
+  const missed = words.find((word) => !shown.has(word));
+  return missed
+    ? `"${missed.text}", spoken at ${at(missed.start)}, is missing.`
+    : null;
 }
 
 /** Each caption line a piece shows, clipped to its edges and `range`, in seconds from `range.start`. */
@@ -929,15 +942,17 @@ export function captionsView(
   const edits = captionEdits(placed.captions, transcript);
   const pieces = [placed, ...rest];
   let stale = true;
+  let staleReason: string | null = null;
   try {
-    stale =
-      !pieces.every(({ frame }) => sameSize(frame, composition)) ||
-      !showsWords(
-        pieces,
-        transcriptView(transcript, timeline),
-        edits,
-        composition,
-      );
+    staleReason = pieces.every(({ frame }) => sameSize(frame, composition))
+      ? outOfStep(
+          pieces,
+          transcriptView(transcript, timeline),
+          edits,
+          composition,
+        )
+      : "They were made for another picture size.";
+    stale = staleReason !== null;
   } catch (error) {
     // A transcript whose clip left the timeline has nothing to follow; its captions stay as written.
     if (!(error instanceof HttpError)) throw error;
@@ -968,6 +983,7 @@ export function captionsView(
     fonts: timeline.fonts ?? [],
     layout,
     stale,
+    ...(staleReason && { staleReason }),
     handEdits: handEdits(pieces, transcript, timeline, composition, html),
     cues: shown.map(cue),
     edits: Object.fromEntries(edits),
@@ -1596,7 +1612,7 @@ export async function followEdit(
       );
     if (edited.length && !keepStylesheets) {
       const inStep = (timeline: Timeline) =>
-        showsWords(
+        !outOfStep(
           placedIn(timeline).filter(
             (item) => item.captions.transcriptId === transcript.id,
           ),

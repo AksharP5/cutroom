@@ -190,6 +190,8 @@ export const CaptionsViewSchema = z.object({
   layout: CaptionLayoutSchema.required(),
   /** True when the captions no longer show the words where they play, or fit another picture size. */
   stale: z.boolean(),
+  /** The first thing that makes them stale. */
+  staleReason: z.string().optional(),
   /** What laying the captions out again would replace in a file changed by hand. */
   handEdits: z.array(CaptionHandEditSchema).default([]),
   /** Lines in the composition's time, in seconds, as an SRT export writes them. */
