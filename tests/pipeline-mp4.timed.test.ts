@@ -383,3 +383,23 @@ test.skipIf(!ffmpeg)(
     ).rejects.toThrow(FragmentedVideoError);
   },
 );
+
+test.skipIf(!ffmpeg)(
+  "a file trimmed partway through a picture starts on the next, as FFmpeg does",
+  async () => {
+    const track = await (
+      await made("trimmed.mp4", (path) => [
+        // Halfway through picture 10, which stays in the file but is not shown.
+        [
+          ...["-ss", "0.35", "-i", path.replace("trimmed", "source")],
+          ...["-c", "copy", path],
+        ],
+      ])
+    )();
+    const timeOf = (picture: number) =>
+      track.samples[track.shown[picture]!]!.time;
+    expect(timeOf(10)).toBeCloseTo(-1 / 30, 4);
+    expect(timeOf(11)).toBeCloseTo(0, 4);
+    expect(timeOf(20)).toBeCloseTo(9 / 30, 4);
+  },
+);
