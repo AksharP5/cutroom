@@ -35,7 +35,7 @@ async function mix(root: string, durationFrames: number, outputPath?: string) {
 test.skipIf(!Bun.which("ffmpeg"))(
   "a WAV export after a loudness scan preserves quiet 24-bit samples through a loop, without the recording's notes",
   async () => {
-    const root = await mkdtemp(join(tmpdir(), "cutroom-wav-"));
+    const root = await mkdtemp(join(tmpdir(), "cutroom-wav 100% [mix]-"));
     try {
       const source = join(root, "quiet.wav");
       const outputPath = join(root, "mix.wav");

@@ -1799,7 +1799,7 @@ export async function sourcePictures(
       // Media workers bring their own probe; loading the engine would double what a short job costs.
       const { runFfprobe } = await import("@hyperframes/engine");
       return runFfprobe(
-        original,
+        path,
         args,
         abort,
         packets ? { maxChars: 64 * 1024 * 1024 } : undefined,
@@ -1816,7 +1816,7 @@ export async function sourcePictures(
           ? moov.data
           : await readPictures(signal, probe, moov ?? undefined);
     }
-    if ((await readPictureRevision(original)).revision !== revision)
+    if ((await readPictureRevision(path)).revision !== revision)
       throw new Error("Source media changed while indexing its pictures.");
     return data;
   };

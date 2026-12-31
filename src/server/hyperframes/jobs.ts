@@ -46,6 +46,7 @@ import { isPinnedGsap } from "./previewTimingPolicy";
 import { projectPath } from "../projects/path";
 import { useFreezeExportSources } from "./freezeSources";
 import { dropSilentVersions } from "./silentVersions";
+import { renderProjectFolder } from "./renderPaths";
 import { planWithShapes } from "./directShapes";
 import { placeStills } from "./directStill";
 import { stillPainter } from "./redrawStill";
@@ -354,6 +355,7 @@ export async function heldCaptions(
  */
 async function directPlan(
   options: RenderOptions,
+  mediaDir: string,
   sources: Record<string, string> | undefined,
   output: ExportRequest | undefined,
   painter: ReturnType<typeof stillPainter>,
@@ -429,12 +431,12 @@ async function directPlan(
         shapes,
         refusals,
       ),
-    options.project.dir,
+    mediaDir,
   );
   const plan =
     "reason" in planned
       ? planned
-      : await placeStills(planned, options.project.dir, painter, signal);
+      : await placeStills(planned, mediaDir, painter, signal);
   if ("reason" in plan) {
     console.info(`Exporting with frame capture: ${plan.reason}.`);
     return plan;
@@ -1023,10 +1025,21 @@ export function createRenderWorkers(configuration: {
               },
             })) ?? null);
         if (isCancelling()) return;
+        await startup;
+        // The worker's temporary files stay outside the project, which the producer copies.
+        scratch = await createOwnedDirectory(
+          configuration.scratchDir,
+          SCRATCH_PREFIX,
+        );
+        const projectDir = await renderProjectFolder(
+          options.project.dir,
+          scratch,
+        );
         painter = stillPainter(options.project.dir, cancellation.signal);
         const planned = useDirect
           ? await directPlan(
               options,
+              projectDir,
               sources,
               output,
               painter,
@@ -1265,14 +1278,8 @@ export function createRenderWorkers(configuration: {
                 error instanceof Error ? error.message : error,
               ),
           );
-        await startup;
         const nvencWorks = (await nvenc) ?? false;
         if (isCancelling()) return;
-        // The worker's temporary files stay outside the project, which the producer copies.
-        scratch = await createOwnedDirectory(
-          configuration.scratchDir,
-          SCRATCH_PREFIX,
-        );
         // The producer puts work and transaction folders beside the file it writes. Writing into an
         // owned folder on the destination's filesystem lets cancellation remove all of it, and the
         // finished file is linked into place without replacing anything that appeared meanwhile.
@@ -1316,7 +1323,11 @@ export function createRenderWorkers(configuration: {
             // Bun owns a Blob's write, so a worker stopped before reading it cannot fail the server.
             stdin: new Blob([
               JSON.stringify({
-                projectDir: options.project.dir,
+                projectDir,
+                originalDir:
+                  projectDir === options.project.dir
+                    ? undefined
+                    : options.project.dir,
                 outputPath: rendered,
                 options: config,
                 sources,

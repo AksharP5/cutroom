@@ -457,8 +457,8 @@ ${clips.join("\n")}
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a clip of another shape exports from the source as frame capture draws it, with what lies beneath showing beside it",
   async () => {
-    const root = await mkdtemp(join(tmpdir(), "export-shapes-"));
-    const scratchDir = `${root}-scratch`;
+    const root = await mkdtemp(join(tmpdir(), "export-shapes-100% [final]-"));
+    const scratchDir = await mkdtemp(join(tmpdir(), "export-shapes-scratch-"));
     const direct = createRenderWorkers({ scratchDir });
     const capture = createRenderWorkers({ scratchDir, directExport: false });
     try {

@@ -638,7 +638,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a marked export reuses frames within budget until the recording is replaced",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-frames-"));
-    const project = join(root, "project");
+    const project = join(root, "Interview 100% [final]");
     const cache = join(root, "frames");
     const workers = createRenderWorkers({
       scratchDir: join(root, "scratch"),
@@ -646,7 +646,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     });
     try {
       await mkdir(project);
-      const source = join(project, "source.mp4");
+      const source = join(project, "source.mkv");
       const record = (input: string) =>
         command([
           "ffmpeg",
@@ -669,7 +669,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const size = (await stat(source)).size;
       await writeFile(
         join(project, "index.html"),
-        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}video{position:absolute;inset:0;width:160px;height:120px}</style></head><body><main data-composition-id="main" data-width="160" data-height="120" data-fps="30" data-duration="2" style="position:relative;width:160px;height:120px"><video id="picture" class="clip" src="source.mp4" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0"></video></main></body></html>`,
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}video{position:absolute;inset:0;width:160px;height:120px}</style></head><body><main data-composition-id="main" data-width="160" data-height="120" data-fps="30" data-duration="2" style="position:relative;width:160px;height:120px"><video id="picture" class="clip" src="source.mkv" muted data-start="0" data-duration="2" data-media-start="0" data-track-index="0"></video></main></body></html>`,
       );
       // A recent entry is over the limit on its own. The export can evict it after reading.
       const stale = join(cache, "hfcache-v8-0123456789abcdef");
