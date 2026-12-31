@@ -35,7 +35,10 @@ const defaultRunner = spawnSync as unknown as FfprobeRunner;
 const FFPROBE_MISSING =
   "not checked: ffprobe was not found. Install FFmpeg or set HYPERFRAMES_FFPROBE_PATH.";
 
-/** ffprobe gives no time to an AVI's H.264 and B-frames, nor to an MXF cut off before its index. */
+/**
+ * ffprobe gives no time to an AVI's H.264 and B-frames, nor to an MXF cut off before its index. An
+ * MXF whose index leaves out B-frames gives them times that run backward once they are decoded.
+ */
 export function lacksPictureTimes(filePath: string, runner: FfprobeRunner = defaultRunner): boolean {
   const ffprobe = /\.(avi|mxf)$/i.test(filePath) && findFfBinary("ffprobe");
   if (!ffprobe) return false;
@@ -43,12 +46,20 @@ export function lacksPictureTimes(filePath: string, runner: FfprobeRunner = defa
     ffprobe,
     [
       ...["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#50"],
-      ...["-show_entries", "packet=pts", "-of", "csv=p=0"],
+      ...["-show_entries", "packet=pts:frame=pts", "-of", "csv"],
       ...[...mediaInputArgs(filePath), "--", filePath],
     ],
     { windowsHide: true },
   );
-  return status === 0 && String(stdout).includes("N/A");
+  if (status !== 0) return false;
+  const rows = String(stdout).split(/\s+/);
+  const shown = rows
+    .filter((row) => row.startsWith("frame,"))
+    .map((row) => Number(row.split(",")[1]));
+  return (
+    rows.some((row) => row.startsWith("packet,N/A")) ||
+    shown.some((time, i) => i > 0 && time <= shown[i - 1]!)
+  );
 }
 
 export function validateUploadedMedia(
