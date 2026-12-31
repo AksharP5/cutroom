@@ -490,6 +490,33 @@ test.skipIf(!ready)(
 );
 
 test.skipIf(!ready)(
+  "a video whose clock ticks once a picture exports from anywhere in it",
+  async () => {
+    await fixture(async (root, render) => {
+      await source(join(root, "coarse.mp4"), "30", 200, [
+        "-g",
+        "30",
+        "-video_track_timescale",
+        "30",
+      ]);
+      const page = html("coarse.mp4", thirty, 200);
+      for (const start of [0, 45, 59, 60, 100])
+        await render(
+          page,
+          thirty,
+          sequence(40, (i) => start + i),
+          "direct",
+          {
+            start,
+            end: start + 40,
+          },
+        );
+    });
+  },
+  120_000,
+);
+
+test.skipIf(!ready)(
   "a cut take with a title exports, marked or whole, extracting only the pictures under the title",
   async () => {
     await fixture(async (root, render) => {
