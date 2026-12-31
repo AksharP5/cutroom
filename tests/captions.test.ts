@@ -1148,6 +1148,70 @@ test("captions read for a stretch give its lines across a split clip, and sendin
   }
 });
 
+test("caption lines leave cut words out, and restoring a cut brings its words back between the chosen breaks", async () => {
+  const { fixture, json, project } = await captionsFixture();
+  try {
+    const transcript = TranscriptSchema.parse(
+      await json("/transcripts/subtitles", "POST", {
+        mediaPath: "talk.mp4",
+        format: "srt",
+        text: "1\n00:00:00,500 --> 00:00:04,000\nMake room and cut these words\n\n2\n00:00:04,500 --> 00:00:06,000\nKeep the ending\n",
+      }),
+    );
+    const ids = transcript.words.map(({ id }) => id);
+    await json("/captions", "POST", {
+      action: "generate",
+      transcriptId: transcript.id,
+    });
+    const lines = async () =>
+      z
+        .object({ captions: z.array(CaptionsViewSchema) })
+        .parse(await json("/captions")).captions[0]!.layout.lines;
+    const cut = (action: "cut" | "restore") =>
+      json(`/transcripts/${transcript.id}/cuts`, "POST", {
+        action,
+        wordIds: [ids[2], ids[3]],
+      });
+    const layout = (sent: string[][]) =>
+      fixture.request(`/projects/${project.id}/captions`, "POST", {
+        action: "layout",
+        transcriptId: transcript.id,
+        lines: sent,
+      });
+    const [make, room, , , these, words, ...ending] = ids as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      ...string[],
+    ];
+
+    await cut("cut");
+    expect((await lines()).flat()).toEqual([
+      make,
+      room,
+      these,
+      words,
+      ...ending,
+    ]);
+    const withCutWords = await layout([ids.slice(0, 5), ids.slice(5)]);
+    expect(withCutWords.status).toBe(422);
+    expect(await withCutWords.text()).toContain("Cut words are not in the");
+
+    const chosen = [[make], [room, these, words], ending];
+    expect((await layout(chosen)).status).toBe(200);
+    expect(await lines()).toEqual(chosen);
+    await cut("restore");
+    const restored = await lines();
+    expect(restored.flat()).toEqual(ids);
+    expect(restored[0]).toEqual([make]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("the preview gives each piece of razored captions only the lines it shows", async () => {
   const { fixture, project, json } = await captionsFixture();
   const editor = createHyperframesApi(fixture.store, fixture.review);
