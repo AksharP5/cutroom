@@ -299,6 +299,23 @@ test.skipIf(!ffmpeg)(
   },
 );
 
+test.skipIf(!ffmpeg)("reads the shape of a video's pixels", async () => {
+  const shaped = async (name: string, filter: string) =>
+    (
+      await (
+        await made(name, (path) => [
+          [
+            ...["-i", path.replace(name, "source.mp4"), "-vf", filter],
+            ...["-c:v", "libx264", path],
+          ],
+        ])
+      )()
+    ).pixelAspect;
+  expect(await shaped("square.mp4", "setsar=1")).toBe(1);
+  expect(await shaped("hdv.mp4", "setsar=4/3")).toBeCloseTo(4 / 3);
+  expect(await shaped("dv.mov", "setsar=8/9")).toBeCloseTo(8 / 9);
+});
+
 test.skipIf(!ffmpeg)(
   "reads QuickTime colour tags and refuses HDR in a MOV",
   async () => {
