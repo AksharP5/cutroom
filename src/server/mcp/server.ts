@@ -486,7 +486,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "media_files",
     {
       description:
-        "Find video, audio, and image files in the project's Media panel, including files unused on any timeline. Search by file name or project-relative path. Use path for source_marks, and pass src and kind to timeline_edit insertion. Specify the same composition as the insert so src is relative to the right folder. Each file has its size in bytes. Video and audio files add duration in seconds and audio (whether Cutroom can read sound). For multiple or unreadable audio tracks, audioTracks gives the count and selected track (numbered from 1, null if none can play). Video also has width, height and fps. Returns 100 files at a time. Pass nextOffset as offset to read the next page.",
+        "Find video, audio, and image files in the project's Media panel, including files unused on any timeline. Search by file name or project-relative path. Use path for source_marks, and pass src and kind to timeline_edit insertion. Specify the same composition as the insert so src is relative to the right folder. Each file has its size in bytes. Video and audio files add duration in seconds and audio (whether Cutroom can read sound). For multiple or unreadable audio tracks, audioTracks gives the count and selected track (numbered from 1, null if none can play). Video adds width, height and fps. If the picture starts late or ends at a different time, videoRange gives its in and exclusive out in source seconds. Returns 100 files at a time. Pass nextOffset as offset to read the next page.",
       inputSchema: {
         ...project,
         query: z.string().max(255).default(""),
@@ -641,7 +641,7 @@ export function createMcpServer(options: McpOptions = {}) {
     "source_marks",
     {
       description:
-        "Read a media file's saved source In/Out marks in seconds, with exclusive Out. Null means unmarked. Marks are project view preferences, outside undo history. To place this range, pass In as clip.mediaStart and convert (Out - In) to timeline frames for clip.duration in timeline_edit. Unmarked ends use 0 and the media duration.",
+        "Read a media file's saved source In/Out marks in seconds, with exclusive Out. Null means unmarked. Marks are project view preferences, outside undo history. To place this range, pass In as clip.mediaStart and convert (Out - In) to timeline frames for clip.duration in timeline_edit. For unmarked ends use videoRange.in and videoRange.out when present, otherwise 0 and identity.duration.",
       inputSchema: {
         ...project,
         path: z.string().describe("Project-relative media file path"),

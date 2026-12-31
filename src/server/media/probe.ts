@@ -13,31 +13,35 @@ import { mediaClockOrigin } from "./pictureIndex";
 import { MediaProbeSchema, VideoColourSchema } from "./protocol";
 
 const HeaderSchema = z.object({
-  streams: z.array(
-    VideoColourSchema.extend({
-      codec_type: z.string(),
-      codec_name: z.string().optional(),
-      pix_fmt: z.string().optional(),
-      tags: z
-        .object({
-          alpha_mode: z.string().optional(),
-          DURATION: z.string().optional(),
-        })
-        .optional(),
-      channels: z.number().optional(),
-      width: z.number().optional(),
-      avg_frame_rate: z.string().optional(),
-      r_frame_rate: z.string().optional(),
-      sample_aspect_ratio: z.string().optional(),
-      start_time: z.string().optional(),
-      duration: z.string().optional(),
-      bit_rate: z.string().optional(),
-      disposition: z.object({ attached_pic: z.number() }).optional(),
-      side_data_list: z
-        .array(z.object({ rotation: z.number().optional() }))
-        .optional(),
-    }),
-  ),
+  streams: z
+    .array(
+      VideoColourSchema.extend({
+        codec_type: z.string().optional(),
+        codec_name: z.string().optional(),
+        pix_fmt: z.string().optional(),
+        tags: z
+          .object({
+            alpha_mode: z.string().optional(),
+            DURATION: z.string().optional(),
+          })
+          .optional(),
+        channels: z.number().optional(),
+        width: z.number().optional(),
+        avg_frame_rate: z.string().optional(),
+        r_frame_rate: z.string().optional(),
+        sample_aspect_ratio: z.string().optional(),
+        start_time: z.string().optional(),
+        duration: z.string().optional(),
+        bit_rate: z.string().optional(),
+        disposition: z
+          .object({ attached_pic: z.number().optional() })
+          .optional(),
+        side_data_list: z
+          .array(z.object({ rotation: z.number().optional() }))
+          .optional(),
+      }),
+    )
+    .default([]),
   format: z.object({
     format_name: z.string().optional(),
     start_time: z.string().optional(),
@@ -59,7 +63,8 @@ const rational = (value: string | undefined, separator: string) => {
   return num && den ? num / den : 0;
 };
 
-export async function writeMediaProbe(directory: string, header: string) {
+/** The audio stream and picture clock used by both Source and timeline inserts. */
+export function readMediaTracks(header: string) {
   const probe = HeaderSchema.parse(JSON.parse(header));
   const tracks = probe.streams.filter(
     (stream) => stream.codec_type === "audio",
@@ -72,17 +77,11 @@ export async function writeMediaProbe(directory: string, header: string) {
       !stream.disposition?.attached_pic,
   );
   const video = streams.find((stream) => stream.codec_type === "video");
-  const rotated =
-    Math.abs(
-      video?.side_data_list?.find((data) => data.rotation !== undefined)
-        ?.rotation ?? 0,
-    ) %
-      180 ===
-    90;
-  const aspect = rational(video?.sample_aspect_ratio, ":") || 1;
-  const reportedFps =
-    rational(video?.avg_frame_rate, "/") || rational(video?.r_frame_rate, "/");
-  const duration = Number(probe.format.duration);
+  const reportedDuration = Number(probe.format.duration);
+  const duration =
+    Number.isFinite(reportedDuration) && reportedDuration > 0
+      ? reportedDuration
+      : undefined;
   const { zero } = mediaClockOrigin(streams, probe.format.format_name);
   const formatStart = Number(probe.format.start_time) || 0;
   const reportedStart = Number(video?.start_time);
@@ -100,20 +99,81 @@ export async function writeMediaProbe(directory: string, header: string) {
     declaredDuration > 0
       ? declaredDuration
       : (trackEnd ?? streamStart) - streamStart;
-  const containers = probe.format.format_name?.split(",");
+  const timing = {
+    duration:
+      Number.isFinite(streamDuration) && streamDuration > 0
+        ? streamDuration
+        : Math.max(0, (duration ?? 0) - Math.max(0, streamStart - formatStart)),
+    start: mediaStart,
+    ffmpegOffset: formatStart - secondsOf(zero),
+    proxyOffset: Math.max(0, formatStart) - secondsOf(zero),
+  };
+  const rotated =
+    Math.abs(
+      video?.side_data_list?.find((data) => data.rotation !== undefined)
+        ?.rotation ?? 0,
+    ) %
+      180 ===
+    90;
+  const reportedFps =
+    rational(video?.avg_frame_rate, "/") || rational(video?.r_frame_rate, "/");
+  const display = {
+    alpha: !!video && transparent(video),
+    hdr:
+      video?.color_transfer === "smpte2084" ||
+      video?.color_transfer === "arib-std-b67",
+    browserPlays:
+      !!video &&
+      !browsersCannotDecode(
+        video.codec_name ?? "unknown",
+        video.pix_fmt,
+        probe.format.format_name,
+      ),
+  };
+  return {
+    formatName: probe.format.format_name,
+    audioCount: tracks.length,
+    audioStream,
+    audio,
+    video,
+    duration,
+    formatStart,
+    timing,
+    rotated,
+    reportedFps,
+    display,
+  };
+}
+
+export async function writeMediaProbe(directory: string, header: string) {
+  const {
+    formatName,
+    audioCount,
+    audioStream,
+    audio,
+    video,
+    duration,
+    formatStart,
+    timing,
+    rotated,
+    reportedFps,
+    display,
+  } = readMediaTracks(header);
+  const aspect = rational(video?.sample_aspect_ratio, ":") || 1;
+  const containers = formatName?.split(",");
   const mp4 = containers?.includes("mp4");
-  const copyable = !!video && tracks.length === 1;
+  const copyable = !!video && audioCount === 1;
   // WAV has no start time, and a RIFF header no size past 4 GiB. FFmpeg moves the copy by the
   // file's own start, so both must be zero.
   const wav =
     (mp4 || containers?.includes("matroska")) &&
     Number(audio?.start_time) === 0 &&
     formatStart === 0 &&
-    ((Number(audio?.bit_rate) || Infinity) * (duration || Infinity)) / 8 <
+    ((Number(audio?.bit_rate) || Infinity) * (duration ?? Infinity)) / 8 <
       2 ** 32 - 2 ** 20;
   const info = MediaProbeSchema.parse({
     colour: video,
-    duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
+    duration,
     audioStream: audioStream || undefined,
     channels: audio?.channels,
     soundCopy: !copyable
@@ -129,25 +189,10 @@ export async function writeMediaProbe(directory: string, header: string) {
       height: rotated ? video.width : video.height,
       pixelAspect: rotated ? 1 / aspect : aspect,
       fps: reportedFps || 30,
-      duration:
-        Number.isFinite(streamDuration) && streamDuration > 0
-          ? streamDuration
-          : Math.max(
-              0,
-              (duration || 0) - Math.max(0, streamStart - formatStart),
-            ),
-      start: mediaStart,
-      ffmpegOffset: formatStart - secondsOf(zero),
-      proxyOffset: Math.max(0, formatStart) - secondsOf(zero),
+      ...timing,
       matchFps: matchProjectRate(reportedFps),
       codec: video.codec_name ?? "unknown",
-      browserPlays: !browsersCannotDecode(
-        video.codec_name ?? "unknown",
-        video.pix_fmt,
-        probe.format.format_name,
-      ),
-      alpha: transparent(video),
-      hdr: ["smpte2084", "arib-std-b67"].includes(video.color_transfer ?? ""),
+      ...display,
     },
   });
   await writeFile(join(directory, mediaArtifacts.probe), JSON.stringify(info));

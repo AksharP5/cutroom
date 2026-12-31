@@ -1465,6 +1465,105 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "an unmarked video insert takes the same pictures as Source and leaves the full audio available",
+  async () => {
+    const fixture = await timelineFixture();
+    const { path, id } = fixture.project;
+    try {
+      const src = "camera.mp4";
+      const made = Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        ...["-itsoffset", "0.5", "-f", "lavfi", "-i", "color=s=64x36:r=30:d=2"],
+        ...["-f", "lavfi", "-i", "sine=d=4:r=48000"],
+        ...["-fps_mode", "passthrough", "-c:v", "libx264", "-c:a", "aac"],
+        join(path, src),
+        ...["-map", "0:v", "-fps_mode", "passthrough", "-c:v", "libx264"],
+        join(path, "late.mp4"),
+      ]);
+      expect(made.exitCode, made.stderr.toString()).toBe(0);
+      const root = `/projects/${id}`;
+      const { revision } = TimelineViewSchema.parse(
+        await (await fixture.request(root + "/timeline")).json(),
+      );
+      const insert = { type: "insert", track: 8 };
+      const video = { kind: "video", src };
+      const response = await fixture.request(root + "/commands", "POST", {
+        expectedRevision: revision,
+        commands: [
+          { ...insert, at: 0, clip: { ...video, id: "camera" } },
+          {
+            ...insert,
+            at: 60,
+            clip: { ...video, id: "trimmed", mediaStart: 1 },
+          },
+          {
+            ...insert,
+            at: 105,
+            clip: {
+              ...video,
+              id: "explicit",
+              mediaStart: 0,
+              duration: 90,
+              muted: true,
+            },
+          },
+          {
+            ...insert,
+            track: 10,
+            at: 0,
+            clip: { id: "full", kind: "audio", src },
+          },
+          {
+            ...insert,
+            at: 195,
+            clip: { ...video, id: "late", src: "late.mp4" },
+          },
+        ],
+      });
+      const body: unknown = await response.json();
+      expect(response.ok, JSON.stringify(body)).toBe(true);
+      const { timeline } = TimelineViewSchema.parse(body);
+      const clips = timeline.clips.filter((clip) => clip.src === src);
+      expect(clips.filter((c) => c.link === "camera")).toMatchObject([
+        { mediaStart: 0.5, duration: 60 },
+        { mediaStart: 0.5, duration: 60 },
+      ]);
+      expect(clips.find((c) => c.id === "trimmed")).toMatchObject({
+        mediaStart: 1,
+        duration: 45,
+      });
+      expect(clips.find((c) => c.id === "explicit")).toMatchObject({
+        mediaStart: 0,
+        duration: 90,
+      });
+      expect(clips.find((c) => c.id === "full")).toMatchObject({
+        mediaStart: 0,
+        duration: 120,
+      });
+      expect(timeline.clips.find((c) => c.id === "late")).toMatchObject({
+        mediaStart: 0.5,
+        duration: 60,
+        sourceDuration: 2.5,
+      });
+      expect(
+        await (
+          await fixture.request(root + "/source-marks?path=" + src)
+        ).json(),
+      ).toMatchObject({
+        in: null,
+        out: null,
+        identity: { duration: 4 },
+        videoRange: { in: 0.5, out: 2.5 },
+      });
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "ordinary MCP video inserts create linked audio by default, with exact readback and one undo step",
   async () => {
     const fixture = await timelineFixture();
