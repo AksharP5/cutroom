@@ -8223,6 +8223,7 @@ function slug(src: string, fallback: string): string {
       .replace(/\.[^.]*$/, "")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 60)
       .replace(/^-|-$/g, "") || fallback
   );
 }

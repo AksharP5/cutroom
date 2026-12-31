@@ -19,6 +19,7 @@ import type { ClipOrigin } from "../src/shared/timeline/apply";
 import {
   CommandBatchSchema,
   CommandSchema,
+  TimelineSchema,
 } from "../src/shared/timeline/schema";
 import { resolveClip } from "../src/shared/timeline/clipTiming";
 import {
@@ -440,6 +441,17 @@ test("a clip inserted without a duration takes its file's or scene's length and 
   expect(() => insert({ kind: "audio", src: "other.wav" })).toThrow(
     "Cutroom could not read how long other.wav is.",
   );
+});
+
+test("a clip from a file with a very long name stays in a timeline the editor accepts", () => {
+  const src = `media/${"long caption ".repeat(19)}.mp4`;
+  const clip = { kind: "video", src: encodeURI(src), duration: 90 };
+  const { clips } = applyAll(timeline([]), [
+    CommandSchema.parse({ type: "insert", track: 0, at: 0, clip }),
+    CommandSchema.parse({ type: "split", at: 30 }),
+  ]);
+  expect(clips.length).toBeGreaterThan(1);
+  expect(TimelineSchema.shape.clips.safeParse(clips).error).toBeUndefined();
 });
 
 test("insert refuses a video as an image and an image as a video", () => {
