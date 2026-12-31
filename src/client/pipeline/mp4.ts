@@ -404,8 +404,7 @@ export async function readVideoTrack(
   // A trim can start partway through a picture. FFmpeg, which export and the picture index use,
   // drops that picture and starts on the next.
   const shift = (first === Infinity ? (played ?? 0) : first) - delay;
-  for (const sample of samples)
-    sample.time = (sample.time - shift) / timescale;
+  for (const sample of samples) sample.time = (sample.time - shift) / timescale;
   const shown = samples
     .map((_, index) => index)
     .sort((a, b) => samples[a]!.time - samples[b]!.time);
