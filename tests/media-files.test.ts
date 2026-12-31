@@ -358,7 +358,13 @@ test("a rename refuses names that would lose or replace a file", async () => {
     400,
     "Keep the .mp4 extension. Renaming does not convert the file.",
   ]);
-  for (const name of ["../escape.mp4", "nested/clip.mp4", ".hidden.mp4", " "])
+  for (const name of [
+    "../escape.mp4",
+    "nested/clip.mp4",
+    ".hidden.mp4",
+    "50% [x].mp4",
+    " ",
+  ])
     expect((await refused({ path: "assets/my clip.mp4", name }))[0]).toBe(400);
   // Only media is renamed here; sources and protected files have their own routes.
   for (const path of ["index.html", "cutroom.json", "../outside.mp4"])
