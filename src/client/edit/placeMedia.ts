@@ -1,11 +1,4 @@
-import {
-  add,
-  attrMicros,
-  frames,
-  micros,
-  secondsOf,
-  subtract,
-} from "../../shared/timeline/piece";
+import { add, frames, secondsOf, subtract } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
 import { applyAll, clipEnd } from "../../shared/timeline/apply";
 import { TimelineError } from "../../shared/timeline/errors";
@@ -243,7 +236,7 @@ export function placeAtPlayhead(
         if (
           placed.kind !== "image" &&
           (start.n < 0n ||
-            subtract(endInSource, micros(attrMicros(media.seconds))).n > 0n)
+            subtract(endInSource, frames(placed.frames, timeline.fps)).n > 0n)
         )
           throw new TimelineError(
             "out_of_bounds",

@@ -25,6 +25,7 @@ import {
   speedPoints,
   speedProjection,
 } from "../../shared/timeline/speed";
+import { mediaFrames } from "../../shared/timeline/time";
 import { formatTimecode } from "../../shared/timeline/timecode";
 import { framesAfter, framesBefore } from "../../shared/timeline/transition";
 import { newTrack, shownTracks } from "../../shared/timeline/tracks";
@@ -1767,12 +1768,12 @@ export const snapDrop = (
  */
 export const placedMedia = (
   media: MediaDrag,
-  { num, den }: Timeline["fps"],
+  fps: Timeline["fps"],
   composition: string,
 ): DraggedMedia => ({
   kind: media.kind,
   src: sourceUrl(composition, media.path),
-  frames: Math.max(1, Math.floor((media.seconds * num) / den + 1e-6)),
+  frames: Math.max(1, mediaFrames(media.kind, media.seconds, fps)),
   mediaStart: media.start,
   hasAudio: media.hasAudio,
 });

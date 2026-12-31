@@ -270,6 +270,33 @@ test("the viewer, ruler and source seek to the release even without a final move
   await cdp.detach();
 });
 
+test("a replacement can use the last picture on a millisecond clock", async ({
+  page,
+  request,
+}) => {
+  const { project, file, source, clock, read } = await open(page, request);
+  // Frame 120 is the only blue picture. The track reports 4.033 seconds.
+  await exec("ffmpeg", [
+    ...["-v", "error", "-ss", "1", "-i", join(project.path, "talk.mp4")],
+    ...["-frames:v", "121", "-c:v", "libx264", "-c:a", "pcm_s16le"],
+    join(project.path, "take.mkv"),
+  ]);
+  await page.reload();
+  await (await file("take.mkv")).dblclick();
+  await page.keyboard.press("End");
+  await expect(clock).toHaveText("00:00:04:00");
+  await expect.poll(() => colour(page, source.locator("video"))).toBe("blue");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("F11");
+  await expect
+    .poll(async () => (await read()).clips)
+    .toMatchObject([
+      { src: "take.mkv", mediaStart: 0.033333, duration: 120 },
+      { src: "take.mkv", mediaStart: 0.033333, duration: 120 },
+    ]);
+});
+
 test("a part marked in the source viewer goes on the timeline by key, button and drag", async ({
   page,
   request,

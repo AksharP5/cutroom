@@ -1,4 +1,4 @@
-import { frameTime } from "./time";
+import { frameTime, mediaFrames } from "./time";
 import { groupClips } from "./tailShift";
 import {
   framesAfterOut,
@@ -885,7 +885,7 @@ function insertTiming(
     );
   if (scene) return told(name, toFrames(length, fps), "its own length");
   const mediaStart = input.mediaStart ?? picture?.in ?? 0;
-  const frames = Math.floor(((length - mediaStart) * fps.num) / fps.den + 1e-6);
+  const frames = mediaFrames(input.kind, length - mediaStart, fps);
   if (frames < 1)
     throw new TimelineError(
       "out_of_bounds",

@@ -446,6 +446,21 @@ test("a clip inserted without a duration takes its file's or scene's length and 
   );
 });
 
+test("a millisecond video clock keeps the last picture without rounding up a partial frame", () => {
+  const insert = (seconds: number, mediaStart = 0) => {
+    const clip = { kind: "video", src: "take.mkv", mediaStart };
+    return applyAll(
+      timeline([]),
+      [CommandSchema.parse({ type: "insert", track: 0, at: 0, clip })],
+      { mediaLengths: new Map([[clip.src, seconds]]) },
+    ).clips[0]!.duration;
+  };
+  expect(insert(0.033)).toBe(1);
+  expect(insert(1.033)).toBe(31);
+  expect(insert(1.066, 1)).toBe(2);
+  expect(insert(1.025)).toBe(30);
+});
+
 test("a clip from a file with a very long name stays in a timeline the editor accepts", () => {
   const src = `media/${"long caption ".repeat(19)}.mp4`;
   const clip = { kind: "video", src: encodeURI(src), duration: 90 };
