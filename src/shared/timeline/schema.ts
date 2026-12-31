@@ -1022,6 +1022,16 @@ const clipAttributes = {
     .describe(
       "Linear clip gain, 0 for silence, 1 = 0 dB, null = unity, up to +12 dB",
     ),
+  fadeIn: frame
+    .optional()
+    .describe(
+      "Sound fade-in length in frames; 0 clears it. Clips without sound refuse it; fade a picture with opacity keyframes instead. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
+    ),
+  fadeOut: frame
+    .optional()
+    .describe(
+      "Sound fade-out length in frames; 0 clears it. Clips without sound refuse it; fade a picture with opacity keyframes instead. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
+    ),
   fx: FxChainInputSchema.optional().describe(
     "Replace the clip's audio effects, in signal order. Each entry is an effect {type, params, enabled, id}, a preset {preset} or a job {job}; an entry naming an existing id keeps the values it leaves out. [] removes them",
   ),
@@ -1439,16 +1449,6 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .describe(
           "Volume automation on a clip with sound, on top of its gain and fades. Replaces the volume envelope and keeps effect lanes. Null clears volume and effect automation while keeping speed automation",
         ),
-      fadeIn: frame
-        .optional()
-        .describe(
-          "Sound fade-in length in frames; 0 clears it. Clips without sound refuse it; fade a picture with opacity keyframes instead. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
-        ),
-      fadeOut: frame
-        .optional()
-        .describe(
-          "Sound fade-out length in frames; 0 clears it. Clips without sound refuse it; fade a picture with opacity keyframes instead. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
-        ),
       carve: CarveSettingsSchema.omit({ enabled: true })
         .extend({
           bands: z
@@ -1509,7 +1509,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         .optional(),
     })
     .describe(
-      "Apply the same picture or sound attributes to every named clip. Use setClip rules for each property. Include the IDs of linked sound clips to change their gain or effects. The edit fails as a whole if a clip cannot take the change.",
+      "Apply the same picture or sound attributes to every named clip. Use setClip rules for each property. Include the IDs of linked sound clips to change their gain, fades or effects. The edit fails as a whole if a clip cannot take the change.",
     ),
   z
     .object({
