@@ -181,6 +181,55 @@ async function cachedExports() {
 }
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "VP9 and ProRes footage exports without the browser unless it is see-through",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-opaque-"));
+    const fps = { num: 30, den: 1 };
+    const refusal = async (name: string, pixels: string, codec: string[]) => {
+      const made = Bun.spawnSync([
+        ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i"],
+        `color=red@0.5:size=640x360:rate=30:duration=1,format=${pixels}`,
+        ...codec,
+        join(root, name),
+      ]);
+      if (!made.success) throw new Error(made.stderr.toString());
+      const html = project(fps, [
+        { src: name, start: 0, frames: 30, mediaStart: 0 },
+      ]);
+      await writeFile(join(root, "index.html"), html);
+      const plan = planDirectExport(html, fps, null);
+      if ("reason" in plan) throw new Error(plan.reason);
+      const prepared = await prepareDirectExport(
+        plan,
+        root,
+        "index.html",
+        join(root, "scratch"),
+        fps,
+        new AbortController().signal,
+      );
+      return "reason" in prepared ? prepared.reason : null;
+    };
+    const vp9 = ["-c:v", "libvpx-vp9", "-cpu-used", "8"];
+    const prores = ["-c:v", "prores_ks", "-profile:v"];
+    try {
+      expect(await refusal("web.webm", "yuv420p", vp9)).toBeNull();
+      expect(
+        await refusal("camera.mov", "yuv422p10le", [...prores, "2"]),
+      ).toBeNull();
+      expect(await refusal("logo.webm", "yuva420p", vp9)).toBe(
+        "logo.webm needs alpha compositing",
+      );
+      expect(await refusal("logo.mov", "yuva444p10le", [...prores, "4"])).toBe(
+        "logo.mov needs alpha compositing",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "a repeated direct export restores its source part, and matches exports without the cache",
   async () => {
     const f = await cachedExports();
