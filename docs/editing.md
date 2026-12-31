@@ -329,6 +329,8 @@ A message sent or queued while Source is visible includes the file or Library it
 
 When HyperFrames lint finds errors, a red error count appears beside the project menu button and opens the code panel; lint is checked when the project opens and again after each source change. Code, in the project menu, also opens the code panel. The code panel lists every finding under the file, errors first, with counts for every listed severity in its heading and any fix hint on hover. Choosing one whose element is a clip on the timeline selects that clip and moves the playhead to its start; any other finding opens its file at its line. Cutroom flags three editing problems by timecode: one to three empty frames between two clips on a track, a scene whose camera box crops the head box you set for the camera, and a Camera half stretch that starts more than a quarter second before a graphic on a higher track appears over it, or has none at all. Agents read the same findings with `project_lint`.
 
+If an audio clip uses a video with no readable sound, Code reports the recording once. Select the warning to jump to the first affected clip. To keep only the picture, unlink the sound before removing the audio clips.
+
 Saving in Code updates Cutroom's existing rules for track order, title fonts, keyframes and regions in the same Undo step. If an outside edit leaves track order out of date, lint names the affected tracks. Opening that timeline repairs the order without adding an Undo step. Your own `z-index` values still take priority.
 
 Cutroom edits pages saved as UTF-8, as nearly all are. It leaves a page saved any other way as it is and says so, because editing it would lose its accented letters. Save the page as UTF-8 in a text editor first.

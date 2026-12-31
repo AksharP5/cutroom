@@ -106,11 +106,12 @@ function timelineSettings(dir: string | undefined, file: string) {
   }
 }
 
-function applyCutroomPolicy(
+async function applyCutroomPolicy(
   result: Awaited<ReturnType<typeof lintHyperframeHtml>>,
   html: string,
   file: string,
   dir: string | undefined,
+  checkMedia = false,
 ) {
   let errorsDelta = 0;
   let warningsDelta = 0;
@@ -161,7 +162,12 @@ function applyCutroomPolicy(
       uncount(finding);
       return false;
     });
-    const warnings = lintEdit(html, file, timelineSettings(dir, file));
+    const warnings = await lintEdit(
+      html,
+      file,
+      timelineSettings(dir, file),
+      checkMedia ? dir : undefined,
+    );
     result.findings.push(...warnings);
     result.warningCount += warnings.length;
     warningsDelta += warnings.length;
@@ -193,11 +199,12 @@ async function lintTimelineProject(...args: Parameters<typeof lintProject>) {
       !result.findings.some(({ code }) => MANAGED_AUTHORING_LINTS.has(code))
     )
       continue;
-    const { errorsDelta, warningsDelta } = applyCutroomPolicy(
+    const { errorsDelta, warningsDelta } = await applyCutroomPolicy(
       result,
       html,
       file,
       dir,
+      true,
     );
     project.totalErrors = Math.max(0, project.totalErrors + errorsDelta);
     project.totalWarnings = Math.max(0, project.totalWarnings + warningsDelta);
@@ -224,7 +231,7 @@ async function lintTimelineHtml(
     result.ok = result.errorCount === 0;
   }
   if (options?.compSrcPath)
-    applyCutroomPolicy(
+    await applyCutroomPolicy(
       result,
       html,
       options.compSrcPath,

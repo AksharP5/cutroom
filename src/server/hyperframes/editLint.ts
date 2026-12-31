@@ -1,4 +1,7 @@
 import type { HyperframeLintFinding } from "@hyperframes/core/lint";
+import { hostMediaHeader } from "@hyperframes/parsers/ff-binaries";
+import { decodableAudioStream } from "@hyperframes/parsers/media-streams";
+import { isAudioKind } from "../../shared/timeline/schema";
 import type { Clip, TimelineSettings } from "../../shared/timeline/schema";
 import {
   sceneName,
@@ -7,8 +10,11 @@ import {
   shownScenes,
 } from "../../shared/timeline/scene";
 import { formatTimecode } from "../../shared/timeline/timecode";
-import { localMediaPath } from "../../shared/media";
+import { localMediaPath, mediaKind } from "../../shared/media";
+import { RecordingSchema } from "../media/header";
 import { mediaPathPattern } from "../media/input";
+import { pooled } from "../pooled";
+import { projectPath } from "../projects/path";
 import { CAPTIONS_TRACK_KIND } from "../captions/project";
 import { compositionSize, parseComposition } from "../timeline/composition";
 
@@ -18,11 +24,12 @@ const SLIVER_FRAMES = 3;
 const LEAD_IN_SECONDS = 0.25;
 
 /** Editing warnings for a root timeline and its source files. */
-export function lintEdit(
+export async function lintEdit(
   html: string,
   file: string,
   settings: TimelineSettings,
-): HyperframeLintFinding[] {
+  projectDir?: string,
+): Promise<HyperframeLintFinding[]> {
   let parsed: ReturnType<typeof parseComposition>;
   try {
     parsed = parseComposition(html, settings);
@@ -54,7 +61,13 @@ export function lintEdit(
   const findings: HyperframeLintFinding[] = [];
   const byTrack = new Map<number, Clip[]>();
   const reported = new Set<string>();
+  const sound = new Map<string, Clip>();
   for (const clip of clips.toSorted((a, b) => a.start - b.start)) {
+    if (projectDir && clip.src && isAudioKind(clip.kind) && clip.enabled) {
+      const path = localMediaPath(file, clip.src);
+      if (path && !sound.has(path) && mediaKind(path)?.kind === "video")
+        sound.set(path, clip);
+    }
     if (clip.src?.includes("%")) {
       const path = localMediaPath(file, clip.src);
       if (path && !reported.has(path) && mediaPathPattern(path)) {
@@ -70,6 +83,25 @@ export function lintEdit(
     const pieces = byTrack.get(clip.track);
     if (pieces) pieces.push(clip);
     else byTrack.set(clip.track, [clip]);
+  }
+  if (projectDir && sound.size) {
+    const recordings = await pooled([...sound], async ([path, clip]) => {
+      const header = await projectPath({ path: projectDir }, path)
+        .then(hostMediaHeader)
+        .catch(() => undefined);
+      // Missing files have their own finding. A failed probe cannot tell us whether sound exists.
+      if (!header) return;
+      const { streams = [] } = RecordingSchema.parse(JSON.parse(header));
+      if (decodableAudioStream(streams) === null) return { path, clip };
+    });
+    for (const recording of recordings)
+      if (recording)
+        warn(
+          "unreadable_audio",
+          recording.clip,
+          `The audio clip at ${at(recording.clip.start)} uses "${recording.path}", which has no sound Cutroom can read.`,
+          "Use a copy with readable sound. To keep only the picture, unlink and remove the affected audio clips.",
+        );
   }
   const enabledTracks = new Map(
     tracks

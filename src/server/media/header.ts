@@ -28,7 +28,7 @@ const FORMATS = [
   ...["bmp_pipe", "tiff_pipe"],
 ].join(",");
 
-const RecordingSchema = z.object({
+export const RecordingSchema = z.object({
   format: z.object({ format_name: z.string() }),
   streams: z
     .array(

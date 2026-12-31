@@ -37,6 +37,54 @@ test("an unexportable recording is named once, even with linked audio and repeat
   }
 });
 
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "lint names a recording with unreadable linked audio once and follows an in-place repair",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cutroom-recording-lint-"));
+    const linter = createLinter();
+    try {
+      const path = join(dir, "A cam.mkv");
+      const made = Bun.spawnSync([
+        "ffmpeg",
+        "-v",
+        "error",
+        ...["-f", "lavfi", "-i", "color=s=64x64:d=2"],
+        ...["-f", "lavfi", "-i", "sine=d=2"],
+        ...["-c:v", "libx264", "-c:a", "flac", "-write_crc32", "0", path],
+      ]);
+      expect(made.exitCode, made.stderr.toString()).toBe(0);
+      const original = await Bun.file(path).bytes();
+      const broken = Buffer.from(original);
+      broken.write("A_NONE", broken.indexOf("A_FLAC"));
+      await writeFile(path, broken);
+      await writeFile(
+        join(dir, "index.html"),
+        `<main data-composition-id="main" data-duration="2" data-no-timeline>
+<video id="cam" src="A%20cam.mkv" muted data-start="0" data-duration="2" data-track-index="0"></video>
+<audio id="mic" src="A%20cam.mkv" data-start="0" data-duration="1" data-track-index="1"></audio>
+<audio id="later" src="./A cam.mkv" data-start="1" data-duration="1" data-track-index="1"></audio>
+</main>`,
+      );
+      const warnings = async () =>
+        (await linter.project(dir)).results[0]!.result.findings.filter(
+          ({ code }) => code === "unreadable_audio",
+        );
+      expect(await warnings()).toMatchObject([
+        {
+          severity: "warning",
+          elementId: "mic",
+          message: expect.stringContaining("A cam.mkv"),
+        },
+      ]);
+      await writeFile(path, original);
+      expect(await warnings()).toEqual([]);
+    } finally {
+      await linter.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
 test("an unopened timeline's crop warning follows head and track changes without HTML edits", async () => {
   const project = await projectFixture();
   const editor = createHyperframesApi(project.store, project.review);

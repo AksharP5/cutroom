@@ -187,7 +187,7 @@ function legacyCamera(
   };
 }
 
-test("older Camera close-ups survive unrelated edits until Head box is reset", () => {
+test("older Camera close-ups survive unrelated edits until Head box is reset", async () => {
   const base = setup();
   const src = "camera.mp4";
   for (const to of [180, 90]) {
@@ -197,7 +197,7 @@ test("older Camera close-ups survive unrelated edits until Head box is reset", (
     const loaded = parseComposition(close.html, old, { mediaLengths });
     expect(settingsOf(loaded.timeline)).toEqual(old);
     expect(
-      lintEdit(close.html, "index.html", old).map((f) => f.code),
+      (await lintEdit(close.html, "index.html", old)).map((f) => f.code),
     ).not.toContain("scene_head_cropped");
     const saved = save(loaded.html, loaded.timeline, [
       { type: "setClip", clipId: "voice", volume: 0.5 },
@@ -261,7 +261,7 @@ test("older Camera close-ups survive unrelated edits until Head box is reset", (
   }
 });
 
-test("restoring an old close-up leaves wide shots from the same file and the source settings alone", () => {
+test("restoring an old close-up leaves wide shots from the same file and the source settings alone", async () => {
   const base = setup();
   const close = legacyCamera(base, 0, 180);
   const settings = settingsOf(close.timeline);
@@ -288,7 +288,9 @@ test("restoring an old close-up leaves wide shots from the same file and the sou
     ).toBeNull();
     expect(settingsOf(after)).toEqual(settings);
     expect(
-      lintEdit(written, "index.html", settingsOf(after)).map((f) => f.code),
+      (await lintEdit(written, "index.html", settingsOf(after))).map(
+        (f) => f.code,
+      ),
     ).not.toContain("scene_head_cropped");
   }
 });
