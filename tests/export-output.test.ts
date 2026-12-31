@@ -264,12 +264,12 @@ for (const range of [null, { start: 30, end: 60 }])
     }
   });
 
-test("a finished export moves into place and leaves no scratch beside it", async () => {
+test("a finished export moves into place and leaves no scratch beside it, even under a name FFmpeg refuses", async () => {
   const root = await mkdtemp(join(tmpdir(), "cutroom-export-done-"));
   const workerPath = join(root, "worker.mjs");
   await writeFile(
     workerPath,
-    `import {mkdir,writeFile} from 'node:fs/promises';import {dirname,join} from 'node:path';let raw='';for await(const chunk of process.stdin)raw+=chunk;const {outputPath}=JSON.parse(raw);await mkdir(join(dirname(outputPath),'work-test-1'));await writeFile(outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
+    `import {assertLiteralMediaInput} from ${JSON.stringify(import.meta.resolve("@hyperframes/parsers/literal-media-input"))};import {mkdir,writeFile} from 'node:fs/promises';import {dirname,join} from 'node:path';let raw='';for await(const chunk of process.stdin)raw+=chunk;const {outputPath}=JSON.parse(raw);assertLiteralMediaInput(outputPath);await mkdir(join(dirname(outputPath),'work-test-1'));await writeFile(outputPath,'video');console.log('CUTROOM_RENDER:'+JSON.stringify({type:'complete'}));`,
   );
   const workers = createRenderWorkers({
     scratchDir: join(root, "scratch"),
@@ -285,15 +285,17 @@ test("a finished export moves into place and leaves no scratch beside it", async
         quality: "standard",
         jobId: "test",
       },
-      { filename: "My cut.mp4", directory: root, range: null },
+      { filename: "My cut, 100% [final].mp4", directory: root, range: null },
     );
     await until(() => state.status !== "rendering");
     expect(state.status).toBe("complete");
     expect(state.sizeBytes).toBe(5);
     expect(state.stage).toBe("Finished");
-    expect(await readFile(join(root, "My cut.mp4"), "utf8")).toBe("video");
+    expect(await readFile(join(root, "My cut, 100% [final].mp4"), "utf8")).toBe(
+      "video",
+    );
     expect((await readdir(root)).sort()).toEqual([
-      "My cut.mp4",
+      "My cut, 100% [final].mp4",
       "internal.meta.json",
       "scratch",
       "worker.mjs",
