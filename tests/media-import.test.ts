@@ -295,6 +295,42 @@ test("AIFF sound becomes FLAC with the same samples and Opus keeps its data as O
     expect(await readFile(assets(name))).toEqual(await readFile(opus));
 });
 
+test("a name loses the characters an address or FFmpeg reads as something else, from a path or an upload", async () => {
+  const paths = ["50% off #1 [x].png", "what?.jpg", "#.png"].map((name) =>
+    join(root, name),
+  );
+  for (const path of paths) await writeFile(path, path);
+  expect(await send(paths)).toEqual({
+    files: ["assets/50 off 1 [x].png", "assets/what.jpg", "assets/media.png"],
+  });
+
+  const form = new FormData();
+  for (const path of paths)
+    form.append("file", new File([path], basename(path)));
+  const body = await new Response(form).blob();
+  const uploaded = await runtime.app.request(
+    `${baseUrl}/api/projects/${project.id}/upload?dir=assets`,
+    {
+      method: "POST",
+      headers: {
+        Origin: baseUrl,
+        "Content-Type": body.type,
+        "Content-Length": String(body.size),
+      },
+      body,
+    },
+  );
+  expect(await uploaded.json()).toMatchObject({
+    files: [
+      "assets/50 off 1 [x] (2).png",
+      "assets/what (2).jpg",
+      "assets/media (2).png",
+    ],
+  });
+  for (const name of ["what.jpg", "what (2).jpg"])
+    expect(await readFile(assets(name), "utf8")).toBe(paths[1]!);
+});
+
 test("an iPhone photo becomes an upright JPEG with its own colour profile, from a path or an upload", async () => {
   const photo = await readFile(
     join(import.meta.dir, "fixtures/iphone-photo.heic"),

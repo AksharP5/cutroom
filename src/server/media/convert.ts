@@ -8,7 +8,7 @@ import { localMediaInputOptions } from "./input";
 
 /** What a file needs before it is imported, by the name it gets, or undefined when nothing. */
 export const conversion = (name: string) =>
-  importedName(name) === name
+  extname(importedName(name)) === extname(name)
     ? undefined
     : ({ ".jpg": "photo", ".flac": "sound" } as const)[
         extname(importedName(name))
