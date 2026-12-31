@@ -1,4 +1,5 @@
-// Modified by Cutroom to share actionable media errors with local imports.
+// Modified by Cutroom to share actionable media errors with local imports, and to refuse an AVI that
+// does not say when its pictures show.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,11 +28,28 @@ export const MEDIA_REFUSALS = {
   damaged: "the file is damaged or incomplete. Copy, export or download it again",
   noPicture: "it has no picture Cutroom can read. If it only holds sound, convert it to WAV or M4A",
   noSound: "it has no sound Cutroom can read. Convert it to WAV or M4A",
+  noTimes: "this AVI does not say when each picture shows. Convert it to MP4, then import that",
 } as const;
 
 const defaultRunner = spawnSync as unknown as FfprobeRunner;
 const FFPROBE_MISSING =
   "not checked: ffprobe was not found. Install FFmpeg or set HYPERFRAMES_FFPROBE_PATH.";
+
+/** AVI has no place for a picture's time, so ffprobe leaves it out for H.264 and for B-frames. */
+export function lacksPictureTimes(filePath: string, runner: FfprobeRunner = defaultRunner): boolean {
+  const ffprobe = /\.avi$/i.test(filePath) && findFfBinary("ffprobe");
+  if (!ffprobe) return false;
+  const { status, stdout } = runner(
+    ffprobe,
+    [
+      ...["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#50"],
+      ...["-show_entries", "packet=pts", "-of", "csv=p=0"],
+      ...[...mediaInputArgs(filePath), "--", filePath],
+    ],
+    { windowsHide: true },
+  );
+  return status === 0 && String(stdout).includes("N/A");
+}
 
 export function validateUploadedMedia(
   filePath: string,
@@ -74,7 +92,10 @@ export function validateUploadedMedia(
     return { ok: false, reason: MEDIA_REFUSALS.damaged };
   }
 
-  return checkStreams(String(result.stdout || "{}"), isVideo, isAudio);
+  const checked = checkStreams(String(result.stdout || "{}"), isVideo, isAudio);
+  if (checked.ok && lacksPictureTimes(filePath, runner))
+    return { ok: false, reason: MEDIA_REFUSALS.noTimes };
+  return checked;
 }
 
 function checkStreams(stdout: string, isVideo: boolean, isAudio: boolean): MediaCheck {
