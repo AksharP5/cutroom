@@ -565,6 +565,15 @@ const SavedCaptionsSchema = CaptionsSchema.extend({
   wordTransforms: inSavedOrder(CaptionsSchema.shape.wordTransforms).default({}),
 });
 
+export class CaptionTimingError extends HttpError {
+  constructor(
+    readonly transcriptId: string | null,
+    message: string,
+  ) {
+    super(409, message);
+  }
+}
+
 function wordDelay(style: string) {
   // Avoid constructing a CSS tree for every word in an unedited transcript.
   const generated = /^--a:(\d+(?:\.\d+)?)s;--d:[\d.]+s$/.exec(style);
@@ -580,10 +589,10 @@ function wordDelay(style: string) {
       important = !!node.important;
     }
   } catch {
-    throw unreadable();
+    return null;
   }
   const time = /^([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)(ms|s)$/i.exec(value);
-  if (!time) throw unreadable();
+  if (!time) return null;
   const amount = Number(time[1]);
   return time[2]!.toLowerCase() === "ms" ? amount / 1000 : amount;
 }
@@ -594,6 +603,7 @@ function wordDelay(style: string) {
  */
 export function readCaptions(
   html: string,
+  file = "the captions file",
 ): { captions: Captions; frame: CaptionsFrame; fileDuration: number } | null {
   const root = captionsRoot(html);
   if (!root) return null;
@@ -615,13 +625,14 @@ export function readCaptions(
       throw unreadable();
     }
   };
+  const transcriptId = root.getAttribute("data-caption-transcript");
   const parsed = SavedCaptionsSchema.safeParse({
     layout: readOverrides("data-caption-layout"),
     edits: readOverrides("data-caption-word-edits"),
     wordTransforms: readOverrides("data-caption-word-transforms"),
     style: root.getAttribute("data-caption-style"),
     font: root.getAttribute("data-caption-font"),
-    transcriptId: root.getAttribute("data-caption-transcript"),
+    transcriptId,
     groups: [...root.querySelectorAll(".caption-group")].map((group) => {
       const start = Number(group.getAttribute("data-start"));
       return {
@@ -630,13 +641,17 @@ export function readCaptions(
           start + Number(group.getAttribute("data-duration")),
         ),
         cutAway: group.hasAttribute("data-cut-away") || undefined,
-        words: [...group.querySelectorAll(".caption-word")].map((word) => ({
-          id: word.getAttribute("data-word-id"),
-          text: word.textContent,
-          start: canonicalSeconds(
-            start + wordDelay(word.getAttribute("style") ?? ""),
-          ),
-        })),
+        words: [...group.querySelectorAll(".caption-word")].map((word) => {
+          const id = word.getAttribute("data-word-id");
+          const text = word.textContent;
+          const delay = wordDelay(word.getAttribute("style") ?? "");
+          if (delay === null || !Number.isFinite(delay))
+            throw new CaptionTimingError(
+              transcriptId,
+              `Cannot read the delay for "${text}"${id ? ` (${id})` : ""} in ${file}. Set --a to the time from the start of the line, in seconds or milliseconds (for example, 0.5s or 500ms).`,
+            );
+          return { id, text, start: canonicalSeconds(start + delay) };
+        }),
       };
     }),
   });

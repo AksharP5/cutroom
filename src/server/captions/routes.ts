@@ -40,7 +40,7 @@ import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import type { TranscriptService } from "../transcript/service";
 import type { createTimelineRoutes } from "../timeline/routes";
 import { setElementAttributes } from "../timeline/composition";
-import { captionLayout, renderCaptions } from "./captions";
+import { CaptionTimingError, captionLayout, renderCaptions } from "./captions";
 import {
   CAPTIONS_TRACK_KIND,
   captionEdits,
@@ -54,6 +54,7 @@ import {
   endOfCaptions,
   transcriptCaptions,
   transcriptCues,
+  transcriptPieces,
 } from "./project";
 import type { PlacedCaptions } from "./project";
 import { cueWords, formatSubtitles, parseSubtitles } from "./subtitles";
@@ -467,11 +468,7 @@ export function createCaptionRoutes(
     const transcript = await transcriptOf(project, input.transcriptId);
     const { sourceFile } = transcript;
     const source = await readSource(project, sourceFile);
-    const pieces = (
-      await placedCaptions(project, sourceFile, source.content, false, [
-        transcript,
-      ])
-    ).filter((item) => item.captions.transcriptId === transcript.id);
+    const pieces = await transcriptPieces(project, transcript, source.content);
     const placed = pieces[0];
     if (input.action === "generate" && !placed) {
       await add(
@@ -590,6 +587,7 @@ export function createCaptionRoutes(
       if (transcriptId && transcript.id !== transcriptId) continue;
       const view = await viewOf(project, transcript, range).catch(
         (error: unknown) => {
+          if (transcriptId && error instanceof CaptionTimingError) throw error;
           // A composition that is gone or unreadable has no captions to show.
           if (
             isMissing(error) ||
@@ -656,13 +654,11 @@ export function createCaptionRoutes(
     const transcript = await transcriptOf(project, c.req.param("transcriptId"));
     const { sourceFile } = transcript;
     const { content } = await readSource(project, sourceFile);
-    const pieces = (
-      await placedCaptions(
-        project,
-        sourceFile,
-        await played(project, sourceFile, content),
-      )
-    ).filter((item) => item.captions.transcriptId === transcript.id);
+    const pieces = await transcriptPieces(
+      project,
+      transcript,
+      await played(project, sourceFile, content),
+    );
     if (!pieces.length)
       throw new HttpError(
         404,
