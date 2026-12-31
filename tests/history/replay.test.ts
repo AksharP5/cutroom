@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { atomicTempPath } from "@hyperframes/core/atomic-file";
 import { openProjectHistory } from "../../src/server/history/projectHistory";
 import type {
   ProjectHistory,
@@ -113,6 +114,34 @@ test("a partial replay rolls back its own writes and preserves a later outside e
     { id: entry.id, kind: "person" },
     expect.objectContaining({ kind: "outside" }),
   ]);
+});
+
+test("Undo and restart restore a full-length filename without touching a sibling's draft", async () => {
+  const path = `${"カ".repeat(83)}12.css`;
+  const sibling = `${"カ".repeat(83)}13.css`;
+  await write(path, "original");
+  const ledger = await open();
+  const entry = await record(ledger, owner, "Edit the style", {
+    [path]: "edited",
+  });
+  const pending = join(historyRoot, ledger.projectId, "pending-replay.json");
+  await ledger.close();
+
+  await write(path, "original");
+  await writeFile(
+    pending,
+    JSON.stringify({ id: "crashed", files: inverse(entry).files }),
+  );
+  const draft = atomicTempPath(path);
+  const other = atomicTempPath(sibling);
+  await write(draft, "unfinished");
+  await write(other, "keep");
+  const reopened = await open();
+  expect(await read(path)).toBe("edited");
+  expect(await Bun.file(join(projectDir, draft)).exists()).toBe(false);
+  expect(await read(other)).toBe("keep");
+  expect((await reopened.undo(entry.id, { who: owner })).ok).toBe(true);
+  expect(await read(path)).toBe("original");
 });
 
 test("a grouped replay keeps a separate committed entry for each undo across restart", async () => {

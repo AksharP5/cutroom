@@ -1,3 +1,4 @@
+// Modified by Cutroom so writing a file near the name limit leaves room for a temporary sibling.
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
@@ -55,9 +56,16 @@ export function cannotHardLink(error: unknown): boolean {
   return NO_HARD_LINKS.has(errorCode(error));
 }
 
-/** A fresh temp sibling for a write that publishes `filePath`. 13 bytes, so a 242-byte name still fits. */
+/** History uses the same prefix to find an interrupted write after restart. */
+export function atomicTempPrefix(filePath: string): string {
+  const name = basename(filePath);
+  if (Buffer.byteLength(name) <= 255 - ".hf000000.tmp".length) return `${filePath}.hf`;
+  const digest = createHash("sha256").update(name).digest("hex");
+  return join(dirname(filePath), `.${digest}.hf`);
+}
+
 export function atomicTempPath(filePath: string): string {
-  return `${filePath}.hf${randomBytes(3).toString("hex")}.tmp`;
+  return `${atomicTempPrefix(filePath)}${randomBytes(3).toString("hex")}.tmp`;
 }
 
 export function isAtomicTempPath(path: string): boolean {
