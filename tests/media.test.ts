@@ -207,6 +207,61 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "waveforms and scrub samples use the stereo track when the first track cannot be decoded",
+  async () => {
+    const fixture = await projectFixture();
+    const media = createMediaService();
+    const routes = createMediaRoutes(fixture.store, media);
+    try {
+      const project = await fixture.store.create({ name: "Second track" });
+      const path = join(project.path, "take.mkv");
+      await ffmpeg([
+        ...["-f", "lavfi", "-i", "color=size=64x64:r=30:d=2"],
+        ...["-f", "lavfi", "-i", "anullsrc=cl=mono:r=48000:d=2"],
+        ...[
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=480:sample_rate=48000:duration=2",
+        ],
+        ...["-map", "0", "-map", "1", "-map", "2"],
+        ...["-c:v", "libx264", "-c:a", "aac", "-ac:a:1", "2"],
+        "-write_crc32",
+        "0",
+        path,
+      ]);
+      // Give the silent first track an unrecognized Matroska codec ID.
+      const file = await readFile(path);
+      file.write("A_NEW", file.indexOf("A_AAC"));
+      await writeFile(path, file);
+      const base = `/projects/${project.id}/media`;
+      const probe = await ready(() =>
+        routes.request(`${base}/probe?path=take.mkv`),
+      );
+      expect(await probe.json()).toMatchObject({ channels: 2 });
+      const peaks = await audioArtifact(media, project, "take.mkv", "peaks");
+      const levels = await readLevels(peaks.file);
+      expect(levels.peak(0.25, 0.75)).toBeGreaterThan(-30);
+      const part = await ready(() =>
+        routes.request(`${base}/pcm?path=take.mkv`, {
+          headers: { range: "bytes=0-95999" },
+        }),
+      );
+      expect(part.status).toBe(206);
+      const samples = new Int16Array(await part.arrayBuffer());
+      let cycles = 0;
+      for (let i = 12000; i < 36000; i++)
+        if (samples[i]! <= 0 && samples[i + 1]! > 0) cycles++;
+      expect(Math.abs(cycles - 240)).toBeLessThanOrEqual(1);
+    } finally {
+      await media.dispose();
+      await fixture.close();
+    }
+  },
+  20_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "a file's sound can be read in parts while the whole is still being made",
   async () => {
     const fixture = await projectFixture();
@@ -1275,7 +1330,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
             path,
             { start, length: 48000 },
             new AbortController().signal,
-            false,
+            { wav: false },
           );
           const reference = bytes.subarray(start, start + 48000);
           if (name === "dropout.mkv" && start === distant) {
@@ -1728,7 +1783,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
           join(project.path, "dropouts.mkv"),
           { start: 0, length: scrub.bytes.length },
           new AbortController().signal,
-          (await media.soundFormat(project, "dropouts.mkv")) === "wav",
+          { wav: (await media.soundFormat(project, "dropouts.mkv")) === "wav" },
         ),
       ).toEqual(new Uint8Array(scrub.bytes));
       const peaks = await audioArtifact(
@@ -1767,7 +1822,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         join(project.path, delayed),
         { start: 92_000, length: 12_000 },
         new AbortController().signal,
-        false,
+        { wav: false },
       );
       expect(lateScrub.bytes.subarray(92_000, 104_000).equals(part)).toBe(true);
       const lateLevels = await readLevels(

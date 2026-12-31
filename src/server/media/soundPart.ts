@@ -39,7 +39,12 @@ type PacketClock = { samples: number; start: number; discardSamples: number };
 const clocks = new WeakMap<object, PacketClock>();
 
 /** Matroska rounds packet times to milliseconds. Recover the audio frame cadence before seeking. */
-async function packetClock(path: string, signal: AbortSignal, job?: object) {
+async function packetClock(
+  path: string,
+  signal: AbortSignal,
+  audioStream: number,
+  job?: object,
+) {
   const known = job && clocks.get(job);
   if (known) return known;
   const { codec, timeBase, frames, discardSamples } = await firstSoundFrames(
@@ -51,6 +56,7 @@ async function packetClock(path: string, signal: AbortSignal, job?: object) {
           signal,
         ),
       ),
+    audioStream,
   );
   const first = frames[0];
   if (timeBase !== "1/1000" || !first) return;
@@ -84,7 +90,7 @@ export async function decodeSoundPart(
   path: string,
   { start, length }: { start: number; length: number },
   signal: AbortSignal,
-  wav: boolean,
+  { wav, audioStream = 0 }: { wav: boolean; audioStream?: number },
   job?: object,
 ) {
   const matroska = isMatroska(path);
@@ -99,7 +105,7 @@ export async function decodeSoundPart(
   const fromZero = matroska || /\.(mp4|m4a|m4v|mov)$/i.test(path);
   const clock =
     matroska && (seek || (!wav && isMkvRecording(path)))
-      ? await packetClock(path, signal, job)
+      ? await packetClock(path, signal, audioStream, job)
       : undefined;
   const filters: string[] = [];
   if (clock && seek) {
@@ -136,7 +142,7 @@ export async function decodeSoundPart(
         ? ["-copyts", "-seek_timestamp", "1", "-noaccurate_seek"]
         : []),
       ...(seek ? ["-ss", String(seek)] : []),
-      ...["-i", path, "-map", "0:a:0", "-vn"],
+      ...["-i", path, "-map", `0:a:${audioStream}`, "-vn"],
       // Sound that starts late or has a gap keeps its place.
       "-af",
       filters.join(","),

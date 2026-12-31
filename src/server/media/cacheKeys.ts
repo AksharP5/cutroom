@@ -31,7 +31,7 @@ export const mediaArtifacts = {
 
 /** Each kind's recipe; a new one keys new cache entries. */
 const recipe = {
-  probe: "media-v18",
+  probe: "media-v19",
   peaks: "media-v7",
   filmstrip: "media-v8",
   frame: "media-v7",

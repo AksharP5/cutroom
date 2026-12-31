@@ -154,7 +154,7 @@ const playsFromZero = (format?: string) => /\b(mp4|webm)\b/.test(format ?? "");
 /** Media time of a file's first decoded sound, after any priming the container trims. */
 export async function firstSoundTime(
   probe: (args: string[]) => Promise<string>,
-  streams?: string,
+  { streams, audioStream = 0 }: { streams?: string; audioStream?: number } = {},
 ) {
   const {
     codec,
@@ -162,8 +162,9 @@ export async function firstSoundTime(
     timeBase: units,
     format,
     discardSamples,
-  } = await firstSoundFrames((args) =>
-    probe([...localMediaInputOptions, ...args]),
+  } = await firstSoundFrames(
+    (args) => probe([...localMediaInputOptions, ...args]),
+    audioStream,
   );
   const base = timeBase(units);
   if (!frames[0] || !base)

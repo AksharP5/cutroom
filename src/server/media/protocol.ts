@@ -59,7 +59,7 @@ export const PiecesSchema = z.object({
   start: z.number(),
   /** FFmpeg's own start, which its -ss counts from. */
   ffmpegStart: z.number().optional(),
-  /** The source's first sound stream, which AAC pieces carry as it is. */
+  /** The selected sound stream’s codec. AAC pieces carry its packets unchanged. */
   audio: z.string().nullable(),
   /** The first picture on the proxy's clock. */
   videoStart: z.number().finite(),
@@ -80,6 +80,8 @@ export const VideoColourSchema = z.object({
   color_range: z.string().optional(),
 });
 export const MediaProbeSchema = MediaInfoSchema.extend({
+  /** FFmpeg's zero-based audio track index when the first track is unreadable. */
+  audioStream: z.int().positive().optional(),
   colour: VideoColourSchema.optional(),
 });
 
