@@ -5,6 +5,7 @@ import {
   cp,
   mkdir,
   readFile,
+  rm,
   unlink,
   utimes,
   writeFile,
@@ -46,7 +47,14 @@ async function switchScene(
 ) {
   const fixture = await projectFixture();
   const { store, review, app, request } = fixture;
-  const media = createMediaService({});
+  // Probes finish only once a page has opened, or a quick one would leave nothing to confirm.
+  const opened = Promise.withResolvers<void>();
+  const media = createMediaService({
+    removeDirectory: async (directory) => {
+      await opened.promise;
+      await rm(directory, { recursive: true, force: true });
+    },
+  });
   const editor = createHyperframesApi(store, review, media);
   const timeline = createTimelineRoutes(store, review, editor.checkPlacement);
   app.route("/api/cutroom", timeline);
@@ -263,6 +271,7 @@ async function switchScene(
         },
       });
       const html = await result.text();
+      opened.resolve();
       const shown = /cutroom-mix-signature" content="([^"]+)"/.exec(html)![1]!;
       const status = async () =>
         (await fetch(`${url}&cutroom-status=1&cutroom-layout=1`)).json();
@@ -492,6 +501,7 @@ async function switchScene(
       expect(sharing(next.html)).toEqual(["camera", "span"]);
     expect((await plan()).placement).toBeUndefined();
   } finally {
+    opened.resolve();
     await server.stop(true);
     await media.dispose();
     await fixture.close();
