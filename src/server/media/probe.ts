@@ -1,7 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browsersCannotDecode } from "@hyperframes/studio-server/media-codec-map";
-import { WAV_CODECS } from "@hyperframes/parsers/media-streams";
+import {
+  decodableAudioStream,
+  WAV_CODECS,
+} from "@hyperframes/parsers/media-streams";
 import { z } from "zod";
 import { matchProjectRate } from "../../shared/projectFormat";
 import { secondsOf } from "../../shared/timeline/piece";
@@ -58,7 +61,11 @@ const rational = (value: string | undefined, separator: string) => {
 
 export async function writeMediaProbe(directory: string, header: string) {
   const probe = HeaderSchema.parse(JSON.parse(header));
-  const audio = probe.streams.find((stream) => stream.codec_type === "audio");
+  const tracks = probe.streams.filter(
+    (stream) => stream.codec_type === "audio",
+  );
+  const audioStream = decodableAudioStream(tracks);
+  const audio = audioStream === null ? undefined : tracks[audioStream];
   const streams = probe.streams.filter(
     (stream) =>
       (stream.codec_type === "audio" || stream.codec_type === "video") &&
@@ -95,10 +102,7 @@ export async function writeMediaProbe(directory: string, header: string) {
       : (trackEnd ?? streamStart) - streamStart;
   const containers = probe.format.format_name?.split(",");
   const mp4 = containers?.includes("mp4");
-  const copyable =
-    !!video &&
-    probe.streams.filter((stream) => stream.codec_type === "audio").length ===
-      1;
+  const copyable = !!video && tracks.length === 1;
   // WAV has no start time, and a RIFF header no size past 4 GiB. FFmpeg moves the copy by the
   // file's own start, so both must be zero.
   const wav =
@@ -110,6 +114,7 @@ export async function writeMediaProbe(directory: string, header: string) {
   const info = MediaProbeSchema.parse({
     colour: video,
     duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
+    audioStream: audioStream || undefined,
     channels: audio?.channels,
     soundCopy: !copyable
       ? undefined

@@ -38,8 +38,9 @@ async function envelope(media: MediaService, project: Project, path: string) {
   }
   const source = await projectPath(project, path);
   const ffprobe = Bun.which("ffprobe")!;
-  const { time } = await firstSoundTime((args) =>
-    Bun.$`${ffprobe} -v error ${args} ${source}`.text(),
+  const { time } = await firstSoundTime(
+    (args) => Bun.$`${ffprobe} -v error ${args} ${source}`.text(),
+    { audioStream: result.info?.audioStream },
   );
   const start = secondsOf(time);
   const file = Bun.file(result.artifact);

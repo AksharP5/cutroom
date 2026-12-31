@@ -171,7 +171,9 @@ export async function checkExport(
     throw new Error("Could not read the exported video stream.");
   const audioStart =
     sound &&
-    (await firstSoundTime((args) => runFfprobe(input, args, signal), raw));
+    (await firstSoundTime((args) => runFfprobe(input, args, signal), {
+      streams: raw,
+    }));
   const child = Bun.spawn(
     [
       ffmpeg,

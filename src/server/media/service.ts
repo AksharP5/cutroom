@@ -69,6 +69,7 @@ async function fingerprint(source: string) {
 }
 type MediaResult = {
   key: string;
+  info?: MediaTask["info"];
   artifact?: string;
   metadata?: z.infer<typeof FilmstripSchema>;
   /** An editing proxy's pieces, once they are planned. */
@@ -879,6 +880,8 @@ export function createMediaService(
       variant = "recording-clock";
     else if (kind === "peaks" && needsSoundTime(source, info))
       variant = "media-time";
+    if (info?.audioStream && (kind === "pieces" || kind === "proxy"))
+      variant += `-audio-${info.audioStream}`;
     const key = mediaCacheKey(kind, identity, variant);
     if (typeof requested !== "string" && key !== requested.completedProbe)
       throw new HttpError(409, "The source changed during its probe.");
@@ -947,6 +950,7 @@ export function createMediaService(
       }
       return {
         key,
+        info,
         artifact: cached,
         metadata:
           kind === "filmstrip"
@@ -974,6 +978,7 @@ export function createMediaService(
       return {
         key,
         pieces,
+        info,
         metadata: existing.film?.layout,
         state: existing.machine.state,
         job: existing,
@@ -1263,6 +1268,7 @@ export function createMediaService(
     return {
       key,
       pieces,
+      info,
       metadata: job.film?.layout,
       state: machine.state,
       job,

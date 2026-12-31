@@ -139,6 +139,7 @@ async function run(
   }
 }
 const ffmpeg = mediaFfmpeg(task.ffmpeg);
+const audioStream = task.info?.audioStream ?? 0;
 async function probeFile(args: string[]) {
   const raw = await run([task.ffprobe, "-v", "error", ...args, task.source]);
   return z.string().parse(raw);
@@ -191,7 +192,7 @@ try {
       "-i",
       task.source,
       "-map",
-      "0:a:0",
+      `0:a:${audioStream}`,
       ...(copy === "m4a"
         ? ["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4"]
         : ["-af", PCM_CLOCK_FILTER, "-c:a", copy, "-f", "wav"]),
@@ -200,7 +201,9 @@ try {
   } else if (task.kind === "copy") {
     // Keep the original picture packets and clock. Only a late mic needs
     // sound in this copy. Preserve PCM depth and store decoded speech as FLAC.
-    const sound = task.copyAudio ? await firstSoundTime(probeFile) : null;
+    const sound = task.copyAudio
+      ? await firstSoundTime(probeFile, { audioStream })
+      : null;
     const pcm = WAV_CODECS.find((name) => name === sound?.codec);
     await run([
       ...ffmpeg,
@@ -215,7 +218,7 @@ try {
       ...(sound
         ? [
             "-map",
-            "0:a:0",
+            `0:a:${audioStream}`,
             "-af",
             recordingFilter(
               sound.discardSamples,
@@ -242,7 +245,7 @@ try {
     const waveform = task.kind === "peaks";
     const rate = waveform ? peakSampleRate : AUDIO_SAMPLE_RATE;
     const sound = needsSoundTime(task.source, task.info)
-      ? await firstSoundTime(probeFile)
+      ? await firstSoundTime(probeFile, { audioStream })
       : undefined;
     const copyPcm = task.info?.soundCopy && task.info.soundCopy !== "m4a";
     const recording =
@@ -260,7 +263,7 @@ try {
         "-i",
         task.source,
         "-map",
-        "0:a:0",
+        `0:a:${audioStream}`,
         "-vn",
         ...(filter ? ["-af", filter] : []),
         "-ar",
@@ -376,9 +379,9 @@ try {
           pictures.packets.map(({ pts }) => Number(pts - startTicks) * tick),
         ),
       ];
-      const sound = av.find(
-        ({ codec_type }) => codec_type === "audio",
-      )?.codec_name;
+      const sound = av.filter(({ codec_type }) => codec_type === "audio")[
+        audioStream
+      ]?.codec_name;
       const { sampleOffsets, ...plan } = cutPieces(times, 1 / video.fps);
       const samples = new Float64Array(sampleOffsets.length + times.length);
       samples.set(sampleOffsets);
@@ -486,7 +489,7 @@ try {
             ...(to === undefined ? [] : ["-to", String(to)]),
             "-map",
             "0:v:0",
-            ...(sound ? ["-map", "0:a:0"] : []),
+            ...(sound ? ["-map", `0:a:${audioStream}`] : []),
             "-sn",
             "-dn",
             "-vf",
@@ -613,8 +616,7 @@ try {
             task.source,
             "-map",
             "0:v:0",
-            "-map",
-            "1:a:0?",
+            ...(pieces.audio ? ["-map", `1:a:${audioStream}`] : []),
             "-c:v",
             "copy",
             // AAC copies exactly; anything else becomes AAC, which MP4 and every browser hold.

@@ -165,11 +165,15 @@ export function createMediaRoutes(
         // A part that cannot be read waits for the whole file, whose job says what is wrong.
         const samples =
           part &&
+          result.info &&
           (await decodeSoundPart(
             await projectPath(project, path),
             part,
             c.req.raw.signal,
-            (await media.soundFormat(project, path)) === "wav",
+            {
+              wav: !!result.info.soundCopy && result.info.soundCopy !== "m4a",
+              audioStream: result.info.audioStream,
+            },
             result.job,
           ).catch(() => null));
         if (samples) return pcm(samples);
