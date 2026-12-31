@@ -1,4 +1,5 @@
 import { CLIP_HIDDEN_ATTR } from "@hyperframes/core/studio-preview-mark";
+import { parseCss } from "@hyperframes/parsers/postcss";
 import { parseSourceDocument } from "@hyperframes/studio-server";
 import { z } from "zod";
 import { HttpError } from "../../shared/errors";
@@ -564,6 +565,29 @@ const SavedCaptionsSchema = CaptionsSchema.extend({
   wordTransforms: inSavedOrder(CaptionsSchema.shape.wordTransforms).default({}),
 });
 
+function wordDelay(style: string) {
+  // Avoid constructing a CSS tree for every word in an unedited transcript.
+  const generated = /^--a:(\d+(?:\.\d+)?)s;--d:[\d.]+s$/.exec(style);
+  if (generated) return Number(generated[1]);
+
+  let value = "";
+  let important = false;
+  try {
+    for (const node of parseCss(style).nodes) {
+      if (node.type !== "decl" || node.prop !== "--a") continue;
+      if (important && !node.important) continue;
+      value = node.value.trim();
+      important = !!node.important;
+    }
+  } catch {
+    throw unreadable();
+  }
+  const time = /^([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)(ms|s)$/i.exec(value);
+  if (!time) throw unreadable();
+  const amount = Number(time[1]);
+  return time[2]!.toLowerCase() === "ms" ? amount / 1000 : amount;
+}
+
 /**
  * Captions from a file Cutroom wrote, or null for any other composition. A file that claims to be
  * captions must pass the same schema Cutroom writes from, or it is refused rather than guessed.
@@ -610,10 +634,7 @@ export function readCaptions(
           id: word.getAttribute("data-word-id"),
           text: word.textContent,
           start: canonicalSeconds(
-            start +
-              Number(
-                /--a:([0-9.]+)s/.exec(word.getAttribute("style") ?? "")?.[1],
-              ),
+            start + wordDelay(word.getAttribute("style") ?? ""),
           ),
         })),
       };

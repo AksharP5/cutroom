@@ -2938,6 +2938,26 @@ test("a line can show before its words, and one whose words moved with it says w
   }
 });
 
+test("a hand-timed word uses the active CSS delay, including milliseconds", async () => {
+  const f = await handEditedCaptions((html) =>
+    html.replace("--a:0.5s;", "/* --a:0s; */ --a: 500ms !important; --a:0s;"),
+  );
+  try {
+    expect(await f.read()).toMatchObject({
+      stale: false,
+      handEdits: ["styling"],
+    });
+    const changed = f.edited.replace("500ms !important", ".5s");
+    const word = readCaptions(changed)!.captions.groups[0]!.words[1]!;
+    expect(word.start).toBe(0);
+    expect(() =>
+      readCaptions(changed.replace(".5s; --a:0s;", ".5s; --a:0seconds;")),
+    ).toThrow("cannot be read back");
+  } finally {
+    await f.fixture.close();
+  }
+});
+
 test("captions trimmed to end with the last word stay that short through edits and updates", async () => {
   const f = await handEditedCaptions((html) => html);
   try {
