@@ -27,7 +27,7 @@ import { z } from "zod";
 
 const frame = z.number().int().nonnegative();
 const frames = z.number().int().positive();
-const clipId = z.string().min(1).max(200);
+const clipId = z.string().min(1).max(300);
 const label = z.string().max(500);
 /** The most ranges one `removeRanges` takes. */
 export const MAX_REMOVE_RANGES = 10_000;
