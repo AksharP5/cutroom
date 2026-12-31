@@ -22,7 +22,10 @@ import {
   sourceSampleOffset,
 } from "../src/shared/timeline/piece";
 import type { Fps } from "../src/shared/timeline/schema";
-import { TimelineViewSchema } from "../src/shared/timeline/schema";
+import {
+  emptyTimelineSettings,
+  TimelineViewSchema,
+} from "../src/shared/timeline/schema";
 import { projectFixture } from "./project-fixture";
 
 test("MCP creates exact rates and shares the format preview, write, and undo history", async () => {
@@ -445,6 +448,65 @@ test.each([
     expect(preview.maxShiftMs).toBeCloseTo((end - 1) * 1000);
   },
 );
+
+test("changing fps keeps a short sound, the last part of a voice clip and a deliberate trim", () => {
+  const lengths = new Map([
+    ["click.wav", 0.005],
+    ["voice.wav", 1.025],
+  ]);
+  const settings = emptyTimelineSettings();
+  const parsed = parseComposition(
+    `<main data-composition-id="main" data-fps="30" data-duration="4.033333">
+      <audio id="click" src="click.wav" data-start="0" data-duration="0.033333"></audio>
+      <audio id="voice" data-cutroom-kind="voiceover" src="voice.wav" data-start="1" data-duration="1.033333"></audio>
+      <audio id="trim" src="voice.wav" data-start="3" data-duration="1"></audio>
+      <audio id="last" src="click.wav" data-start="4" data-duration="0.033333"></audio>
+    </main>`,
+    settings,
+    { mediaLengths: lengths },
+  );
+  const { timeline } = planFormat(parsed, settings, lengths, {
+    ...size,
+    fps: rate(24),
+  });
+  expect(timeline.clips.map(({ id, duration }) => [id, duration])).toEqual([
+    ["click", 1],
+    ["voice", 25],
+    ["trim", 24],
+    ["last", 1],
+  ]);
+  const faster = planFormat(parsed, settings, lengths, {
+    ...size,
+    fps: rate(60),
+  });
+  expect(faster.timeline.duration).toBe(241);
+});
+
+test("a final partial audio frame extends the export but never plays over the next cut", () => {
+  const lengths = new Map([["take.wav", 1.095]]);
+  const settings = emptyTimelineSettings();
+  const parsed = parseComposition(
+    `<main data-composition-id="main" data-fps="30" data-duration="4.1">
+      <audio id="before" src="take.wav" data-start="0" data-duration="1.1"></audio>
+      <audio id="next" src="take.wav" data-start="1.1" data-media-start="0.125" data-duration="0.5"></audio>
+      <audio id="last" src="take.wav" data-start="3" data-duration="1.1"></audio>
+    </main>`,
+    settings,
+    { mediaLengths: lengths },
+  );
+  const { timeline } = planFormat(parsed, settings, lengths, {
+    ...size,
+    fps: rate(24),
+  });
+  expect(
+    timeline.clips.map(({ start, duration }) => [start, start + duration]),
+  ).toEqual([
+    [0, 26],
+    [26, 38],
+    [72, 99],
+  ]);
+  expect(timeline.duration).toBe(99);
+});
 
 test("preview measures timing controls and keeps a one-frame fade", async () => {
   const fixture = await projectFixture();

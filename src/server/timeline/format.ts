@@ -1,6 +1,6 @@
 import { sameRate } from "../../shared/projectFormat";
 import type { ProjectFormat } from "../../shared/projectFormat";
-import { normalizeTimeline } from "../../shared/timeline/apply";
+import { clipEnd, normalizeTimeline } from "../../shared/timeline/apply";
 import { resolveClip, sourceAtEdge } from "../../shared/timeline/clipTiming";
 import { TimelineError } from "../../shared/timeline/errors";
 import { clipName } from "../../shared/timeline/labels";
@@ -18,7 +18,11 @@ import {
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
 import { shownRegion } from "../../shared/timeline/region";
-import { ClipSchema, TransitionSchema } from "../../shared/timeline/schema";
+import {
+  ClipSchema,
+  isAudioKind,
+  TransitionSchema,
+} from "../../shared/timeline/schema";
 import type {
   TimelineSettings,
   Transition,
@@ -102,43 +106,61 @@ export function planFormat(
     return result.data;
   }
 
-  const clips = before.clips.map((clip) => {
+  const placements = before.clips.map((clip) => {
     const window = windows.get(clip.id);
-    const name = clipName(clip);
     if (!window)
       throw new TimelineError(
         "unsupported",
-        `Cannot read the edges of ${name}.`,
+        `Cannot read the edges of ${clipName(clip)}.`,
       );
     const handle = frames(
       clip.transitionIn ? framesBefore(clip.transitionIn) : 0,
       oldRate,
     );
     const oldStart = add(window.start, handle);
+    let start = snap(oldStart);
+    const piece = clip.mediaStart !== null && resolveClip(clip, oldRate, true);
+    const sourceStart = piece && positionAtSource(piece, micros(-1));
+    if (sourceStart && subtract(frames(start, fps), sourceStart).n < 0n)
+      start++;
+    return { clip, window, piece, oldStart, start };
+  });
+
+  let endsWithSound = false;
+  const clips = placements.map((placement, index) => {
+    const { clip, window, piece, oldStart, start } = placement;
+    const name = clipName(clip);
     const oldEnd = subtract(
       window.end,
       frames(clip.transitionOut ? framesAfter(clip.transitionOut) : 0, oldRate),
     );
-    let start = snap(oldStart);
-    let end = snap(oldEnd);
-    const piece = clip.mediaStart !== null && resolveClip(clip, oldRate, true);
-    const sourceStart = piece && positionAtSource(piece, micros(-1));
+    const sound = isAudioKind(clip.kind) && !clip.link && !clip.transitionOut;
     const sourceEnd =
       piece &&
       clip.sourceDuration !== null &&
       parsed.elements.get(clip.id)?.attrs.loop === undefined &&
-      positionAtSource(piece, micros(attrMicros(clip.sourceDuration) + 1n));
+      positionAtSource(
+        piece,
+        micros(attrMicros(clip.sourceDuration) + (sound ? 0n : 1n)),
+      );
     // The old grid could show the last partial source frame. Fit that
     // interval to the new grid, while keeping intentional source overhangs.
-    const playableEnd =
-      sourceEnd &&
-      firstFrame(window.end, oldRate) <= firstFrame(sourceEnd, oldRate) &&
-      sourceEnd;
-    // A nearest edge can extend a trim outside the source. Snap inward
-    // when there is no media left on that side.
-    if (sourceStart && subtract(frames(start, fps), sourceStart).n < 0n)
-      start++;
-    if (playableEnd && subtract(frames(end, fps), playableEnd).n > 0n) {
+    const remaining = sourceEnd
+      ? firstFrame(sourceEnd, oldRate) - firstFrame(window.end, oldRate)
+      : -1n;
+    const soundEnd =
+      sound && sourceEnd && remaining === 0n
+        ? Number(firstFrame(sourceEnd, fps))
+        : null;
+    const playableEnd = soundEnd === null && remaining >= 0n && sourceEnd;
+    let end = soundEnd ?? snap(oldEnd);
+    // Keep the last sample of a complete sound unless the next cut needs its frame.
+    if (soundEnd !== null) {
+      if (clipEnd(clip) === before.duration) endsWithSound = true;
+      const next = placements[index + 1];
+      if (next?.clip.track === clip.track && next.clip.start >= clipEnd(clip))
+        end = Math.min(end, next.start);
+    } else if (playableEnd && subtract(frames(end, fps), playableEnd).n > 0n) {
       const nearest = snap(playableEnd);
       end =
         subtract(frames(nearest, fps), playableEnd).n > 0n
@@ -311,9 +333,14 @@ export function planFormat(
       "out_of_bounds",
       "In and Out would land on the same frame.",
     );
-  const duration = parsed.rootDurationAuthored
-    ? snap(authored(parsed.root.attrs["data-duration"]!))
-    : clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0);
+  // Follow a final sound in both directions, preserving an authored gap or cutoff.
+  const followsSound =
+    endsWithSound &&
+    before.clips.every((clip) => clipEnd(clip) <= before.duration);
+  const duration =
+    parsed.rootDurationAuthored && !followsSound
+      ? snap(authored(parsed.root.attrs["data-duration"]!))
+      : clips.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
   if (parsed.rootDurationAuthored && duration === 0)
     throw new TimelineError(
       "out_of_bounds",
