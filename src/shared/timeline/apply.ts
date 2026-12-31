@@ -278,7 +278,7 @@ interface Batch {
 }
 /**
  * Options for applying commands; `mediaLengths` holds measured source lengths by `src`, and
- * `silentMedia` every `src` known to hold no audio stream.
+ * `silentMedia` every `src` known to hold no usable audio stream.
  */
 interface ApplyOptions {
   ripples?: Batch["ripples"];
@@ -2524,6 +2524,14 @@ function run(
         throw new TimelineError(
           "unsupported",
           `${mediaName(input.src)} is ${fileKind === "video" ? "a video" : "an image"}. Insert it as ${fileKind}.`,
+        );
+      if (
+        (input.kind === "audio" || input.kind === "voiceover") &&
+        batch.silentMedia.has(input.src)
+      )
+        throw new TimelineError(
+          "unsupported",
+          `${mediaName(input.src)} has no audio Cutroom can read. Choose a recording with sound.`,
         );
       // A file name is quoted so it reads as written, never as a clip id.
       assertTrackKind(

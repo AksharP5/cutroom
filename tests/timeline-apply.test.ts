@@ -441,6 +441,9 @@ test("a clip inserted without a duration takes its file's or scene's length and 
   expect(() => insert({ kind: "audio", src: "other.wav" })).toThrow(
     "Cutroom could not read how long other.wav is.",
   );
+  expect(() => insert({ ...talk, kind: "audio" })).toThrow(
+    "talk.mp4 has no audio Cutroom can read.",
+  );
 });
 
 test("a clip from a file with a very long name stays in a timeline the editor accepts", () => {
