@@ -286,7 +286,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ...["-c:a", "pcm_s16le", "-timecode", "01:02:03:04"],
         join(root, "card.mxf"),
       ]);
-      // The browser draws the card between them, so the film is joined from both kinds of part.
+      // The browser draws the blended card between them, so the film is joined from both kinds of part.
       await writeFile(
         join(root, "index.html"),
         project(fps, [
@@ -294,7 +294,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           { src: "card.mxf", start: 25, frames: 20, mediaStart: 0 },
         ]).replace(
           /^<audio id="bed".*$/m,
-          `<div id="card" class="clip" data-start="0.7" data-duration="0.1" data-track-index="3">Card</div>`,
+          `<div id="card" class="clip" data-start="0.7" data-duration="0.1" data-track-index="3" style="mix-blend-mode:screen">Card</div>`,
         ),
       );
       const outputPath = join(root, "film.mp4");

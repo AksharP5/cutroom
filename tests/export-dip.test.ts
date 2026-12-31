@@ -3,8 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
+import { defaultTitle } from "../src/shared/timeline/title";
 import { browserExecutable } from "../src/server/hyperframes/render";
 import { planDirectExport } from "../src/server/hyperframes/directPlan";
+import { titleAttributes, titleStyle } from "../src/server/timeline/titles";
 import {
   transitionAttributes,
   transitionStyle,
@@ -20,7 +22,7 @@ import {
 } from "./export-fixture";
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "dips to black and empty frames export from the sources as frame capture draws them",
+  "dips to black, empty frames and a title over nothing export from the sources as frame capture draws them",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-dip-"));
     const scratchDir = `${root}-scratch`;
@@ -62,7 +64,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const end = 100;
       const html = `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
-<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${transitionStyle()}</head>
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style>${transitionStyle()}${titleStyle([])}</head>
 <body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
 ${[
   // An odd dip into a graded clip, then an even one into a photo under a look.
@@ -70,8 +72,14 @@ ${[
   clip("b", 0, [12, 52], grade + dip("in", 15) + dip("out", 12)),
   `<img id="photo" class="clip" src="still.png" style="${box}" data-start="${seconds(40)}" data-duration="${seconds(22)}" data-track-index="0"${dip("in", 12)}>`,
   // An inset dips out over the clip beneath, which shows once the inset hides.
-  // Nothing shows in the last ten frames.
+  // Nothing shows for five frames, then only a title.
   clip("c", 0, [62, 90]),
+  `<div id="card" class="clip" data-start="${seconds(95)}" data-duration="${seconds(end - 95)}" data-track-index="1"${titleAttributes(
+    { ...defaultTitle(fps), size: 200 },
+    fps,
+  )
+    .map(([name, value]) => (value === null ? "" : ` ${name}="${value}"`))
+    .join("")}>CARD</div>`,
   clip("inset", 1, [62, 84], dip("out", 16), ";scale:0.5"),
   `<div id="look" data-start="${seconds(44)}" data-duration="${seconds(end - 44)}" data-track-index="2" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":0.5}}'></div>`,
 ].join("\n")}
@@ -86,7 +94,7 @@ ${[
       const outputs = [];
       for (const [workers, renderer] of [
         [capture, "capture"],
-        [direct, "direct"],
+        [direct, "layered"],
       ] as const) {
         const filename = `${renderer}.mp4`;
         const state = workers.start(
