@@ -707,7 +707,12 @@ export async function createProjectStore(options: {
       throw new ProjectDocumentError("is not valid JSON");
     }
     const parsed = ProjectDocumentSchema.safeParse(json);
-    if (!parsed.success) throw new ProjectDocumentError("is invalid");
+    if (!parsed.success) {
+      const { path, message } = parsed.error.issues[0]!;
+      throw new ProjectDocumentError(
+        `is invalid at ${z.core.toDotPath(path) || "its top level"} (${message})`,
+      );
+    }
     const known = new Map(
       previous?.value.transcripts.map(({ id, words }) => [id, words]),
     );
