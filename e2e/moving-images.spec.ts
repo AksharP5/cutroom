@@ -39,7 +39,10 @@ for (const name of ["moving.gif", "moving.webp"])
     await mkdir(join(project.path, "assets"), { recursive: true });
     await run("ffmpeg", [
       ...["-v", "error", "-f", "lavfi", "-i", "nullsrc=s=64x36:r=10:d=1"],
-      ...["-vf", "format=rgb24,geq=r='10+25*N':g='10+25*N':b='10+25*N'"],
+      ...[
+        "-filter_complex",
+        `format=rgb24,geq=r='10+25*N':g='10+25*N':b='10+25*N'${name.endsWith("gif") ? ",split[a][b];[a]palettegen[p];[b][p]paletteuse" : ""}`,
+      ],
       ...(name.endsWith("webp")
         ? ["-c:v", "libwebp_anim", "-lossless", "1"]
         : []),
