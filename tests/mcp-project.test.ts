@@ -786,13 +786,13 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         fullTimeline: true,
         expectedRevision: revision,
         commands: [
-            // A drop from Media marks the picture muted when the probe found no playable sound.
-            {
-              type: "insert",
-              at: 0,
-              track: 5,
-              clip: { src, kind: "video", duration: 10, muted: true },
-            },
+          // A drop from Media marks the picture muted when the probe found no playable sound.
+          {
+            type: "insert",
+            at: 0,
+            track: 5,
+            clip: { src, kind: "video", duration: 10, muted: true },
+          },
         ],
       });
       expect(
