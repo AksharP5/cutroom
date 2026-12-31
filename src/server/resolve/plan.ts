@@ -513,9 +513,10 @@ function sourceStart(clip: Clip, media: ClipMedia, fps: Fps): Rational {
       video.pictures,
       sourceAt(piece, frames(clip.start, fps)),
     );
+    const lead = video.lead && "frames" in video.lead ? video.lead.frames : 0;
     return add(
       sourceOrigin(media),
-      framesAt(Number(ordinal ?? 0n), video.rate),
+      framesAt(lead + Number(ordinal ?? 0n), video.rate),
     );
   }
   const rate = audio?.sampleRate ?? AUDIO_SAMPLE_RATE;
@@ -1096,13 +1097,11 @@ export function planResolveTimeline(input: PlanInput): Plan {
   }
   const sounds = timeline.clips.filter((clip) => isSound(clip, media(clip)));
   const soundSet = new Set(sounds);
-  const embedded = pictures.filter(
-    (clip) =>
-      clip.kind === "video" &&
-      clip.hasAudio &&
-      media(clip)?.kind === "file" &&
-      (media(clip) as { facts: MediaFacts }).facts.audio !== null,
-  );
+  const embedded = pictures.filter((clip) => {
+    if (clip.kind !== "video" || !clip.hasAudio) return false;
+    const file = media(clip);
+    return file?.kind === "file" && soundOf(file).facts.audio !== null;
+  });
   const embeddedSet = new Set(embedded);
   const audible = [...sounds, ...embedded];
   const audibleSet = new Set(audible);

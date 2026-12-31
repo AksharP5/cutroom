@@ -228,13 +228,13 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
       .enum([...exportFormats, "resolve"])
       .default("mp4")
       .describe(
-        "resolve writes a folder for DaVinci Resolve instead of rendering: the timeline as FCPXML linked to the original media, its markers, and a summary of what Resolve can't show",
+        "resolve writes a DaVinci Resolve folder with an FCPXML timeline, markers and a summary of what Resolve can't show",
       ),
     copyMedia: z
       .boolean()
       .default(false)
       .describe(
-        "resolve only: copy the media into the folder instead of linking it where it is",
+        "For Resolve, include copies of linked media. Even when false, Cutroom includes the picture and sound copies needed to preserve timing.",
       ),
     gifLoop: GifLoopSchema.optional().describe(
       "GIF loop count. Zero or omitted repeats forever.",

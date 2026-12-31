@@ -264,11 +264,12 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   },
 );
 
-test.skipIf(!Bun.which("ffmpeg")).each([
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe")).each([
   { file: "camera.mkv", delay: 0, length: 3 },
   { file: "camera.mov", delay: 0.5, length: 2 },
+  { file: "late.mkv", delay: 0.5, length: 2 },
 ])(
-  "Resolve's WAV covers the last cut of $file when a camera outlasts its mic",
+  "Resolve keeps the first picture and sound through the last cut of $file when a camera outlasts its mic",
   async ({ file, delay, length }) => {
     const f = await projectFixture();
     f.app.route("/api", createHyperframesApi(f.store, f.review));
@@ -282,7 +283,7 @@ test.skipIf(!Bun.which("ffmpeg")).each([
         "-v",
         "error",
         ...["-itsoffset", String(delay)],
-        ...["-f", "lavfi", "-i", `color=s=320x240:r=24:d=${length}`],
+        ...["-f", "lavfi", "-i", `testsrc2=s=320x240:r=24:d=${length}`],
         ...["-itsoffset", String(delay)],
         ...["-f", "lavfi", "-i", "aevalsrc=0.25:s=48000:d=1.5"],
         ...["-fps_mode", "passthrough"],
@@ -295,6 +296,7 @@ test.skipIf(!Bun.which("ffmpeg")).each([
         `<main data-composition-id="main" data-width="320" data-height="240" data-fps="24" data-duration="2">
           <audio id="end" src="${file}" data-media-start="${delay + 1}" data-start="0" data-duration="1" data-track-index="0"></audio>
           <audio id="start" src="${file}" data-media-start="${delay}" data-start="1" data-duration="1" data-track-index="0"></audio>
+          <video id="picture" src="${file}" data-media-start="${delay}" data-start="0" data-duration="2" data-track-index="1" muted></video>
         </main>`,
       );
       const response = await f.app.request(
@@ -306,7 +308,11 @@ test.skipIf(!Bun.which("ffmpeg")).each([
         },
       );
       const exported = ResolveExportSchema.parse(await response.json());
-      const wav = join(exported.outputPath, "Sound", "camera sound.wav");
+      const wav = join(
+        exported.outputPath,
+        "Sound",
+        file.split(".")[0] + " sound.wav",
+      );
       const samples = await readSamples(wav);
       const first = 2 * 48000 * delay;
       expect(samples.length).toBe(first + 2 * 96000);
@@ -316,6 +322,25 @@ test.skipIf(!Bun.which("ffmpeg")).each([
       expect(samples.subarray(first + 2 * 72000).every((v) => v === 0)).toBe(
         true,
       );
+      const xml = await readFile(exported.timeline, "utf8");
+      if (file.endsWith(".mkv")) {
+        expect(xml).not.toContain("Media/");
+        expect(xml).toContain(
+          `name="${file}" offset="0s" start="${delay ? "1/2s" : "0s"}"`,
+        );
+        return;
+      }
+      const picture = join(exported.outputPath, "Media", file);
+      expect(xml).toContain("Media/camera.mov");
+      expect(xml).toContain('name="camera.mov" offset="0s" start="0s"');
+      const packets = (source: string) =>
+        Bun.$`ffprobe -v error -select_streams v:0 -show_packets -show_entries packet=data_hash -show_data_hash sha256 -of csv=p=0 ${source}`.text();
+      expect(await packets(picture)).toEqual(
+        await packets(join(project.path, file)),
+      );
+      const start =
+        await Bun.$`ffprobe -v error -select_streams v:0 -show_entries stream=start_time -of csv=p=0 ${picture}`.text();
+      expect(Number(start)).toBe(0);
     } finally {
       await f.close();
     }
