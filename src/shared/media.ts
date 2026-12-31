@@ -121,8 +121,35 @@ export const mediaKind = (path: string) => {
   );
 };
 
-/** An iPhone photo. Browsers cannot show one, so importing it makes a JPEG. */
-export const isHeic = (path: string) => /\.hei[cf]$/i.test(path);
+/**
+ * Files Cutroom imports under another extension: iPhone photos and sound no browser reads, which it
+ * converts, and Ogg sound under its other names.
+ */
+const importedAs = new Map([
+  ["heic", "jpg"],
+  ["heif", "jpg"],
+  ["opus", "ogg"],
+  ["oga", "ogg"],
+  ["aif", "flac"],
+  ["aiff", "flac"],
+  ["aifc", "flac"],
+  ["caf", "flac"],
+  ["wma", "flac"],
+]);
+
+/** The name a file is imported under. */
+export function importedName(name: string) {
+  const dot = name.lastIndexOf(".") + 1;
+  const extension = importedAs.get(name.slice(dot).toLowerCase());
+  return extension ? name.slice(0, dot) + extension : name;
+}
+
+export const importable = (name: string) => !!mediaKind(importedName(name));
+
+export const importExtensions: readonly string[] = [
+  ...mediaKinds.flatMap(({ extensions }) => extensions),
+  ...importedAs.keys(),
+];
 
 /**
  * Where Remove puts a media file: an ordinary folder in the project, so the file stays

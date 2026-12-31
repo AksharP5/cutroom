@@ -251,7 +251,7 @@ import {
   scrubPreview,
 } from "../media/routes";
 import { mediaHeader } from "../media/header";
-import { convertHeicUploads } from "../media/heic";
+import { convertUploads } from "../media/convert";
 import {
   emptyPicture,
   framesToCheck,
@@ -445,7 +445,7 @@ export function createHyperframesApi(
     const project = await store.get(c.req.param("id"));
     await resolveProject(project.id);
     const token = c.req.header(AGENT_HEADER);
-    const refused = await convertHeicUploads(await c.req.formData());
+    const refused = await convertUploads(await c.req.formData());
     await reviews.editAssets(project, token, () => {
       const paths = new Set<string>();
       return store

@@ -14,7 +14,8 @@ import {
   MEDIA_TRASH,
   MediaImportResultSchema,
   MediaTrashSchema,
-  isHeic,
+  importable,
+  importExtensions,
   isMediaItem,
   mediaKind,
   mediaKinds,
@@ -91,14 +92,9 @@ import { LibraryList, offlineReason } from "./LibraryList";
 import { useLibrary } from "../edit/library";
 import { RenameField } from "./RenameField";
 
-const acceptedFiles = [
-  ...mediaKinds.flatMap(({ extensions }) => extensions),
-  "heic",
-  "heif",
-]
+const acceptedFiles = importExtensions
   .map((extension) => `.${extension}`)
   .join(",");
-const importable = (name: string) => isHeic(name) || !!mediaKind(name);
 const UPLOAD_BYTES = 500 * 1024 * 1024;
 const STILL_IMPORTING =
   "Still importing. Drop the next files when it finishes.";

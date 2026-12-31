@@ -3,6 +3,7 @@ import type { HistoryWho } from "../history/historyLog";
 import { randomUUID } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
 import {
+  chmod,
   copyFile,
   link,
   lstat,
@@ -29,10 +30,11 @@ import type {
   MediaImportProgress,
 } from "../../local/mediaImport";
 import { HttpError } from "../../shared/errors";
-import { isHeic } from "../../shared/media";
+import { importedName } from "../../shared/media";
 import type { MediaImportResult } from "../../shared/media";
 import type { Project } from "../../shared/project";
-import { heicToJpeg, jpegName } from "../media/heic";
+import { conversion, soundToFlac } from "../media/convert";
+import { heicToJpeg } from "../media/heic";
 import { pooled } from "../pooled";
 import { SerialQueue } from "../serialQueue";
 import { mediaRefusal } from "../timeline/media";
@@ -170,7 +172,7 @@ export async function importMedia(
     );
     await file.close();
     const reason =
-      options.accepts || isHeic(name)
+      options.accepts || conversion(name) === "photo"
         ? undefined
         : await mediaRefusal(canonical);
     return { source, name, reason };
@@ -205,8 +207,35 @@ export async function importMedia(
       const temp = atomicTempPath(
         join(pinned, `.import-${process.pid}-${randomUUID()}`),
       );
+      const name = importedName(original.name);
+      const convert = conversion(original.name);
       try {
-        if (isHeic(original.name)) {
+        if (convert === "sound") {
+          staged.push({ source, name, temp, copyBytes: 0n, ready: true });
+          // FFmpeg runs in another process, where "self" would be its own.
+          const output = temp.replace(
+            /^\/proc\/self\//,
+            `/proc/${process.pid}/`,
+          );
+          const reason = await soundToFlac(original.canonical, output, signal);
+          if (reason) {
+            staged.pop();
+            await discard(temp);
+            refused.push({ name: original.name, reason });
+            continue;
+          }
+          if (
+            sourceIdentity(await original.file.stat({ bigint: true })) !==
+            original.identity
+          )
+            throw new HttpError(
+              409,
+              `${original.name} changed before it could be imported.`,
+            );
+          await chmod(temp, Number(original.info.mode & 0o777n));
+          continue;
+        }
+        if (convert === "photo") {
           const photo = await heicToJpeg(await original.file.readFile());
           if ("reason" in photo) {
             refused.push({ name: original.name, reason: photo.reason });
@@ -214,7 +243,7 @@ export async function importMedia(
           }
           staged.push({
             source,
-            name: jpegName(original.name),
+            name,
             temp,
             copyBytes: 0n,
             ready: true,
@@ -240,7 +269,7 @@ export async function importMedia(
           ));
         const entry = {
           source,
-          name: original.name,
+          name,
           temp,
           copyBytes: original.info.size,
           ready: linked,

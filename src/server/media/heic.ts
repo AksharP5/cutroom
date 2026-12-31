@@ -1,5 +1,4 @@
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
-import { isHeic } from "../../shared/media";
 
 type Box = { type: string; body: Buffer };
 
@@ -213,34 +212,10 @@ function withProfile(jpeg: Buffer, profile: Buffer) {
   return Buffer.concat([jpeg.subarray(0, 2), ...segments, jpeg.subarray(2)]);
 }
 
-/** Replaces the iPhone photos in an upload with JPEGs, leaving out those it cannot read. */
-export async function convertHeicUploads(form: FormData) {
-  const refused: { name: string; reason: string }[] = [];
-  for (const field of new Set(form.keys())) {
-    const values = form.getAll(field);
-    if (!values.some((value) => value instanceof File && isHeic(value.name)))
-      continue;
-    form.delete(field);
-    for (const value of values) {
-      if (!(value instanceof File && isHeic(value.name))) {
-        form.append(field, value);
-        continue;
-      }
-      const photo = await heicToJpeg(Buffer.from(await value.arrayBuffer()));
-      if ("reason" in photo)
-        refused.push({ name: value.name, reason: photo.reason });
-      else form.append(field, new File([photo.jpeg], jpegName(value.name)));
-    }
-  }
-  return refused;
-}
-
 const UNREADABLE = {
   reason:
     "Cutroom cannot read this photo. Export it as a JPEG, then import that",
 };
-
-export const jpegName = (name: string) => name.replace(/\.[^.]+$/, ".jpg");
 
 /**
  * An iPhone photo as an upright JPEG with its own colours, or why it cannot be read. FFmpeg before
