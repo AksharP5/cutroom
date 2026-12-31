@@ -7,6 +7,7 @@ interface RuntimeMediaClip {
   end: number;
   duration: number;
   mediaStart: number;
+  sourceDuration?: number;
   playbackRate: number;
   loop: boolean;
 }
@@ -19,7 +20,11 @@ interface MediaRuntimeModule {
     playbackRate: number;
     followsClock?: (el: HTMLMediaElement) => boolean;
     isWebAudioMediaElement?: (el: HTMLMediaElement) => boolean;
-    gateElement?: () => void;
+    gateElement?: (
+      el: HTMLMediaElement,
+      opensIn: number | null,
+      closesIn: number | null,
+    ) => void;
     holdBack?: (el: HTMLMediaElement, seconds: number) => void;
     getCompositionDuration: () => number;
   }) => void;
@@ -128,6 +133,39 @@ test("media sync leaves the element the playhead follows at its rate, and still 
   expect(followed.playbackRate).toBe(1);
   expect(followed.currentTime).toBe(100.06);
   expect(other.playbackRate).toBeCloseTo(0.97, 6);
+});
+
+test("a click starting at Play can finish a block late unless the editor trimmed it", () => {
+  const playUntilCut = (duration: number) => {
+    const closes: (number | null)[] = [];
+    const el = Object.assign(playingAudio(0.48), { duration: 0.5 });
+    Object.defineProperty(el, "pause", {
+      value: () => Object.assign(el, { paused: true }),
+    });
+    const clip = {
+      ...clipOf(el),
+      mediaStart: 0.48,
+      sourceDuration: el.duration,
+      end: duration,
+      duration,
+    };
+    const sync = (timeSeconds: number) =>
+      syncRuntimeMedia({
+        clips: [clip],
+        timeSeconds,
+        playing: true,
+        playbackRate: 1,
+        isWebAudioMediaElement: () => true,
+        gateElement: (_, __, closesIn) => closes.push(closesIn),
+        getCompositionDuration: () => 1,
+      });
+    sync(0);
+    el.currentTime = 0.48 + duration - 0.001;
+    sync(duration + 0.001);
+    return { closes, paused: el.paused };
+  };
+  expect(playUntilCut(0.02)).toEqual({ closes: [null], paused: false });
+  expect(playUntilCut(0.01)).toEqual({ closes: [0.01], paused: true });
 });
 
 test("the sound after a split is held back into step with the sound before it", () => {

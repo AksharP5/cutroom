@@ -74,6 +74,93 @@ ${Array.from(
   expect(late[late.length >> 1], late.join(" ")).toBeLessThan(10);
 });
 
+function listen() {
+  if (window === window.top) return;
+  const heard: number[][] = [];
+  Object.assign(window, { heard });
+  const connect = AudioNode.prototype.connect as (
+    this: AudioNode,
+    ...args: unknown[]
+  ) => unknown;
+  AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+    const { context } = this;
+    if (args[0] === context.destination)
+      void context.audioWorklet
+        .addModule(
+          // The preview page takes worklets from data: modules only.
+          `data:text/javascript,${encodeURIComponent(`
+              registerProcessor("heard", class extends AudioWorkletProcessor {
+                process([[left, right]]) {
+                  if (right) this.port.postMessage([currentTime, Math.max(...left), Math.max(...right)]);
+                  return true;
+                }
+              });`)}`,
+        )
+        .then(() => {
+          const tap = new AudioWorkletNode(context, "heard");
+          tap.port.onmessage = ({ data }) => heard.push(data);
+          // A node that leads nowhere is never run; this one adds only silence.
+          connect.call(this, tap);
+          connect.call(tap, context.destination);
+        });
+    return connect.call(this, ...args);
+  } as typeof AudioNode.prototype.connect;
+}
+
+test("a five millisecond click sounds once per placement, including beyond the preload window", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Short cues", width: 320, height: 240 },
+      })
+    ).json(),
+  );
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i"],
+    "sine=frequency=880:sample_rate=48000:duration=0.005",
+    "-ac",
+    "2",
+    join(project.path, "click.wav"),
+  ]);
+  const starts = [0.8, 1.3, 1.8, 2.3, 2.8, 3.3];
+  await writeFile(
+    join(project.path, "index.html"),
+    `<main data-composition-id="main" data-width="320" data-height="240" data-fps="30" data-duration="4">
+    ${starts.map((start, i) => `<audio id="cue-${i}" src="click.wav" data-start="${start}" data-duration="0.033333" data-track-index="0"></audio>`).join("\n")}
+    </main>`,
+  );
+  await page.addInitScript(listen);
+  await page.goto(`/#project/${project.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(play).toHaveAttribute("aria-pressed", "false", {
+    timeout: 15000,
+  });
+  const bursts = await page
+    .frameLocator("iframe[data-live]")
+    .locator("html")
+    .evaluate(() => {
+      const { heard } = window as unknown as {
+        heard: [time: number, left: number, right: number][];
+      };
+      const times = heard.filter(([, left]) => left > 0.01).map(([at]) => at);
+      return times.filter((at, i) => i === 0 || at - times[i - 1]! > 0.01);
+    });
+  expect(bursts).toHaveLength(starts.length);
+  for (const [i, at] of bursts.entries()) {
+    expect(Math.abs(at - bursts[0]! - (starts[i]! - starts[0]!))).toBeLessThan(
+      0.05,
+    );
+  }
+});
+
 for (const { when, turnsDown, clips } of [
   {
     when: "the sound starts late",
@@ -117,39 +204,8 @@ for (const { when, turnsDown, clips } of [
         await new Promise((resolve) => setTimeout(resolve, 150));
         return play.call(this);
       };
-      const heard: number[][] = [];
-      Object.assign(window, { heard });
-      const connect = AudioNode.prototype.connect as (
-        this: AudioNode,
-        ...args: unknown[]
-      ) => unknown;
-      AudioNode.prototype.connect = function (
-        this: AudioNode,
-        ...args: unknown[]
-      ) {
-        const { context } = this;
-        if (args[0] === context.destination)
-          void context.audioWorklet
-            .addModule(
-              // The preview page takes worklets from data: modules only.
-              `data:text/javascript,${encodeURIComponent(`
-              registerProcessor("heard", class extends AudioWorkletProcessor {
-                process([[left, right]]) {
-                  if (right) this.port.postMessage([currentTime, Math.max(...left), Math.max(...right)]);
-                  return true;
-                }
-              });`)}`,
-            )
-            .then(() => {
-              const tap = new AudioWorkletNode(context, "heard");
-              tap.port.onmessage = ({ data }) => heard.push(data);
-              // A node that leads nowhere is never run; this one adds only silence.
-              connect.call(this, tap);
-              connect.call(tap, context.destination);
-            });
-        return connect.call(this, ...args);
-      } as typeof AudioNode.prototype.connect;
     });
+    await page.addInitScript(listen);
     await page.goto(`/#project/${project.id}`);
     await expect(page.locator(".edit-stage")).toHaveAttribute(
       "data-preview-ready",

@@ -3060,9 +3060,19 @@ export function initSandboxRuntimeModular(): void {
     reportWebAudioMediaRoute(mediaEl, classifyWebAudioMediaRoute(mediaEl));
   };
 
+  // A new edit or Play replaces the previous plan, including any pending decode.
+  type WebAudioPlan = { onMetadata?: () => void };
+  const webAudioPlans = new WeakMap<HTMLMediaElement, WebAudioPlan>();
   const onMediaLoadedMetadataForRoute = (event: Event) => {
     const target = event.currentTarget;
-    if (isMediaElement(target)) reportWebAudioRoute(target);
+    if (!isMediaElement(target)) return;
+    reportWebAudioRoute(target);
+    const plan = webAudioPlans.get(target);
+    if (plan?.onMetadata) {
+      const { onMetadata } = plan;
+      delete plan.onMetadata;
+      onMetadata();
+    }
   };
 
   const unbindMedia = (mediaEl: HTMLMediaElement) => {
@@ -7919,14 +7929,12 @@ export function initSandboxRuntimeModular(): void {
     );
   };
   // Within one play generation, so a clip added mid-play joins the mix without restarting it.
-  /** Each clip's last schedule: a decode asked for by an earlier one must not play. */
-  const webAudioPlans = new WeakMap<HTMLMediaElement, symbol>();
   const scheduleWebAudioFor = (clips: HTMLMediaElement[], gen: number) => {
     if (laterWebAudio.gen !== gen) laterWebAudio = { gen, clips: [] };
     const now = clock.now();
     const horizon = webAudioHorizon();
     for (const rawEl of clips) {
-      const plan = Symbol();
+      const plan: WebAudioPlan = {};
       webAudioPlans.set(rawEl, plan);
       if (audioRun?.followers.has(rawEl) || isSilencedByHidden(rawEl) || claimedByParent(rawEl))
         continue;
@@ -7981,10 +7989,19 @@ export function initSandboxRuntimeModular(): void {
           : Promise.resolve(null);
       void capture.then((scheduled) => {
         if (gen !== webAudio.currentGeneration()) return;
-        if (scheduled && state.playbackRate === 1 && decodesFirst(rawEl, webAudio)) {
-          void webAudio.decodeAudioElement(rawEl).then(async (buffer) => {
-            if (!buffer || !clock.isPlaying() || gen !== webAudio.currentGeneration()) return;
-            if (webAudioPlans.get(rawEl) !== plan || !rawEl.isConnected) return;
+        if (scheduled && state.playbackRate === 1 && isAudioElement(rawEl)) {
+          // Switching a sound already under the playhead cuts off the attack it just started.
+          const canHandOver = () =>
+            gen === webAudio.currentGeneration() &&
+            webAudioPlans.get(rawEl) === plan &&
+            rawEl.isConnected &&
+            state.playbackRate === 1 &&
+            (isWebKit() || clock.now() < kept.start);
+          const decode = async () => {
+            const from = mediaStart + (kept.start - compStart);
+            if (!canHandOver() || !decodesFirst(rawEl, webAudio, from)) return;
+            const buffer = await webAudio.decodeAudioElement(rawEl);
+            if (!buffer || !clock.isPlaying() || !canHandOver()) return;
             const played = await webAudio.schedulePlayback(
               rawEl,
               buffer,
@@ -7998,7 +8015,10 @@ export function initSandboxRuntimeModular(): void {
               kept.start,
             );
             if (played) webAudio.releaseRouted(rawEl);
-          });
+          };
+          // Sounds beyond the preload window have no duration when Play first schedules them.
+          if (Number.isFinite(rawEl.duration)) void decode();
+          else plan.onMetadata = decode;
           return;
         }
         // A video's picture must keep playing from the element, so it has no decode fallback.
