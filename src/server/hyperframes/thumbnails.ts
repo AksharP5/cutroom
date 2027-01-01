@@ -6,6 +6,7 @@ import {
   thumbnailDeviceScaleFactor,
 } from "@hyperframes/studio-server";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
+import { pollSubCompositionTimelines } from "@hyperframes/engine";
 import type { DiagnosticWindow } from "./diagnostics";
 import type { Page } from "puppeteer-core";
 import { studioMotionScript } from "./render";
@@ -13,7 +14,7 @@ import { isolateCapturePage } from "./isolation";
 import { launchCaptureBrowser } from "./captureBrowser";
 
 // Change this when Cutroom draws frames differently. A new HyperFrames release does it by itself.
-export const thumbnailRendererVersion = "capture-provenance-v10";
+export const thumbnailRendererVersion = "capture-provenance-v11";
 
 type ThumbnailOptions = Parameters<
   NonNullable<StudioApiAdapter["generateThumbnail"]>
@@ -49,6 +50,9 @@ interface PreviewWindow extends DiagnosticWindow {
 
 /** Long enough to cover an agent's burst of frame checks, short enough to free the page's decoders. */
 const idlePageTimeout = 30_000;
+
+/** A scene that never registers its timeline is captured as it stands after this. */
+const sceneBuildTimeout = 5000;
 
 /** A loaded composition page and the project signature its compiled preview was built from. */
 interface LoadedPage {
@@ -183,47 +187,52 @@ export function createThumbnailRenderer() {
             `${options.compPath} could not be previewed (${response.status()}).`,
           );
       }
+      await page.evaluate(async (composition: string) => {
+        const preview = window as PreviewWindow;
+        // Load can precede authored scripts, sub-compositions, and buildReady.
+        // Ready scenes avoid a separate polling/protocol setup altogether.
+        const ready = () =>
+          Boolean(preview.__cutroomReadDiagnostics?.().length) ||
+          typeof preview.__hfStartupError === "string" ||
+          (preview.__renderReady === true &&
+            typeof preview.__cutroomSeekFrame === "function");
+        if (!ready()) {
+          await new Promise<void>((resolve, reject) => {
+            let frame = 0;
+            const timeout = setTimeout(() => {
+              cancelAnimationFrame(frame);
+              reject(
+                new Error(
+                  `HyperFrames readiness for "${composition}" did not complete within 20 s.`,
+                ),
+              );
+            }, 20_000);
+            const check = () => {
+              if (!ready()) {
+                frame = requestAnimationFrame(check);
+                return;
+              }
+              clearTimeout(timeout);
+              resolve();
+            };
+            frame = requestAnimationFrame(check);
+          });
+        }
+        const diagnostics = preview.__cutroomReadDiagnostics?.() ?? [];
+        if (diagnostics.length)
+          throw new Error(
+            diagnostics
+              .map(({ file, message }) => `${file}: ${message}`)
+              .join("\n"),
+          );
+        if (typeof preview.__hfStartupError === "string")
+          throw new Error(preview.__hfStartupError);
+      }, options.compPath);
+      // A scene that loads its pictures first builds itself after the page is ready.
+      if (!loaded) await pollSubCompositionTimelines(page, sceneBuildTimeout);
       const seeked = await page.evaluate(
-        async (time: number, composition: string, layoutOnly: boolean) => {
+        async (time: number, layoutOnly: boolean) => {
           const preview = window as PreviewWindow;
-          // Load can precede authored scripts, sub-compositions, and buildReady.
-          // Ready scenes avoid a separate polling/protocol setup altogether.
-          const ready = () =>
-            Boolean(preview.__cutroomReadDiagnostics?.().length) ||
-            typeof preview.__hfStartupError === "string" ||
-            (preview.__renderReady === true &&
-              typeof preview.__cutroomSeekFrame === "function");
-          if (!ready()) {
-            await new Promise<void>((resolve, reject) => {
-              let frame = 0;
-              const timeout = setTimeout(() => {
-                cancelAnimationFrame(frame);
-                reject(
-                  new Error(
-                    `HyperFrames readiness for "${composition}" did not complete within 20 s.`,
-                  ),
-                );
-              }, 20_000);
-              const check = () => {
-                if (!ready()) {
-                  frame = requestAnimationFrame(check);
-                  return;
-                }
-                clearTimeout(timeout);
-                resolve();
-              };
-              frame = requestAnimationFrame(check);
-            });
-          }
-          const diagnostics = preview.__cutroomReadDiagnostics?.() ?? [];
-          if (diagnostics.length)
-            throw new Error(
-              diagnostics
-                .map(({ file, message }) => `${file}: ${message}`)
-                .join("\n"),
-            );
-          if (typeof preview.__hfStartupError === "string")
-            throw new Error(preview.__hfStartupError);
           document.body.style.margin = "0";
           document.body.style.overflow = "hidden";
           document.querySelectorAll("audio,video").forEach((media) => {
@@ -248,7 +257,6 @@ export function createThumbnailRenderer() {
           };
         },
         options.seekTime,
-        options.compPath,
         !!options.layoutOnly,
       );
       if ("failure" in seeked) throw new Error(seeked.failure);

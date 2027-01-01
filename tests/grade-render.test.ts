@@ -362,6 +362,43 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a saved frame waits for a scene that builds itself after the page is ready, with and without a grade",
+  async () => {
+    const { baseUrl, project, close } = await captureFixture();
+    try {
+      const scene = (
+        graded: boolean,
+      ) => `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script></head><body><main data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-fps="30" data-duration="2">
+<div data-composition-id="late" data-width="${WIDTH}" data-height="${HEIGHT}" data-start="0" data-duration="2" data-track-index="0" style="position:absolute;inset:0"><div id="box" style="position:absolute;width:80px;height:80px"></div></div>
+<script>setTimeout(() => {
+  window.__timelines = window.__timelines || {};
+  const timeline = gsap.timeline({ paused: true });
+  timeline.fromTo("#box", { backgroundColor: "#ff0000" }, { backgroundColor: "#00ff00", duration: 0.5 });
+  timeline.set({}, {}, 2);
+  window.__timelines["late"] = timeline;
+}, 1000);</script>
+${graded ? `<div class="clip" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":0.01}}' data-start="0" data-duration="2" data-track-index="1"></div>` : ""}
+</main></body></html>`;
+      for (const graded of [false, true]) {
+        await writeFile(join(project.path, "index.html"), scene(graded));
+        const image = await fetch(
+          `${baseUrl}/api/projects/${project.id}/thumbnail/index.html?t=1&format=png&output=source`,
+        );
+        expect(image.status).toBe(200);
+        const picture = await pixels(new Uint8Array(await image.arrayBuffer()));
+        const at = (40 * WIDTH + 40) * 3;
+        expect(
+          [...picture.subarray(at, at + 3)].map((level) => level > 128),
+        ).toEqual([false, true, false]);
+      }
+    } finally {
+      await close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a grade set over MCP draws the same picture in the preview and the direct export, and its baked LUT draws it again",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-grade-"));

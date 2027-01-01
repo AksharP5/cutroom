@@ -1,4 +1,4 @@
-// Modified by Cutroom to export the exact audio read, the encoder check, the render host, the effect pre-roll and its HDR colour filters.
+// Modified by Cutroom to export the exact audio read, the encoder check, the wait for scene timelines, the render host, the effect pre-roll and its HDR colour filters.
 /**
  * @hyperframes/engine
  *
@@ -188,6 +188,7 @@ export {
   ImageMissingFromFrameError,
   PageNotReadyError,
   waitForImagesReady,
+  pollSubCompositionTimelines,
   evaluateHfDiagnostic,
   buildZeroDurationDiagnostic,
   applyVideoMetadataHints,

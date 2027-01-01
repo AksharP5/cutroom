@@ -5663,8 +5663,8 @@ function installPreviewBridge(
     for (const video of holds.keys()) {
       if (!captureFromSource(video)) removeHold(video);
     }
-    if (await win.__hf?.colorGrading?.waitForActiveLuts())
-      await adjustment?.render(time);
+    await win.__hf?.colorGrading?.waitForActiveLuts();
+    await adjustment?.render(time);
     // A visible video with no decoded, held or graded picture would screenshot as empty.
     const blank = [...visibleVideos(true), ...visibleVideos(true, true)].find(
       (video) =>
