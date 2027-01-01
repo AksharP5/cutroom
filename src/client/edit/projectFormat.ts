@@ -4,6 +4,7 @@ import {
   sameRate,
 } from "../../shared/projectFormat";
 import type { ProjectFormat } from "../../shared/projectFormat";
+import { isTimelinePath } from "../../shared/sourcePaths";
 import {
   TAB_ORIGIN_HEADER,
   TimelineViewSchema,
@@ -61,7 +62,7 @@ export async function changeFormat(
   return view;
 }
 
-/** What to run once a first video lands on an empty main timeline: the offer to match it. */
+/** What to run once a first video lands on an empty timeline: the offer to match it. */
 export function matchOffer(
   projectId: string,
   before: TimelineView | null,
@@ -69,7 +70,8 @@ export function matchOffer(
 ) {
   if (
     !format ||
-    before?.composition !== "index.html" ||
+    !before ||
+    !isTimelinePath(before.composition) ||
     before.timeline.clips.length > 0
   )
     return;

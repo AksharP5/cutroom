@@ -83,8 +83,8 @@ test("New project remembers its format and the Inspector previews, applies and u
   );
   opened.resolve();
 
-  await page.getByRole("button", { name: "Edit project format" }).click();
-  const format = page.getByRole("dialog", { name: "Project format" });
+  await page.getByRole("button", { name: "Edit timeline format" }).click();
+  const format = page.getByRole("dialog", { name: "Timeline format" });
   await choose(page, "Size", "Custom");
   await format.getByLabel("Width").fill("768");
   await format.getByLabel("Height").fill("512");
@@ -503,8 +503,8 @@ test("Escape leaves the format dialog open while a format change is applying", a
     ).json(),
   );
   await page.goto(`/#project/${project.id}`);
-  await page.getByRole("button", { name: "Edit project format" }).click();
-  const format = page.getByRole("dialog", { name: "Project format" });
+  await page.getByRole("button", { name: "Edit timeline format" }).click();
+  const format = page.getByRole("dialog", { name: "Timeline format" });
   await format.getByLabel("Width").fill("768");
   const apply = format.getByRole("button", { name: "Apply format" });
   await expect(apply).toBeEnabled();

@@ -689,10 +689,10 @@ export function createTimelineRoutes(
     const format = batch.commands.find(
       (command) => command.type === "setFormat",
     );
-    if (format && composition !== "index.html")
+    if (format && !isTimelinePath(composition))
       throw new TimelineError(
         "unsupported",
-        "Change the project format from its main composition.",
+        "Change the format of a timeline. A scene takes it from the timeline it plays in.",
       );
     if (
       !isTimelinePath(composition) &&

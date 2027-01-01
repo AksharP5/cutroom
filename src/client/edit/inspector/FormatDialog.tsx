@@ -85,7 +85,7 @@ export function FormatDialog({
   const canSave = preview !== null && !stale && !saving;
 
   return createPortal(
-    <Modal title="Project format" onClose={saving ? () => {} : onClose}>
+    <Modal title="Timeline format" onClose={saving ? () => {} : onClose}>
       <form
         className="project-form"
         onSubmit={(event) => {

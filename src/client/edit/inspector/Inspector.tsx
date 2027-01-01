@@ -98,6 +98,7 @@ import { SelectionSummary } from "./SelectionSummary";
 import { SceneSection } from "./SceneSection";
 import { SourceSection } from "./SourceSection";
 import { ChangeList } from "./ChangeList";
+import { stepName } from "../CompositionPath";
 import { TimelineOverview } from "./TimelineOverview";
 import { transport } from "../transport";
 import {
@@ -789,7 +790,7 @@ export function Inspector({
         <TimelineOverview
           projectId={projectId}
           projectPath={projectPath}
-          name={projectName}
+          name={view ? stepName(view.composition, projectName) : projectName}
           view={view}
           parts={parts.snapshot?.parts}
           edits={changes}

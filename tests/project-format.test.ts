@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sourceTimeAt } from "@hyperframes/core/speed-ramp";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -131,7 +131,7 @@ test("MCP creates exact rates and shares the format preview, write, and undo his
       changes: { fps: format.fps },
     });
     expect((await fixture.store.history(project)).list().at(-1)?.label).toBe(
-      "Changed project format to 1080 × 1920, 24 fps",
+      "Changed timeline format to 1080 × 1920, 24 fps",
     );
     expect(await readFile(index, "utf8")).toBe(written);
   } finally {
@@ -848,4 +848,58 @@ test("a frame rate change keeps every take's In with the clip's edge", () => {
   const [first, second] = clip!.versions!;
   expect(first!.sourceIn).toBeCloseTo(29.75, 4);
   expect(second!.sourceIn).toBeCloseTo(59.75, 4);
+});
+
+test("a second timeline takes its own format and leaves the main one alone", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  try {
+    const project = await fixture.store.create({ name: "Long and short" });
+    const page = (id: string) =>
+      `<main data-composition-id="${id}" data-fps="30" data-width="1920" data-height="1080" data-duration="2"><div id="one" data-start="0" data-duration="2"></div></main>`;
+    await mkdir(join(project.path, "scenes"));
+    for (const [file, html] of [
+      ["index.html", page("main")],
+      ["Short.html", page("main")],
+      ["scenes/card.html", page("card")],
+    ] as const)
+      await writeFile(join(project.path, file), html);
+    const path = `/projects/${project.id}`;
+    const read = async (composition: string) =>
+      TimelineViewSchema.parse(
+        await (
+          await fixture.request(`${path}/timeline?composition=${composition}`)
+        ).json(),
+      );
+    const change = async (composition: string) =>
+      fixture.request(`${path}/commands`, "POST", {
+        composition,
+        expectedRevision: (await read(composition)).revision,
+        commands: [
+          {
+            type: "setFormat",
+            width: 1080,
+            height: 1920,
+            fps: { num: 24, den: 1 },
+          },
+        ],
+      });
+    const main = await read("index.html");
+    expect((await change("Short.html")).status).toBe(200);
+    const short = await read("Short.html");
+    expect(short.size).toEqual({ width: 1080, height: 1920 });
+    expect(short.timeline.fps).toEqual({ num: 24, den: 1 });
+    expect(short.timeline.clips[0]!.duration).toBe(48);
+    const after = await read("index.html");
+    expect(after.size).toEqual(main.size);
+    expect(after.timeline).toEqual(main.timeline);
+    const scene = await change("scenes/card.html");
+    expect(scene.status).toBe(422);
+    expect(await scene.text()).toContain("timeline it plays in");
+  } finally {
+    await fixture.close();
+  }
 });

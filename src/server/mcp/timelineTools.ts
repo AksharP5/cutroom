@@ -291,7 +291,7 @@ export function registerTimelineTools(
     "timeline_format_preview",
     {
       description:
-        "Preview a project format change before committing setFormat through timeline_edit. Reports how many clip edges move and the largest timing shift in milliseconds. Has no effect on the project.",
+        "Preview a timeline's format change before committing setFormat through timeline_edit. Reports how many clip edges move and the largest timing shift in milliseconds. Has no effect on the project.",
       inputSchema: {
         ...input,
         expectedRevision: CommandBatchSchema.shape.expectedRevision,

@@ -391,7 +391,7 @@ const cutroomTools: Record<string, CutroomTool> = {
   timeline_format_preview: {
     verb: ["Previewed", "Previewing", "Preview"],
     kind: "project",
-    object: () => "the project format change",
+    object: () => "the format change",
   },
   timeline_commands: {
     verb: read,

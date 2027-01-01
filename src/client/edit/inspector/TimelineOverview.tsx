@@ -6,7 +6,7 @@ import { defaultFormat, rateLabel } from "../../../shared/projectFormat";
 import { FormatDialog } from "./FormatDialog";
 import { MarkerList } from "./MarkerList";
 import { isTimelinePath } from "../../../shared/sourcePaths";
-import { editTimeline, ROOT_COMPOSITION } from "../timeline";
+import { editTimeline } from "../timeline";
 import { Segments } from "./RegionSection";
 import { ChangeList } from "./ChangeList";
 import type { InspectorChange } from "../../../shared/timeline/reviewChanges";
@@ -74,11 +74,11 @@ export function TimelineOverview({
       <section className="inspector-section">
         <h3>
           Format
-          {view.composition === ROOT_COMPOSITION && (
+          {isTimelinePath(view.composition) && (
             <button
               className="inspector-format-edit"
               type="button"
-              aria-label="Edit project format"
+              aria-label="Edit timeline format"
               onClick={() => setEditing(view)}
             >
               Edit
