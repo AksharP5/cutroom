@@ -3,7 +3,7 @@
 // tick between frames where the next sound starts, leave proxy decisions to the preload pass, keep
 // media its footage pipeline parked without a seek waiting for it, wait for segmented video without seeking, read
 // page animations and the composition length once per pass instead of once per element, and play
-// a looping clip for its whole window. Play, Pause and paused seeks visit the clips near the
+// a looping clip for its whole window, and leave a clip where the pending seek put it. Play, Pause and paused seeks visit the clips near the
 // playhead, and Play paints the next video out of sight before its cut.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
@@ -3559,9 +3559,14 @@ export function initSandboxRuntimeModular(): void {
   const approachingMedia = new WeakSet<HTMLMediaElement>();
   const prepareInWindow = (el: HTMLMediaElement) => {
     if (waitsForHidingToPaint(el)) return;
+    // The clock moves only once a seek lands. A clip that seek lands in is already at its picture,
+    // and moving it to its start would leave the seek waiting for a picture that never comes.
     prepareUpcomingMedia(
       el,
-      () => !state.tornDown && mediaNearPlayhead.get(el) === true && preloadStart(el) > clock.now(),
+      () =>
+        !state.tornDown &&
+        mediaNearPlayhead.get(el) === true &&
+        preloadStart(el) > (previewSeek?.targetTime ?? clock.now()),
     );
   };
   // Moved in the step that hides it, a video can show its new picture before the screen gets the hiding.
