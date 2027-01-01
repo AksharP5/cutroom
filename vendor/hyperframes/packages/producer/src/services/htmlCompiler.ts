@@ -102,6 +102,7 @@ import {
   styleElementsFor,
   insertBeforeCloseTag,
   isRuntimeFileUrl,
+  addMissingDocumentTags,
 } from "@hyperframes/core/compiler";
 import {
   checkSubCompositionUsability,
@@ -1712,9 +1713,8 @@ function ensureFullDocument(html: string): string {
   const trimmed = html.trim();
   if (/^<!DOCTYPE\s+html/i.test(trimmed) || /^<html/i.test(trimmed)) {
     const { document } = parseHTML(html);
-    const root = document.documentElement;
-    if (document.querySelector("head") || root?.localName !== "html") return html;
-    root.prepend(document.createElement("head"));
+    if (document.querySelector("html > head")) return html;
+    addMissingDocumentTags(document);
     return document.toString();
   }
   // Wrap fragment with a proper document including margin/padding reset.

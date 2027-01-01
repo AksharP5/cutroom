@@ -1,4 +1,4 @@
-// Modified by Cutroom to export mount resolution and composition assembly planning.
+// Modified by Cutroom to export mount resolution, composition assembly planning and document repair.
 // Timing resolver — shared pure resolver for word-anchored elastic timing (WS-C).
 // Consumed by both preview (sdk) and render (timingCompiler) paths.
 export {
@@ -64,6 +64,7 @@ export {
   insertRuntimeTag,
   isRuntimeFileUrl,
   parseHTMLContent,
+  addMissingDocumentTags,
   stripEmbeddedRuntimeScripts,
 } from "./htmlDocument";
 
