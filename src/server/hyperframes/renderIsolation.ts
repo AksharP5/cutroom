@@ -26,7 +26,7 @@ import { ExportStageError } from "./renderFailure.ts";
 import { MEDIA_TRASH, mediaKind } from "../../shared/media.ts";
 import { adjustmentCapture } from "./adjustmentCapture.ts";
 import { spanIndex } from "../../shared/timeline/spanIndex.ts";
-import { solidBlurs } from "./solidBlurs.ts";
+import { solidBlurs, solidFilter } from "./solidBlurs.ts";
 import {
   holdCaptureSound,
   isolateCapturePage,
@@ -316,7 +316,11 @@ function publishRangeProgress(job: RenderProgress) {
 }
 
 /** Render-only additions to the HyperFrames browser runtime. */
-export function renderCaptureRuntime(source: string, adjustment = false) {
+export function renderCaptureRuntime(
+  source: string,
+  adjustment = false,
+  transparent = false,
+) {
   // Composite the graded canvas once. The image still supplies the decoded pixels
   // and can paint as a fallback until the grading canvas takes over.
   const hideGradedFrame = `video[${COLOR_GRADING_SOURCE_HIDDEN_ATTR}] + img.__render_frame__ { opacity: 0 !important; }`;
@@ -325,7 +329,7 @@ export function renderCaptureRuntime(source: string, adjustment = false) {
   const style = document.createElement("style");
   style.textContent = ${JSON.stringify(hideGradedFrame)};
   document.head.append(style);
-${adjustment ? "window.__cutroomAdjustmentCapture = (" + adjustmentCapture.toString() + ")(" + spanIndex.toString() + ");" : ""}
+${adjustment ? "window.__cutroomAdjustmentCapture = (" + adjustmentCapture.toString() + ")(" + spanIndex.toString() + "," + solidFilter.toString() + "," + transparent + ");" : ""}
 }`;
 }
 
@@ -347,6 +351,8 @@ export function registerRenderIsolation(
     quality: ExportQuality;
     webm?: boolean;
     opaqueFrames?: boolean;
+    /** Whether the export keeps what the page leaves clear. */
+    transparent?: boolean;
     deliveryLoudness?: RenderHost["deliveryLoudness"];
   },
   adjustment = false,
@@ -404,7 +410,8 @@ export function registerRenderIsolation(
         ),
       );
     },
-    captureRuntime: (source) => renderCaptureRuntime(source, adjustment),
+    captureRuntime: (source) =>
+      renderCaptureRuntime(source, adjustment, range?.transparent),
     finalizeMedia: async (before, after, html, subCompositions) => {
       const { bindPicturePlacement } = await import("./capturePictures.ts");
       bindPicturePlacement(before.videos, after.videos, html, subCompositions);

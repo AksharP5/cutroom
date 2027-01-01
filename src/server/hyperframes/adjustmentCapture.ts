@@ -75,8 +75,15 @@ export function adjustmentSources(html: string) {
   return { adjustment, graded, scenes };
 }
 
-/** Shared by the isolated viewer and the headless renderer. Serialized into the composition. */
-export function adjustmentCapture(index: typeof spanIndex) {
+/**
+ * Shared by the isolated viewer and the headless renderer. Serialized into the composition. A
+ * `transparent` export keeps what the page leaves clear.
+ */
+export function adjustmentCapture(
+  index: typeof spanIndex,
+  solidFilter: (id: string) => string,
+  transparent = false,
+) {
   const marker = "[data-cutroom-adjustment]";
   const attribute = "data-color-grading";
   const selector = marker + "[" + attribute + "]";
@@ -124,6 +131,8 @@ export function adjustmentCapture(index: typeof spanIndex) {
   type Band = {
     track: number;
     group: HTMLDivElement;
+    /** Its own copy of the filter that makes a blur solid. */
+    solid: string;
     output: HTMLDivElement;
     source: HTMLCanvasElement;
     context: CanvasRenderingContext2D;
@@ -243,6 +252,8 @@ export function adjustmentCapture(index: typeof spanIndex) {
   const wait: (check: () => void, ms: number) => unknown =
     win.__HF_VIRTUAL_TIME__?.originalSetTimeout ?? setTimeout.bind(window);
   const sharedStyles = new WeakSet<CSSStyleSheet | CSSRule>();
+  /** The layers backed now, each with the filter its own style had. */
+  const backed = new WeakMap<HTMLElement, string>();
 
   const load = (url: string) => {
     if (loads.has(url)) return;
@@ -442,8 +453,18 @@ export function adjustmentCapture(index: typeof spanIndex) {
     capture.remove();
   };
 
+  const unback = (layer: HTMLElement) => {
+    const own = backed.get(layer);
+    if (own === undefined) return;
+    layer.style.backdropFilter = own;
+    backed.delete(layer);
+  };
+
   /** Moves a scene's clips back to where the page has them. */
   const empty = (scene: Scene) => {
+    for (const { group } of scene.bands)
+      for (const layer of group.querySelectorAll<HTMLElement>(marker))
+        unback(layer);
     // The runtime can swap a scene for a stand-in while a band holds it, so whatever is there now
     // goes back. Going backwards, each mark's items run to the end of its band.
     for (const { mark, slot } of scene.moved.toReversed()) {
@@ -562,6 +583,8 @@ export function adjustmentCapture(index: typeof spanIndex) {
       const group = document.createElement("div");
       group.setAttribute("drawable", "");
       group.style.cssText = fill;
+      const solid = "cutroom-adjustment-solid-" + ++made;
+      group.innerHTML = solidFilter(solid);
       capture.append(group);
       const output = document.createElement("div");
       output.setAttribute("data-hf-ignore", "");
@@ -574,6 +597,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
       return {
         track,
         group,
+        solid,
         output,
         source,
         context: destination,
@@ -635,12 +659,43 @@ export function adjustmentCapture(index: typeof spanIndex) {
     paint(scene);
   }
 
-  /** Whether a clip, or an adjustment layer in its scene, draws from what lies beneath it. */
-  const readsBackdrop = (clip: Element) =>
-    [clip, ...clip.querySelectorAll(marker)].some((element) => {
-      const { backdropFilter, mixBlendMode } = getComputedStyle(element);
-      return backdropFilter !== "none" || mixBlendMode !== "normal";
-    });
+  /**
+   * Fits each band to the blurs, highlights and blend modes among its clips, which draw from what
+   * lies beneath them.
+   */
+  const fitBands = (scene: Scene) => {
+    for (const [at, band] of scene.bands.entries()) {
+      const { group, solid } = band;
+      const layers = [...group.querySelectorAll<HTMLElement>(marker)];
+      layers.forEach(unback);
+      const reads =
+        at > 0 &&
+        [...group.children, ...layers].some((element) => {
+          const { backdropFilter, mixBlendMode } = getComputedStyle(element);
+          return backdropFilter !== "none" || mixBlendMode !== "normal";
+        });
+      if (reads && !band.backdrop) {
+        band.backdrop = canvasFor(scene.capture);
+        group.prepend(band.backdrop.canvas);
+      } else if (!reads) {
+        band.backdrop?.canvas.remove();
+        delete band.backdrop;
+      }
+      // The canvas starts empty, so beneath a part-clear picture the unfiltered one would show
+      // through a filter. Chromium applies only filters defined inside the canvas here.
+      for (const layer of layers) {
+        const filter = getComputedStyle(layer).backdropFilter.replace(
+          / url\("[^"]*"\)/,
+          "",
+        );
+        // A highlight's backing would put a dark edge round a soft picture that lies over others.
+        if (filter === "none" || (transparent && !filter.startsWith("blur")))
+          continue;
+        backed.set(layer, layer.style.backdropFilter);
+        layer.style.backdropFilter = `${filter} url(#${solid})`;
+      }
+    }
+  };
 
   /** Moves the clips under each look into the scene, and shows it. */
   function show(scene: Scene, looks: Looks) {
@@ -652,10 +707,8 @@ export function adjustmentCapture(index: typeof spanIndex) {
         node.hasAttribute("data-track-index") &&
         !node.matches("audio, img.__render_frame__"),
     );
-    for (const [at, band] of bands.entries()) {
-      const { track, group } = band;
+    for (const [at, { track, group }] of bands.entries()) {
       const last = bands[at - 1]?.track ?? -Infinity;
-      let reads = false;
       for (const element of children) {
         const index = Number(element.getAttribute("data-track-index"));
         const region = element.matches(marker + "[data-cutroom-region]");
@@ -672,16 +725,9 @@ export function adjustmentCapture(index: typeof spanIndex) {
         group.append(mark);
         for (const item of companions(element)) move(group, item, null);
         moved.push({ mark, slot });
-        reads ||= at > 0 && readsBackdrop(element);
       }
-      if (!reads) {
-        band.backdrop?.canvas.remove();
-        delete band.backdrop;
-        continue;
-      }
-      band.backdrop ??= canvasFor(scene.capture);
-      group.prepend(band.backdrop.canvas);
     }
+    fitBands(scene);
     paint(scene);
     bands.at(-1)!.output.style.opacity = "";
     scenes.set(root, scene);
@@ -802,7 +848,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
       shareImages();
       shareElements(document);
     }
-    for (const scene of scenes.values()) paint(scene);
+    for (const scene of scenes.values()) {
+      fitBands(scene);
+      paint(scene);
+    }
     return wanted.size !== 0;
   };
 

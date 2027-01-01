@@ -894,6 +894,10 @@ async function runExport(raw: unknown) {
       quality: input.options.quality,
       webm: input.options.format === "webm",
       opaqueFrames: input.options.format === "gif" && !input.gifTransparent,
+      transparent:
+        input.options.format === "gif"
+          ? input.gifTransparent
+          : input.options.format !== "mp4",
       deliveryLoudness: input.loudness && {
         targetLufs: input.loudness,
         applied: (gain) => (deliveredGain = gain),

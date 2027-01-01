@@ -1,11 +1,11 @@
 const SOLID = "cutroom-solid-blur";
 
 /**
- * Backs a picture with black in its own shape, so any see-through pixel turns solid. Chromium drops
- * a page's filters from the canvas a graded layer draws in, which `drawable` marks, so shadows do
- * the same there. They are far slower where the browser draws without a GPU.
+ * A filter that backs a picture with black in its own shape, so any see-through pixel turns solid.
+ * `adjustmentCapture` also uses it, serialized into the page.
  */
-const SOLID_FILTER = `<svg width="0" height="0" style="position:absolute"><filter id="${SOLID}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 128 0" result="back"/><feMerge><feMergeNode in="back"/><feMergeNode in="SourceGraphic"/></feMerge></filter></svg><style>[drawable]{--${SOLID}:${"drop-shadow(0 0 0 #000) ".repeat(7).trim()}}</style>`;
+export const solidFilter = (id: string) =>
+  `<svg width="0" height="0" style="position:absolute"><filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 128 0" result="back"/><feMerge><feMergeNode in="back"/><feMergeNode in="SourceGraphic"/></feMerge></filter></svg>`;
 
 /**
  * Makes each region's blur solid in an exported page. The browser lays a blur over the picture it
@@ -16,11 +16,11 @@ const SOLID_FILTER = `<svg width="0" height="0" style="position:absolute"><filte
 export function solidBlurs(html: string) {
   const solid = html.replace(
     /(?<=[{;]\s*backdrop-filter:\s*)blur\([\d.]+px\)(?=[^;{}]*;\s*clip-path:)/g,
-    (blur) => `${blur} var(--${SOLID},url(#${SOLID}))`,
+    (blur) => `${blur} url(#${SOLID})`,
   );
   if (solid === html) return html;
   const end = solid.toLowerCase().lastIndexOf("</body>");
   return end < 0
-    ? solid + SOLID_FILTER
-    : solid.slice(0, end) + SOLID_FILTER + solid.slice(end);
+    ? solid + solidFilter(SOLID)
+    : solid.slice(0, end) + solidFilter(SOLID) + solid.slice(end);
 }

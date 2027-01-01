@@ -43,6 +43,7 @@ import {
 } from "../timeline/keyframes";
 import type { EditFrame } from "../../shared/preview";
 import { adjustmentCapture } from "./adjustmentCapture";
+import { solidFilter } from "./solidBlurs";
 import { structureMarkup } from "./structureMarkup";
 import { spanIndex } from "../../shared/timeline/spanIndex";
 import type { Fps } from "../../shared/timeline/schema";
@@ -6921,6 +6922,7 @@ function installPreviewBridge(
           )
             return;
           writeRegion(data.css);
+          adjustment?.update();
           // A zoom set aside or brought back is a new CSS animation: seek it to the frame shown,
           // which also redraws held video frames at their new place.
           if (data.seek && win.__player && !win.__player.isPlaying()) {
@@ -8948,7 +8950,7 @@ export function previewDocument(
     OFFLINE_SIGN,
   ]).replaceAll("<", "\\u003c");
   // Every composition's first look is drafted before it is saved, so every preview has the controller.
-  const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()})`;
+  const createAdjustment = `() => (${adjustmentCapture.toString()})(${spanIndex.toString()},${solidFilter.toString()})`;
   const bridge = `${mixSignature ? `<meta name="cutroom-mix-signature" content="${mixSignature}">` : ""}${compositionDiagnosticsScript(composition, sources, bundled)}<script>${pictureScript};(${installPreviewBridge.toString()})(${liveUpdatePlan.toString()}, ${mergeGrade.toString()}, ${JSON.stringify(gradeDefaults)}, ${structureMarkup.toString()}, ${PICTURES}, ${createAdjustment}, ${JSON.stringify([MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_AUDIO_GAIN])}, ${SOFTWARE_RENDERER}, ...${args});</script>`;
   // All normalization edits are in the body or attributes after the head's opening tag.
   const insertion = location?.startTag ? offset : normalized.length;
