@@ -622,3 +622,58 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   180_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a blurred still's soft edge mixes its own colour with the picture beneath in an export",
+  async () => {
+    const project = await open("Blurred still");
+    try {
+      // FFmpeg draws an SVG from the PNG the browser makes of it.
+      for (const [name, colour] of [
+        ["white", "#ffffff"],
+        ["green", "#00c800"],
+      ] as const)
+        await writeFile(
+          join(project.path, `${name}.svg`),
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}"><rect width="100%" height="100%" fill="${colour}"/></svg>`,
+        );
+      await project.edit([
+        ...["white", "green"].map((id, index) => ({
+          type: "insert",
+          track: index * 2,
+          at: 0,
+          clip: { kind: "image", id, src: `${id}.svg`, duration: 120 },
+        })),
+        {
+          type: "setClip",
+          clipId: "green",
+          scaleX: 0.5,
+          scaleY: 0.5,
+          style: { blur: 20 },
+        },
+      ]);
+      expect(
+        planDirectExport(
+          await project.source(),
+          { num: 30, den: 1 },
+          null,
+          LIBRARY_SCRIPTS,
+        ),
+      ).not.toHaveProperty("reason");
+      const [preview] = await project.drawnTheSame([30]);
+      const exported = await pixels(
+        await Bun.file(join(project.path, "styles.mp4")).bytes(),
+        30,
+      );
+      // The still's left edge is a quarter of the way across, half green and half white.
+      for (const frame of [preview!, exported]) {
+        const [red, green] = at(frame, WIDTH / 4, HEIGHT / 2);
+        expect(Math.abs(red! - 127)).toBeLessThan(15);
+        expect(Math.abs(green! - 228)).toBeLessThan(15);
+      }
+    } finally {
+      await project.close();
+    }
+  },
+  60_000,
+);
