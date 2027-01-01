@@ -277,7 +277,7 @@ test.skipIf(!ready)(
 );
 
 test.skipIf(!ready)(
-  "a blur hides a see-through picture, in a MOV and in a masked scene's MP4",
+  "a blur hides a see-through picture, in a MOV, a graded layer and a masked scene",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "export-blur-"));
     const size = { width: 320, height: 180 };
@@ -307,16 +307,25 @@ test.skipIf(!ready)(
         join(root, "scene.html"),
         `<template><div data-composition-id="scene" data-no-timeline ${frame} style="position:relative;width:320px;height:180px">${blurred}</div></template>`,
       );
-      for (const [format, inner] of [
-        ["mov", blurred],
+      for (const [name, format, inner] of [
+        ["plain", "mov", blurred],
         [
+          "graded",
+          "mp4",
+          blurred.replace(
+            "data-cutroom-adjustment",
+            `$& data-cutroom-region data-color-grading='{"adjust":{"saturation":-0.6}}'`,
+          ),
+        ],
+        [
+          "masked",
           "mp4",
           `<div class="clip" data-composition-id="scene" data-composition-src="scene.html" ${frame} data-start="0" data-track-index="0" style="position:absolute;inset:0;mask:linear-gradient(#000,#000)"></div>`,
         ],
       ] as const) {
         await main(inner);
         const decoded = (
-          await frames(await render(root, format, { format }))
+          await frames(await render(root, name, { format }))
         )[2]!;
         const spread = (y: number) => {
           const row = Array.from({ length: 100 }, (_, x) => {
@@ -325,8 +334,8 @@ test.skipIf(!ready)(
           });
           return Math.max(...row) - Math.min(...row);
         };
-        expect(spread(135), format + " beside the blur").toBeGreaterThan(100);
-        expect(spread(45), format + " under the blur").toBeLessThan(6);
+        expect(spread(135), name + " beside the blur").toBeGreaterThan(100);
+        expect(spread(45), name + " under the blur").toBeLessThan(6);
       }
     } finally {
       await rm(root, { recursive: true, force: true });
