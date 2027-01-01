@@ -103,8 +103,10 @@ export function waitsForHidingToPaint(media: HTMLMediaElement): boolean {
 export function prepareUpcomingMedia(media: HTMLMediaElement, isUpcoming: () => boolean): void {
   cancelPlaybackStart(media);
   if (isRenderFrameVideo(media)) return;
+  // The viewer can already be seeking to a source frame when loadedmetadata fires.
+  const ready = () => browserReadyState(media) > 0 && !media.seeking;
   const prepare = () => {
-    if (!media.isConnected || !media.paused || media.seeking || !isUpcoming()) return;
+    if (!media.isConnected || !media.paused || !isUpcoming()) return;
     const start = readMediaStart(media);
     if (Math.abs(media.currentTime - start) <= 0.02) return;
     try {
@@ -113,12 +115,13 @@ export function prepareUpcomingMedia(media: HTMLMediaElement, isUpcoming: () => 
       swallow("runtime.preload.playbackStart", error);
     }
   };
-  if (browserReadyState(media) > 0) {
+  if (ready()) {
     prepare();
     return;
   }
   const cancel = () => {
     media.removeEventListener("loadedmetadata", loaded);
+    media.removeEventListener("seeked", loaded);
     media.removeEventListener("error", cancel);
     media.removeEventListener("abort", aborted);
     pendingPlaybackStart.delete(media);
@@ -128,11 +131,13 @@ export function prepareUpcomingMedia(media: HTMLMediaElement, isUpcoming: () => 
     if (media.networkState === media.NETWORK_EMPTY) cancel();
   };
   const loaded = () => {
+    if (!ready()) return;
     cancel();
     prepare();
   };
   pendingPlaybackStart.set(media, cancel);
   media.addEventListener("loadedmetadata", loaded);
+  media.addEventListener("seeked", loaded);
   media.addEventListener("error", cancel);
   media.addEventListener("abort", aborted);
 }
