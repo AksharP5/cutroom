@@ -1128,7 +1128,7 @@ function placed({
       : []),
     ...(soft
       ? [
-          // A blurred edge fades out with its colour, weighed by its alpha. FFmpeg 8 tags a still's
+          // A blurred edge fades out with its colour, weighed by its alpha. Newer FFmpeg tags a still's
           // alpha as straight, and only this filter clears the tag that turns the last step off.
           ...(shadow
             ? []
