@@ -86,3 +86,22 @@ test.skipIf(!browserExecutable())(
   },
   90_000,
 );
+
+test.skipIf(!browserExecutable())(
+  "the second half of a cut scene uses the SVG mask its own script drew",
+  async () => {
+    expect(
+      await colorOfLateScene(
+        "drawn",
+        `const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 320 240");
+        svg.style.cssText = "position:absolute;inset:0";
+        svg.innerHTML = '<mask id="window"><rect width="320" height="240" fill="white"/></mask><rect width="320" height="240" fill="lime" mask="url(#window)"/>';
+        document.querySelector(".panel").replaceWith(svg);
+        window.__timelines["drawn"] = gsap.timeline({ paused: true }).from(svg, { opacity: 0, duration: 0.1 }).to({}, { duration: 1 });`,
+        { cutFromAnEarlierCopy: true },
+      ),
+    ).toBe("green");
+  },
+  90_000,
+);
