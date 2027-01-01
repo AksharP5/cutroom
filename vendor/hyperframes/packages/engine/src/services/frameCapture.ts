@@ -1,5 +1,5 @@
 // Modified by Cutroom to let the render host prepare capture pages and frames, leave sounds
-// unfetched, and report a page whose process died.
+// unfetched, report a page whose process died, and not wait for held videos that share an id.
 // fallow-ignore-file complexity code-duplication
 /**
  * Frame Capture Service
@@ -2771,7 +2771,7 @@ export async function pollVideosReady(
       await page.evaluate((skipIdList: readonly string[]) => {
         const skip = new Set(skipIdList);
         const vids = Array.from(document.querySelectorAll("video"))
-          .filter((v) => !skip.has(v.id))
+          .filter((v) => !skip.has(window.__hfMediaId?.(v) ?? v.id))
           .filter((v) => !v.closest("[data-hidden]"));
         return (
           vids.length === 0 ||
@@ -2904,7 +2904,7 @@ export async function collectMediaReadinessWarnings(
     // producer reports actual extraction/mix failures as audio_processing_failed.
     for (const media of document.querySelectorAll("video")) {
       const mediaElement = media as HTMLMediaElement;
-      if (skipped.has(mediaElement.id)) continue;
+      if (skipped.has(window.__hfMediaId?.(mediaElement) ?? mediaElement.id)) continue;
       if (!mediaElement.getAttribute("src") && !mediaElement.querySelector("source")) continue;
       const src = mediaElement.currentSrc || mediaElement.getAttribute("src") || "(no src)";
       const failed =
@@ -4006,7 +4006,7 @@ async function initializeSessionPage(session: CaptureSession): Promise<void> {
       const failedVideos = await page.evaluate((skipIdList: readonly string[]) => {
         const skip = new Set(skipIdList);
         return Array.from(document.querySelectorAll("video"))
-          .filter((v) => !skip.has(v.id))
+          .filter((v) => !skip.has(window.__hfMediaId?.(v) ?? v.id))
           .filter((v) => !v.closest("[data-hidden]"))
           .filter((v) => (v as HTMLVideoElement).readyState < 2 && !(v as HTMLVideoElement).error)
           .map((v) => (v as HTMLVideoElement).src || v.getAttribute("src") || "(no src)")
@@ -4169,7 +4169,7 @@ async function initializeSessionPage(session: CaptureSession): Promise<void> {
       const failedVideos = await page.evaluate((skipIdList: readonly string[]) => {
         const skip = new Set(skipIdList);
         return Array.from(document.querySelectorAll("video"))
-          .filter((v) => !skip.has(v.id))
+          .filter((v) => !skip.has(window.__hfMediaId?.(v) ?? v.id))
           .filter((v) => !v.closest("[data-hidden]"))
           .filter((v) => (v as HTMLVideoElement).readyState < 2 && !(v as HTMLVideoElement).error)
           .map((v) => (v as HTMLVideoElement).src || v.getAttribute("src") || "(no src)")
