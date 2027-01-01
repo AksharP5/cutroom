@@ -209,7 +209,7 @@ test("Space on a preview that failed to start does not play it once the file is 
   await writeFile(
     file,
     silent(
-      '<script>window.__hf ??= {}; window.__hf.buildReady = { main: Promise.reject(new Error("Scene setup rejected")) };</script>',
+      '<script>Object.defineProperty(window, "__timelines", { get() { throw new Error("No timelines") } });</script>',
     ),
   );
   await page.goto(`/#project/${project.id}`);
