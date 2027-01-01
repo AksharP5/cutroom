@@ -10,6 +10,7 @@ import {
   randomClipId,
 } from "../../shared/timeline/apply";
 import { putUnderCaptions } from "../../shared/timeline/tracks";
+import { clipsAtRate } from "../../shared/timeline/frameRate";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { isTimelineErrorCode } from "../../shared/timeline/errors";
 import { InspectorChangeSchema } from "../../shared/timeline/reviewChanges";
@@ -132,6 +133,10 @@ type Clipboard =
     })
   | ReturnType<typeof pickKeyframes>;
 const clipboardByProject = new Map<string, Clipboard>();
+const copiedClips = (
+  { clips, fps }: Pick<Exclude<Clipboard, readonly unknown[]>, "clips" | "fps">,
+  to: Timeline["fps"],
+) => (sameRate(fps, to) ? clips : clipsAtRate(clips, fps, to));
 // The edit queue only needs a snapshot while it is applying or replaying a paste.
 const clipboards = new Map<string, readonly Clip[]>();
 let clipboardTask = Promise.resolve();
@@ -3130,18 +3135,9 @@ export function clipboardEdit(
           projectId,
           "Paste attributes",
           (timeline) => {
-            if (!sameRate(timeline.fps, item.fps))
-              throw new TimelineError(
-                "unsupported",
-                "Paste requires timelines with the same frame rate.",
-                undefined,
-                undefined,
-                undefined,
-                [],
-              );
             const result = pasteAttributes(
               timeline,
-              item.clips,
+              copiedClips(item, timeline.fps),
               item.sourceId,
               selection.ids,
             );
@@ -3168,19 +3164,21 @@ export function clipboardEdit(
         afterEnd &&
         (transport.commandId === playheadCommand || frame === duration - 1);
       let saved = () => {};
-      clipboards.set(item.id, item.clips);
       await edit(
         projectId,
         "Pasted clips",
         // End follows the timeline, including earlier pastes queued behind the same copy.
-        (timeline) => [
-          {
-            type: "paste",
-            clipboardId: item.id,
-            at: afterEnd ? timeline.duration : at,
-            mode: action,
-          },
-        ],
+        (timeline) => {
+          clipboards.set(item.id, copiedClips(item, timeline.fps));
+          return [
+            {
+              type: "paste",
+              clipboardId: item.id,
+              at: afterEnd ? timeline.duration : at,
+              mode: action,
+            },
+          ];
+        },
         afterEnd ? undefined : batch.expected,
         (timeline, _commands, origins, result) => {
           if (!afterEnd) projected = result;

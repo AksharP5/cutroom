@@ -1,27 +1,8 @@
 import { toFrames, toSeconds } from "../../shared/timeline/apply";
 import { RegionSchema } from "../../shared/timeline/region";
+import { mapRegionTiming } from "../../shared/timeline/region";
 import type { Region } from "../../shared/timeline/region";
 import type { Fps } from "../../shared/timeline/schema";
-
-export function mapRegionTiming(
-  region: Region,
-  convert: (frames: number) => number,
-): Region {
-  const { zoomWindow } = region;
-  return {
-    ...region,
-    in: convert(region.in),
-    out: convert(region.out),
-    ...(zoomWindow && {
-      zoomWindow: {
-        offset: convert(zoomWindow.offset),
-        duration: convert(zoomWindow.duration),
-        in: convert(zoomWindow.in),
-        out: convert(zoomWindow.out),
-      },
-    }),
-  };
-}
 
 /** The attribute value for a region: its settings as JSON, with the ramps in seconds. */
 export const regionAttribute = (region: Region, fps: Fps) =>

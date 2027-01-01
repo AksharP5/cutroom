@@ -390,3 +390,24 @@ export const sameRegion = (a: Region | null, b: Region | null) =>
     a.area === b.area &&
     a.radius === b.radius &&
     a.feather === b.feather);
+
+/** A region with every ramp and window length converted. */
+export function mapRegionTiming(
+  region: Region,
+  convert: (frames: number) => number,
+): Region {
+  const { zoomWindow } = region;
+  return {
+    ...region,
+    in: convert(region.in),
+    out: convert(region.out),
+    ...(zoomWindow && {
+      zoomWindow: {
+        offset: convert(zoomWindow.offset),
+        duration: convert(zoomWindow.duration),
+        in: convert(zoomWindow.in),
+        out: convert(zoomWindow.out),
+      },
+    }),
+  };
+}
