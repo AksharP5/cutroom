@@ -13,6 +13,8 @@ import {
 } from "../preview";
 import { editTimeline } from "../timeline";
 import { BlendRow } from "./BlendRow";
+import { FadeRow } from "./SoundRows";
+import { takesPictureFade } from "../../../shared/timeline/transition";
 import { isKeyed, rounded } from "./Keyframes";
 import { TITLE_SIZE, TitleLookRows, titleChange } from "./TitleSection";
 import type { TitleLook } from "./TitleSection";
@@ -271,7 +273,7 @@ export function SharedTransform({
   );
 }
 
-/** Opacity and Blend of several clips. */
+/** Opacity, picture fades and Blend of several clips. */
 export function SharedComposite({
   projectId,
   clips,
@@ -282,6 +284,7 @@ export function SharedComposite({
   if (!clips.length) return null;
   const takes = (clip: Clip) => keptBy(clip, "opacity") === null;
   const faded = clips.filter(takes);
+  const fading = clips.filter(takesPictureFade);
   const opacity = common(faded.map((clip) => clip.opacity));
   const blend = common(clips.map((clip) => clip.style.blend ?? "normal"));
   const editOpacity = (to: (value: number | null) => number | null) =>
@@ -319,6 +322,9 @@ export function SharedComposite({
             ),
         }}
       />
+      {fading.length > 0 && (
+        <FadeRow projectId={projectId} clips={fading} fps={fps} picture />
+      )}
       <BlendRow
         value={
           blend.value === null || blend.value === "normal"

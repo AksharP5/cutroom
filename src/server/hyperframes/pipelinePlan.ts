@@ -18,6 +18,7 @@ import {
 } from "../timeline/style.ts";
 import {
   TRANSITION_STYLE_ATTRIBUTE,
+  readPictureFades,
   readTransitions,
   transitionStyle,
 } from "../timeline/transitions.ts";
@@ -324,19 +325,18 @@ export function planPreviewPipeline(
       continue;
     }
     // The pipeline draws Cutroom's transitions; the rest of the clip must pass the export's rules.
-    const edges = readTransitions(
-      Object.fromEntries(
-        element.attrs.map((entry) => [entry.name, entry.value]),
-      ),
-      fps,
+    const attrs = Object.fromEntries(
+      element.attrs.map((entry) => [entry.name, entry.value]),
     );
+    const edges = readTransitions(attrs, fps);
+    const fades = readPictureFades(attrs, fps);
     const transitions = element.attrs.filter((entry) =>
       TRANSITION_ATTRIBUTE.test(entry.name),
     );
     if (
       transitions.length &&
       (!transitionSheet ||
-        (!edges.in && !edges.out) ||
+        (!edges.in && !edges.out && !fades.in && !fades.out) ||
         (readClipStyle(attribute(element, "style")).opacity ?? 1) !== 1)
     ) {
       hyperframes[id] = `${id} has a transition the pipeline cannot draw`;

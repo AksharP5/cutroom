@@ -1553,6 +1553,31 @@ input.tl-track-gain {
     calc(100% - var(--handle-width) - var(--handle-inset))
   );
 }
+.tl-picture-fades .tl-fade-handle {
+  cursor: ew-resize;
+}
+/* What a picture fade hides, darkest at the clip's edge. */
+.tl-picture-fade {
+  position: absolute;
+  top: calc(var(--size-clip-name) + 1px);
+  bottom: 1px;
+  background: var(--scrim);
+}
+[data-edge="in"] > .tl-picture-fade {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+[data-edge="out"] > .tl-picture-fade {
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.tl-picture-fade span {
+  position: absolute;
+  top: 1px;
+  color: var(--text-primary);
+  font: var(--type-2xs) / 1 var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
 .tl-lanes[data-cursor="fade"],
 .tl-lanes[data-cursor="fade"] [data-cursor-target] {
   cursor: ew-resize;

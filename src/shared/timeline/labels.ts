@@ -630,6 +630,12 @@ export function editLabel(
             parts.push(`Set fade in to ${time(changes.fadeIn)}`);
           if (changes.fadeOut !== undefined)
             parts.push(`Set fade out to ${time(changes.fadeOut)}`);
+          if (changes.pictureFadeIn !== undefined)
+            parts.push(`Set picture fade in to ${time(changes.pictureFadeIn)}`);
+          if (changes.pictureFadeOut !== undefined)
+            parts.push(
+              `Set picture fade out to ${time(changes.pictureFadeOut)}`,
+            );
           if (changes.enabled !== undefined)
             parts.push(`${enableVerb(changes.enabled)} clip`);
           if (changes.audioMuted !== undefined)

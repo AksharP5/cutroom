@@ -1834,16 +1834,29 @@ export function planResolveTimeline(input: PlanInput): Plan {
     ],
     transitions,
     retimes,
-    fades: audible.flatMap((clip) =>
-      clip.fadeIn || clip.fadeOut
-        ? [
-            {
-              ...soundTarget(clip),
-              ...clampFadesToDuration(clip, clip.duration),
-            },
-          ]
-        : [],
-    ),
+    fades: [
+      ...pictures.flatMap((clip) =>
+        clip.pictureFadeIn || clip.pictureFadeOut
+          ? [
+              {
+                ...pictureTarget(clip),
+                fadeIn: clip.pictureFadeIn ?? 0,
+                fadeOut: clip.pictureFadeOut ?? 0,
+              },
+            ]
+          : [],
+      ),
+      ...audible.flatMap((clip) =>
+        clip.fadeIn || clip.fadeOut
+          ? [
+              {
+                ...soundTarget(clip),
+                ...clampFadesToDuration(clip, clip.duration),
+              },
+            ]
+          : [],
+      ),
+    ],
     links,
     tracks: targetTracks,
     notes: context.notes,

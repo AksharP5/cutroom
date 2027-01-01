@@ -115,6 +115,10 @@ import {
   sameTransition,
   SOUND_FADES,
   takesTransition,
+  fitPictureFades,
+  pictureFadeRoom,
+  takesPictureFade,
+  withPictureFades,
 } from "./transition";
 import { newTrack, nextTrackIndex } from "./tracks";
 import {
@@ -843,7 +847,7 @@ export function apply(
   });
   return next === timeline
     ? timeline
-    : settleTaken(updateVersionFits(fitTransitions(next)));
+    : settleTaken(updateVersionFits(fitEdges(next)));
 }
 
 /** Default a video to the pictures Source places, keeping the file's full length for audio. */
@@ -986,7 +990,7 @@ export function applyAll(
   }, observed);
   if (result === observed) return timeline;
   // A roll trims both sides of a cut in turn, so transitions are settled once the batch is done.
-  const fitted = settleTaken(updateVersionFits(fitTransitions(result)));
+  const fitted = settleTaken(updateVersionFits(fitEdges(result)));
   if (observed === timeline) return fitted;
   return {
     ...fitted,
@@ -1075,8 +1079,44 @@ function refuseSilentFade(
   if ((fades.fadeIn || fades.fadeOut) && !takesFade(clip))
     throw new TimelineError(
       "unsupported",
-      `${clipName(clip)} has no sound to fade. ${clip.title ? "Set the title's entrance and exit" : "Use opacity keyframes"} to fade the picture.`,
+      `${clipName(clip)} has no sound to fade. ${clip.title ? "Set the title's entrance and exit" : takesPictureFade(clip) ? "Use pictureFadeIn and pictureFadeOut" : "Use opacity keyframes"} to fade the picture.`,
     );
+}
+
+/** A clip with the picture fades a command names, each as long as it asks or refused. */
+function editPictureFades(clip: Clip, command: ClipChanges): Clip {
+  const { pictureFadeIn, pictureFadeOut } = command;
+  if (pictureFadeIn === undefined && pictureFadeOut === undefined) return clip;
+  if ((pictureFadeIn || pictureFadeOut) && !takesPictureFade(clip))
+    throw new TimelineError(
+      "unsupported",
+      `${clipName(clip)} takes no picture fade. ${clip.title ? "Set the title's entrance and exit instead." : isAudioKind(clip.kind) ? "Fade its sound with fadeIn and fadeOut." : "Use opacity keyframes instead."}`,
+    );
+  const faded = withPictureFades(
+    clip,
+    pictureFadeIn ?? clip.pictureFadeIn,
+    pictureFadeOut ?? clip.pictureFadeOut,
+  );
+  for (const [edge, frames, transition] of [
+    ["in", pictureFadeIn, clip.transitionIn],
+    ["out", pictureFadeOut, clip.transitionOut],
+  ] as const) {
+    if (!frames) continue;
+    if (transition)
+      throw new TimelineError(
+        "unsupported",
+        `${clipName(clip)} has a transition on that edge, which fades it. Change the transition instead.`,
+      );
+    const room = pictureFadeRoom(faded, edge);
+    if (frames > room)
+      throw new TimelineError(
+        "out_of_bounds",
+        room > 0
+          ? `Only ${frameCount(room)} of ${clipName(clip)} can fade ${edge} beside its other edge.`
+          : `${clipName(clip)} has no frames left to fade ${edge} beside its other edge.`,
+      );
+  }
+  return faded;
 }
 
 function editClip(clip: Clip, command: ClipChanges, fps: Fps): Clip {
@@ -1318,9 +1358,10 @@ function editClip(clip: Clip, command: ClipChanges, fps: Fps): Clip {
   };
   if (command.audioMuted) edited.audioMuted = true;
   if (command.audioMuted === false) delete edited.audioMuted;
+  const faded = editPictureFades(edited, command);
   return command.keyframes === undefined
-    ? edited
-    : replaceKeyframes(edited, command.keyframes);
+    ? faded
+    : replaceKeyframes(faded, command.keyframes);
 }
 
 function retimeGroup(
@@ -2047,6 +2088,10 @@ function run(
         }),
         fadeIn: replace ? video.fadeIn : 0,
         fadeOut: replace ? video.fadeOut : 0,
+        ...(replace && {
+          pictureFadeIn: video.pictureFadeIn,
+          pictureFadeOut: video.pictureFadeOut,
+        }),
         transitionIn: replace ? video.transitionIn : null,
         transitionOut: replace ? video.transitionOut : null,
         automation: null,
@@ -2925,12 +2970,12 @@ function run(
           changed.set(outgoing.id, {
             ...outgoing,
             transitionOut: transition,
-            ...(transition && { fadeOut: 0 }),
+            ...(transition && { fadeOut: 0, pictureFadeOut: undefined }),
           });
           changed.set(incoming.id, {
             ...incoming,
             transitionIn: transition,
-            ...(transition && { fadeIn: 0 }),
+            ...(transition && { fadeIn: 0, pictureFadeIn: undefined }),
           });
         }
       }
@@ -6551,6 +6596,8 @@ function samePiece(a: Clip, b: Clip): boolean {
         automation: null,
         fadeIn: null,
         fadeOut: null,
+        pictureFadeIn: null,
+        pictureFadeOut: null,
         transitionIn: null,
         transitionOut: null,
         startRef: null,
@@ -7351,9 +7398,17 @@ function windowClip(
           ),
         },
       }),
-    // A piece cut from a clip keeps a transition only on an edge it still has.
-    ...(mode === "cut" && start !== clip.start && { transitionIn: null }),
-    ...(mode === "cut" && end !== clipEnd(clip) && { transitionOut: null }),
+    // A piece cut from a clip keeps a transition or a fade only on an edge it still has.
+    ...(mode === "cut" &&
+      start !== clip.start && {
+        transitionIn: null,
+        pictureFadeIn: undefined,
+      }),
+    ...(mode === "cut" &&
+      end !== clipEnd(clip) && {
+        transitionOut: null,
+        pictureFadeOut: undefined,
+      }),
     ...(clip[animationSource] !== undefined && {
       [animationSource]:
         clip[animationSource] +
@@ -7389,6 +7444,7 @@ const joinedClip = (from: Clip, to: Clip): Clip => ({
   ...(to.cameraCloseUp && { cameraCloseUp: true }),
   duration: from.duration + to.duration,
   fadeOut: to.fadeOut,
+  pictureFadeOut: to.pictureFadeOut,
   transitionOut: to.transitionOut,
 });
 
@@ -7425,7 +7481,14 @@ function notThroughEdit(from: Clip, to: Clip, fps: Fps): string | null {
   if (from.src === null || from.mediaStart === null || from.src !== to.src)
     return "they are not pieces of one file";
   if (hasRamp(from) || hasRamp(to)) return "one has a speed ramp";
-  if (from.fadeOut || to.fadeIn || from.transitionOut || to.transitionIn)
+  if (
+    from.fadeOut ||
+    to.fadeIn ||
+    from.pictureFadeOut ||
+    to.pictureFadeIn ||
+    from.transitionOut ||
+    to.transitionIn
+  )
     return "there is a fade or transition at the cut";
   // A razor leaves the first piece the whole clip's keyframes and volume points, so the joined
   // clip carries them, and they must still continue into the second piece unchanged.
@@ -7543,7 +7606,7 @@ export function linkedCuts(
 /**
  * The longest transition with this alignment that fits a cut, and what limits it: media past the
  * outgoing clip's out point and before the incoming clip's in point, each clip's length beside its
- * other transition or sound fade, and the start of the timeline.
+ * other transition or fade, and the start of the timeline.
  */
 export function transitionRoom(
   fps: Fps,
@@ -7561,14 +7624,13 @@ export function transitionRoom(
   };
   const inSide = from.transitionIn
     ? framesAfter(from.transitionIn)
-    : from.hasAudio
-      ? clipFades(from).fadeIn
-      : 0;
+    : Math.max(
+        from.hasAudio ? clipFades(from).fadeIn : 0,
+        from.pictureFadeIn ?? 0,
+      );
   const outSide = to.transitionOut
     ? framesBefore(to.transitionOut)
-    : to.hasAudio
-      ? clipFades(to).fadeOut
-      : 0;
+    : Math.max(to.hasAudio ? clipFades(to).fadeOut : 0, to.pictureFadeOut ?? 0);
   const beforeIn = framesBeforeIn(to, fps);
   const afterOut =
     from.sceneLength === undefined
@@ -7728,7 +7790,9 @@ export function planBatchTransitions(
       from.transitionOut ||
       to.transitionIn ||
       from.fadeOut ||
-      to.fadeIn
+      to.fadeIn ||
+      from.pictureFadeOut ||
+      to.pictureFadeIn
     ) {
       if (from) kept++;
       ends.set(end, to);
@@ -7794,6 +7858,16 @@ export function planBatchTransitions(
     fadesIn: edgeFades.filter(({ fadeIn }) => fadeIn).length,
     fadesOut: edgeFades.filter(({ fadeOut }) => fadeOut).length,
   };
+}
+
+/** Picture fades make room for a transition at the clip's other end before it has to shorten. */
+function fitEdges(timeline: Timeline): Timeline {
+  const clips = timeline.clips.map(fitPictureFades);
+  return fitTransitions(
+    clips.every((clip, index) => clip === timeline.clips[index])
+      ? timeline
+      : { ...timeline, clips },
+  );
 }
 
 /**

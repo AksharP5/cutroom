@@ -55,6 +55,7 @@ import { FieldRow, ValueCell, ValueField } from "./ValueField";
 import { FxRack } from "./FxRack";
 import { AudioGroupRouting } from "./AudioGroupRouting";
 import { FadeRow, MuteRow } from "./SoundRows";
+import { takesPictureFade } from "../../../shared/timeline/transition";
 import { TextField } from "./TextField";
 import { LayerTextFields } from "./LayerTextFields";
 import { PartSection, PartsList } from "./PartSection";
@@ -1113,6 +1114,8 @@ export function Inspector({
                         },
                       }),
                       ...(clip.background && { background: null }),
+                      ...(clip.pictureFadeIn && { pictureFadeIn: 0 }),
+                      ...(clip.pictureFadeOut && { pictureFadeOut: 0 }),
                     },
                   ])
                 }
@@ -1126,6 +1129,15 @@ export function Inspector({
                 fps={timeline.fps}
                 disabled={track?.track.locked}
               />
+              {takesPictureFade(clip) && (
+                <FadeRow
+                  projectId={projectId}
+                  clips={[clip]}
+                  fps={timeline.fps}
+                  picture
+                  disabled={track?.track.locked}
+                />
+              )}
               <BlendRow
                 value={clip.style.blend}
                 disabled={track?.track.locked ?? false}

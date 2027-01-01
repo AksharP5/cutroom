@@ -34,7 +34,11 @@ import type {
   TimelineSettings,
   Transition,
 } from "../../shared/timeline/schema";
-import { framesAfter, framesBefore } from "../../shared/timeline/transition";
+import {
+  fitPictureFades,
+  framesAfter,
+  framesBefore,
+} from "../../shared/timeline/transition";
 import {
   mediaVersions,
   versionsAtEdge,
@@ -339,6 +343,12 @@ export function planFormat(
       duration: end - start,
       fadeIn,
       fadeOut,
+      ...(clip.pictureFadeIn && {
+        pictureFadeIn: local(clip.pictureFadeIn, 1),
+      }),
+      ...(clip.pictureFadeOut && {
+        pictureFadeOut: local(clip.pictureFadeOut, 1),
+      }),
       transitionIn,
       transitionOut: retimeTransition(clip.transitionOut, oldEnd, end),
       keyframes: retimeKeyframes(clip.keyframes, (frame) => {
@@ -388,7 +398,9 @@ export function planFormat(
         "unsupported",
         `The timing controls on ${name} cannot fit the new frame grid.`,
       );
-    const physical = elementClip(validated.data, fps);
+    // Rounding can leave two fades a frame too long for the clip together.
+    const clipAtRate = fitPictureFades(validated.data);
+    const physical = elementClip(clipAtRate, fps);
     if (
       physical.start < 0 ||
       (physical.mediaStart !== null && physical.mediaStart < -1e-6)
@@ -397,7 +409,7 @@ export function planFormat(
         "out_of_bounds",
         `${name} needs more media before its start at the new rate.`,
       );
-    return validated.data;
+    return clipAtRate;
   });
 
   const clipsById = new Map(clips.map((clip) => [clip.id, clip]));

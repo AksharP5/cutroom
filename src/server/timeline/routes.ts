@@ -332,6 +332,8 @@ const CUT_FIELDS = [
   "mediaStart",
   "fadeIn",
   "fadeOut",
+  "pictureFadeIn",
+  "pictureFadeOut",
   "automation",
   "keyframes",
   "transitionIn",

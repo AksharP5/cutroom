@@ -140,6 +140,8 @@ export async function linkedBoxes(
       clip.versions ||
       clip.transitionIn ||
       clip.transitionOut ||
+      clip.pictureFadeIn ||
+      clip.pictureFadeOut ||
       clip.rotation ||
       clip.opacity !== null ||
       clip.style.mask ||

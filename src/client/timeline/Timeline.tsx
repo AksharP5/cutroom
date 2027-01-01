@@ -14,6 +14,8 @@ import { isAuditioning } from "../edit/versions";
 import { isAudioKind } from "../../shared/timeline/schema";
 import { voiceoverTrack } from "../../shared/voiceover";
 import { ClipMix, mixBody } from "./mix";
+import { PictureFades } from "./PictureFades";
+import { takesPictureFade } from "../../shared/timeline/transition";
 import { ClipSpeed, useSpeedShown } from "./ClipSpeed";
 import { hasRamp, takesSpeed } from "../../shared/timeline/speed";
 import { TrackGain } from "./TrackGain";
@@ -2928,6 +2930,37 @@ export function Timeline({
                               clip.duration * mounted.marksPpf >=
                                 MARKS_MIN_WIDTH
                             }
+                          />
+                        ))}
+                      {rowClips
+                        .filter(
+                          ({ clip }) =>
+                            (clip.pictureFadeIn ||
+                              clip.pictureFadeOut ||
+                              selection.ids.has(clip.id)) &&
+                            takesPictureFade(clip) &&
+                            mounted &&
+                            clip.duration * mounted.marksPpf >=
+                              CLIP_GAP_MIN_WIDTH,
+                        )
+                        .map(({ clip }) => (
+                          <PictureFades
+                            key={`picture-fades:${clip.id}`}
+                            timeline={timeline}
+                            clip={clip}
+                            selection={selection.ids}
+                            handles={
+                              tool === "pointer" &&
+                              !row.track.locked &&
+                              selection.ids.has(clip.id) &&
+                              clip.duration * mounted!.marksPpf >=
+                                MARKS_MIN_WIDTH
+                            }
+                            frameAt={(x) =>
+                              viewport.current?.frameAtClient(x) ?? 0
+                            }
+                            onGesture={onGesture}
+                            onEdit={onEdit}
                           />
                         ))}
                       {rowClips.map(

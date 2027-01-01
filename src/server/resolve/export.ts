@@ -737,6 +737,8 @@ const rendered = (
   style: clip.style.blend ? { blend: clip.style.blend } : {},
   fadeIn: 0,
   fadeOut: 0,
+  pictureFadeIn: undefined,
+  pictureFadeOut: undefined,
   transitionIn: handles.includes("in") ? clip.transitionIn : null,
   transitionOut: handles.includes("out") ? clip.transitionOut : null,
   automation: null,

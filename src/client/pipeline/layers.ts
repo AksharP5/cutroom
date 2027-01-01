@@ -312,6 +312,14 @@ function layerQuery(
             brightness = progress < 0.5 ? 1 - progress * 2 : 0;
           } else if (!under("out")) opacity = still * (1 - progress);
       }
+      const { pictureFadeIn, pictureFadeOut } = clip;
+      if (pictureFadeIn)
+        opacity *= Math.min(1, local / toSeconds(pictureFadeIn, fps));
+      if (pictureFadeOut)
+        opacity *= Math.min(
+          1,
+          (length - local) / toSeconds(pictureFadeOut, fps),
+        );
       let exact: SourceTime | undefined;
       const source = () =>
         (exact ??= sourceAt(clipPiece(clip, fps), frames(frame, fps)));
@@ -544,6 +552,7 @@ export function playingLayersAt(
       ) &&
       !clip.keyframes &&
       !clip.transitionOut &&
+      !clip.pictureFadeOut &&
       coversFrame({ clip, opacity: clip.opacity ?? 1, brightness: 1 }),
   );
   if (!last) return shown;

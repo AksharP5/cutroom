@@ -8,7 +8,12 @@ import {
   planBatchTransitions,
   toFrames,
 } from "../../shared/timeline/apply";
-import { SOUND_FADES, takesTransition } from "../../shared/timeline/transition";
+import {
+  pictureFadeRoom,
+  SOUND_FADES,
+  takesPictureFade,
+  takesTransition,
+} from "../../shared/timeline/transition";
 import { resolveClip } from "../../shared/timeline/clipTiming";
 import { frameShowing, frames, sourceAt } from "../../shared/timeline/piece";
 import { TimelineError } from "../../shared/timeline/errors";
@@ -678,10 +683,110 @@ export function batchesTransitions(
   );
 }
 
+interface OpenEdge {
+  clip: Clip;
+  edge: "in" | "out";
+  at: number;
+}
+
+/** The selected picture's edge nearest the playhead that meets no clip a transition could join. */
+function openEdge(timeline: Timeline, target: EditTarget): OpenEdge | null {
+  const tracks = new Set(
+    timeline.tracks
+      .filter((track) => track.autoSelect && !track.locked)
+      .map(({ index }) => index),
+  );
+  const edges = timeline.clips.flatMap((clip): OpenEdge[] => {
+    if (
+      !target.selection.has(clip.id) ||
+      !takesPictureFade(clip) ||
+      !tracks.has(clip.track)
+    )
+      return [];
+    const meets = (edge: "in" | "out") =>
+      timeline.clips.some(
+        (other) =>
+          other.track === clip.track &&
+          takesTransition(other) &&
+          (edge === "in"
+            ? clipEnd(other) === clip.start
+            : other.start === clipEnd(clip)),
+      );
+    return [
+      ...(meets("in") ? [] : [{ clip, edge: "in" as const, at: clip.start }]),
+      ...(meets("out")
+        ? []
+        : [{ clip, edge: "out" as const, at: clipEnd(clip) }]),
+    ];
+  });
+  return (
+    edges.toSorted(
+      (a, b) => Math.abs(a.at - target.frame) - Math.abs(b.at - target.frame),
+    )[0] ?? null
+  );
+}
+
+/** A one-second picture fade at an open edge, and with `sound` the short fade Shift+T gives it. */
+function fadeEdge(
+  timeline: Timeline,
+  { clip, edge, at }: OpenEdge,
+  sound: boolean,
+): { commands: CommandInput[]; note: string | null } {
+  const second = toFrames(1, timeline.fps);
+  const length = Math.min(second, pictureFadeRoom(clip, edge));
+  if (length < 1)
+    throw new TimelineError(
+      "out_of_bounds",
+      `No fade fits at this edge beside the one at the clip's other end.`,
+      undefined,
+      undefined,
+      undefined,
+      [clip.id],
+    );
+  const field = edge === "in" ? "fadeIn" : "fadeOut";
+  const locked = new Set(
+    timeline.tracks.flatMap((track) => (track.locked ? [track.index] : [])),
+  );
+  const heard = sound
+    ? timeline.clips.filter(
+        (other) =>
+          (other.id === clip.id || (clip.link && other.link === clip.link)) &&
+          other.hasAudio &&
+          !locked.has(other.track) &&
+          !other[field] &&
+          !(edge === "in" ? other.transitionIn : other.transitionOut) &&
+          (edge === "in" ? other.start : clipEnd(other)) === at &&
+          !timeline.clips.some(
+            (next) =>
+              next.track === other.track &&
+              (edge === "in" ? clipEnd(next) : next.start) === at,
+          ),
+      )
+    : [];
+  return {
+    commands: [
+      {
+        type: "setClip",
+        clipId: clip.id,
+        [edge === "in" ? "pictureFadeIn" : "pictureFadeOut"]: length,
+      },
+      ...heard.map((other): CommandInput => ({
+        type: "setClip",
+        clipId: other.id,
+        [field]: Math.min(SOUND_FADES[edge], other.duration),
+      })),
+    ],
+    note:
+      length < second
+        ? `Shortened to ${length} ${length === 1 ? "frame" : "frames"}: that is all the clip has beside its other edge.`
+        : null,
+  };
+}
+
 /**
  * Ctrl+T, Alt+T and Shift+T: a one-second cross dissolve, centred on the cut nearest the playhead
  * between two clips on unlocked auto-select tracks, or touching the selected clips when there are
- * some. Where picture cuts share that frame, the one on show takes it. Ctrl+T takes a picture cut first and its linked sound with it; Alt+T only picture, Shift+T
+ * some. A selected picture's edge that meets no clip fades instead when it is nearer. Where picture cuts share that frame, the one on show takes it. Ctrl+T takes a picture cut first and its linked sound with it; Alt+T only picture, Shift+T
  * only sound, as a 2-frame crossfade. Multiple selected clips take every cut between them, and
  * selected sound fades in and out where it touches nothing. Where the media runs short it takes the longest that fits and says so.
  */
@@ -775,6 +880,14 @@ export function addTransition(
       Number(b.video) - Number(a.video) ||
       a.to.track - b.to.track,
   );
+  const open = scope === "audio" ? null : openEdge(timeline, target);
+  if (
+    open &&
+    (!nearest ||
+      Math.abs(open.at - target.frame) <
+        Math.abs(nearest.to.start - target.frame))
+  )
+    return fadeEdge(timeline, open, scope === "both");
   const sharing = others.filter(
     ({ to, video }) => video && to.start === nearest?.to.start,
   );

@@ -1,12 +1,17 @@
 import { clipFades } from "../../../shared/timeline/mix";
 import type { Clip, Fps } from "../../../shared/timeline/schema";
+import { pictureFadeRoom } from "../../../shared/timeline/transition";
 import { editTimeline } from "../timeline";
 import { Row } from "./TitleSection";
 import { FieldRow, ValueCell } from "./ValueField";
 
-const edges = [
+const SOUND_EDGES = [
   { field: "fadeIn", transition: "transitionIn", axis: "In" },
   { field: "fadeOut", transition: "transitionOut", axis: "Out" },
+] as const;
+const PICTURE_EDGES = [
+  { field: "pictureFadeIn", transition: "transitionIn", axis: "In" },
+  { field: "pictureFadeOut", transition: "transitionOut", axis: "Out" },
 ] as const;
 
 /** The value every item shares, or null when they differ. */
@@ -14,7 +19,7 @@ const shared = <Value,>(values: readonly Value[]) =>
   values.every((value) => value === values[0]) ? values[0]! : null;
 
 function transitionHint(clips: readonly Clip[]) {
-  const [starts, ends] = edges.map(({ transition }) =>
+  const [starts, ends] = SOUND_EDGES.map(({ transition }) =>
     clips.filter((clip) => clip[transition]),
   );
   if (!starts!.length && !ends!.length) return null;
@@ -23,23 +28,27 @@ function transitionHint(clips: readonly Clip[]) {
   return `The transition sets Fade ${starts!.length ? "in" : "out"}.`;
 }
 
-/** Fades for one clip or a selection. An edge under a transition shows its length and stays put. */
+/** Sound or picture fades for one clip or a selection. An edge under a transition shows its length and stays put. */
 export function FadeRow({
   projectId,
   clips,
   fps,
+  picture = false,
   disabled,
 }: {
   projectId: string;
   clips: readonly Clip[];
   fps: Fps;
+  picture?: boolean;
   disabled?: boolean;
 }) {
+  const edges = picture ? PICTURE_EDGES : SOUND_EDGES;
+  const [fieldIn, fieldOut] = edges.map(({ field }) => field);
   const free = edges.map(({ transition }) =>
     clips.filter((clip) => !clip[transition]),
   );
   const [only] = clips.length === 1 ? clips : [];
-  const effective = only && clipFades(only);
+  const effective = only && { ...only, ...clipFades(only) };
   const hint = transitionHint(clips);
   return (
     <FieldRow
@@ -52,8 +61,8 @@ export function FadeRow({
             .map((clip) => ({
               type: "setClip",
               clipId: clip.id,
-              ...(!clip.transitionIn && { fadeIn: 0 }),
-              ...(!clip.transitionOut && { fadeOut: 0 }),
+              ...(!clip.transitionIn && { [fieldIn!]: 0 }),
+              ...(!clip.transitionOut && { [fieldOut!]: 0 }),
             })),
         )
       }
@@ -62,14 +71,14 @@ export function FadeRow({
         const editable = free[index]!;
         const value = shared(
           editable.length
-            ? editable.map((clip) => clip[field])
+            ? editable.map((clip) => clip[field] ?? 0)
             : clips.map((clip) => clip[transition]!.duration),
         );
         return (
           <ValueCell
             key={field}
             axis={axis}
-            label={`Fade ${axis.toLowerCase()}`}
+            label={`${picture ? "Picture fade" : "Fade"} ${axis.toLowerCase()}`}
             value={value}
             initial={0}
             mixed={value === null}
@@ -78,7 +87,7 @@ export function FadeRow({
             disabled={disabled || !editable.length}
             hint={
               only && !only[transition] && effective![field] !== only[field]
-                ? `${axis} plays as ${Math.round(effective![field])} f (scaled to fit)`
+                ? `${axis} plays as ${Math.round(effective![field] ?? 0)} f (scaled to fit)`
                 : undefined
             }
             onCommit={(next) => {
@@ -93,12 +102,17 @@ export function FadeRow({
                       (clip) =>
                         ids.has(clip.id) &&
                         !clip[transition] &&
-                        clip[field] !== next,
+                        (clip[field] ?? 0) !== next,
                     )
                     .map((clip) => ({
                       type: "setClip",
                       clipId: clip.id,
-                      [field]: next,
+                      [field]: picture
+                        ? Math.min(
+                            next,
+                            pictureFadeRoom(clip, axis === "In" ? "in" : "out"),
+                          )
+                        : next,
                     })),
               );
             }}
