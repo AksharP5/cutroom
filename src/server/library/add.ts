@@ -81,8 +81,8 @@ const markup = (snippet: string) =>
 /**
  * A composition at the timeline's size around a fragment component: its markup, styles and
  * script as written, its variables declared on the root, and its own timeline built from the
- * recipe its author wrote for hosts. Like the rest of the item, the recipe runs only in the
- * preview's sandbox and the renderer.
+ * recipe its author wrote for hosts, from the start when it would begin after the clip ends.
+ * Like the rest of the item, the recipe runs only in the preview's sandbox and the renderer.
  */
 export function componentHost(
   item: Pick<RegistryItem, "name" | "variables">,
@@ -124,6 +124,8 @@ ${snippet}
           var startTime = 0;
           var endTime = ${COMPONENT_SECONDS};
 ${recipe}
+          var first = tl.getChildren(false)[0];
+          if (first && first.startTime() >= endTime) tl.shiftChildren(-first.startTime());
           window.__timelines = window.__timelines || {};
           window.__timelines["${item.name}"] = tl;
         })();
