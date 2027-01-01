@@ -927,6 +927,7 @@ function installPreviewBridge(
     "scale",
     "rotate",
     "clip-path",
+    "filter",
     "opacity",
   ] as const;
   const keyframeOriginals = new Map<
