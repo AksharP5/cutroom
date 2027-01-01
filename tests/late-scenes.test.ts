@@ -9,7 +9,7 @@ import { captureFixture, frameColor } from "./frame-capture-fixture";
 async function colorOfLateScene(
   id: string,
   scene: string,
-  { cutFromAnEarlierCopy = false } = {},
+  { cutFromAnEarlierCopy = false, cutAtItsEnd = false } = {},
 ) {
   const fixture = await captureFixture();
   try {
@@ -25,9 +25,10 @@ async function colorOfLateScene(
     );
     await writeFile(
       join(fixture.project.path, "index.html"),
-      `<!doctype html><html><head><script src="gsap.min.js"></script><style>html,body{margin:0;background:#00f}</style></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="2">
+      `<!doctype html><html><head><script src="gsap.min.js"></script><style>html,body{margin:0;background:#00f}</style></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="${cutAtItsEnd ? 3 : 2}">
         ${cutFromAnEarlierCopy ? `<div id="early" class="clip" data-composition-id="${id}" data-composition-src="scene.html" data-start="0" data-duration="1" data-track-index="0"></div>` : ""}
         <div id="late" class="clip" data-composition-id="${id}" data-composition-src="scene.html" data-start="1" data-duration="1" data-track-index="0"${cutFromAnEarlierCopy ? ' data-playback-start="0.3"' : ""}></div>
+        ${cutAtItsEnd ? `<div id="rest" class="clip" data-composition-id="${id}" data-composition-src="scene.html" data-start="2" data-duration="1" data-track-index="0" data-playback-start="1"></div>` : ""}
       </main></body></html>`,
     );
     const frame = await fetch(
@@ -100,6 +101,63 @@ test.skipIf(!browserExecutable())(
         document.querySelector(".panel").replaceWith(svg);
         window.__timelines["drawn"] = gsap.timeline({ paused: true }).from(svg, { opacity: 0, duration: 0.1 }).to({}, { duration: 1 });`,
         { cutFromAnEarlierCopy: true },
+      ),
+    ).toBe("green");
+  },
+  90_000,
+);
+
+const fitsItsClip = (outro: number, length: string) => `
+  const host = document.querySelector(".panel").closest("[data-composition-id]");
+  const length = Number(host.${length});
+  window.__timelines["fitted"] = gsap.timeline({ paused: true }).set(".panel", { backgroundColor: "lime" }, 0).set(".panel", { backgroundColor: "blue" }, Math.max(0.01, length - ${outro})).to({}, { duration: 2 }, 0);`;
+
+test.skipIf(!browserExecutable())(
+  "the second half of a cut scene that fits its clip ends when the whole scene would",
+  async () => {
+    expect(
+      await colorOfLateScene(
+        "fitted",
+        fitsItsClip(0.4, 'getAttribute("data-duration")'),
+        {
+          cutFromAnEarlierCopy: true,
+        },
+      ),
+    ).toBe("green");
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable())(
+  "the first half of a cut scene that fits its clip plays as it did before the cut",
+  async () => {
+    expect(
+      await colorOfLateScene("fitted", fitsItsClip(1.2, "dataset.duration"), {
+        cutAtItsEnd: true,
+      }),
+    ).toBe("green");
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable())(
+  "the clips in a scene waiting for its turn keep the layout its script measures",
+  async () => {
+    expect(
+      await colorOfLateScene(
+        "measured",
+        `const panel = document.querySelector(".panel");
+        const clip = document.createElement("div");
+        clip.className = "clip";
+        clip.dataset.start = "0";
+        clip.dataset.duration = "1";
+        panel.replaceWith(clip);
+        clip.append(panel);
+        window.__timelines["measured"] = gsap.timeline({ paused: true }).to({}, { duration: 1 });
+        panel.style.backgroundColor = "lime";
+        new MutationObserver(() => {
+          if (panel.offsetHeight !== 160) panel.style.backgroundColor = "blue";
+        }).observe(clip, { attributes: true });`,
       ),
     ).toBe("green");
   },

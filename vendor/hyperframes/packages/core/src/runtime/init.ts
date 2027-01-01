@@ -4,7 +4,7 @@
 // media its footage pipeline parked without a seek waiting for it, wait for segmented video without seeking, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window, and leave a clip where the pending seek put it. Play, Pause and paused seeks visit the clips near the
-// playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden. Scenes keep the SVG parts their scripts draw apart.
+// playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden, and so do the clips in it. Scenes keep the SVG parts their scripts draw apart.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
@@ -3349,6 +3349,20 @@ export function initSandboxRuntimeModular(): void {
     return true;
   };
 
+  // A scene off screen may still be building, and reads its own layout: its clips keep the one it starts with.
+  const shownWhenItsSceneStarts = (
+    node: Element,
+    time: number,
+    visibleAt: ReturnType<typeof timedVisibilityAt>,
+    rootComp: HTMLElement | null,
+  ) => {
+    let scene: Element | null = node;
+    while (scene && scene.parentElement !== rootComp) scene = scene.parentElement;
+    if (!scene || scene === node || !scene.hasAttribute("data-start") || visibleAt(scene, time))
+      return false;
+    return clipChainVisibleAt(node, resolveStartForElement(scene), visibleAt, rootComp);
+  };
+
   // A parked scene's clips stay on the timeline, read from its markup.
   const timelinePayloadParams = () => ({
     canonicalFps: state.canonicalFps,
@@ -4293,7 +4307,7 @@ export function initSandboxRuntimeModular(): void {
       if (isVideoElement(rawNode) || isImageElement(rawNode)) {
         colorGradingRuntime?.setSourceVisibility(rawNode, isVisibleNow);
       }
-      if (isVisibleNow) {
+      if (isVisibleNow || shownWhenItsSceneStarts(rawNode, currentTime, visibleAt, rootComp)) {
         restoreDisplay(rawNode);
       } else if (isTimedClipLeaf(rawNode)) {
         hiddenLeaves.push(rawNode);
