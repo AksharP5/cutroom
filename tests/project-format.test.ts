@@ -425,7 +425,7 @@ test.each([
   [62 / 60, 62 / 60],
   [63 / 60, 1.04],
 ])(
-  "the end snaps inward from %f seconds with %f seconds of media",
+  "the end at %f seconds with %f seconds of media keeps its last picture",
   (end, length) => {
     const lengths = new Map([["take.mp4", length]]);
     const html = `<main data-composition-id="main" data-fps="60"><video id="take" src="take.mp4" data-start="0" data-duration="${end.toFixed(6)}"></video></main>`;
@@ -442,10 +442,10 @@ test.each([
     });
     expect(timeline.clips[0]).toMatchObject({
       start: 0,
-      duration: 24,
+      duration: 25,
       mediaStart: 0,
     });
-    expect(preview.maxShiftMs).toBeCloseTo((end - 1) * 1000);
+    expect(preview.maxShiftMs).toBeCloseTo(Math.abs(25 / 24 - end) * 1000);
   },
 );
 
@@ -507,6 +507,150 @@ test("a final partial audio frame extends the export but never plays over the ne
   ]);
   expect(timeline.duration).toBe(99);
 });
+
+const convert = (
+  body: string,
+  from: number,
+  to: Fps,
+  media: Record<string, number>,
+) => {
+  const lengths = new Map(Object.entries(media));
+  const settings = emptyTimelineSettings();
+  const parsed = parseComposition(
+    `<main data-composition-id="main" data-fps="${from}">${body}</main>`,
+    settings,
+    { mediaLengths: lengths },
+  );
+  const { timeline } = planFormat(parsed, settings, lengths, {
+    ...size,
+    fps: to,
+  });
+  return (id: string) => timeline.clips.find((clip) => clip.id === id)!;
+};
+
+test.each([
+  [30, 24],
+  [60, 24],
+  [24, 30],
+  [25, 30],
+  [30, 25],
+])(
+  "whole recordings laid end to end at %i fps still touch at %i",
+  (from, to) => {
+    const time = (frame: number) => (frame / from).toFixed(6);
+    for (let cut = from; cut < 2 * from; cut++) {
+      const length = cut / from;
+      const clip = convert(
+        `<video id="first" muted src="first.mp4" data-start="0" data-duration="${time(cut)}"></video>
+        <video id="next" muted src="next.mp4" data-link="next" data-start="${time(cut)}" data-duration="1"></video>
+        <audio id="sound" src="next.mp4" data-link="next" data-track-index="1" data-start="${time(cut)}" data-duration="1"></audio>`,
+        from,
+        rate(to),
+        { "first.mp4": length, "next.mp4": 1 },
+      );
+      const next = clip("next");
+      expect(clip("first").duration).toBe(next.start);
+      expect(Math.abs(next.start / to - length)).toBeLessThanOrEqual(
+        0.5 / to + 1e-9,
+      );
+      expect(next.mediaStart).toBeLessThan(0.5 / to + 1e-6);
+      expect([clip("sound").start, clip("sound").mediaStart]).toEqual([
+        next.start,
+        next.mediaStart,
+      ]);
+    }
+  },
+);
+
+test("a rate change moves every razored and linked piece of a take by the same amount", () => {
+  const time = (frame: number) => (frame / 30).toFixed(6);
+  const piece = (id: string, start: number, source: number, end: number) =>
+    `<video id="${id}" muted src="take.mp4" data-link="${id}" data-start="${time(start)}" data-duration="${time(end - start)}" data-media-start="${time(source)}"></video>
+    <audio id="${id}-sound" src="take.mp4" data-link="${id}" data-track-index="1" data-start="${time(start)}" data-duration="${time(end - start)}" data-media-start="${time(source)}"></audio>`;
+  const clip = convert(
+    `${piece("head", 4, 0, 33)}${piece("tail", 33, 29, 60)}${piece("other", 60, 90, 90)}`,
+    30,
+    rate(24),
+    { "take.mp4": 10 },
+  );
+  const line = (id: string) => clip(id).mediaStart! - clip(id).start / 24;
+  expect(clip("head")).toMatchObject({ start: 3, mediaStart: 0 });
+  for (const id of ["head-sound", "tail", "tail-sound"])
+    expect(line(id)).toBeCloseTo(line("head"), 5);
+  expect(line("other")).toBeCloseTo(1, 5);
+});
+
+test("a click keeps its first and last sample wherever it starts", () => {
+  for (let frame = 0; frame < 10; frame++) {
+    const clip = convert(
+      `<audio id="click" src="click.wav" data-start="${(frame / 30).toFixed(6)}" data-duration="0.033333"></audio>`,
+      30,
+      rate(24),
+      { "click.wav": 0.005 },
+    );
+    expect(clip("click")).toMatchObject({
+      start: Math.round(frame * 0.8),
+      duration: 1,
+    });
+    expect(clip("click").mediaStart).toBe(0);
+  }
+});
+
+test.each(["center", "start", "end"] as const)(
+  "a %s dissolve of any length fits a slower rate on both sides of its cut",
+  async (alignment) => {
+    const fixture = await projectFixture();
+    fixture.app.route(
+      "/api/cutroom",
+      createTimelineRoutes(fixture.store, fixture.review),
+    );
+    try {
+      const project = await fixture.store.create({ name: "Dissolves" });
+      const index = join(project.path, "index.html");
+      const path = `/projects/${project.id}`;
+      for (const cut of [60, 61, 62, 63, 64])
+        for (const length of [1, 2, 3, 5, 8]) {
+          await writeFile(
+            index,
+            `<main data-composition-id="main" data-fps="60"><img id="left" src="left.png" data-start="0" data-duration="${(cut / 60).toFixed(6)}"><img id="right" src="right.png" data-start="${(cut / 60).toFixed(6)}" data-duration="2"></main>`,
+          );
+          const commit = async (command: Record<string, unknown>) => {
+            const view = TimelineViewSchema.parse(
+              await (await fixture.request(`${path}/timeline`)).json(),
+            );
+            const response = await fixture.request(`${path}/commands`, "POST", {
+              expectedRevision: view.revision,
+              commands: [command],
+            });
+            const body = await response.json();
+            expect(response.status, JSON.stringify(body)).toBe(200);
+            return TimelineViewSchema.parse(body);
+          };
+          await commit({
+            type: "setTransition",
+            from: "left",
+            to: "right",
+            transition: { duration: length, alignment },
+          });
+          const { timeline } = await commit({
+            type: "setFormat",
+            fps: rate(24),
+            ...size,
+          });
+          const [left, right] = timeline.clips;
+          expect(right!.start).toBe(Math.round(cut * 0.4));
+          expect(left!.duration).toBe(right!.start);
+          expect(left!.transitionOut).toEqual(right!.transitionIn);
+          expect(left!.transitionOut?.alignment).toBe(alignment);
+          expect(
+            Math.abs(left!.transitionOut!.duration - length * 0.4),
+          ).toBeLessThan(2);
+        }
+    } finally {
+      await fixture.close();
+    }
+  },
+);
 
 test("preview measures timing controls and keeps a one-frame fade", async () => {
   const fixture = await projectFixture();

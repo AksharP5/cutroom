@@ -1,7 +1,11 @@
 import { sameRate } from "../../shared/projectFormat";
 import type { ProjectFormat } from "../../shared/projectFormat";
 import { clipEnd, normalizeTimeline } from "../../shared/timeline/apply";
-import { resolveClip, sourceAtEdge } from "../../shared/timeline/clipTiming";
+import {
+  readClipSource,
+  resolveClip,
+  sourceAtEdge,
+} from "../../shared/timeline/clipTiming";
 import { TimelineError } from "../../shared/timeline/errors";
 import { clipName } from "../../shared/timeline/labels";
 import {
@@ -18,21 +22,69 @@ import {
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
 import { shownRegion } from "../../shared/timeline/region";
-import {
-  ClipSchema,
-  isAudioKind,
-  TransitionSchema,
-} from "../../shared/timeline/schema";
+import { ClipSchema, isAudioKind } from "../../shared/timeline/schema";
 import type {
+  Clip,
   TimelineSettings,
   Transition,
 } from "../../shared/timeline/schema";
 import { framesAfter, framesBefore } from "../../shared/timeline/transition";
-import { versionsAtEdge } from "../../shared/timeline/versions";
+import {
+  mediaVersions,
+  versionsAtEdge,
+  versionStart,
+} from "../../shared/timeline/versions";
 import { formatWindows } from "./composition";
 import { mapRegionTiming } from "./regions";
 import type { ParsedComposition } from "./composition";
 import { elementClip } from "../../shared/timeline/element";
+
+const SHORT_SOUND_SECONDS = 1;
+
+/** Whole microseconds from `to` until `time`, rounded up so a source never starts before its first sample. */
+const microsAfter = (time: ExactTime, to: ExactTime) => {
+  const { n, d } = subtract(time, to);
+  const count = n * 1_000_000n;
+  return count > 0n ? (count + d - 1n) / d : count / d;
+};
+
+/** Linked clips, and pieces of one take that play on through a cut, move their source together. */
+function sharedLeads(
+  placements: readonly {
+    clip: Clip;
+    sourceStart: ExactTime | false;
+    lead: bigint;
+  }[],
+) {
+  const groups = placements.map((_, index) => index);
+  const root = (index: number): number =>
+    groups[index] === index ? index : (groups[index] = root(groups[index]!));
+  const links = new Map<string, number>();
+  const takes = new Map<string, { index: number; starts: number }[]>();
+  placements.forEach(({ clip, sourceStart }, index) => {
+    if (!sourceStart) return;
+    if (clip.link) {
+      const linked = links.get(clip.link);
+      if (linked === undefined) links.set(clip.link, index);
+      else groups[root(index)] = root(linked);
+    }
+    const key = JSON.stringify([clip.src, readClipSource(clip).curve]);
+    const starts = secondsOf(sourceStart);
+    const pieces = takes.get(key);
+    const same = pieces?.find(
+      (piece) => Math.abs(piece.starts - starts) < 1e-4,
+    );
+    if (same) groups[root(index)] = root(same.index);
+    else if (pieces) pieces.push({ index, starts });
+    else takes.set(key, [{ index, starts }]);
+  });
+  const leads = new Map<number, bigint>();
+  placements.forEach(({ lead }, index) => {
+    const group = root(index);
+    if (lead > (leads.get(group) ?? 0n)) leads.set(group, lead);
+  });
+  return placements.map((_, index) => leads.get(root(index)) ?? 0n);
+}
 
 export function planFormat(
   parsed: ParsedComposition,
@@ -83,27 +135,21 @@ export function planFormat(
     transition: Transition | null,
     cut: ExactTime,
     snappedCut: number,
-    name: string,
   ) {
     if (!transition) return null;
     const oldStart = subtract(cut, frames(framesBefore(transition), oldRate));
     const oldEnd = add(cut, frames(framesAfter(transition), oldRate));
-    const before = snappedCut - measure(oldStart, snap(oldStart));
-    const after = measure(oldEnd, snap(oldEnd)) - snappedCut;
-    const result = TransitionSchema.safeParse({
-      ...transition,
-      duration: before + after,
-    });
-    if (
-      !result.success ||
-      framesBefore(result.data) !== before ||
-      framesAfter(result.data) !== after
-    )
-      throw new TimelineError(
-        "unsupported",
-        `The transition on ${name} cannot fit the new frame grid.`,
-      );
-    return result.data;
+    const before = snappedCut - snap(oldStart);
+    const after = snap(oldEnd) - snappedCut;
+    // A centred transition splits evenly, so the shorter side sets its length.
+    const duration =
+      transition.alignment === "center"
+        ? Math.min(2 * before + 1, 2 * after)
+        : before + after;
+    const result = { ...transition, duration: Math.max(1, duration) };
+    measure(oldStart, snappedCut - framesBefore(result));
+    measure(oldEnd, snappedCut + framesAfter(result));
+    return result;
   }
 
   const placements = before.clips.map((clip) => {
@@ -118,17 +164,42 @@ export function planFormat(
       oldRate,
     );
     const oldStart = add(window.start, handle);
-    let start = snap(oldStart);
+    const start = snap(oldStart);
+    const transitionIn = retimeTransition(clip.transitionIn, oldStart, start);
+    const first = start - (transitionIn ? framesBefore(transitionIn) : 0);
     const piece = clip.mediaStart !== null && resolveClip(clip, oldRate, true);
-    const sourceStart = piece && positionAtSource(piece, micros(-1));
-    if (sourceStart && subtract(frames(start, fps), sourceStart).n < 0n)
-      start++;
-    return { clip, window, piece, oldStart, start };
+    const sourceStart = piece && positionAtSource(piece, micros(0));
+    const takeStarts = ((mediaVersions(clip.kind) && clip.versions) || []).map(
+      (version) =>
+        positionAtSource(
+          resolveClip(
+            { ...clip, mediaStart: versionStart(version, oldRate) },
+            oldRate,
+            true,
+          ),
+          micros(0),
+        ),
+    );
+    const lead = [...(sourceStart ? [sourceStart] : []), ...takeStarts]
+      .map((time) => microsAfter(time, frames(first, fps)))
+      .reduce((most, needed) => (needed > most ? needed : most), 0n);
+    return {
+      clip,
+      window,
+      piece,
+      sourceStart,
+      oldStart,
+      start,
+      transitionIn,
+      lead,
+    };
   });
+  const leads = sharedLeads(placements);
 
   let endsWithSound = false;
   const clips = placements.map((placement, index) => {
-    const { clip, window, piece, oldStart, start } = placement;
+    const { clip, window, piece, sourceStart, oldStart, start, transitionIn } =
+      placement;
     const name = clipName(clip);
     const oldEnd = subtract(
       window.end,
@@ -148,24 +219,33 @@ export function planFormat(
     const remaining = sourceEnd
       ? firstFrame(sourceEnd, oldRate) - firstFrame(window.end, oldRate)
       : -1n;
-    const soundEnd =
-      sound && sourceEnd && remaining === 0n
-        ? Number(firstFrame(sourceEnd, fps))
-        : null;
-    const playableEnd = soundEnd === null && remaining >= 0n && sourceEnd;
-    let end = soundEnd ?? snap(oldEnd);
-    // Keep the last sample of a complete sound unless the next cut needs its frame.
-    if (soundEnd !== null) {
-      if (clipEnd(clip) === before.duration) endsWithSound = true;
-      const next = placements[index + 1];
-      if (next?.clip.track === clip.track && next.clip.start >= clipEnd(clip))
-        end = Math.min(end, next.start);
-    } else if (playableEnd && subtract(frames(end, fps), playableEnd).n > 0n) {
-      const nearest = snap(playableEnd);
-      end =
-        subtract(frames(nearest, fps), playableEnd).n > 0n
-          ? nearest - 1
-          : nearest;
+    const wholeEnd = sound && remaining === 0n;
+    // A source moves earlier when it has nothing to play at the snapped start. A short
+    // whole sound moves later instead of losing its attack.
+    const shift =
+      leads[index] ||
+      (wholeEnd &&
+      sourceStart &&
+      !clip.transitionIn &&
+      clip.mediaStart === 0 &&
+      secondsOf(frames(clip.duration, oldRate)) <= SHORT_SOUND_SECONDS
+        ? microsAfter(sourceStart, frames(start, fps))
+        : 0n);
+    const next = placements[index + 1];
+    const follower =
+      next?.clip.track === clip.track && next.clip.start >= clipEnd(clip)
+        ? next
+        : undefined;
+    let end = snap(oldEnd);
+    if (sourceEnd && remaining >= 0n) {
+      const last = Number(firstFrame(subtract(sourceEnd, micros(shift)), fps));
+      // Keep the last sample of a complete sound unless the next cut needs its frame.
+      if (wholeEnd) {
+        if (clipEnd(clip) === before.duration) endsWithSound = true;
+        end = Math.min(last, follower?.start ?? last);
+      } else if (follower?.clip.start !== clipEnd(clip)) {
+        end = Math.min(end, last);
+      }
     }
     measure(oldStart, start, true);
     measure(oldEnd, end, true);
@@ -182,9 +262,10 @@ export function planFormat(
         "unsupported",
         `Cannot preserve the referenced start on ${name}.`,
       );
+    const authoredStart = subtract(frames(clip.start, oldRate), micros(shift));
     const source = sourceAtEdge(
       clip,
-      frames(clip.start, oldRate),
+      authoredStart,
       frames(start, fps),
       oldRate,
       fps,
@@ -197,7 +278,7 @@ export function planFormat(
       measure(add(oldStart, frames(clip.fadeIn, oldRate)), start + fadeIn);
     if (fadeOut)
       measure(subtract(oldEnd, frames(clip.fadeOut, oldRate)), end - fadeOut);
-    const next = {
+    const retimed = {
       ...original,
       ...source,
       // A take without its own frame rate counts frames on the project grid.
@@ -205,7 +286,7 @@ export function planFormat(
         versions: versionsAtEdge(
           clip,
           source.mediaStart,
-          frames(clip.start, oldRate),
+          authoredStart,
           frames(start, fps),
           oldRate,
           fps,
@@ -213,15 +294,15 @@ export function planFormat(
       }),
       // The source map is stored in whole microseconds.
       mediaStart:
-        source.mediaStart !== null && source.mediaStart >= -1e-6
-          ? Math.max(0, source.mediaStart)
+        source.mediaStart !== null && Math.abs(source.mediaStart) <= 1e-6
+          ? 0
           : source.mediaStart,
       start,
       duration: end - start,
       fadeIn,
       fadeOut,
-      transitionIn: retimeTransition(clip.transitionIn, oldStart, start, name),
-      transitionOut: retimeTransition(clip.transitionOut, oldEnd, end, name),
+      transitionIn,
+      transitionOut: retimeTransition(clip.transitionOut, oldEnd, end),
       keyframes:
         keyframes &&
         Object.fromEntries(
@@ -267,15 +348,15 @@ export function planFormat(
         out: { ...title.out, frames: local(title.out.frames) },
       },
     };
-    if (region?.zoomWindow && next.region?.zoomWindow) {
+    if (region?.zoomWindow && retimed.region?.zoomWindow) {
       const { offset, duration } = region.zoomWindow;
       const origin = subtract(oldStart, frames(offset, oldRate));
       const first = snap(origin);
-      next.region.zoomWindow.offset = start - first;
-      next.region.zoomWindow.duration =
+      retimed.region.zoomWindow.offset = start - first;
+      retimed.region.zoomWindow.duration =
         snap(add(origin, frames(duration, oldRate))) - first;
     }
-    const validated = ClipSchema.safeParse(next);
+    const validated = ClipSchema.safeParse(retimed);
     if (!validated.success)
       throw new TimelineError(
         "unsupported",
@@ -289,15 +370,6 @@ export function planFormat(
       throw new TimelineError(
         "out_of_bounds",
         `${name} needs more media before its start at the new rate.`,
-      );
-    if (
-      playableEnd &&
-      subtract(frames(physical.start + physical.duration, fps), playableEnd).n >
-        0n
-    )
-      throw new TimelineError(
-        "out_of_bounds",
-        `The transition on ${name} needs more media after its end at the new rate.`,
       );
     return validated.data;
   });
