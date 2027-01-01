@@ -47,13 +47,13 @@ const attribute = (value: string) =>
 
 /**
  * What a fragment's "Timeline integration" note adds to a host's timeline: its `tl.` statements
- * and the helpers they use, each to its last line, without the note's words or a `tl` or
- * `startTime` of its own.
+ * and the helpers they use, each to its last line, without the note's words or the names the
+ * host sets itself.
  */
 export function integrationRecipe(snippet: string) {
   const note = /Timeline integration\b([\s\S]*?)-->/.exec(snippet)?.[1] ?? "";
   const starts =
-    /^\s*(?:tl\.|if \(|\w+\.forEach\(|(?:const|let|var) (?!(?:tl|startTime)\b))/;
+    /^\s*(?:tl\.|if \(|gsap\.[\w.]+\(|\w+\.forEach\(|(?:const|let|var) (?!(?:tl|startTime|endTime)\b))/;
   let open = 0;
   return note
     .split("\n")
@@ -119,6 +119,7 @@ ${snippet}
         (function () {
           var tl = gsap.timeline({ paused: true });
           var startTime = 0;
+          var endTime = ${COMPONENT_SECONDS};
 ${recipe}
           window.__timelines = window.__timelines || {};
           window.__timelines["${item.name}"] = tl;

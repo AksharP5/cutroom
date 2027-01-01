@@ -484,6 +484,9 @@ test("a host animates with every line of its note's example, and none of its wor
   STEPS.forEach(function (step) {
     tl.set(".sign", { y: step[1] }, startTime + step[0]);
   });
+  gsap.utils.toArray(".lamp").forEach(function (lamp) {
+    tl.set(lamp, { opacity: 0 }, endTime);
+  });
 -->`,
     { width: 1920, height: 1080 },
     "compositions/sign.html",
@@ -497,10 +500,14 @@ test("a host animates with every line of its note's example, and none of its wor
     fromTo: (...args: unknown[]) => calls.push(args),
     set: (...args: unknown[]) => calls.push(args),
   };
-  new Function("window", "gsap", script)({}, { timeline: () => timeline });
+  new Function("window", "gsap", script)(
+    {},
+    { timeline: () => timeline, utils: { toArray: () => ["lamp"] } },
+  );
   expect(calls).toEqual([
     [".sign", { rotation: 40 }, { rotation: 0, ease: expect.any(Function) }, 0],
     [".sign", { y: 20 }, 0.5],
+    ["lamp", { opacity: 0 }, 3],
   ]);
 });
 
