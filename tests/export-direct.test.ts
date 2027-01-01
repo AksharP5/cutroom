@@ -328,6 +328,36 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "a direct export keeps every frame when some clips last a single frame",
+  async () => {
+    const f = await cachedExports();
+    try {
+      const lengths = [1, 6, 1, 1, 6];
+      const clips = lengths.map((frames, index) => ({
+        src: "source.mp4",
+        start: lengths.slice(0, index).reduce((sum, n) => sum + n, 0),
+        frames,
+        mediaStart: (index * 6) / 30,
+      }));
+      await writeFile(
+        join(f.projectDir, "index.html"),
+        project({ num: 30, den: 1 }, clips).replace(/^<audio id="bed".*$/m, ""),
+      );
+      const picture = await decode(await f.run(f.workers("scratch"), "a.mp4"));
+      const size = WIDTH * HEIGHT * 3;
+      expect(
+        Array.from({ length: picture.length / size }, (_, frame) =>
+          frameNumber(picture.subarray(frame * size, (frame + 1) * size)),
+        ),
+      ).toEqual([0, 6, 7, 8, 9, 10, 11, 12, 18, 24, 25, 26, 27, 28, 29]);
+    } finally {
+      await f.close();
+    }
+  },
+  35_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "a repeated direct export restores its source part, and matches exports without the cache",
   async () => {
     const f = await cachedExports("Interview 100% [final]");
