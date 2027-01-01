@@ -1359,18 +1359,25 @@ export function PictureSelect({
           asked?.x === at.x && asked.y === at.y
             ? asked.hits
             : hitPicture(at.x, at.y)
-        ).then(
-          (hits) => {
-            current.hits = hits;
-            act(current);
-          },
-          // A preview replaced mid-press cannot say what was under it; leave the selection alone.
-          () => {
-            if (press.current !== current) return;
-            end(true);
-            surface.current?.blur();
-          },
-        );
+        )
+          .catch((reason) => {
+            // An edit just before the press can replace the preview. While the button is held, the
+            // new one shows the same clips, so it is asked instead.
+            if (press.current !== current || current.released) throw reason;
+            return hitPicture(at.x, at.y);
+          })
+          .then(
+            (hits) => {
+              current.hits = hits;
+              act(current);
+            },
+            // Nothing can say what was under the press; leave the selection alone.
+            () => {
+              if (press.current !== current) return;
+              end(true);
+              surface.current?.blur();
+            },
+          );
       }}
       onPointerMove={(event) => {
         const held = shaping.current;
