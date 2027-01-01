@@ -150,6 +150,8 @@ export function adjustmentCapture(
     looks: Looks;
     capture: CaptureCanvas;
     context: CaptureContext;
+    /** Holds the page's shared SVG definitions, and draws nothing. */
+    definitions: HTMLDivElement;
     bands: Band[];
     /** What follows `mark` in a band belongs back at `slot`. */
     moved: { mark: Comment; slot: Comment }[];
@@ -666,6 +668,9 @@ export function adjustmentCapture(
     const context = capture.getContext("2d") as CaptureContext | null;
     if (!context)
       throw new Error("The adjustment layer's capture canvas is unavailable.");
+    const definitions = document.createElement("div");
+    definitions.style.position = "absolute";
+    capture.append(definitions);
     const bands = [...looks.keys()].map((track): Band => {
       const group = document.createElement("div");
       group.setAttribute("drawable", "");
@@ -697,6 +702,7 @@ export function adjustmentCapture(
       looks,
       capture,
       context,
+      definitions,
       bands,
       moved: [],
       drawn: false,
@@ -789,11 +795,46 @@ export function adjustmentCapture(
     }
   };
 
+  /** What an SVG that only defines filters, masks, gradients and the like can hold. */
+  const definition =
+    "defs, filter, mask, clipPath, linearGradient, radialGradient, pattern, marker, symbol, style, title, desc, metadata";
+
+  const moveInto = (
+    { moved }: Scene,
+    parent: HTMLElement,
+    first: Element,
+    items = [first],
+  ) => {
+    const slot = document.createComment("");
+    first.before(slot);
+    const mark = document.createComment("");
+    parent.append(mark);
+    for (const item of items) move(parent, item, null);
+    moved.push({ mark, slot });
+  };
+
+  /**
+   * Brings along the SVG definitions the page keeps outside its clips. Chromium draws clips in the
+   * canvas without a filter, mask or gradient from outside it, while one inside also serves the page.
+   */
+  const shareDefinitions = (scene: Scene) => {
+    for (const svg of document.querySelectorAll("svg")) {
+      const clip = svg.closest("[data-track-index]");
+      if (
+        svg.firstElementChild &&
+        !svg.closest("canvas") &&
+        (!clip || clip.contains(scene.root)) &&
+        [...svg.children].every((child) => child.matches(definition))
+      )
+        moveInto(scene, scene.definitions, svg);
+    }
+  };
+
   /** Moves the clips under each look into the scene, and shows it. */
   function show(scene: Scene, looks: Looks) {
     delete scene.leaving;
     attach(scene, looks);
-    const { root, bands, moved } = scene;
+    const { root, bands } = scene;
     const children = [...root.children].filter(
       (node) =>
         node.hasAttribute("data-track-index") &&
@@ -811,14 +852,10 @@ export function adjustmentCapture(
           (index === last && region)
         )
           continue;
-        const slot = document.createComment("");
-        element.before(slot);
-        const mark = document.createComment("");
-        group.append(mark);
-        for (const item of companions(element)) move(group, item, null);
-        moved.push({ mark, slot });
+        moveInto(scene, group, element, companions(element));
       }
     }
+    shareDefinitions(scene);
     fitBands(scene);
     paint(scene);
     bands.at(-1)!.output.style.opacity = "";
