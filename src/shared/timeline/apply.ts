@@ -82,6 +82,7 @@ import {
 } from "./region";
 import type { Region, RegionEdit } from "./region";
 import { TimelineError } from "./errors";
+import { fitFrame } from "./fitFrame";
 import {
   clearAudioAutomation,
   closeAutomation,
@@ -2647,11 +2648,17 @@ function run(
       // A scene plays its composition from the start, as a fresh host does.
       if (input.kind === "composition") {
         onCreate(id, { insert: input });
+        const size = batch.mediaSizes?.get(input.src);
         return {
           ...timeline,
           clips: [
             ...next,
-            placed({ kind: "composition", mediaStart: 0, src: input.src }),
+            placed({
+              kind: "composition",
+              mediaStart: 0,
+              src: input.src,
+              ...(size && batch.frameSize && fitFrame(size, batch.frameSize)),
+            }),
           ],
         };
       }
