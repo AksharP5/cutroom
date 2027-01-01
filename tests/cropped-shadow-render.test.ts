@@ -55,9 +55,28 @@ const edit = (html: string, commands: CommandInput[]) => {
   return { html: patchComposition(parsed, timeline, origins), timeline };
 };
 
-test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "an export keeps the shadow of a cropped clip along the crop, through a dip and an eased crop",
-  async () => {
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg")).each([
+  ["an MP4", "mp4", []],
+  [
+    "a MOV, under an adjustment layer's grade,",
+    "mov",
+    [
+      {
+        type: "insert",
+        track: 2,
+        at: 0,
+        clip: { id: "look", kind: "adjustment", duration: 60 },
+      },
+      {
+        type: "setClip",
+        clipId: "look",
+        grade: { adjust: { exposure: 0.01 } },
+      },
+    ],
+  ],
+] satisfies [string, string, CommandInput[]][])(
+  "%s keeps the shadow of a cropped clip along the crop, through a dip and an eased crop",
+  async (_, format, layers) => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-cropped-shadow-"));
     const store = await createProjectStore({ dataDir: root });
     const api = createHyperframesApi(store, createReviewService(store));
@@ -109,6 +128,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           to,
           transition: { kind: "dip", duration: 20 },
         },
+        ...layers,
       ]);
       await writeFile(join(project.path, "index.html"), html);
 
@@ -121,7 +141,8 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
               range: { start: 0, end: 60 },
               quality: "high",
               directory: project.path,
-              filename: "shadows.mp4",
+              format,
+              filename: `shadows.${format}`,
             }),
           })
         ).json(),
@@ -129,7 +150,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
       const progress = await app.request(`/api/render/${jobId}/progress`);
       expect(await progress.text()).toContain('"status":"complete"');
       const video = await run([
-        ...`ffmpeg -v error -i ${join(project.path, "shadows.mp4")}`.split(" "),
+        ...`ffmpeg -v error -i ${join(project.path, `shadows.${format}`)}`.split(
+          " ",
+        ),
         ..."-f rawvideo -pix_fmt rgb24 pipe:1".split(" "),
       ]);
       const at = (frame: number, x: number, y: number) => {
