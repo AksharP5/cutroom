@@ -245,6 +245,9 @@ async function renderCutout(options: {
     options.ffprobe,
     await projectPath(options.project, stored.file),
   );
+  // Both streams count whole frames: in the source's own time units a picture can land just before
+  // its matte and take the one before it.
+  const counted = `settb=1/(${rate}),setpts=N`;
   const child = Bun.spawn(
     tied([
       ...[ffmpeg, "-v", "error", "-nostdin", "-y", ...localMediaInputOptions],
@@ -265,8 +268,8 @@ async function renderCutout(options: {
       ...["-r", String(rate), "-i", "pipe:0"],
       "-filter_complex",
       [
-        `[0:v]${options.variable ? `fps=${rate},` : ""}setpts=N/(${rate})/TB,${colourFilter}[c]`,
-        `[1:v]setpts=N/(${rate})/TB,${refineFilter(options.background, width, height)}[m]`,
+        `[0:v]${options.variable ? `fps=${rate},` : ""}${counted},${colourFilter}[c]`,
+        `[1:v]${counted},${refineFilter(options.background, width, height)}[m]`,
         "[c][m]alphamerge,format=yuva444p10le[o]",
       ].join(";"),
       ...["-map", "[o]", "-frames:v", String(frames), "-r", String(rate)],

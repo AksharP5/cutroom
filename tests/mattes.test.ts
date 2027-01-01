@@ -722,15 +722,15 @@ test("an unknown end in a timing reference chain cannot rule out a cutout", () =
   expect(mattedVideos(fixedLength, range)).toEqual([]);
 });
 
-test.skipIf(!tools)(
-  "a marked export's relatively timed cutout carries each source frame's own matte as alpha, and the clip points at it",
-  async () => {
+// MKV stores times in whole milliseconds, so its frames at 30 fps are not evenly spaced.
+test.skipIf(!tools).each(["talk.mp4", "talk.mkv"])(
+  "a marked export's relatively timed cutout carries each source frame's own matte as alpha, and the clip points at it (%s)",
+  async (file) => {
     const { project, model, modelFile } = await setup();
-    await alternating(join(project.path, "talk.mp4"));
+    await alternating(join(project.path, file));
     const service = createMatteService({ model, segmenter, modelFile });
     cleanup.push(() => service.close());
-    const html =
-      '<main data-composition-id="main"><div id="intro" data-start="0" data-duration="2"></div><video id="v" muted src="talk.mp4" data-start="intro" data-duration="0.5" data-media-start="1.2" data-track-index="0" data-cutroom-matte="shrink:0;soften:0"></video></main>';
+    const html = `<main data-composition-id="main"><div id="intro" data-start="0" data-duration="2"></div><video id="v" muted src="${file}" data-start="intro" data-duration="0.5" data-media-start="1.2" data-track-index="0" data-cutroom-matte="shrink:0;soften:0"></video></main>`;
     const prepared = await prepareMatteExport({
       project,
       composition: "index.html",
