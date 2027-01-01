@@ -681,7 +681,7 @@ export function adjustmentCapture(
       // through a filter. Chromium drops a page's own filters here.
       for (const layer of layers) {
         const filter = getComputedStyle(layer).backdropFilter.replace(
-          / url\(.*/,
+          / url\("[^"]*"\)/,
           "",
         );
         // A highlight's backing would put a dark edge round a soft picture that lies over others.
