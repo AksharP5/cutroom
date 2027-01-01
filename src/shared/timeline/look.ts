@@ -29,6 +29,8 @@ export const canBecomeLook = (timeline: Timeline, clip: Clip) =>
   !clip.keyframes &&
   !clip.fadeIn &&
   !clip.fadeOut &&
+  !clip.pictureFadeIn &&
+  !clip.pictureFadeOut &&
   !clip.transitionIn &&
   !clip.transitionOut &&
   clip.enabled &&

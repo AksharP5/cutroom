@@ -108,19 +108,36 @@ export function readTransitions(
   return { in: read("in"), out: read("out") };
 }
 
-/** Every transition attribute of one edge; null removes one. */
+/**
+ * A clip's picture fades from its element: a dissolve that names no alignment, since no cut
+ * holds it. The stylesheet draws it over whatever lies beneath.
+ */
+export function readPictureFades(attrs: Attributes, fps: Fps) {
+  const read = (edge: Edge) => {
+    const seconds = attrs[name(edge, "-duration")];
+    return attrs[name(edge)] === "dissolve" &&
+      attrs[name(edge, "-align")] === undefined &&
+      attrs[name(edge, "-under")] === undefined &&
+      seconds !== undefined &&
+      /^\d+(?:\.\d+)?$/.test(seconds)
+      ? toFrames(Number(seconds), fps)
+      : 0;
+  };
+  return { in: read("in"), out: read("out") };
+}
+
+/** Every transition attribute of one edge, for its transition or else its picture fade; null removes one. */
 export function transitionAttributes(
   edge: Edge,
   transition: Transition | null,
   under: boolean,
   fps: Fps,
+  pictureFade = 0,
 ): [string, string | null][] {
+  const length = transition?.duration ?? pictureFade;
   return [
-    [name(edge), transition?.kind ?? null],
-    [
-      name(edge, "-duration"),
-      transition ? String(toSeconds(transition.duration, fps)) : null,
-    ],
+    [name(edge), transition?.kind ?? (pictureFade ? "dissolve" : null)],
+    [name(edge, "-duration"), length ? String(toSeconds(length, fps)) : null],
     [name(edge, "-align"), transition?.alignment ?? null],
     [
       name(edge, "-under"),

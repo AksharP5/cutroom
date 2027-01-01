@@ -146,14 +146,14 @@ import_cutroom_timeline(resolve, json.loads(${quote(
         ({ kind, track, start, end, label, percent }) =>
           `If you import the FCPXML by hand, "${label}" on ${kind === "video" ? "V" : "A"}${track} at ${formatTimecode(start, fps)} plays at 100%. Set Change Clip Speed to ${percent}% with Ripple Timeline off. Leave Stretch Keyframes to Fit off. Keep the source in-point and trim or extend the end to ${formatTimecode(end, fps)}.`,
       ),
-      ...fades.map(({ track, start, label, fadeIn, fadeOut }) => {
+      ...fades.map(({ kind, track, start, label, fadeIn, fadeOut }) => {
         const lengths = [
           ...(fadeIn ? [`a ${Number(fadeIn.toFixed(2))}-frame fade-in`] : []),
           ...(fadeOut
             ? [`a ${Number(fadeOut.toFixed(2))}-frame fade-out`]
             : []),
         ];
-        return `If you import the FCPXML by hand, use the audio fade handles in Resolve to add ${lengths.join(" and ")} to "${label}" on A${track} at ${formatTimecode(start, fps)}.`;
+        return `If you import the FCPXML by hand, use the ${kind} fade handles in Resolve to add ${lengths.join(" and ")} to "${label}" on ${kind === "video" ? "V" : "A"}${track} at ${formatTimecode(start, fps)}.`;
       }),
       ...importPlan.transitions.map(
         ({ kind, track, end, name, duration, alignment }) =>

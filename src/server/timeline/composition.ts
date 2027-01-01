@@ -44,6 +44,7 @@ import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import { readFadeSeconds } from "@hyperframes/core/audio-fade";
 import { HF_AUDIO_CARVE_ATTR } from "@hyperframes/core/audio-carve";
 import {
+  fitPictureFades,
   framesAfter,
   framesBefore,
   takesTransition,
@@ -51,6 +52,7 @@ import {
 import { elementClip } from "../../shared/timeline/element";
 import {
   isCrossfadeAutomation,
+  readPictureFades,
   readTransitions,
   TRANSITION_STYLE_ATTRIBUTE,
   transitionAttributes,
@@ -1812,6 +1814,7 @@ function projectMarkup(
     }
   >();
   const clips = rows.map(({ id, element, read, start, end, edges }): Clip => {
+    const pictureFades = readPictureFades(element.attrs, fps);
     const kind = clipKind(element);
     const title =
       kind === "element" ? readElementTitle(element, fps, fonts) : null;
@@ -2124,6 +2127,8 @@ function projectMarkup(
       fadeOut: edges.out
         ? 0
         : toFrames(readFadeSeconds(element.attrs["data-fade-out"]), fps),
+      ...(pictureFades.in && { pictureFadeIn: pictureFades.in }),
+      ...(pictureFades.out && { pictureFadeOut: pictureFades.out }),
       transitionIn: edges.in,
       transitionOut: edges.out,
       fx: parsedFx,
@@ -2158,9 +2163,11 @@ function projectMarkup(
           : null,
     };
     // The crossfade envelope is the transitions', not the clip's own automation.
-    return isCrossfadeAutomation(element.attrs["data-automation"], clip, fps)
-      ? { ...clip, automation: null }
-      : clip;
+    return fitPictureFades(
+      isCrossfadeAutomation(element.attrs["data-automation"], clip, fps)
+        ? { ...clip, automation: null }
+        : clip,
+    );
   });
 
   const rootDuration = parseNumeric(root.attrs["data-duration"]);
@@ -3778,7 +3785,9 @@ const ownAnimation = (
     clip.keyframes ||
     clip.region ||
     clip.transitionIn ||
-    clip.transitionOut
+    clip.transitionOut ||
+    clip.pictureFadeIn ||
+    clip.pictureFadeOut
   ) || regionZooms(timeline, size).has(clip);
 
 function cutAndTextRestrictions(
@@ -4651,8 +4660,20 @@ function transitionChanges(
   fps: Fps,
 ): AttributeChange[] {
   return [
-    ...transitionAttributes("in", clip.transitionIn, under.in, fps),
-    ...transitionAttributes("out", clip.transitionOut, under.out, fps),
+    ...transitionAttributes(
+      "in",
+      clip.transitionIn,
+      under.in,
+      fps,
+      clip.pictureFadeIn,
+    ),
+    ...transitionAttributes(
+      "out",
+      clip.transitionOut,
+      under.out,
+      fps,
+      clip.pictureFadeOut,
+    ),
   ].filter(([name, value]) => (attrs[name] ?? null) !== value);
 }
 
@@ -4699,7 +4720,13 @@ function generatedStyleEdits(
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i]!;
     if (clip.title) titles.push(clip.title);
-    if (clip.transitionIn || clip.transitionOut) hasTransition = true;
+    if (
+      clip.transitionIn ||
+      clip.transitionOut ||
+      clip.pictureFadeIn ||
+      clip.pictureFadeOut
+    )
+      hasTransition = true;
   }
   const edits: Edit[] = [];
   if (titles.length)
@@ -5514,6 +5541,8 @@ export function patchComposition(
       if (
         next.transitionIn ||
         next.transitionOut ||
+        next.pictureFadeIn ||
+        next.pictureFadeOut ||
         hasAnyTransitionAttr(element.attrs)
       )
         changes.push(

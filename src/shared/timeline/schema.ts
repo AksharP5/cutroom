@@ -588,6 +588,16 @@ export const ClipSchema = z.object({
     .describe(
       "Authored fade-out frames. Effective fades are proportionally clamped to duration",
     ),
+  pictureFadeIn: frames
+    .optional()
+    .describe(
+      "Frames the picture takes to fade in from what lies beneath it, or from black on the bottom track; left out when it doesn't",
+    ),
+  pictureFadeOut: frames
+    .optional()
+    .describe(
+      "Frames the picture takes to fade out to what lies beneath it, or to black on the bottom track; left out when it doesn't",
+    ),
   transitionIn: TransitionSchema.nullable()
     .default(null)
     .describe(
@@ -1033,12 +1043,22 @@ const clipAttributes = {
   fadeIn: frame
     .optional()
     .describe(
-      "Sound fade-in length in frames; 0 clears it. Clips without sound refuse it; fade a picture with opacity keyframes instead. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
+      "Sound fade-in length in frames; 0 clears it. Clips without sound refuse it; pictureFadeIn fades the picture. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
     ),
   fadeOut: frame
     .optional()
     .describe(
-      "Sound fade-out length in frames; 0 clears it. Clips without sound refuse it; fade a picture with opacity keyframes instead. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
+      "Sound fade-out length in frames; 0 clears it. Clips without sound refuse it; pictureFadeOut fades the picture. Playback scales both fades by min(1, duration / (fadeIn + fadeOut)) to fit the clip.",
+    ),
+  pictureFadeIn: frame
+    .optional()
+    .describe(
+      "Picture fade-in length in frames, from black or from the tracks beneath; 0 clears it. For video, image and composition clips. Linked sound keeps its own fadeIn",
+    ),
+  pictureFadeOut: frame
+    .optional()
+    .describe(
+      "Picture fade-out length in frames, to black or to the tracks beneath; 0 clears it. It stays on the clip's end through trims",
     ),
   fx: FxChainInputSchema.optional().describe(
     "Replace the clip's audio effects, in signal order. Each entry is an effect {type, params, enabled, id}, a preset {preset} or a job {job}; an entry naming an existing id keeps the values it leaves out. [] removes them",
