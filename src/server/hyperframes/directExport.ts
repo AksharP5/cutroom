@@ -2144,7 +2144,7 @@ async function encodePartAttempt(
   const total = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0);
   // Each piece is tagged BT.709 limited-range 4:2:0, as the capture path writes.
   const graph =
-    `${chains.join(";")};${pieces.map((_, index) => `[p${index}]`).join("")}concat=n=${pieces.length}:v=1:a=0[v]`
+    `${chains.join(";")};${pieces.map((_, index) => `[p${index}]`).join("")}concat=n=${pieces.length}:v=1:a=0,settb=${fps.den}/${fps.num},setpts=N[v]`
       // A graded picture that is delivered at once goes from 16 bits straight to 4:2:0.
       .replaceAll(
         /(?<=:interp=tetrahedral),format=gbrp(\|gbrap)?(?=,scale=out_color_matrix)/g,
