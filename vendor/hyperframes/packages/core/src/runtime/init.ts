@@ -4,7 +4,7 @@
 // media its footage pipeline parked without a seek waiting for it, wait for segmented video without seeking, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window, and leave a clip where the pending seek put it. Play, Pause and paused seeks visit the clips near the
-// playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden.
+// playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden. Scenes keep the SVG parts their scripts draw apart.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
@@ -44,6 +44,7 @@ import {
 } from "./sceneWindow";
 import { clipsFirstRenderedIn } from "./firstRenderReveal";
 import { refreshSvgSelectorAliases } from "../compiler/svgSelectorAliases";
+import { separateDrawnSvgIds } from "./drawnSvgIds";
 import { RUNTIME_FILLER } from "./protocol";
 import {
   giveBackWhenDue,
@@ -2465,6 +2466,7 @@ export function initSandboxRuntimeModular(): void {
     }
     state.capturedTimeline = resolution.timeline;
     dropUnusedBuiltRoots();
+    separateDrawnSvgIds();
     if (typeof state.capturedTimeline.timeScale === "function") {
       state.capturedTimeline.timeScale(state.playbackRate);
     }

@@ -1,4 +1,5 @@
-// Modified by Cutroom to give each scene's `hf-seek` listeners and GPU clocks the scene's own time.
+// Modified by Cutroom to give each scene's `hf-seek` listeners and GPU clocks the scene's own time,
+// and so a scene never takes the timeline of the film or of another copy that shares its id.
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 import { parseCss as parseProjectCss } from "@hyperframes/parsers/postcss";
@@ -602,6 +603,9 @@ function buildScopedRuntimeInstallerExpression(): string {
       })
     : window.document;
   var __hfTimelineRegistryProxy = null;
+  var __hfNameIsTaken = function() {
+    return window.document.querySelector('[data-composition-id="' + __hfEscapeAttr(__hfCompId) + '"]') !== null;
+  };
   var __hfGetTimelineRegistry = function() {
     window.__timelines = window.__timelines || {};
     if (!__hfCompId || __hfCompId === __hfTimelineCompId || typeof Proxy !== "function") {
@@ -614,7 +618,12 @@ function buildScopedRuntimeInstallerExpression(): string {
             return Reflect.get(target, prop, target);
           }
           var runtimeValue = Reflect.get(target, __hfTimelineCompId, target);
-          return runtimeValue === undefined ? Reflect.get(target, prop, target) : runtimeValue;
+          if (runtimeValue !== undefined || __hfNameIsTaken()) return runtimeValue;
+          var authoredValue = Reflect.get(target, prop, target);
+          var isAnotherCopys = Object.keys(target).some(function(id) {
+            return id !== prop && target[id] === authoredValue;
+          });
+          return isAnotherCopys ? undefined : authoredValue;
         },
         set: function(target, prop, value) {
           if (prop !== __hfCompId) {
@@ -625,7 +634,7 @@ function buildScopedRuntimeInstallerExpression(): string {
             authoredValue === undefined ||
             authoredValue === Reflect.get(target, __hfTimelineCompId, target);
           var runtimeSet = Reflect.set(target, __hfTimelineCompId, value, target);
-          if (!ownsAuthored) return runtimeSet;
+          if (!ownsAuthored || __hfNameIsTaken()) return runtimeSet;
           return Reflect.set(target, __hfCompId, value, target) && runtimeSet;
         },
       });
