@@ -4,7 +4,7 @@
 // media its footage pipeline parked without a seek waiting for it, wait for segmented video without seeking, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window, and leave a clip where the pending seek put it. Play, Pause and paused seeks visit the clips near the
-// playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden. Scenes keep the SVG parts their scripts draw apart.
+// playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
@@ -17,6 +17,7 @@
 // second at most for its caption overrides, takes later ones once they arrive, and has the size a
 // fresh page gives it. While playback waits for a clip, another clip's metadata does not place that
 // clip again. Playback on a parent's clock waits for no media. Animated images follow the timeline.
+// Scenes keep the SVG parts their scripts draw apart.
 import { readMediaStart } from "./playbackRate";
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
