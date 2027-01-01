@@ -305,6 +305,62 @@ for (const native of [true, false])
     expect(Math.max(...errors)).toBeLessThanOrEqual(6);
   });
 
+test("a blur between two graded layers blurs what the lower one graded", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, false, false);
+  const path = join(project.path, "index.html");
+  const html = await readFile(path, "utf8");
+  const layer = (track: number, attributes: string) =>
+    `<div class="clip" data-cutroom-adjustment data-start="0" data-duration="3" data-track-index="${track}" ${attributes}></div>`;
+  const grade = `data-color-grading='{"adjust":{"exposure":-0.5}}'`;
+  await writeFile(
+    path,
+    html.replace(
+      /<video[^]*(?=<\/main>)/,
+      '<div class="clip" data-start="0" data-duration="3" data-track-index="0" style="position:absolute;inset:0;background:linear-gradient(90deg,#000 50%,#fff 50%)"></div>' +
+        layer(1, grade) +
+        layer(
+          2,
+          'data-cutroom-region style="position:absolute;inset:0;backdrop-filter:blur(40px);clip-path:inset(0 0 180px 0)"',
+        ) +
+        layer(3, grade),
+    ),
+  );
+  await page.addInitScript(() => {
+    if (self === top) localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  // Small enough that the viewer shrinks the picture.
+  await page.setViewportSize({ width: 1000, height: 560 });
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, at);
+  // Either side of the picture's edge, under the blur and then below it.
+  const sides = [
+    [0.48, 0.25],
+    [0.52, 0.25],
+    [0.48, 0.75],
+    [0.52, 0.75],
+  ] as const;
+  const levels = (pixels: number[][]) => pixels.map(([red]) => red!);
+  await expect
+    .poll(async () => levels(await viewerPixels(page, sides)))
+    .toEqual([
+      expect.closeTo(48, -1),
+      expect.closeTo(80, -1),
+      0,
+      expect.closeTo(128, -1),
+    ]);
+  expect(
+    (await page.locator(".edit-picture").boundingBox())!.width,
+  ).toBeLessThan(width * 0.9);
+  const viewer = levels(await viewerPixels(page, sides));
+  const exported = levels(await exportedPixels(request, project, at, sides));
+  for (const [index, level] of viewer.entries())
+    expect(Math.abs(level - exported[index]!)).toBeLessThanOrEqual(6);
+});
+
 test("keeps its grade where the GPU halves an antialiased picture", async ({
   page,
   request,
