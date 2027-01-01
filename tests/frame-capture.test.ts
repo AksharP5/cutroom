@@ -91,6 +91,64 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a canvas scene placed later in the film draws its own time",
+  async () => {
+    const fixture = await captureFixture();
+    const scene = (name: string, type: string) =>
+      writeFile(
+        join(fixture.project.path, `${name}.html`),
+        `<!doctype html><html><body><div data-composition-id="${name}" data-no-timeline data-width="320" data-height="240" data-duration="1">
+          <canvas id="${name}-canvas" width="320" height="240"></canvas>
+          <script${type}>
+            const context = document.getElementById("${name}-canvas").getContext("2d");
+            window.addEventListener("hf-seek", (event) => {
+              context.fillStyle = event.detail.time < 0.5 ? "lime" : "blue";
+              context.fillRect(0, 0, 320, 240);
+            });
+          </script>
+        </div></body></html>`,
+      );
+    try {
+      await Promise.all([
+        scene("classic", ""),
+        scene("module", ' type="module"'),
+        writeFile(
+          join(fixture.project.path, "index.html"),
+          `<!doctype html><html><head><style>html,body{margin:0}.clip{position:absolute;inset:0}</style></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="3">
+            <div id="first" class="clip" data-composition-id="classic" data-composition-src="classic.html" data-start="1" data-duration="1" data-track-index="0"></div>
+            <div id="second" class="clip" data-composition-id="module" data-composition-src="module.html" data-start="2" data-duration="1" data-track-index="0"></div>
+          </main></body></html>`,
+        ),
+      ]);
+      const times = [
+        [1.25, "green"],
+        [1.75, "blue"],
+        [2.25, "green"],
+        [2.75, "blue"],
+      ] as const;
+      for (const [time, expected] of times) {
+        const frame = await fetch(
+          `${fixture.baseUrl}${frameCaptureUrl(fixture.project.id, {
+            time,
+            compositionPath: "index.html",
+          })}`,
+        );
+        expect(frame.status).toBe(200);
+        expect(
+          await frameColor(new Uint8Array(await frame.arrayBuffer())),
+        ).toBe(expected);
+      }
+      const video = await exportedVideo(fixture);
+      for (const [time, expected] of times)
+        expect(await frameColor(video, time)).toBe(expected);
+    } finally {
+      await fixture.close();
+    }
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "stills and exports draw a WebGPU canvas",
   async () => {
     const fixture = await captureFixture();
