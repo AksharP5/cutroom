@@ -31,6 +31,13 @@ export const fragmentHtml = `<!--
 const grainHtml = `<!doctype html><html><body><div id="root" data-composition-id="grain" data-duration="4" data-width="1920" data-height="1080"><div class="grain"></div>
 <script>window.__timelines = window.__timelines || {}; window.__timelines.grain = { pause() {}, seek() {}, duration: () => 4 };</script></div></body></html>`;
 
+/** An effect to paste into a page that has elements for it; it draws nothing itself. */
+const effectHtml = `<!--
+  Usage: <div data-composition-id="root"><p data-halo>Words</p></div>
+-->
+<style>[data-halo] { filter: drop-shadow(0 0 9px white); }</style>
+<script>document.querySelectorAll("[data-halo]");</script>`;
+
 /** A lower third that writes its words into the scene, as most of the registry's do. */
 export const plainHtml = `<!doctype html><html><body><div id="root" data-composition-id="lt-plain" data-duration="3" data-width="1920" data-height="1080"><div id="lt-name">Maya Chen</div><div id="lt-sw-fill">on screen</div></div></body></html>`;
 
@@ -118,6 +125,34 @@ const items: Record<string, unknown> = {
       {
         path: "grain.html",
         target: "compositions/components/grain.html",
+        type: "hyperframes:snippet",
+      },
+    ],
+  },
+  "components/motion-blur": {
+    name: "motion-blur",
+    type: "hyperframes:component",
+    title: "Motion Blur",
+    description: "For elements of your own",
+    tags: ["effect"],
+    files: [
+      {
+        path: "motion-blur.html",
+        target: "compositions/components/motion-blur.html",
+        type: "hyperframes:snippet",
+      },
+    ],
+  },
+  "components/halo": {
+    name: "halo",
+    type: "hyperframes:component",
+    title: "Halo",
+    description: "For elements of your own",
+    tags: ["effect"],
+    files: [
+      {
+        path: "halo.html",
+        target: "compositions/components/halo.html",
         type: "hyperframes:snippet",
       },
     ],
@@ -342,6 +377,8 @@ const files: Record<string, string> = {
   [`${BASE}blocks/lt-clean-bar/TEMPLATE.md`]: "# Template",
   [`${BASE}components/blur-in/blur-in.html`]: fragmentHtml,
   [`${BASE}components/grain/grain.html`]: grainHtml,
+  [`${BASE}components/motion-blur/motion-blur.html`]: effectHtml,
+  [`${BASE}components/halo/halo.html`]: effectHtml,
   [`${CDN}docs/images/catalog/blocks/lt-clean-bar.png`]: "poster bytes",
   [`${BASE}blocks/old-title/a.html`]: page("old-title"),
   [`${BASE}blocks/future-chart/c.html`]: page("future-chart"),

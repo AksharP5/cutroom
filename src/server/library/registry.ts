@@ -231,6 +231,27 @@ const TRANSITION_CUTS = new Map([
   ["organic-light-leak-overlay", 1.5],
 ]);
 
+/** Why an item that is only styles, script or instructions cannot be placed as a clip. */
+export const NEEDS_MARKUP = "Needs your own HTML";
+
+/** The pinned release's components that draw nothing until pasted around a page's own elements. */
+const WITHOUT_MARKUP = new Set([
+  "bottom-up-letters",
+  "caption-blend-difference",
+  "colorama-wipe",
+  "echo-smear",
+  "extended-keyframe",
+  "inline-highlight",
+  "motion-blur",
+  "number-wheel",
+  "parallax-unzoom",
+  "parallax-zoom",
+  "shimmer-sweep",
+  "soft-blur-in",
+  "texture-mask-text",
+  "tracking-in",
+]);
+
 /**
  * HyperFrames' block category (`resolveBlockCategory` in @hyperframes/core, not exported), with
  * titles and lower thirds split out because they are most of what an editor reaches for.
@@ -605,9 +626,12 @@ export function createLibrary({
         ? `Needs HyperFrames ${entry.minCliVersion.split(".").slice(0, 2).join(".")}`
         : entry.online
           ? "Needs online scripts"
-          : undefined,
+          : WITHOUT_MARKUP.has(entry.name)
+            ? NEEDS_MARKUP
+            : undefined,
     hidden:
       !!entry.deprecated ||
+      WITHOUT_MARKUP.has(entry.name) ||
       (!!entry.minCliVersion &&
         newer(entry.minCliVersion, hyperframesPackage.version)),
   });

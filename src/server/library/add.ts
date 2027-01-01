@@ -26,7 +26,7 @@ import {
   setElementAttributes,
   sourceVariables,
 } from "../timeline/composition";
-import { REGISTRY_LICENSE } from "./registry";
+import { NEEDS_MARKUP, REGISTRY_LICENSE } from "./registry";
 import type { Library, RegistryItem } from "./registry";
 import { PROJECT_VENDOR, gsapDist, withProjectScripts } from "./scripts";
 import { bindSceneWords } from "./textFields";
@@ -71,9 +71,12 @@ const recipeScripts = (recipe: string) => [
   ...(recipe.includes("MotionPathPlugin") ? ["MotionPathPlugin.min.js"] : []),
 ];
 
-/** Whether a component's snippet is a whole composition, or a fragment to paste into one. */
-export const isComposition = (snippet: string) =>
-  /\bdata-composition-id\s*=/.test(snippet);
+/** What a snippet puts on the page itself: no comments, styles or scripts. */
+const markup = (snippet: string) =>
+  snippet
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(style|script)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .trim();
 
 /**
  * A composition at the timeline's size around a fragment component: its markup, styles and
@@ -155,8 +158,11 @@ export async function itemProjectFiles(
     throw new HttpError(422, `${item.title} has no composition to place.`);
   const text = new TextDecoder();
   const snippet = text.decode(await bytesOf(scene.target));
+  const drawn = markup(snippet);
+  if (!drawn) throw new HttpError(422, `${item.title}: ${NEEDS_MARKUP}`);
   const fragment =
-    item.type === "hyperframes:component" && !isComposition(snippet);
+    item.type === "hyperframes:component" &&
+    !/\bdata-composition-id\s*=/.test(drawn);
   const files: {
     path: string;
     bytes: Uint8Array | string;
