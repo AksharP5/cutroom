@@ -903,6 +903,12 @@ export function initSandboxRuntimeModular(): void {
     pausedFrames.destroy();
     delete window.__hf?.setPausedVideoFrameProvider;
   });
+  // A scene paints to its host's edges, so the corner radius a host is given has to cut the scene too.
+  const roundedScenes = document.createElement("style");
+  roundedScenes.textContent =
+    '[data-composition-file][style*="border-radius"]:not([style*="border-radius: 0px;"], [style$="border-radius: 0px"]) { overflow: clip; }';
+  document.head.appendChild(roundedScenes);
+  registerRuntimeCleanup(() => roundedScenes.remove());
   const postRuntimeDiagnosticOnce = (
     code: string,
     details: Record<string, RuntimeJson>,

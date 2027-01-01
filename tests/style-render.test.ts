@@ -379,6 +379,71 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a scene clip's corner radius rounds the scene, in the preview and the export",
+  async () => {
+    const project = await open("Round scene");
+    try {
+      await mkdir(join(project.path, "compositions"), { recursive: true });
+      await writeFile(
+        join(project.path, "compositions/card.html"),
+        `<template><div data-composition-id="card" data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="4"><div style="position:absolute;inset:0;background:#fff"></div></div></template>`,
+      );
+      await project.edit([
+        {
+          type: "insert",
+          track: 0,
+          at: 0,
+          clip: {
+            kind: "composition",
+            id: "round",
+            src: "compositions/card.html",
+            duration: 60,
+          },
+        },
+        {
+          type: "insert",
+          track: 0,
+          at: 60,
+          clip: {
+            kind: "composition",
+            id: "one-corner",
+            src: "compositions/card.html",
+            duration: 60,
+          },
+        },
+        {
+          type: "setClip",
+          clipId: "round",
+          style: { borderRadius: 80 },
+        },
+        {
+          type: "setClip",
+          clipId: "one-corner",
+          style: { borderRadius: [0, 0, 0, 80] },
+        },
+      ]);
+      const [round, oneCorner] = (await project.drawnTheSame([30, 90])) as [
+        Uint8Array,
+        Uint8Array,
+      ];
+      const corners = (frame: Uint8Array) =>
+        [
+          [4, 4],
+          [WIDTH - 5, 4],
+          [WIDTH - 5, HEIGHT - 5],
+          [4, HEIGHT - 5],
+        ].map(([x, y]) => at(frame, x!, y!)[0]! > 128);
+      expect(corners(round)).toEqual([false, false, false, false]);
+      expect(corners(oneCorner)).toEqual([true, true, true, false]);
+      expect(at(round, WIDTH / 2, HEIGHT / 2)).toEqual([255, 255, 255]);
+    } finally {
+      await project.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "an italic title with separate plate corners keeps its own export layer, drawn as the preview draws it",
   async () => {
     const project = await open("Plate");
