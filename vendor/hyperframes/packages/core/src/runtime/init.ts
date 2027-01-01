@@ -17,6 +17,7 @@
 // second at most for its caption overrides, takes later ones once they arrive, and has the size a
 // fresh page gives it. While playback waits for a clip, another clip's metadata does not place that
 // clip again. Playback on a parent's clock waits for no media. Animated images follow the timeline.
+// Scenes keep the SVG parts their scripts draw apart.
 import { readMediaStart } from "./playbackRate";
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { AudioRun, SoundUpdate } from "./hfProtocol";
@@ -44,6 +45,7 @@ import {
 } from "./sceneWindow";
 import { clipsFirstRenderedIn } from "./firstRenderReveal";
 import { refreshSvgSelectorAliases } from "../compiler/svgSelectorAliases";
+import { separateDrawnSvgIds } from "./drawnSvgIds";
 import { RUNTIME_FILLER } from "./protocol";
 import {
   giveBackWhenDue,
@@ -2465,6 +2467,7 @@ export function initSandboxRuntimeModular(): void {
     }
     state.capturedTimeline = resolution.timeline;
     dropUnusedBuiltRoots();
+    separateDrawnSvgIds();
     if (typeof state.capturedTimeline.timeScale === "function") {
       state.capturedTimeline.timeScale(state.playbackRate);
     }
