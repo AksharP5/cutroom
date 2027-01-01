@@ -7,8 +7,8 @@ import {
   preparedScript,
   transcriptMedia,
 } from "../transcript/import";
-import { ProjectFormatSchema } from "../../shared/projectFormat";
-import { planFormat } from "./format";
+import { ProjectFormatSchema, sameRate } from "../../shared/projectFormat";
+import { planFormat, regridClipboard } from "./format";
 import { refit } from "../../shared/timeline/fitFrame";
 import { extname } from "node:path";
 import { stat } from "node:fs/promises";
@@ -852,22 +852,15 @@ export function createTimelineRoutes(
           "not_found",
           "The clip clipboard is unavailable in this project. Copy the clips again.",
         );
-      if (
-        !Bun.deepEquals(
-          snapshot.parsed.timeline.fps,
-          current.parsed.timeline.fps,
-        )
-      )
-        throw new TimelineError(
-          "unsupported",
-          "Paste requires timelines with the same frame rate.",
-        );
+      const selected = new Set(snapshot.clipIds);
+      const { fps } = current.parsed.timeline;
       const rebased = rebaseClipboard(
-        snapshot.parsed,
+        sameRate(snapshot.parsed.timeline.fps, fps)
+          ? snapshot.parsed
+          : regridClipboard(snapshot.parsed, selected, fps),
         snapshot.composition,
         composition,
       );
-      const selected = new Set(snapshot.clipIds);
       snapshots.set(command.clipboardId, {
         ...rebased,
         timeline: {

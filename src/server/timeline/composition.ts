@@ -6267,6 +6267,13 @@ export function patchComposition(
   return output;
 }
 
+export const silentVersions = (timeline: Timeline) =>
+  new Set(
+    timeline.clips.flatMap(({ versions }) =>
+      (versions ?? []).flatMap(({ src, silent }) => (silent ? [src] : [])),
+    ),
+  );
+
 /** A copied element keeps its media paths when pasted into another composition folder. */
 export function rebaseClipboard(
   parsed: ParsedComposition,
@@ -6325,13 +6332,7 @@ export function rebaseClipboard(
           duration,
         ]),
       ),
-      silentMedia: new Set(
-        parsed.timeline.clips.flatMap(({ versions }) =>
-          (versions ?? []).flatMap(({ src, silent }) =>
-            silent ? [rewrite(src)] : [],
-          ),
-        ),
-      ),
+      silentMedia: new Set([...silentVersions(parsed.timeline)].map(rewrite)),
     },
   );
   return rebased;

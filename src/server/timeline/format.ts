@@ -23,8 +23,12 @@ import {
   subtract,
 } from "../../shared/timeline/piece";
 import type { ExactTime } from "../../shared/timeline/piece";
-import { shownRegion } from "../../shared/timeline/region";
-import { ClipSchema, isAudioKind } from "../../shared/timeline/schema";
+import { mapRegionTiming, shownRegion } from "../../shared/timeline/region";
+import {
+  ClipSchema,
+  emptyTimelineSettings,
+  isAudioKind,
+} from "../../shared/timeline/schema";
 import type {
   Clip,
   TimelineSettings,
@@ -36,8 +40,14 @@ import {
   versionsAtEdge,
   versionStart,
 } from "../../shared/timeline/versions";
-import { formatWindows } from "./composition";
-import { mapRegionTiming } from "./regions";
+import {
+  compositionSize,
+  formatWindows,
+  parseComposition,
+  patchComposition,
+  settingsOf,
+  silentVersions,
+} from "./composition";
 import type { ParsedComposition } from "./composition";
 import { elementClip } from "../../shared/timeline/element";
 
@@ -455,4 +465,50 @@ export function planFormat(
     }),
     preview,
   };
+}
+
+/** A copied composition on another frame grid. Clips outside `copied` are never read, so they may not fit it. */
+export function regridClipboard(
+  parsed: ParsedComposition,
+  copied: ReadonlySet<string>,
+  fps: ProjectFormat["fps"],
+): ParsedComposition {
+  const format = { ...compositionSize(parsed.root), fps };
+  const { clips } = parsed.timeline;
+  const { timeline } = planFormat(
+    {
+      ...parsed,
+      timeline: {
+        ...parsed.timeline,
+        clips: clips.filter(({ id }) => copied.has(id)),
+      },
+    },
+    emptyTimelineSettings(),
+    parsed.mediaLengths,
+    format,
+  );
+  const planned = new Map(timeline.clips.map((clip) => [clip.id, clip]));
+  const regridded = {
+    ...parsed.timeline,
+    fps,
+    clips: clips.map((clip) => planned.get(clip.id) ?? clip),
+  };
+  return parseComposition(
+    patchComposition(
+      parsed,
+      regridded,
+      new Map(),
+      undefined,
+      undefined,
+      undefined,
+      format,
+    ),
+    settingsOf(regridded),
+    {
+      scope: parsed.scope,
+      fonts: parsed.fonts,
+      mediaLengths: parsed.mediaLengths,
+      silentMedia: silentVersions(parsed.timeline),
+    },
+  );
 }
