@@ -44,6 +44,39 @@ async function colorOfLateScene(
   }
 }
 
+const fitsItsClip = (outro: number, length: string) => `
+  const host = document.querySelector(".panel").closest("[data-composition-id]");
+  const length = Number(host.${length});
+  window.__timelines["fitted"] = gsap.timeline({ paused: true }).set(".panel", { backgroundColor: "lime" }, 0).set(".panel", { backgroundColor: "blue" }, Math.max(0.01, length - ${outro})).to({}, { duration: 2 }, 0);`;
+
+test.skipIf(!browserExecutable())(
+  "the second half of a cut scene that fits its clip ends when the whole scene would",
+  async () => {
+    expect(
+      await colorOfLateScene(
+        "fitted",
+        fitsItsClip(0.4, 'getAttribute("data-duration")'),
+        {
+          cutFromAnEarlierCopy: true,
+        },
+      ),
+    ).toBe("green");
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable())(
+  "the first half of a cut scene that fits its clip plays as it did before the cut",
+  async () => {
+    expect(
+      await colorOfLateScene("fitted", fitsItsClip(1.2, "dataset.duration"), {
+        cutAtItsEnd: true,
+      }),
+    ).toBe("green");
+  },
+  90_000,
+);
+
 test.skipIf(!browserExecutable())(
   "a scene later in the film that builds after a file loads is laid out as if it came first",
   async () => {
@@ -83,39 +116,6 @@ test.skipIf(!browserExecutable())(
         window.__timelines["cut"] = gsap.timeline({ paused: true }).set(".panel", { backgroundColor: "lime" }, 0.7).to({}, { duration: 0.5 }, 0.7);`,
         { cutFromAnEarlierCopy: true },
       ),
-    ).toBe("green");
-  },
-  90_000,
-);
-
-const fitsItsClip = (outro: number, length: string) => `
-  const host = document.querySelector(".panel").closest("[data-composition-id]");
-  const length = Number(host.${length});
-  window.__timelines["fitted"] = gsap.timeline({ paused: true }).set(".panel", { backgroundColor: "lime" }, 0).set(".panel", { backgroundColor: "blue" }, Math.max(0.01, length - ${outro})).to({}, { duration: 2 }, 0);`;
-
-test.skipIf(!browserExecutable())(
-  "the second half of a cut scene that fits its clip ends when the whole scene would",
-  async () => {
-    expect(
-      await colorOfLateScene(
-        "fitted",
-        fitsItsClip(0.4, 'getAttribute("data-duration")'),
-        {
-          cutFromAnEarlierCopy: true,
-        },
-      ),
-    ).toBe("green");
-  },
-  90_000,
-);
-
-test.skipIf(!browserExecutable())(
-  "the first half of a cut scene that fits its clip plays as it did before the cut",
-  async () => {
-    expect(
-      await colorOfLateScene("fitted", fitsItsClip(1.2, "dataset.duration"), {
-        cutAtItsEnd: true,
-      }),
     ).toBe("green");
   },
   90_000,
