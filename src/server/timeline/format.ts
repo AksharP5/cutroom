@@ -50,11 +50,15 @@ const microsAfter = (time: ExactTime, to: ExactTime) => {
   return count > 0n ? (count + d - 1n) / d : count / d;
 };
 
-/** Linked clips, and pieces of one take that play on through a cut, move their source together. */
-function sharedLeads(
+/**
+ * How far each source moves earlier. Linked clips, and pieces of one take that play on through a
+ * cut, move together.
+ */
+function sourceShifts(
   placements: readonly {
     clip: Clip;
     sourceStart: ExactTime | false;
+    ownShift: bigint | null;
     lead: bigint;
   }[],
 ) {
@@ -63,8 +67,8 @@ function sharedLeads(
     groups[index] === index ? index : (groups[index] = root(groups[index]!));
   const links = new Map<string, number>();
   const takes = new Map<string, { index: number; starts: number }[]>();
-  placements.forEach(({ clip, sourceStart }, index) => {
-    if (!sourceStart) return;
+  placements.forEach(({ clip, sourceStart, ownShift }, index) => {
+    if (!sourceStart || ownShift !== null) return;
     if (clip.link) {
       const linked = links.get(clip.link);
       if (linked === undefined) links.set(clip.link, index);
@@ -85,7 +89,9 @@ function sharedLeads(
     const group = root(index);
     if (lead > (leads.get(group) ?? 0n)) leads.set(group, lead);
   });
-  return placements.map((_, index) => leads.get(root(index)) ?? 0n);
+  return placements.map(
+    ({ ownShift }, index) => ownShift ?? leads.get(root(index)) ?? 0n,
+  );
 }
 
 export function planFormat(
@@ -154,6 +160,12 @@ export function planFormat(
     return result;
   }
 
+  const recordedKey = ({ link, src }: Clip) => JSON.stringify([link, src]);
+  const recorded = new Set(
+    before.clips
+      .filter((clip) => clip.link && !isAudioKind(clip.kind))
+      .map(recordedKey),
+  );
   const placements = before.clips.map((clip) => {
     const window = windows.get(clip.id);
     if (!window)
@@ -171,6 +183,34 @@ export function planFormat(
     const first = start - (transitionIn ? framesBefore(transitionIn) : 0);
     const piece = clip.mediaStart !== null && resolveClip(clip, oldRate, true);
     const sourceStart = piece && positionAtSource(piece, micros(0));
+    // A video's own sound must keep its sync. Any other sound can move by itself.
+    const sound =
+      isAudioKind(clip.kind) &&
+      !clip.transitionOut &&
+      !(clip.link && recorded.has(recordedKey(clip)));
+    const sourceEnd =
+      piece &&
+      clip.sourceDuration !== null &&
+      parsed.elements.get(clip.id)?.attrs.loop === undefined &&
+      positionAtSource(
+        piece,
+        micros(attrMicros(clip.sourceDuration) + (sound ? 0n : 1n)),
+      );
+    // The old grid could show the last partial source frame. Fit that
+    // interval to the new grid, while keeping intentional source overhangs.
+    const remaining = sourceEnd
+      ? firstFrame(sourceEnd, oldRate) - firstFrame(window.end, oldRate)
+      : -1n;
+    const wholeEnd = sound && remaining === 0n;
+    // A short whole sound moves later instead of losing its attack.
+    const ownShift =
+      wholeEnd &&
+      sourceStart &&
+      !clip.transitionIn &&
+      clip.mediaStart === 0 &&
+      secondsOf(frames(clip.duration, oldRate)) <= SHORT_SOUND_SECONDS
+        ? microsAfter(sourceStart, frames(start, fps))
+        : null;
     const takeStarts = ((mediaVersions(clip.kind) && clip.versions) || []).map(
       (version) =>
         positionAtSource(
@@ -188,51 +228,37 @@ export function planFormat(
     return {
       clip,
       window,
-      piece,
       sourceStart,
+      sourceEnd,
+      remaining,
+      wholeEnd,
+      ownShift,
       oldStart,
       start,
       transitionIn,
       lead,
     };
   });
-  const leads = sharedLeads(placements);
+  const shifts = sourceShifts(placements);
 
   let endsWithSound = false;
   const clips = placements.map((placement, index) => {
-    const { clip, window, piece, sourceStart, oldStart, start, transitionIn } =
-      placement;
+    const {
+      clip,
+      window,
+      sourceEnd,
+      remaining,
+      wholeEnd,
+      oldStart,
+      start,
+      transitionIn,
+    } = placement;
+    const shift = shifts[index]!;
     const name = clipName(clip);
     const oldEnd = subtract(
       window.end,
       frames(clip.transitionOut ? framesAfter(clip.transitionOut) : 0, oldRate),
     );
-    const sound = isAudioKind(clip.kind) && !clip.link && !clip.transitionOut;
-    const sourceEnd =
-      piece &&
-      clip.sourceDuration !== null &&
-      parsed.elements.get(clip.id)?.attrs.loop === undefined &&
-      positionAtSource(
-        piece,
-        micros(attrMicros(clip.sourceDuration) + (sound ? 0n : 1n)),
-      );
-    // The old grid could show the last partial source frame. Fit that
-    // interval to the new grid, while keeping intentional source overhangs.
-    const remaining = sourceEnd
-      ? firstFrame(sourceEnd, oldRate) - firstFrame(window.end, oldRate)
-      : -1n;
-    const wholeEnd = sound && remaining === 0n;
-    // A source moves earlier when it has nothing to play at the snapped start. A short
-    // whole sound moves later instead of losing its attack.
-    const shift =
-      leads[index] ||
-      (wholeEnd &&
-      sourceStart &&
-      !clip.transitionIn &&
-      clip.mediaStart === 0 &&
-      secondsOf(frames(clip.duration, oldRate)) <= SHORT_SOUND_SECONDS
-        ? microsAfter(sourceStart, frames(start, fps))
-        : 0n);
     const next = placements[index + 1];
     const follower =
       next?.clip.track === clip.track && next.clip.start >= clipEnd(clip)
