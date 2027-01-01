@@ -32,7 +32,7 @@ import { PROJECT_FONT } from "../../../shared/fonts";
 import { cornersCss } from "../../../shared/timeline/elementStyle";
 import { editTitle } from "../../../shared/timeline/title";
 import { parseField } from "./fields";
-import { ValueField } from "./ValueField";
+import { SHARED_TIP, ValueField } from "./ValueField";
 
 const POSITION_LABELS: Record<Title["position"], string> = {
   "lower-left": "Lower left",
@@ -86,8 +86,8 @@ const titleCss = (title: Title): Record<string, string | null> => ({
   "-webkit-text-stroke":
     title.stroke && `${2 * title.stroke.width}px ${title.stroke.color}`,
 });
-const MAX_SIZE = 2000;
-const MIN_SIZE = 8;
+/** A title's font size in composition pixels. */
+export const TITLE_SIZE = { min: 8, max: 2000 };
 const MAX_MOTION_FRAMES = 100_000;
 const MAX_SHADOW_BLUR = 200;
 const MAX_STROKE_WIDTH = 100;
@@ -170,6 +170,8 @@ const parseHex = (text: string) => {
 type ColourProps = {
   label: string;
   value: string;
+  /** Several clips have different colours: picking one sets them all. */
+  mixed?: boolean;
   disabled: boolean;
   onCommit(hex: string): void;
 };
@@ -181,6 +183,7 @@ type ColourProps = {
 export function ColourSwatch({
   label,
   value,
+  mixed = false,
   disabled,
   onCommit,
   onPreview,
@@ -193,15 +196,15 @@ export function ColourSwatch({
   commit.current = onCommit;
   const preview = useRef(onPreview);
   preview.current = onPreview;
-  const saved = useRef(value);
-  saved.current = value;
+  const saved = useRef<string | null>(value);
+  saved.current = mixed ? null : value;
   useEffect(() => {
     const input = swatch.current;
     if (!input) return;
     // React's onChange is the input event; the picker's own change event marks the final colour.
     const change = () => {
       setPicking(null);
-      if (input.value !== saved.current.toLowerCase())
+      if (input.value !== saved.current?.toLowerCase())
         commit.current(input.value);
       else preview.current?.(null);
       // A colour picked with the pointer hands the transport keys back, as a toggle click does.
@@ -217,6 +220,7 @@ export function ColourSwatch({
       className="inspector-swatch"
       aria-label={label}
       disabled={disabled}
+      data-mixed={(mixed && picking === null) || undefined}
       value={picking ?? value}
       onChange={(event) => {
         if (event.nativeEvent.type !== "input") return;
@@ -235,6 +239,7 @@ export function ColourSwatch({
 export function ColourFields({
   label,
   value,
+  mixed,
   disabled,
   onCommit,
   onPreview,
@@ -246,17 +251,172 @@ export function ColourFields({
       <ColourSwatch
         label={label}
         value={value}
+        mixed={mixed}
         disabled={disabled}
         onCommit={onCommit}
         onPreview={onPreview}
       />
       <DraftField
         label={`${label} hex`}
-        value={value}
+        value={mixed ? "Mixed" : value}
         disabled={disabled}
         parse={parseHex}
         onCommit={onCommit}
       />
+    </>
+  );
+}
+
+/** The look several titles can share. A field left out differs between them and reads Mixed. */
+export type TitleLook = Partial<
+  Pick<
+    Title,
+    "font" | "weight" | "italic" | "size" | "color" | "align" | "position"
+  >
+>;
+
+/** The rows that one title and a selection of titles both have. */
+export function TitleLookRows({
+  projectId,
+  look,
+  fonts,
+  fps,
+  disabled,
+  onEdit,
+  onDraft,
+  onScale,
+}: {
+  projectId: string;
+  look: TitleLook;
+  fonts: readonly string[];
+  fps: Fps;
+  disabled: boolean;
+  onEdit(
+    change: TitleEdit,
+    also?: Partial<Extract<CommandInput, { type: "setClip" }>>,
+  ): void;
+  onDraft?(change: TitleEdit | null): void;
+  /** Resizes titles of different sizes by one ratio. */
+  onScale?(ratio: number): void;
+}) {
+  return (
+    <>
+      <Row label="Font">
+        <FontMenu
+          projectId={projectId}
+          value={look.font ?? null}
+          mixed={look.font === undefined}
+          fonts={fonts}
+          unset="Default"
+          shown={fonts.includes(PROJECT_FONT) ? PROJECT_FONT : "Inter"}
+          disabled={disabled}
+          onChange={(font) => onEdit({ font })}
+        />
+      </Row>
+      <Row label="Weight">
+        <SelectMenu
+          label="Weight"
+          value={look.weight === undefined ? "" : String(look.weight)}
+          placeholder="Mixed"
+          disabled={disabled}
+          options={TITLE_WEIGHTS.map((weight) => ({
+            value: String(weight),
+            label: WEIGHT_LABELS[weight],
+          }))}
+          onChange={(value) => {
+            const weight = TITLE_WEIGHTS.find(
+              (weight) => String(weight) === value,
+            );
+            if (weight) onEdit({ weight });
+          }}
+        />
+        <ItalicToggle
+          value={look.italic ?? null}
+          unset={false}
+          disabled={disabled}
+          onChange={(italic) => onEdit({ italic: !!italic })}
+        />
+      </Row>
+      <ValueField
+        label="Size"
+        value={look.size ?? null}
+        mixed={look.size === undefined}
+        shift={onScale && { unit: "percent", from: 1, onCommit: onScale }}
+        unit="pixels"
+        {...TITLE_SIZE}
+        fps={fps}
+        disabled={disabled}
+        tip={
+          look.size === undefined
+            ? SHARED_TIP
+            : "Font size in composition pixels. Drag the label or use Up/Down. Shift for 10 pixels."
+        }
+        onCommit={(size) => {
+          if (size === null) return;
+          const whole = Math.round(size);
+          if (whole !== look.size) onEdit({ size: whole });
+          else onDraft?.(null);
+        }}
+        onPreview={(size) => onDraft?.({ size })}
+        onCancel={() => onDraft?.(null)}
+      />
+      <Row label="Colour">
+        <ColourFields
+          label="Colour"
+          value={look.color ?? "#ffffff"}
+          mixed={look.color === undefined}
+          disabled={disabled}
+          onCommit={(color) => onEdit({ color })}
+          onPreview={(color) => onDraft?.(color === null ? null : { color })}
+        />
+      </Row>
+      <Row label="Align">
+        <div
+          className="inspector-segments"
+          role="radiogroup"
+          aria-label="Align"
+          onKeyDown={moveRadio}
+        >
+          {TITLE_ALIGNMENTS.map((align) => {
+            const Icon = ALIGN_ICONS[align];
+            return (
+              <button
+                key={align}
+                type="button"
+                role="radio"
+                aria-checked={look.align === align}
+                tabIndex={
+                  align === (look.align ?? TITLE_ALIGNMENTS[0]) ? 0 : -1
+                }
+                aria-label={ALIGN_LABELS[align]}
+                data-tip={ALIGN_LABELS[align]}
+                disabled={disabled}
+                onClick={() => {
+                  if (look.align !== align) onEdit({ align });
+                }}
+              >
+                <Icon size={14} aria-hidden />
+              </button>
+            );
+          })}
+        </div>
+      </Row>
+      <Row label="Position">
+        <SelectMenu
+          label="Position"
+          value={look.position ?? ""}
+          placeholder="Mixed"
+          disabled={disabled}
+          options={TITLE_POSITIONS.map((position) => ({
+            value: position,
+            label: POSITION_LABELS[position],
+          }))}
+          // A preset is a place on the picture, so an earlier drag away from one is dropped.
+          onChange={(position) => {
+            if (position) onEdit({ position }, { x: null, y: null });
+          }}
+        />
+      </Row>
     </>
   );
 }
@@ -317,111 +477,16 @@ export function TitleSection({
         <p className="inspector-reason">{clip.sourceRestrictions?.title}</p>
       ) : (
         <>
-          <Row label="Font">
-            <FontMenu
-              projectId={projectId}
-              value={title.font}
-              fonts={fonts}
-              unset="Default"
-              shown={fonts.includes(PROJECT_FONT) ? PROJECT_FONT : "Inter"}
-              disabled={disabled}
-              onChange={(font) => edit({ font })}
-            />
-          </Row>
-          <Row label="Weight">
-            <SelectMenu
-              label="Weight"
-              value={String(title.weight)}
-              disabled={disabled}
-              options={TITLE_WEIGHTS.map((weight) => ({
-                value: String(weight),
-                label: WEIGHT_LABELS[weight],
-              }))}
-              onChange={(value) => {
-                const weight = TITLE_WEIGHTS.find(
-                  (weight) => String(weight) === value,
-                );
-                if (weight) edit({ weight });
-              }}
-            />
-            <ItalicToggle
-              value={title.italic}
-              unset={false}
-              disabled={disabled}
-              onChange={(italic) => edit({ italic: !!italic })}
-            />
-          </Row>
-          <ValueField
-            key={`${clip.id}:size`}
-            label="Size"
-            value={title.size}
-            unit="pixels"
-            min={MIN_SIZE}
-            max={MAX_SIZE}
+          <TitleLookRows
+            key={clip.id}
+            projectId={projectId}
+            look={title}
+            fonts={fonts}
             fps={fps}
             disabled={disabled}
-            tip="Font size in composition pixels. Drag the label or use Up/Down. Shift for 10 pixels."
-            onCommit={(size) => {
-              if (size === null) return;
-              const whole = Math.round(size);
-              if (whole !== title.size) edit({ size: whole });
-              else cancel();
-            }}
-            onPreview={(size) => draft({ size })}
-            onCancel={cancel}
+            onEdit={edit}
+            onDraft={draft}
           />
-          <Row label="Colour">
-            <ColourFields
-              key={clip.id}
-              label="Colour"
-              value={title.color}
-              disabled={disabled}
-              onCommit={(color) => edit({ color })}
-              onPreview={(color) => draft(color === null ? null : { color })}
-            />
-          </Row>
-          <Row label="Align">
-            <div
-              className="inspector-segments"
-              role="radiogroup"
-              aria-label="Align"
-              onKeyDown={moveRadio}
-            >
-              {TITLE_ALIGNMENTS.map((align) => {
-                const Icon = ALIGN_ICONS[align];
-                return (
-                  <button
-                    key={align}
-                    type="button"
-                    role="radio"
-                    aria-checked={title.align === align}
-                    tabIndex={title.align === align ? 0 : -1}
-                    aria-label={ALIGN_LABELS[align]}
-                    data-tip={ALIGN_LABELS[align]}
-                    disabled={disabled}
-                    onClick={() => {
-                      if (title.align !== align) edit({ align });
-                    }}
-                  >
-                    <Icon size={14} aria-hidden />
-                  </button>
-                );
-              })}
-            </div>
-          </Row>
-          <Row label="Position">
-            <SelectMenu
-              label="Position"
-              value={title.position}
-              disabled={disabled}
-              options={TITLE_POSITIONS.map((position) => ({
-                value: position,
-                label: POSITION_LABELS[position],
-              }))}
-              // A preset is a place on the picture, so an earlier drag away from one is dropped.
-              onChange={(position) => edit({ position }, { x: null, y: null })}
-            />
-          </Row>
           <Row label="Plate">
             <input
               type="checkbox"

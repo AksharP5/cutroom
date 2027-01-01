@@ -29,6 +29,7 @@ export const WEIGHT_LABELS: Record<GoogleFontWeight, string> = {
 
 /** No family can be named this: family names never contain "+". */
 const ADD = "+add";
+const MIXED = "+mixed";
 const SHOWN = 50;
 
 /** Google's catalogue, read once per editor; a failed read is tried again on the next open. */
@@ -52,6 +53,7 @@ export function FontMenu({
   projectId,
   label = "Font",
   value,
+  mixed = false,
   fonts,
   unset,
   shown,
@@ -61,6 +63,8 @@ export function FontMenu({
   projectId: string;
   label?: string;
   value: string | null;
+  /** Several titles use different fonts: choosing one sets them all. */
+  mixed?: boolean;
   fonts: readonly string[];
   /** The label for no font of its own, such as Auto, where that is a choice. */
   unset?: string;
@@ -74,7 +78,9 @@ export function FontMenu({
     <>
       <SelectMenu
         label={label}
-        value={value ?? ""}
+        // No option has this value, so every one of them can be chosen.
+        value={mixed ? MIXED : (value ?? "")}
+        placeholder="Mixed"
         unset={shown}
         disabled={disabled}
         options={[

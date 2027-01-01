@@ -19,3 +19,19 @@ export function fitFrame(
   const scaled = scale === 1 ? null : scale;
   return { x: x || null, y: y || null, scaleX: scaled, scaleY: scaled };
 }
+
+/** A composition's clip after its own size or the frame's changes: one that filled the frame still does. */
+export function refit(
+  clip: Clip,
+  before: { size: Size; frame: Size },
+  after: { size: Size; frame: Size },
+): Clip {
+  if (clip.keyframes?.position || clip.keyframes?.scale) return clip;
+  const filled = fitFrame(before.size, before.frame);
+  return clip.x === filled.x &&
+    clip.y === filled.y &&
+    clip.scaleX === filled.scaleX &&
+    clip.scaleY === filled.scaleY
+    ? { ...clip, ...fitFrame(after.size, after.frame) }
+    : clip;
+}

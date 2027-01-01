@@ -1,3 +1,4 @@
+import type { FileMutationInput } from "@hyperframes/studio-server";
 import type { Transcript } from "../../shared/project";
 import { AttachmentSchema } from "../../shared/transcriptInput";
 import {
@@ -8,7 +9,7 @@ import {
 } from "../transcript/import";
 import { ProjectFormatSchema, sameRate } from "../../shared/projectFormat";
 import { planFormat, regridClipboard } from "./format";
-import { fitFrame } from "../../shared/timeline/fitFrame";
+import { refit } from "../../shared/timeline/fitFrame";
 import { extname } from "node:path";
 import { stat } from "node:fs/promises";
 import {
@@ -134,6 +135,7 @@ import {
   canonicalProjectPath,
   projectPath,
   projectWritePath,
+  rootHtmlFiles,
 } from "../projects/path";
 import { checkFillImage } from "../projects/media";
 import type { ProjectStore } from "../projects/store";
@@ -670,6 +672,64 @@ export function createTimelineRoutes(
     return hosted;
   };
 
+  /** The other timelines that play a composition, with their clips of it at its new size. */
+  const resizePlaced = async (
+    project: Project,
+    composition: string,
+    from: { width: number; height: number },
+    to: { width: number; height: number },
+  ) => {
+    const files: FileMutationInput[] = [];
+    for (const path of await rootHtmlFiles(project)) {
+      if (path === composition) continue;
+      const { content } = await readSource(project, path);
+      if (!content.includes("data-composition-src")) continue;
+      const host = await read(project, path).catch((error: unknown) => {
+        // A page Cutroom can't read as a timeline is left as its author wrote it.
+        if (error instanceof TimelineError) return null;
+        throw error;
+      });
+      if (!host) continue;
+      const frame = compositionSize(host.parsed.root);
+      const resized = new Set(
+        host.parsed.timeline.clips.flatMap(({ id, kind, src }) => {
+          const attrs = host.parsed.elements.get(id)?.attrs;
+          return kind === "composition" &&
+            src !== null &&
+            localMediaPath(path, src) === composition &&
+            Number(attrs?.["data-width"]) === from.width &&
+            Number(attrs?.["data-height"]) === from.height
+            ? [id]
+            : [];
+        }),
+      );
+      if (!resized.size) continue;
+      files.push({
+        sourceFile: path,
+        absPath: await projectWritePath(project, path),
+        before: host.source.content,
+        after: resizeHosts(
+          patchComposition(
+            host.parsed,
+            {
+              ...host.parsed.timeline,
+              clips: host.parsed.timeline.clips.map((clip) =>
+                resized.has(clip.id)
+                  ? refit(clip, { size: from, frame }, { size: to, frame })
+                  : clip,
+              ),
+            },
+            new Map(),
+          ),
+          resized,
+          to,
+        ),
+        expectedVersion: host.source.version,
+      });
+    }
+    return files;
+  };
+
   const prepareEdit = async (
     project: Project,
     batch: TimelineEdit,
@@ -1166,24 +1226,18 @@ export function createTimelineRoutes(
               width: Number(attrs?.["data-width"]),
               height: Number(attrs?.["data-height"]),
             };
-            if (
-              clip.kind !== "composition" ||
-              captionIds.has(clip.id) ||
-              clip.keyframes?.position ||
-              clip.keyframes?.scale ||
-              !(own.width > 0 && own.height > 0)
-            )
-              return clip;
-            const filled = fitFrame(own, frame);
-            return clip.x === filled.x &&
-              clip.y === filled.y &&
-              clip.scaleX === filled.scaleX &&
-              clip.scaleY === filled.scaleY
-              ? { ...clip, ...fitFrame(own, size) }
+            return clip.kind === "composition" &&
+              !captionIds.has(clip.id) &&
+              own.width > 0 &&
+              own.height > 0
+              ? refit(clip, { size: own, frame }, { size: own, frame: size })
               : clip;
           }),
         }
       : followed;
+    const hostFiles = size
+      ? await resizePlaced(project, composition, frame, size)
+      : [];
     if (kept.length)
       notices.add(
         `Captions edited by hand keep their old layout: ${kept.join(", ")}. To lay them out for the new format, choose Update captions in Script. This replaces those edits.`,
@@ -1652,6 +1706,7 @@ export function createTimelineRoutes(
                 },
               ]),
           ...captionFiles,
+          ...hostFiles,
         ];
         if (
           files.length &&
