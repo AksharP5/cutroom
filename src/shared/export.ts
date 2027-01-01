@@ -118,6 +118,7 @@ export const ExportOptionsSchema = z.object({
   gpu: z.boolean().default(true),
   /** Integrated loudness the sound is delivered at, in LUFS; unset skips normalization. */
   loudness: ExportLoudnessSchema.optional(),
+  gifTransparent: z.boolean().optional(),
 });
 export type ExportOptions = z.infer<typeof ExportOptionsSchema>;
 
@@ -239,6 +240,12 @@ export const ExportStartSchema = ExportDestinationSchema.partial()
     gifLoop: GifLoopSchema.optional().describe(
       "GIF loop count. Zero or omitted repeats forever.",
     ),
+    gifTransparent: z
+      .boolean()
+      .default(false)
+      .describe(
+        "GIF only: leave areas the composition doesn't draw transparent. Pixels under half opacity clear, so fades and soft edges cut off. Omitted draws over the composition's background, as MP4 does",
+      ),
     size: ExportSizeSchema.default("project").describe(
       "project renders at the composition's size; 1080p and 4K draw the page at that size in its orientation, so a 4K export of a 1080p project is sharp",
     ),

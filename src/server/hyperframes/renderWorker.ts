@@ -57,6 +57,7 @@ const Input = z.object({
   rampRuns: z.record(z.string(), z.string()).default({}),
   range: ExportRangeSchema.nullish(),
   loudness: ExportLoudnessSchema.optional(),
+  gifTransparent: z.boolean().default(false),
   scopedMedia: z.boolean().default(false),
   scratchDir: z.string(),
   frameCacheDir: z.string().optional(),
@@ -892,6 +893,7 @@ async function runExport(raw: unknown) {
       scopedMedia: input.scopedMedia,
       quality: input.options.quality,
       webm: input.options.format === "webm",
+      opaqueFrames: input.options.format === "gif" && !input.gifTransparent,
       deliveryLoudness: input.loudness && {
         targetLufs: input.loudness,
         applied: (gain) => (deliveredGain = gain),

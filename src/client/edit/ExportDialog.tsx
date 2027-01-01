@@ -725,6 +725,7 @@ function ExportDialog({
       : null;
   const onClose = () => close(resolveExport === "working");
   const [gifLoop, setGifLoop] = useState("0");
+  const [gifTransparent, setGifTransparent] = useState(false);
   const [maxBitrate, setMaxBitrate] = useState("");
   const [chosenLoudness, setChosenLoudness] = useState<ExportLoudness | null>();
   const [wantChapters, setWantChapters] = useState(false);
@@ -1057,6 +1058,7 @@ function ExportDialog({
       range: null,
       gpu,
       loudness,
+      gifTransparent: format === "gif" && gifTransparent,
       chapters: chapters || undefined,
       captions: captions ? "srt" : undefined,
       stems: stems || undefined,
@@ -1511,6 +1513,16 @@ function ExportDialog({
                           ? "Enter a whole number from 0 to 65535."
                           : "0 repeats forever."}
                       </p>
+                      <label className="export-check">
+                        <input
+                          type="checkbox"
+                          checked={gifTransparent}
+                          onChange={(event) =>
+                            setGifTransparent(event.target.checked)
+                          }
+                        />
+                        Transparent background
+                      </label>
                     </>
                   )}
                   {!forResolve &&

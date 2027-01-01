@@ -345,6 +345,7 @@ export function registerRenderIsolation(
     holds?: Holds;
     quality: ExportQuality;
     webm?: boolean;
+    opaqueFrames?: boolean;
     deliveryLoudness?: RenderHost["deliveryLoudness"];
   },
   adjustment = false,
@@ -546,6 +547,7 @@ export function registerRenderIsolation(
     sdrColourFilters: chromeSdrColourFilters,
     // Keeps full chroma in intermediate JPEGs for every delivery format.
     fullChromaJpeg: true,
+    opaqueFrames: range?.opaqueFrames ?? false,
     videoFrameFormat,
     // The server prunes under an exclusive lock. An age-based sweep during capture can remove
     // files the current render still needs.
