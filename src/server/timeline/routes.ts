@@ -8,6 +8,7 @@ import {
 } from "../transcript/import";
 import { ProjectFormatSchema, sameRate } from "../../shared/projectFormat";
 import { planFormat, regridClipboard } from "./format";
+import { fitFrame } from "../../shared/timeline/fitFrame";
 import { extname } from "node:path";
 import { stat } from "node:fs/promises";
 import {
@@ -689,10 +690,10 @@ export function createTimelineRoutes(
     const format = batch.commands.find(
       (command) => command.type === "setFormat",
     );
-    if (format && composition !== "index.html")
+    if (format && !isTimelinePath(composition))
       throw new TimelineError(
         "unsupported",
-        "Change the project format from its main composition.",
+        "Change the format of a timeline. A scene takes it from the timeline it plays in.",
       );
     if (
       !isTimelinePath(composition) &&
@@ -1082,7 +1083,14 @@ export function createTimelineRoutes(
           silentMedia: silent,
           mediaRates: rates,
           mediaFiles: files,
-          mediaSizes: sizes,
+          mediaSizes: new Map([
+            ...sizes,
+            ...[...hosted].flatMap(([src, { width, height }]) =>
+              width && height
+                ? [[src, { width: +width, height: +height }] as const]
+                : [],
+            ),
+          ]),
           frameSize,
           // No new clip takes an id the project used before, even one undone since.
           retired: await usedClipIds(project),
@@ -1128,7 +1136,7 @@ export function createTimelineRoutes(
         ? { width: format.width, height: format.height }
         : undefined;
     const {
-      timeline,
+      timeline: followed,
       files: captionFiles,
       resized,
       kept,
@@ -1147,6 +1155,35 @@ export function createTimelineRoutes(
         size,
       },
     );
+    const captionIds = new Set(resized);
+    /** Scenes that filled the old frame fill the new one. Captions are laid out for it instead. */
+    const timeline = size
+      ? {
+          ...followed,
+          clips: followed.clips.map((clip) => {
+            const attrs = current.parsed.elements.get(clip.id)?.attrs;
+            const own = {
+              width: Number(attrs?.["data-width"]),
+              height: Number(attrs?.["data-height"]),
+            };
+            if (
+              clip.kind !== "composition" ||
+              captionIds.has(clip.id) ||
+              clip.keyframes?.position ||
+              clip.keyframes?.scale ||
+              !(own.width > 0 && own.height > 0)
+            )
+              return clip;
+            const filled = fitFrame(own, frame);
+            return clip.x === filled.x &&
+              clip.y === filled.y &&
+              clip.scaleX === filled.scaleX &&
+              clip.scaleY === filled.scaleY
+              ? { ...clip, ...fitFrame(own, size) }
+              : clip;
+          }),
+        }
+      : followed;
     if (kept.length)
       notices.add(
         `Captions edited by hand keep their old layout: ${kept.join(", ")}. To lay them out for the new format, choose Update captions in Script. This replaces those edits.`,

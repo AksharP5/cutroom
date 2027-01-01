@@ -1197,9 +1197,7 @@ export function revisionAfterMarks(revision: string) {
   if (current === revision) return revision;
   if (rangeEdits?.from === revision && rangeEdits.to === current)
     return current;
-  throw new Error(
-    "The timeline changed. Check the project format before matching.",
-  );
+  throw new Error("The timeline changed. Check its format before matching.");
 }
 
 /**
