@@ -379,7 +379,7 @@ To find an item:
 
 - Search matches titles, names, tags and descriptions as you type; Down Arrow goes to the first result and Esc clears it.
 - The menu beside it narrows the list to a category, or to the items this project already has, which also carry Media's paper rail.
-- Rows show the item's poster and a block's length. Deprecated items and items that need a newer HyperFrames are hidden, unless searched for by exact name. Items that load scripts or fonts from the internet, which neither the preview nor export can reach, are listed but disabled, reading Needs online scripts.
+- Rows show the item's poster and a block's length. Deprecated items, items that need a newer HyperFrames, and effects that show nothing until pasted around a page's own HTML are hidden, unless searched for by exact name. Items that load scripts or fonts from the internet, which neither the preview nor export can reach, are listed but disabled, reading Needs online scripts.
 
 To preview an item, click its row, press Enter on it, or choose Open in source viewer. It plays in the source viewer, live and at the project's size: blocks as they are, components in their 3-second host over black. Its title, length and description show in the viewer's head. Space, J, K and L play and shuttle it, and I and O mark the part to place: the clip then starts at the In mark's point of the item, in the same undo step. Ctrl+3 focuses the viewer and Alt+Q returns to the timeline, as for footage.
 
