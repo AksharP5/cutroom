@@ -1,7 +1,9 @@
+// Modified by Cutroom to bring a moved scene back where it was, not moved twice.
 import { SCENE_NO_SWAP_ATTR, SCENE_PART_ATTR, SCENE_PARTS_META } from "../sceneParts";
 import { STUDIO_PREVIEW_PARKED_SCENE_ATTR as PARKED } from "../studioPreviewMark";
 import { AUTHORED_DURATION_ATTR, AUTHORED_END_ATTR } from "./authoredTiming";
 import { parseElementDurationAttr, type ParkedTimelineScene } from "./timeline";
+import { EDIT_ORIGINAL_TRANSLATE_ATTR } from "./positionEdits";
 import type { RuntimeTimelineClip } from "./types";
 
 /** A scene the preview may unmount: its host's own attributes time it, and its parts can be run again. */
@@ -107,6 +109,10 @@ export function unpark(
   const host = document.importNode(template.content.firstElementChild!, true);
   for (const { name: attr, value } of Array.from(placeholder.attributes))
     if (attr !== PARKED) host.setAttribute(attr, value);
+  // GSAP would fold the move this copy still carries into its transform, and the swap's closing pass
+  // writes the move again.
+  if (host.hasAttribute(EDIT_ORIGINAL_TRANSLATE_ATTR))
+    (host as HTMLElement).style.setProperty("translate", "none");
   placeholder.replaceWith(host);
   return { host, placeholder, scripts: parts.scripts.map((el) => el.cloneNode(true) as Element) };
 }
