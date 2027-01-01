@@ -19,7 +19,7 @@ import type { Grade } from "../../shared/timeline/grade";
 import { REGION_EASE_CURVES } from "../../shared/timeline/region";
 import type { Region } from "../../shared/timeline/region";
 import { zoomReach, zoomSegment } from "../../shared/timeline/regionStyle";
-import { resolveClip } from "../../shared/timeline/clipTiming";
+import { elementBounds, resolveClip } from "../../shared/timeline/clipTiming";
 import {
   AUDIO_SAMPLE_RATE,
   frames,
@@ -1103,6 +1103,25 @@ export function planResolveTimeline(input: PlanInput): Plan {
     return file?.kind === "file" && soundOf(file).facts.audio !== null;
   });
   const embeddedSet = new Set(embedded);
+  const hasTransition = (clip: Clip) =>
+    clip.transitionIn !== null || clip.transitionOut !== null;
+  /** A scene's sound comes from its layer with its fades already in it. */
+  const inLayer = (clip: Clip) =>
+    clip.kind === "video" && clip.hasAudio && !!input.baked?.has(clip.id);
+  /** That sound plays past the cut, as far as its fade runs. */
+  const played = (clip: Clip): Clip => {
+    if (!inLayer(clip) || !hasTransition(clip)) return clip;
+    const { start, end } = elementBounds(clip);
+    return {
+      ...clip,
+      start,
+      duration: end - start,
+      mediaStart:
+        (clip.mediaStart ?? 0) - ((clip.start - start) * fps.den) / fps.num,
+      transitionIn: null,
+      transitionOut: null,
+    };
+  };
   const audible = [...sounds, ...embedded];
   const audibleSet = new Set(audible);
 
@@ -1115,14 +1134,21 @@ export function planResolveTimeline(input: PlanInput): Plan {
     ),
     ...[...new Set(embedded.map((clip) => clip.track))]
       .sort((a, b) => a - b)
-      .map((index) => `video ${index}`),
+      .flatMap((index) => {
+        const clips = embedded.filter((clip) => clip.track === index);
+        // A scene's fade can overlap the sound of the clip beside it.
+        return [
+          ...(clips.some((clip) => !inLayer(clip)) ? [`video ${index}`] : []),
+          ...(clips.some(inLayer) ? [`layer ${index}`] : []),
+        ];
+      }),
   ];
   soundTracks.forEach((key, order) =>
     context.audioLanes.set(key, -(soundTracks.length - order)),
   );
   const laneOfSound = (clip: Clip) =>
     context.audioLanes.get(
-      `${isAudioKind(clip.kind) ? "audio" : "video"} ${clip.track}`,
+      `${isAudioKind(clip.kind) ? "audio" : inLayer(clip) ? "layer" : "video"} ${clip.track}`,
     )!;
   const fileUrls = new Map<string, string>();
   const urlOf = (path: string) => {
@@ -1155,7 +1181,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
     );
   const soundTarget = (clip: Clip) =>
     target(
-      clip,
+      played(clip),
       "audio",
       soundTracks.length + laneOfSound(clip) + 1,
       soundOf(media(clip) as FileMedia),
@@ -1330,8 +1356,6 @@ export function planResolveTimeline(input: PlanInput): Plan {
 
   // Retimed picture and sound get their own edits so the importer can set their speed.
   const retimed = (clip: Clip) => clip.playbackRate !== 1;
-  const hasTransition = (clip: Clip) =>
-    clip.transitionIn !== null || clip.transitionOut !== null;
   // Resolve drops keyframes written inside a <video>, the one element whose sound it links, so an
   // animated picture is an <asset-clip> and its sound a clip of its own.
   const animated = (clip: Clip) =>
@@ -1587,7 +1611,9 @@ export function planResolveTimeline(input: PlanInput): Plan {
   });
   const audioClips = timeline.clips.filter(
     (clip) =>
-      clip.hasAudio && (clip.kind === "video" || isAudioKind(clip.kind)),
+      clip.hasAudio &&
+      (clip.kind === "video" || isAudioKind(clip.kind)) &&
+      !inLayer(clip),
   );
   let audioByTrackStart: Map<number, Map<number, Clip[]>> | undefined;
   const incoming = new Set<Clip>();
@@ -1691,7 +1717,7 @@ export function planResolveTimeline(input: PlanInput): Plan {
     ...sounds.filter((clip) => !linked.has(clip)),
     ...separatedEmbedded,
   ];
-  for (const clip of loose) {
+  for (const clip of loose.map(played)) {
     const own = soundOf(media(clip) as FileMedia);
     const start = sourceStart(clip, own, fps);
     const audible = clip.enabled && !context.silent(clip);

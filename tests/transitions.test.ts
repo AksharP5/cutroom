@@ -291,6 +291,68 @@ test("a transition's edge owns its fade, and transitions join only cuts between 
   ).toThrow("talk.mp4 does not end where talk.mp4 starts on the same track.");
 });
 
+test("a transition into a scene keeps to the scene's own length, sits on the side with room, and fades its sound", () => {
+  const scene = `<div id="b" data-composition-id="card" data-composition-src="card.html" data-start="3" data-duration="2" data-track-index="0"></div>`;
+  const html = shots
+    .replace(/<video id="b"[^>]*><\/video>/, scene)
+    .replace(/<audio id="sb"[^>]*><\/audio>\n?/, "");
+  const scenes = new Map([["card.html", { footage: false, length: 3 }]]);
+  const options = { mediaLengths, scenes };
+  const before = parseComposition(html, emptyTimelineSettings(), options);
+  const added = addTransition(
+    before.timeline,
+    { selection: new Set(), frame: 90 },
+    "both",
+  );
+  expect(added).toMatchObject({
+    commands: [
+      { from: "a", to: "b", transition: { duration: 30, alignment: "start" } },
+    ],
+    note: null,
+  });
+  const after = applyAll(
+    before.timeline,
+    added.commands.map((command) => CommandSchema.parse(command)),
+  );
+  const output = patchComposition(before, after, new Map());
+  const host = /<div id="b"[^>]*>/.exec(output)![0];
+  expect(host).toContain(`data-transition-in="dissolve"`);
+  expect(host).toMatch(/data-automation="[^"]*&quot;v&quot;:0\.707107/);
+  // The envelope belongs to the transition, so the scene reads back without one of its own.
+  const read = parseComposition(output, settingsOf(after), options).timeline;
+  expect(read.clips.find(({ id }) => id === "b")).toMatchObject({
+    start: 90,
+    duration: 60,
+    automation: null,
+    transitionIn: { duration: 30, alignment: "start" },
+  });
+
+  const out = (duration: number) =>
+    applyAll(
+      parseComposition(
+        html.replace(
+          scene,
+          `${scene}<video id="c" src="talk.mp4" muted data-start="5" data-duration="3" data-media-start="4" data-track-index="0"></video>`,
+        ),
+        emptyTimelineSettings(),
+        options,
+      ).timeline,
+      [
+        CommandSchema.parse({
+          type: "setTransition",
+          from: "b",
+          to: "c",
+          transition: { duration, alignment: "start" },
+        }),
+      ],
+    );
+  expect(() => out(31)).toThrow("Only 30 frames fit at this cut");
+  expect(out(30).clips.find(({ id }) => id === "c")!.transitionIn).toEqual({
+    ...second,
+    alignment: "start",
+  });
+});
+
 test("Ctrl+T, Alt+T and Shift+T pick the nearest cut and shorten to fit with a reason; Delete removes a selected transition", () => {
   const timeline = parse(shots).timeline;
   const at = (frame: number, selection: string[] = []) => ({

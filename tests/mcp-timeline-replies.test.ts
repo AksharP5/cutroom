@@ -1287,7 +1287,7 @@ test("mixing a long dialogue track answers with counts and ranges, not every cli
     });
     expect(JSON.stringify(faded).length).toBeLessThan(2_000);
     expect(faded).toMatchObject({
-      measured: { added: 198 },
+      measured: { added: 199 },
       changeCounts: { clips: { changed: 200 } },
     });
   } finally {

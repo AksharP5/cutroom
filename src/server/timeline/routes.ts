@@ -111,7 +111,7 @@ import { cutMarks } from "../transcript/cuts";
 import { cutWordsOf, playedTranscript } from "../transcript/played";
 import { recordClipIds, usedClipIds } from "../projects/ids";
 import { historyWho, parseInput } from "../projects/routes";
-import { sceneElements, scenesWithFootage } from "../projects/sceneSources";
+import { sceneElements, sceneFacts } from "../projects/sceneSources";
 import { isMissing, readSource } from "../projects/store";
 import {
   STILL_SECONDS,
@@ -511,7 +511,7 @@ export function createTimelineRoutes(
       store.document(project),
     ]);
     const settings = document.timelines[composition] ?? emptyTimelineSettings();
-    const { scope, facts, footageScenes, parsed } = await readTimeline(
+    const { scope, facts, scenes, parsed } = await readTimeline(
       project,
       composition,
       source.content,
@@ -523,7 +523,7 @@ export function createTimelineRoutes(
       scope,
       ...facts,
       facts,
-      footageScenes,
+      scenes,
       parsed,
       revision: revisionOf(project, composition, source.version, settings),
     };
@@ -896,9 +896,9 @@ export function createTimelineRoutes(
         ),
       ),
     ]);
-    const footageScenes = new Set([
-      ...current.footageScenes,
-      ...(await scenesWithFootage(project.path, composition, [
+    const sceneFiles = new Map([
+      ...current.scenes,
+      ...(await sceneFacts(project.path, composition, [
         ...hosted.keys(),
         ...[...snapshots.values()].flatMap(({ timeline }) =>
           timeline.clips.flatMap(({ kind, src, versions }) =>
@@ -968,7 +968,9 @@ export function createTimelineRoutes(
       );
     const timelineBefore = {
       ...current.parsed.timeline,
-      footageScenes: [...footageScenes],
+      footageScenes: [...sceneFiles].flatMap(([src, { footage }]) =>
+        footage ? [src] : [],
+      ),
       // Script's Restore opens time to bring words back, so only edits sent as commands stop at them.
       cutWords: known
         ? undefined
@@ -1285,7 +1287,7 @@ export function createTimelineRoutes(
       mediaLengths: lengths,
       silentMedia: silent,
       mediaFiles: files,
-      footageScenes,
+      scenes: sceneFiles,
     };
     const { page } = current.parsed;
     const animated =

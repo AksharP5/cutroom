@@ -7,7 +7,7 @@ import {
 import type { TimelineSettings } from "../../shared/timeline/schema";
 import { localMediaPath } from "../../shared/media";
 import { isPinnedGsap } from "../hyperframes/previewTimingPolicy";
-import { compositionHosts, scenesWithFootage } from "../projects/sceneSources";
+import { compositionHosts, sceneFacts } from "../projects/sceneSources";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import {
@@ -88,22 +88,22 @@ export async function readTimeline(
   // One scope for reading, media discovery, and the readback after an edit.
   const scope = compositionScope(composition);
   const markup = compositionMarkup(html, scope);
-  const [facts, fonts, footageScenes, linked] = await Promise.all([
+  const [facts, fonts, scenes, linked] = await Promise.all([
     mediaFacts(project, composition, markup.sources({ versions: true })),
     compositionFonts(project, composition, html),
-    scenesWithFootage(project.path, composition, markup.scenes()),
+    sceneFacts(project.path, composition, markup.scenes()),
     linkedUses(project, composition, markup),
   ]);
   return {
     scope,
     facts,
-    footageScenes,
+    scenes,
     parsed: projectTimeline(markup, settings, {
       mediaLengths: facts.lengths,
       mediaSizes: facts.sizes,
       silentMedia: facts.silent,
       mediaFiles: facts.files,
-      footageScenes,
+      scenes,
       linked,
       fonts,
     }),

@@ -1,3 +1,4 @@
+import type { SceneFacts } from "../projects/sceneSources";
 import type { ProjectFormat } from "../../shared/projectFormat";
 import {
   AudioAutomationError,
@@ -479,13 +480,14 @@ const holdsSound = (
  */
 const holdsFootage = (
   element: SourceElement,
-  scenes: ReadonlySet<string> | undefined,
+  scenes: ProjectionOptions["scenes"],
 ) => {
   const inside = [...descendants(element.children)];
   return (
     inside.some(
       ({ tag, attrs }) =>
-        tag === "video" || scenes?.has(attrs["data-composition-src"] ?? ""),
+        tag === "video" ||
+        scenes?.get(attrs["data-composition-src"] ?? "")?.footage,
     ) ||
     (!firstTextLine(element.text) && inside.some(({ tag }) => tag === "audio"))
   );
@@ -1592,8 +1594,8 @@ type ProjectionOptions = {
   silentMedia?: ReadonlySet<string>;
   /** Every `src` found on disk; a take outside it is offline. */
   mediaFiles?: ReadonlySet<string>;
-  /** Every scene `src` known to play video or audio. */
-  footageScenes?: ReadonlySet<string>;
+  /** What each scene's file holds, by `src`. */
+  scenes?: ReadonlyMap<string, SceneFacts>;
   /** What the project's own files linked from this page do with its elements. */
   linked?: LinkedUses;
   /** Ignore studio preview `?hf-rev=` stamps when projecting compiled preview HTML. */
@@ -1650,7 +1652,7 @@ export function projectTimeline(
       ),
     sorted(options.silentMedia),
     sorted(options.mediaFiles),
-    sorted(options.footageScenes),
+    options.scenes && [...options.scenes].sort(([a], [b]) => (a < b ? -1 : 1)),
     options.linked?.version,
     Boolean(options.stripAssetRevision),
   ]);
@@ -1671,7 +1673,7 @@ function projectMarkup(
     fonts = new Set(declaredFontsOf(markup)),
     silentMedia = new Set(),
     mediaFiles,
-    footageScenes,
+    scenes,
     linked,
     stripAssetRevision = false,
   }: ProjectionOptions,
@@ -2052,6 +2054,9 @@ function projectMarkup(
           sceneValues: element.attrs[INSTANCE_VALUES_ATTRIBUTE],
         }),
       sourceDuration: lengthOf(element),
+      ...(kind === "composition" &&
+        src !== null &&
+        scenes?.get(src)?.length && { sceneLength: scenes.get(src)!.length }),
       ...((kind === "video" || isAudioKind(kind)) &&
         element.attrs.loop !== undefined && { loop: true }),
       hasAudio,
@@ -2064,7 +2069,7 @@ function projectMarkup(
       ...(kind === "element" &&
         !adjustment && { textPreview: firstTextLine(element.text) }),
       ...(kind === "element" &&
-        holdsFootage(element, footageScenes) && {
+        holdsFootage(element, scenes) && {
           holdsFootage: true as const,
         }),
       ...(authoredGroup &&
@@ -2251,8 +2256,8 @@ function projectMarkup(
   };
   parsedMarkups.set(parsed, markup);
   const referencedIds = extractReferencedIds(parsed.scriptsAndStyles);
-  const footage = footageScenes?.size
-    ? markup.scenes().filter((src) => footageScenes.has(src))
+  const footage = scenes?.size
+    ? markup.scenes().filter((src) => scenes.get(src)?.footage)
     : [];
   parsed.timeline = updateVersionFits({
     ...timeline,
@@ -2300,6 +2305,7 @@ export function timelineContent({
         sourceRestrictions,
         variableBindings,
         holdsFootage: _holdsFootage,
+        sceneLength: _sceneLength,
         versions,
         ...clip
       }) => ({

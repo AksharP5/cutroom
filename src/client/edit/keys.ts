@@ -3,6 +3,7 @@ import {
   apply,
   clipEnd,
   cutRoom,
+  placeTransition,
   mergeRanges,
   planBatchTransitions,
   toFrames,
@@ -792,7 +793,10 @@ export function addTransition(
       scopedSelected(),
     );
   const linked = scope === "both";
-  const room = cutRoom(timeline, cut.from, cut.to, "center", linked);
+  const { from, to } = cut;
+  const room = placeTransition((alignment) =>
+    cutRoom(timeline, from, to, alignment, linked),
+  );
   if (room.frames < 1)
     throw new TimelineError(
       "out_of_bounds",
@@ -815,7 +819,7 @@ export function addTransition(
         transition: {
           kind: cut.to.transitionIn?.kind ?? "dissolve",
           duration,
-          alignment: "center",
+          alignment: room.alignment,
         },
       },
     ],

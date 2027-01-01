@@ -15,9 +15,12 @@ export const SOUND_FADES = { in: 3, cross: 2, out: 3 };
 export const framesAfter = (transition: Transition) =>
   transition.duration - framesBefore(transition);
 
-/** Titles, scenes and authored elements own their animation, so only media takes a transition. */
-export const takesTransition = (clip: Pick<Clip, "kind">) =>
-  clip.kind === "video" || clip.kind === "image" || isAudioKind(clip.kind);
+/** Titles and authored elements own their animation, so only media and scenes take a transition. */
+export const takesTransition = (clip: Pick<Clip, "kind" | "captions">) =>
+  clip.kind === "video" ||
+  clip.kind === "image" ||
+  (clip.kind === "composition" && !clip.captions) ||
+  isAudioKind(clip.kind);
 
 export const sameTransition = (a: Transition | null, b: Transition | null) =>
   a !== null &&

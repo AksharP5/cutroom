@@ -721,7 +721,7 @@ export const shadowFilter = ({ style }: Pick<Clip, "style">) =>
  * A clip's length in seconds. The runtime takes `data-duration` off a nested composition as it
  * loads and keeps the value in its own attribute.
  */
-const CLIP_LENGTH =
+export const CLIP_LENGTH =
   "attr(data-duration type(<number>),attr(data-hf-authored-duration type(<number>),0))";
 
 /**
