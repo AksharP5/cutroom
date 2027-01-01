@@ -133,6 +133,8 @@ export function adjustmentCapture(
     group: HTMLDivElement;
     /** Its own copy of the filter that makes a blur solid. */
     solid: string;
+    /** Its own copies of its clips' crop filters, by what their URL holds. */
+    crops: Map<string, SVGFilterElement>;
     output: HTMLDivElement;
     source: HTMLCanvasElement;
     context: CanvasRenderingContext2D;
@@ -453,6 +455,89 @@ export function adjustmentCapture(
     capture.remove();
   };
 
+  /** What every copy of a crop filter was made from, as a cancelled drag can bring one back. */
+  const cropSources = new Map<string, string>();
+
+  /** The elements that draw in this band, not in a nested scene's, with a filter of their own. */
+  const filtered = (group: HTMLElement) =>
+    [...group.querySelectorAll<HTMLElement>('[style*="filter:"]')].filter(
+      (element) => element.closest("[drawable]") === group,
+    );
+
+  const setFilter = (element: HTMLElement, filter: string) => {
+    const { style } = element;
+    if (style.filter === filter) return false;
+    style.setProperty("filter", filter, style.getPropertyPriority("filter"));
+    return true;
+  };
+
+  /**
+   * Points each crop ahead of a shadow at a copy of its filter inside the band, as Chromium leaves
+   * out a filter from a URL here. Says whether any clip changed.
+   */
+  const cropInside = ({ group, solid, crops }: Band) => {
+    const used = new Set<string>();
+    const inside = (filter: string) =>
+      filter.replace(
+        /url\("?(?:data:image\/svg\+xml,([^"#()]+)#crop|#([^"()]+))"?\)/g,
+        (written, svg: string | undefined, id: string) => {
+          const source = svg ?? cropSources.get(id);
+          if (source === undefined) return written;
+          used.add(source);
+          let copy = crops.get(source);
+          if (!copy) {
+            copy = document.importNode(
+              new DOMParser()
+                .parseFromString(decodeURIComponent(source), "image/svg+xml")
+                .querySelector("filter")!,
+              true,
+            );
+            copy.id = "cutroom-adjustment-crop-" + ++made;
+            group.querySelector("#" + solid)!.after(copy);
+            crops.set(source, copy);
+            cropSources.set(copy.id, source);
+          }
+          return `url("#${copy.id}")`;
+        },
+      );
+    let changed = false;
+    for (const element of filtered(group)) {
+      if (setFilter(element, inside(element.style.filter))) changed = true;
+      // Keyframes and dips read their crop from a property.
+      const own = getComputedStyle(element).getPropertyValue("--cutroom-crop");
+      const crop = own && inside(own);
+      if (element.style.getPropertyValue("--cutroom-crop-inside") === crop)
+        continue;
+      element.style.setProperty("--cutroom-crop-inside", crop);
+      changed = true;
+    }
+    for (const [source, copy] of crops)
+      if (!used.has(source)) {
+        copy.remove();
+        crops.delete(source);
+      }
+    return changed;
+  };
+
+  /** Gives clips back the crop filters that also work outside a band. */
+  const cropOutside = (group: HTMLElement) => {
+    for (const element of filtered(group)) {
+      element.style.removeProperty("--cutroom-crop-inside");
+      setFilter(
+        element,
+        element.style.filter.replace(
+          /url\("#([^"]+)"\)/g,
+          (written, id: string) => {
+            const source = cropSources.get(id);
+            return source === undefined
+              ? written
+              : `url("data:image/svg+xml,${source}#crop")`;
+          },
+        ),
+      );
+    }
+  };
+
   const unback = (layer: HTMLElement) => {
     const own = backed.get(layer);
     if (own === undefined) return;
@@ -462,9 +547,11 @@ export function adjustmentCapture(
 
   /** Moves a scene's clips back to where the page has them. */
   const empty = (scene: Scene) => {
-    for (const { group } of scene.bands)
+    for (const { group } of scene.bands) {
       for (const layer of group.querySelectorAll<HTMLElement>(marker))
         unback(layer);
+      cropOutside(group);
+    }
     // The runtime can swap a scene for a stand-in while a band holds it, so whatever is there now
     // goes back. Going backwards, each mark's items run to the end of its band.
     for (const { mark, slot } of scene.moved.toReversed()) {
@@ -598,6 +685,7 @@ export function adjustmentCapture(
         track,
         group,
         solid,
+        crops: new Map(),
         output,
         source,
         context: destination,
@@ -620,8 +708,12 @@ export function adjustmentCapture(
       // The page changed by itself, or is playing.
       if (!scene.paints || (!request && win.__player?.isPlaying()))
         scene.paints = paintsOf(scene);
-      scene.paints--;
       try {
+        if (scene.bands.map(cropInside).includes(true)) {
+          capture.requestPaint();
+          return;
+        }
+        scene.paints--;
         draw(scene);
         if (scene.paints) capture.requestPaint();
         else request?.drawn(scene);
@@ -861,7 +953,11 @@ export function adjustmentCapture(
     if (bypassed || !windows()) return;
     if (win.__player?.isPlaying()) {
       const time = win.__player.getTime();
-      if (prepare(time, false)) shareImages();
+      if (prepare(time, false)) {
+        shareImages();
+        // A moving crop under a still picture makes the browser paint only once it is copied.
+        for (const { bands } of scenes.values()) bands.forEach(cropInside);
+      }
       for (const [root, looks] of select(windows()?.(time + lead) ?? none)) {
         const current = scenes.get(root);
         if (!current || !fits(current, looks, false))

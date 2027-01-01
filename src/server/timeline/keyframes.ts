@@ -189,7 +189,9 @@ export const croppedShadows = (elements: Iterable<Attributes>) =>
     })
     .sort((a, b) => (a.id < b.id ? -1 : 1));
 
-const CROPPED = "var(--cutroom-crop) var(--cutroom-shadow)";
+/** `adjustmentCapture` sets a crop of its own, as the canvas it draws clips in needs one. */
+const CROPPED =
+  "var(--cutroom-crop-inside,var(--cutroom-crop)) var(--cutroom-shadow)";
 const DIMMED = `from,to{filter:${CROPPED} brightness(var(--cutroom-dim))}`;
 /**
  * The transitions' dips for a clip cropped by a filter, which a dip's own filter would replace.
