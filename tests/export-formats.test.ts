@@ -220,7 +220,7 @@ test.skipIf(!ready)(
 );
 
 test.skipIf(!ready)(
-  "GIF exports keep the colours of a title that appears and stays, whole or marked",
+  "a transparent GIF keeps the colours of a title that appears and stays, whole or marked",
   async () => {
     const root = await project();
     try {
@@ -228,6 +228,7 @@ test.skipIf(!ready)(
         const path = await render(root, `gif-${range ? "marked" : "whole"}`, {
           format: "gif",
           range,
+          gifTransparent: true,
         });
         expect((await probe(path))[0]?.codec_name).toBe("gif");
         const decoded = await frames(path);
@@ -237,6 +238,35 @@ test.skipIf(!ready)(
         expect(near(last.at(50, 50), [255, 128, 0, 255], 12)).toBe(true);
         expect(last.at(10, 170)[3]).toBe(0);
         expect(decoded[0]!.at(50, 50)[3]).toBe(0);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-scratch`, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);
+
+test.skipIf(!ready)(
+  "a GIF shows the page's background, and see-through boxes over it, whole or marked",
+  async () => {
+    const root = await project();
+    try {
+      for (const range of [null, { start: 10, end: 40 }]) {
+        const path = await render(root, `gif-${range ? "marked" : "whole"}`, {
+          format: "gif",
+          range,
+        });
+        const decoded = await frames(path);
+        expect(decoded.length).toBe(range ? 30 : 60);
+        for (const [x, y, colour] of [
+          [10, 170, [17, 17, 17, 255]],
+          [50, 50, [255, 128, 0, 255]],
+          [130, 50, [8, 136, 8, 255]],
+        ] as const) {
+          const pixel = decoded.at(-1)!.at(x, y);
+          expect(near(pixel, [...colour], 12), String(pixel)).toBe(true);
+        }
       }
     } finally {
       await rm(root, { recursive: true, force: true });

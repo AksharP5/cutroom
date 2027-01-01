@@ -157,17 +157,32 @@ async function expectEncoded(path: string, duration = 1) {
   expect(Number(encoded.format.duration)).toBeCloseTo(duration, 1);
 }
 
-test("the dialog and MCP set the loop count in the exported GIF", async ({
+test("the dialog and MCP set the exported GIF's loop count and background", async ({
   page,
   request,
   baseURL,
 }, info) => {
   const { project } = await exportable(page, request);
+  const index = join(project.path, "index.html");
+  const html = await readFile(index, "utf8");
+  await writeFile(index, html.replace("inset:0", "inset:40px"));
   const fileLoop = async (path: string) => {
     const gif = await readFile(path);
     const app = gif.indexOf(Buffer.from("\x21\xff\x0bNETSCAPE2.0", "latin1"));
     expect(app).toBeGreaterThan(0);
     return gif.readUInt16LE(app + 16);
+  };
+  /** The alpha of the corner, which the clip leaves empty. */
+  const cornerAlpha = async (path: string) => {
+    const { stdout } = await promisify(execFile)(
+      "ffmpeg",
+      [
+        ...["-v", "error", "-i", path, "-vf", "crop=1:1:0:0"],
+        ...["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
+      ],
+      { encoding: "buffer" },
+    );
+    return stdout[3];
   };
   await page.goto(`/#project/${project.id}`);
   await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -182,6 +197,11 @@ test("the dialog and MCP set the loop count in the exported GIF", async ({
   await expect(submit).toBeDisabled();
   await count.fill("3");
   await expect(submit).toBeEnabled();
+  const transparent = dialog.getByRole("checkbox", {
+    name: "Transparent background",
+  });
+  await expect(transparent).not.toBeChecked();
+  await transparent.check();
   await dialog.screenshot({ path: info.outputPath("gif-loop.png") });
   const started = page.waitForResponse(
     (response) =>
@@ -194,6 +214,7 @@ test("the dialog and MCP set the loop count in the exported GIF", async ({
     .parse(await (await started).json());
   await expect(dialog).toContainText("Finished", { timeout: 40_000 });
   expect(await fileLoop(outputPath)).toBe(3);
+  expect(await cornerAlpha(outputPath)).toBe(0);
 
   const origin = z.url().parse(baseURL);
   const client = new Client({ name: "gif-loop-test", version: "1" });
@@ -226,6 +247,7 @@ test("the dialog and MCP set the loop count in the exported GIF", async ({
       )
       .toBe("complete");
     expect(await fileLoop(job.outputPath)).toBe(7);
+    expect(await cornerAlpha(job.outputPath)).toBe(255);
   } finally {
     await client.close();
   }

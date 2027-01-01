@@ -1335,6 +1335,7 @@ export function createRenderWorkers(configuration: {
                 rampRuns: rampRuns?.runs,
                 range: output?.range,
                 loudness: output?.loudness,
+                gifTransparent: output?.gifTransparent,
                 scopedMedia: workload?.timedMedia !== undefined,
                 scratchDir: scratch,
                 frameCacheDir: configuration.frameCache?.maxBytes

@@ -1,5 +1,6 @@
 // fallow-ignore-file code-duplication complexity
-// Modified by Cutroom to encode transparent screenshots with Chromium's fast PNG path.
+// Modified by Cutroom to encode transparent screenshots with Chromium's fast PNG path, and to keep the
+// page's background where the host asks for it.
 /**
  * Screenshot Service
  *
@@ -9,6 +10,7 @@
 // fallow-ignore-file code-duplication
 import { type Page } from "puppeteer-core";
 import { isTransientScreenshotRefusal } from "./captureFailure.js";
+import { renderHost } from "./renderHost.js";
 import { withVideoFrameSources, type VideoFrameUpdate } from "./videoFrameTransport.js";
 import { type CaptureOptions } from "../types.js";
 import {
@@ -452,7 +454,7 @@ export async function captureScreenshotWithAlpha(
  */
 /** Whether frames must carry alpha. PNG alone does not imply it: motion blur captures opaque output as PNG. */
 export function capturesAlpha(options: Pick<CaptureOptions, "format" | "transparent">): boolean {
-  return options.transparent ?? options.format === "png";
+  return !renderHost().opaqueFrames && (options.transparent ?? options.format === "png");
 }
 
 const TRANSPARENT_BG_STYLE_ID = "__hf_transparent_bg__";
