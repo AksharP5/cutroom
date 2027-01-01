@@ -144,3 +144,29 @@ test("Ctrl+T fades the selected clip's open edge nearest the playhead, with its 
     ),
   ).toContain("icture fade out to");
 });
+
+test("a refused fade names an edit the clip does take", () => {
+  const blurred = edit(cut, [
+    {
+      type: "insert",
+      track: 3,
+      at: 0,
+      clip: { kind: "adjustment", id: "layer", duration: 60 },
+    },
+    { type: "setClip", clipId: "layer", region: { effect: "blur" } },
+  ]);
+  expect(() =>
+    edit(blurred, [{ type: "setClip", clipId: "layer", pictureFadeIn: 10 }]),
+  ).toThrow("setClip.region");
+  expect(
+    parse(
+      edit(blurred, [
+        {
+          type: "setClip",
+          clipId: "layer",
+          region: { effect: "blur", in: 5 },
+        },
+      ]),
+    ).timeline.clips.find((clip) => clip.id === "layer")?.region?.in,
+  ).toBe(5);
+});

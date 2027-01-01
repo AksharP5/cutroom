@@ -1072,6 +1072,16 @@ function rampedOnSource(clip: Clip, ramped: Clip, fps: Fps): Clip {
   );
 }
 
+/** The edit that fades this clip's picture. */
+function pictureFadeAdvice(clip: Clip) {
+  if (clip.title) return "Set the title's entrance and exit";
+  if (clip.region) return "Set its effect's in and out with setClip.region";
+  if (clip.adjustment) return "Trim the layer to change when its grade shows";
+  if (takesPictureFade(clip))
+    return "Use pictureFadeIn and pictureFadeOut to fade the picture";
+  return "Use opacity keyframes to fade the picture";
+}
+
 function refuseSilentFade(
   clip: Clip,
   fades: { fadeIn?: number; fadeOut?: number },
@@ -1079,7 +1089,7 @@ function refuseSilentFade(
   if ((fades.fadeIn || fades.fadeOut) && !takesFade(clip))
     throw new TimelineError(
       "unsupported",
-      `${clipName(clip)} has no sound to fade. ${clip.title ? "Set the title's entrance and exit" : takesPictureFade(clip) ? "Use pictureFadeIn and pictureFadeOut" : "Use opacity keyframes"} to fade the picture.`,
+      `${clipName(clip)} has no sound to fade. ${pictureFadeAdvice(clip)}.`,
     );
 }
 
@@ -1090,7 +1100,7 @@ function editPictureFades(clip: Clip, command: ClipChanges): Clip {
   if ((pictureFadeIn || pictureFadeOut) && !takesPictureFade(clip))
     throw new TimelineError(
       "unsupported",
-      `${clipName(clip)} takes no picture fade. ${clip.title ? "Set the title's entrance and exit instead." : isAudioKind(clip.kind) ? "Fade its sound with fadeIn and fadeOut." : "Use opacity keyframes instead."}`,
+      `${clipName(clip)} takes no picture fade. ${isAudioKind(clip.kind) ? "Fade its sound with fadeIn and fadeOut" : pictureFadeAdvice(clip)}.`,
     );
   const faded = withPictureFades(
     clip,
