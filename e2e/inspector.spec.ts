@@ -178,6 +178,13 @@ test("inspector commits, scrubs, cancels, clears marks on MCP edits and exports 
         arguments: { projectId: project.id },
       }),
     ).structuredContent.result;
+    // A slow history read must not leave the new value beside an old Changes list.
+    const painted = Promise.withResolvers<void>();
+    await page.route("**/timeline/changes?*", async (route) => {
+      if (route.request().postDataJSON().view === "inspector")
+        await painted.promise;
+      await route.continue();
+    });
     // Observe the frame that the timeline lands. Changes must already be in that same frame.
     await page.evaluate(() => {
       const observer = new MutationObserver(() => {
@@ -218,6 +225,10 @@ test("inspector commits, scrubs, cancels, clears marks on MCP edits and exports 
     await expect(
       inspector.getByRole("textbox", { name: "Opacity", exact: true }),
     ).toHaveValue("40%");
+    await page.waitForFunction(
+      () => document.documentElement.dataset.ledgerInFrame !== undefined,
+    );
+    painted.resolve();
     await expect(page.locator("html")).toHaveAttribute(
       "data-ledger-in-frame",
       "true",

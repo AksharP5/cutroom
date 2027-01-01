@@ -287,6 +287,15 @@ test("the Changes ledger credits owner and agent, accepts one edit at a time and
     await edit("headline", "Agent title", true);
     await edit("headline", "Agent second edit", true);
     const view = await edit("caption", "Agent caption", true);
+    const selected = await fixture.request(`${path}/timeline?inspect=caption`);
+    const inspected = await selected.json();
+    expect(inspected).toMatchObject({
+      revision: view.revision,
+      inspector: [
+        { clipId: "caption", label: "Renamed to Agent caption", by: "agent" },
+      ],
+    });
+    expect(inspected).not.toHaveProperty("clipEdits");
     const captionEdit = view.clipEdits!.find(
       (edit) => edit.clipId === "caption",
     )!;

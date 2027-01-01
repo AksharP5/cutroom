@@ -41,6 +41,7 @@ function useDetails<T>(
   visible: boolean,
   input: string,
   schema: z.ZodType<T | undefined>,
+  inline?: T,
 ) {
   const composition = useTimeline((state) => state.composition);
   const owner = useTimeline((state) => state.projectId);
@@ -64,54 +65,50 @@ function useDetails<T>(
     }
   });
 
+  const revision = useTimeline((state) => visible && state.reviewRevision);
+  const entries = useTimeline((state) => visible && state.view?.reviewEntries);
+  const failed = useTimeline((state) => visible && state.failedRead);
   useEffect(() => {
-    if (!visible || owner !== projectId) return;
-    let controller: AbortController | null = null;
-    const fetchDetails = () => {
-      const state = useTimeline.getState();
-      if (
-        state.projectId !== projectId ||
-        (!state.view?.reviewEntries && !state.failedRead)
-      )
-        return;
-      controller?.abort();
-      const next = new AbortController();
-      controller = next;
-      void api(changesPath(projectId, composition), schema, {
-        method: "POST",
-        body: input,
-        signal: next.signal,
+    if (!visible || owner !== projectId || (!entries && !failed)) return;
+    if (inline !== undefined) {
+      receive(key, inline);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api(changesPath(projectId, composition), schema, {
+      method: "POST",
+      body: input,
+      signal,
+    })
+      .then((value) => {
+        if (!signal.aborted) receive(key, value);
       })
-        .then((value) => {
-          if (!next.signal.aborted) receive(key, value);
-        })
-        .catch((error: unknown) => {
-          if (!next.signal.aborted)
-            setAnswer({
-              key,
-              error: error instanceof Error ? error.message : String(error),
-            });
-        });
-    };
-    fetchDetails();
-    const unsubscribe = useTimeline.subscribe((state, previous) => {
-      if (
-        state.reviewRevision !== previous.reviewRevision ||
-        state.view?.reviewEntries !== previous.view?.reviewEntries ||
-        state.failedRead !== previous.failedRead
-      ) {
-        fetchDetails();
-      }
-    });
-    return () => {
-      unsubscribe();
-      controller?.abort();
-    };
-  }, [projectId, owner, visible, input, composition, schema, key]);
+      .catch((error: unknown) => {
+        if (!signal.aborted)
+          setAnswer({
+            key,
+            error: error instanceof Error ? error.message : String(error),
+          });
+      });
+    return () => controller.abort();
+  }, [
+    projectId,
+    owner,
+    visible,
+    input,
+    composition,
+    schema,
+    key,
+    revision,
+    entries,
+    failed,
+    inline,
+  ]);
 
   const current = visible && answer?.key === key ? answer : undefined;
   return {
-    value: current?.value,
+    value: inline ?? current?.value,
     error: current?.error,
     retry: () => setAttempt((n) => n + 1),
   };
@@ -123,6 +120,17 @@ export function useInspectorChanges(
   clipIds: readonly string[] | undefined,
 ) {
   const failed = useTimeline((state) => state.failedRead !== null);
+  const inline = useTimeline(({ inspection, view }) =>
+    visible &&
+    !failed &&
+    clipIds &&
+    inspection &&
+    view?.reviewEntries === inspection.entries &&
+    clipIds.length === inspection.ids.size &&
+    clipIds.every((id) => inspection.ids.has(id))
+      ? inspection.rows
+      : undefined,
+  );
   return useDetails(
     projectId,
     visible && !failed,
@@ -130,6 +138,7 @@ export function useInspectorChanges(
       clipIds ? { view: "inspector", clipIds } : { view: "overview" },
     ),
     InspectorChangesSchema,
+    inline,
   ).value;
 }
 

@@ -1796,7 +1796,7 @@ test("a held picture drag refuses a concurrent edit to the same clip", async ({
     await (await request.get(path)).json(),
   );
   const loaded = page.waitForResponse(
-    (r) => r.request().method() === "GET" && r.url().endsWith("/timeline"),
+    (r) => r.request().method() === "GET" && new URL(r.url()).pathname === path,
   );
   const changed = await request.post(
     `/api/cutroom/projects/${project.id}/commands`,

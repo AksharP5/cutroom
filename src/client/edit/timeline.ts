@@ -12,6 +12,8 @@ import {
 import { putUnderCaptions } from "../../shared/timeline/tracks";
 import type { ClipOrigin } from "../../shared/timeline/apply";
 import { isTimelineErrorCode } from "../../shared/timeline/errors";
+import { InspectorChangeSchema } from "../../shared/timeline/reviewChanges";
+import type { InspectorChange } from "../../shared/timeline/reviewChanges";
 import {
   AnimationFeedbackSchema,
   EDIT_HISTORY_HEADER,
@@ -434,6 +436,12 @@ function showHistoryChanges() {
   useWorkspace.setState({ inspector: true });
 }
 
+interface Inspection {
+  ids: ReadonlySet<string>;
+  rows: InspectorChange[];
+  entries: TimelineView["reviewEntries"];
+}
+
 /** The engine's timeline for the open composition, shared by the viewer, transport, and timeline. */
 export const useTimeline = create(() => ({
   /** The project the views belong to; a read for another project is dropped. */
@@ -448,6 +456,7 @@ export const useTimeline = create(() => ({
   failedRead: null as ApiError | null,
   /** Bumped on settled server reads so Review refreshes even when the open composition's view is unchanged. */
   reviewRevision: 0,
+  inspection: null as Inspection | null,
   history: emptyHistory,
   /** Selected clip ids. A clip id names one clip for good, so an id is that clip or gone. */
   selection: emptySelection as Selection,
@@ -560,7 +569,13 @@ export function showEditNote(
 let rangeEdits: { from: string; to: string } | undefined;
 /** Each composition's last answer in the open project, so returning to one shows it at once. */
 const answers = new Map<string, TimelineView>();
-let timelineReads: ReadCache<TimelineView> = {};
+const EditorReadSchema = TimelineViewSchema.extend({
+  inspector: z.array(InspectorChangeSchema).optional(),
+});
+let timelineReads: ReadCache<{
+  view: TimelineView;
+  inspector: InspectorChange[] | undefined;
+}> = {};
 let historyReads: ReadCache<typeof emptyHistory> = {};
 /** Edits shown already and not yet answered, oldest first. */
 let pending: Edit[] = [];
@@ -1411,6 +1426,7 @@ function settle(
   projectId: string,
   view: TimelineView,
   history: z.infer<typeof HistorySchema>,
+  inspection: Inspection | null = null,
 ) {
   historyHead = history.entries.findLast((entry) => !entry.undone)?.id;
   // Another editor can undo the change while its notice is waiting or on screen.
@@ -1454,6 +1470,7 @@ function settle(
     ...(state.history !== nextHistory && { history: nextHistory }),
     ...(state.failedRead !== null && { failedRead: null }),
     reviewRevision: state.reviewRevision + 1,
+    inspection,
   }));
   // The engine read this timeline, so an earlier refusal no longer stands.
   reportEditorError("timeline", null);
@@ -1478,16 +1495,30 @@ async function read(
   } = {},
 ) {
   const historyRead = readHistory(projectId, signal);
-  const [view, history] = await Promise.all([
+  const query = new URLSearchParams();
+  if (composition !== ROOT_COMPOSITION) query.set("composition", composition);
+  // Outside edits and the selected clips' Changes rows must land together. Large
+  // selections still use the POST so clip IDs cannot overflow the request URL.
+  const { selection } = useTimeline.getState();
+  if (
+    notify &&
+    !unobservedTimelineHistory &&
+    isOpen(projectId, composition) &&
+    useWorkspace.getState().inspector &&
+    !selection.transition
+  ) {
+    for (const id of selection.ids) query.append("inspect", id);
+    if (query.toString().length > 4096) query.delete("inspect");
+  }
+  const [{ view, inspector }, history] = await Promise.all([
     api(
-      `${project(projectId)}/timeline${
-        composition === ROOT_COMPOSITION
-          ? ""
-          : `?composition=${encodeURIComponent(composition)}`
-      }`,
+      `${project(projectId)}/timeline${query.size ? `?${query}` : ""}`,
       // Cache the reconciled view. Revalidation then skips the walk over every
       // clip and keeps unchanged objects shared with the timeline on screen.
-      TimelineViewSchema.transform((answer) => answered(projectId, answer)),
+      EditorReadSchema.transform(({ inspector, ...answer }) => ({
+        view: answered(projectId, answer),
+        inspector,
+      })),
       { signal, reuse: timelineReads },
     ).catch(async (error: unknown) => {
       if (error instanceof ApiError && error.status === 422) {
@@ -1537,7 +1568,16 @@ async function read(
     !confirmed.view.reviewEntries?.length &&
     sameValue(confirmed.view, view);
   confirmed = { projectId, view: unchangedView ? confirmed!.view : view };
-  settle(projectId, confirmed.view, history);
+  settle(
+    projectId,
+    confirmed.view,
+    history,
+    inspector && {
+      ids: selection.ids,
+      rows: inspector,
+      entries: view.reviewEntries,
+    },
+  );
   onRead?.(view.revision, history);
   // Keep notices in edit order without holding the saved picture for the author's name.
   if (notice) await notice;
