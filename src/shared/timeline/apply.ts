@@ -2704,20 +2704,12 @@ function run(
             : {
                 tracks,
                 track: soundTrack,
-                replaceOn: mode === "overwrite" ? soundTrack : undefined,
+                replaceOn: mode === "overwrite" ? [soundTrack] : [],
                 preserve: undefined,
               };
         tracks = routed.tracks;
-        if (routed.replaceOn !== undefined)
-          next = clearRange(
-            next,
-            routed.replaceOn,
-            at,
-            end,
-            fps,
-            mint,
-            routed.preserve,
-          );
+        for (const index of routed.replaceOn)
+          next = clearRange(next, index, at, end, fps, mint, routed.preserve);
         onCreate(audioId, { insert: { ...input, kind: "audio", id: audioId } });
         audio = [
           {
@@ -2839,10 +2831,10 @@ function run(
             copies,
           );
           tracks = routed.tracks;
-          if (routed.replaceOn !== undefined)
+          for (const index of routed.replaceOn)
             next = clearRange(
               next,
-              routed.replaceOn,
+              index,
               clip.start,
               clipEnd(clip),
               fps,
@@ -4603,43 +4595,34 @@ function routePictureSound(
       clip.link !== null &&
       overwrittenLinks.has(clip.link),
   );
-  const partnerTracks = new Set(partners.map((clip) => clip.track));
-  if (partnerTracks.size > 1)
-    throw new TimelineError(
-      "unsupported",
-      "The overwritten pictures have sound on different tracks. Overwrite one linked pair at a time.",
-    );
-  const partner = tracks.find((candidate) =>
-    partnerTracks.has(candidate.index),
+  const partnerTracks = tracks.filter(({ index }) =>
+    partners.some((clip) => clip.track === index),
   );
-  const preserve = new Set<string>();
-  if (partner) {
-    if (partner.locked)
-      throw new TimelineError(
-        "locked",
-        `Track ${partner.index} is locked.`,
-        undefined,
-        partner.index,
-      );
-    // An L- or J-cut can reach the next voice on the same track. Replace
-    // only the original partners, including pieces split earlier in this paste.
-    const replaceable = new Set(partners.map((clip) => clip.id));
-    for (const clip of current.clips)
-      if (
-        clip.track === partner.index &&
-        clip.start < end &&
-        clipEnd(clip) > at &&
-        !replaceable.has(copies.get(clip.id) ?? clip.id)
-      )
-        preserve.add(clip.id);
-    if (!preserve.size)
-      return {
-        tracks,
-        track: partner.index,
-        replaceOn: partner.index,
-        preserve,
-      };
-  }
+  const replaceOn = partnerTracks.map(({ index }) => index);
+  const locked = partnerTracks.find((track) => track.locked);
+  if (locked)
+    throw new TimelineError(
+      "locked",
+      `Track ${locked.index} is locked.`,
+      undefined,
+      locked.index,
+    );
+  // An L- or J-cut can reach the next voice on the same track. Replace
+  // only the original partners, including pieces split earlier in this paste.
+  const replaceable = new Set(partners.map((clip) => clip.id));
+  const kept = current.clips.filter(
+    (clip) =>
+      replaceOn.includes(clip.track) &&
+      clip.start < end &&
+      clipEnd(clip) > at &&
+      !replaceable.has(copies.get(clip.id) ?? clip.id),
+  );
+  const preserve = new Set(kept.map((clip) => clip.id));
+  const partner = replaceOn.find((index) =>
+    kept.every((clip) => clip.track !== index),
+  );
+  if (partner !== undefined)
+    return { tracks, track: partner, replaceOn, preserve };
   // Classify from the input: an overwrite can remove the original picture entirely.
   const existing = [...clips, ...current.clips];
   const pictureLinks = new Set(
@@ -4676,7 +4659,7 @@ function routePictureSound(
   return {
     tracks,
     track: destination.index,
-    replaceOn: partner?.index,
+    replaceOn,
     preserve,
   };
 }
