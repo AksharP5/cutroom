@@ -226,3 +226,94 @@ ${PLACED.map(
   },
   180_000,
 );
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a clip that blends with the page colour looks the same once another clip zooms",
+  async () => {
+    const f = await projectFixture();
+    const api = createHyperframesApi(f.store, f.review);
+    f.app
+      .route("/api", api)
+      .route("/api/cutroom", createTimelineRoutes(f.store, f.review));
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 120,
+      fetch: f.app.fetch,
+    });
+    try {
+      const project = await f.store.create({
+        name: "Blend beside a zoom",
+        width: WIDTH,
+        height: HEIGHT,
+        duration: 2,
+      });
+      await generate(
+        join(project.path, "grey.png"),
+        `color=0xa0a0a0:s=${WIDTH}x${HEIGHT}`,
+        ["-frames:v", "1"],
+      );
+      const box = "position:absolute;inset:0;width:100%;height:100%";
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#004080}</style></head><body><main data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-fps="30" data-duration="2">
+<img id="blended" class="clip" src="grey.png" style="${box}" data-start="0" data-duration="1" data-track-index="0">
+<img id="zoomed" class="clip" src="grey.png" style="${box}" data-start="1" data-duration="1" data-track-index="0">
+</main></body></html>`,
+      );
+      const edit = async (command: Record<string, unknown>) => {
+        const { revision } = TimelineViewSchema.parse(
+          await (await f.request(`/projects/${project.id}/timeline`)).json(),
+        );
+        const edited = await f.request(
+          `/projects/${project.id}/commands`,
+          "POST",
+          {
+            composition: "index.html",
+            expectedRevision: revision,
+            label: "Edit",
+            commands: [command],
+          },
+        );
+        expect(edited.status, await edited.clone().text()).toBe(200);
+      };
+      const pixel = async () => {
+        const picture = await fetch(
+          `${server.url.origin}/api/projects/${project.id}/thumbnail/index.html?t=0.5&format=png&output=source`,
+        );
+        expect(picture.ok, await picture.clone().text()).toBe(true);
+        const bytes = await run(
+          [
+            ...["ffmpeg", "-v", "error", "-i", "pipe:0", "-frames:v", "1"],
+            ...["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
+          ],
+          await picture.bytes(),
+        );
+        return [...bytes.slice(0, 3)];
+      };
+
+      await edit({
+        type: "setClip",
+        clipId: "blended",
+        style: { blend: "multiply" },
+      });
+      const before = await pixel();
+      // 0xa0 multiplied by #004080.
+      expect(before).toEqual([0, 40, 80]);
+      await edit({
+        type: "setClip",
+        clipId: "zoomed",
+        region: {
+          effect: "zoom",
+          box: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        },
+      });
+      expect(await pixel()).toEqual(before);
+    } finally {
+      await api.dispose();
+      await server.stop(true);
+      await f.close();
+    }
+  },
+  60_000,
+);

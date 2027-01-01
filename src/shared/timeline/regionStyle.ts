@@ -531,12 +531,16 @@ export function regionStyle(
   if (!rules.length) return null;
   const ids = [...new Set(animated)].map((clip) => clip.id);
   const zoomed = [...zooms.keys()].map((clip) => byId(clip.id));
+  const parent = `:has(> :is(${zoomed.join(",")}))`;
   const css = [
     `[${ADJUSTMENT_ATTRIBUTE}]{position:absolute;inset:0;pointer-events:none}`,
     ...(zoomed.length
-      ? [
-          `:has(> :is(${zoomed.join(",")})){perspective:${PERSPECTIVE}px;perspective-origin:50% 50%}`,
-        ]
+      ? [`${parent}{perspective:${PERSPECTIVE}px;perspective-origin:50% 50%}`]
+      : []),
+    // Perspective makes its element a group of its own, so a blend inside it no longer reaches the
+    // page colour unless the group paints that colour too.
+    ...(zoomed.length && visible.some((clip) => clip.style?.blend)
+      ? [`:where(${parent}){background-color:inherit}`]
       : []),
     ...(animated.length
       ? [
