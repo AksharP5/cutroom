@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { expect, test } from "./fixtures";
 import { seekFrame } from "./position-helpers";
+import { waitForPreview } from "./preview-ready";
 import type { APIRequestContext } from "@playwright/test";
 import { ProjectSchema } from "../src/shared/project";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -794,4 +795,44 @@ test("Export inside a scene renders that scene from its own In to Out", async ({
   ]);
   // 2:00 to 2:14 of the scene: fifteen frames, not the root's twelve seconds.
   expect(probe.stdout.trim()).toBe("15");
+});
+
+test("a moved scene is in the same place when the playhead comes back to it", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Moved scene", width: 640, height: 360, duration: 6 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "card.html"),
+    `<template id="card"><div data-composition-id="card" data-width="640" data-height="360" data-duration="2" style="position:relative;width:640px;height:360px;background:#a30"></div></template>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0}</style><script src="assets/vendor/gsap.min.js"></script></head><body>
+<main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="6" style="position:relative;width:640px;height:360px;overflow:hidden">
+<div id="scene" class="clip" data-composition-id="card" data-composition-src="card.html" data-start="0" data-duration="2" data-track-index="0" data-width="640" data-height="360" data-x="80" data-hf-edit-base-x="0" data-y="-40" data-hf-edit-base-y="0" style="scale:0.5"></div>
+<div id="last" class="clip" data-start="5" data-duration="1" data-track-index="0"></div>
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const scene = page.frameLocator("iframe[data-live]").locator("#scene");
+  const place = () =>
+    scene.evaluate((element) => {
+      const { x, y, width } = element.getBoundingClientRect();
+      return [x, y, width];
+    });
+  await seekFrame(page, 30);
+  await expect.poll(place).toEqual([240, 50, 320]);
+  await seekFrame(page, 160);
+  await expect(scene).toBeHidden();
+  await seekFrame(page, 30);
+  await expect(scene).toBeVisible();
+  expect(await place()).toEqual([240, 50, 320]);
 });
