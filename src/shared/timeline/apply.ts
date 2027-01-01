@@ -133,7 +133,6 @@ import {
   sourceUrl,
 } from "../media";
 import type { VideoRange } from "../media";
-import { parseRateLane } from "@hyperframes/core/speed-ramp";
 import {
   fitSlowMoHit,
   hasRamp,
@@ -1997,14 +1996,8 @@ function run(
         );
       const linked = withPartners(clips, [video]);
       const spans = (clip: Clip) => clip.start < at && at < clipEnd(clip);
-      const targets = linked.filter(spans);
       if (replace && video.sourceRestrictions?.remove)
         throw new TimelineError("unsupported", video.sourceRestrictions.remove);
-      if (!replace && targets.some((clip) => parseRateLane(clip.automation)))
-        throw new TimelineError(
-          "unsupported",
-          "Freeze frame can't cut a speed ramp. Reset speed first.",
-        );
       const duration = replace
         ? video.duration
         : Math.max(1, Math.round((2 * fps.num) / fps.den));

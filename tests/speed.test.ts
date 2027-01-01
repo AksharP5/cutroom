@@ -203,6 +203,32 @@ const sourceSeconds = (state: Timeline, id: string, frame: number) => {
   return typeof time === "number" ? time : secondsOf(time);
 };
 
+test("a freeze frame in a ramp holds the picture there, then the ramp plays on from it", () => {
+  const before = linked();
+  before.clips = before.clips.map((item) => ({ ...item, automation: HERO }));
+  const at = 250;
+  const after = applyAll(
+    before,
+    [CommandSchema.parse({ type: "freeze", clipId: "broll", at, id: "hold" })],
+    { newId: countingIds },
+  );
+  const still = after.clips.find((item) => item.id === "hold")!;
+  expect(still).toMatchObject({ kind: "image", start: at, duration: 60 });
+  for (const track of [0, 1]) {
+    const [head, tail] = after.clips
+      .filter((item) => item.track === track && item.id !== "hold")
+      .sort((a, b) => a.start - b.start);
+    expect(head).toMatchObject({ start: 180, duration: 70 });
+    expect(tail).toMatchObject({ start: at + 60, duration: 110 });
+    const whole = track ? "kick-a" : "broll";
+    for (const frame of [at, at + 1, at + 20, at + 65, at + 109])
+      expect(sourceSeconds(after, tail!.id, frame + 60)).toBeCloseTo(
+        sourceSeconds(before, whole, frame),
+        5,
+      );
+  }
+});
+
 test("speed points set picture and sound together, keeping length, first frame and eases", () => {
   const after = edit(linked(), {
     clipId: "broll",
