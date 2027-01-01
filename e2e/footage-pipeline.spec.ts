@@ -1147,6 +1147,58 @@ test("the footage pipeline places, crops, fades and dissolves clips as HyperFram
   );
 });
 
+test("a placed picture that starts during a punch-in returns to its own place after it", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) => `
+    <video id="v0" src="a.mp4" muted data-start="0" data-duration="${seconds(90)}" data-track-index="0" style="${fill}"></video>
+    <div class="clip" id="card" data-start="${seconds(30)}" data-duration="${seconds(60)}" data-track-index="1" style="${fill};background:#369"></div>`,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  await edit(request, created, [
+    {
+      type: "setClip",
+      clipId: "card",
+      x: 80,
+      y: -40,
+      scaleX: 0.5,
+      scaleY: 0.5,
+    },
+    { type: "setTrack", index: 2, kind: "video" },
+    {
+      type: "insert",
+      track: 2,
+      at: 10,
+      clip: {
+        kind: "adjustment",
+        duration: 50,
+        region: {
+          effect: "zoom",
+          box: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 },
+        },
+      },
+    },
+  ]);
+  await page.goto(`/#project/${created.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  await typeFrame(page, 75, 30);
+  await settledShot(page);
+  const box = await page
+    .frameLocator(".edit-frame")
+    .locator("#card")
+    .evaluate((card) => {
+      const { x, y, width, height } = card.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    });
+  expect(box).toEqual([WIDTH / 4 + 80, HEIGHT / 4 - 40, WIDTH / 2, HEIGHT / 2]);
+});
+
 test("the footage pipeline draws punch-ins as HyperFrames does, through their ramps and over a moved picture", async ({
   browser,
   request,
