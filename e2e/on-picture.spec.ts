@@ -871,6 +871,49 @@ test("a replacement preview discards a hit from the previous picture", async ({
   expect(await drawn("badge")).toMatchObject({ left: 200, top: 110 });
 });
 
+test("a drag still held when its picture is replaced moves the clip on the new one", async ({
+  page,
+  request,
+}) => {
+  await holdPictureHit(page);
+  const { at, project, commands, drawn } = await open(
+    page,
+    request,
+    composition
+      .replace(
+        "<html>",
+        `<html data-composition-variables='[{"id":"title","type":"string","label":"Title","default":"Launch day"}]'>`,
+      )
+      .replace('id="title"', 'id="title" data-var-text="title"'),
+  );
+  await page.mouse.move(...at(240, 125));
+  await expect(
+    page.locator('.edit-select-hover[data-outlined="badge"]'),
+  ).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("hold-pick")));
+  await page.mouse.down();
+  await page.mouse.move(...at(300, 155), { steps: 3 });
+  await expect(page.locator("html")).toHaveAttribute("data-held-pick", /./);
+  const response = await request.put(
+    `/api/cutroom/projects/${project.id}/variables/preview`,
+    { data: { values: { title: "Replacement picture" } } },
+  );
+  expect(response.ok(), await response.text()).toBe(true);
+  await expect(
+    page.frameLocator("iframe[data-live]").locator("#title"),
+  ).toHaveText("Replacement picture");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-pick")));
+  await page.mouse.move(...at(320, 165));
+  await expect
+    .poll(() => drawn("badge"))
+    .toMatchObject({ left: 280, top: 150 });
+  await page.mouse.up();
+  await expect
+    .poll(() => pictureTimeline(request, project.id))
+    .toMatchObject({ x: 80, y: 40 });
+  expect(commands).toHaveLength(1);
+});
+
 test("a resting pointer outlines the clip a press would take and shows the move cursor", async ({
   page,
   request,
