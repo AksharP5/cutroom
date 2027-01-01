@@ -14,7 +14,7 @@ import { isolateCapturePage } from "./isolation";
 import { launchCaptureBrowser } from "./captureBrowser";
 
 // Change this when Cutroom draws frames differently. A new HyperFrames release does it by itself.
-export const thumbnailRendererVersion = "capture-provenance-v11";
+export const thumbnailRendererVersion = "capture-provenance-v12";
 
 type ThumbnailOptions = Parameters<
   NonNullable<StudioApiAdapter["generateThumbnail"]>

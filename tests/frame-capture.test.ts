@@ -148,6 +148,64 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   90_000,
 );
 
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "stills and exports draw a WebGPU canvas",
+  async () => {
+    const fixture = await captureFixture();
+    try {
+      await writeFile(
+        join(fixture.project.path, "index.html"),
+        `<!doctype html><html><head><style>html,body{margin:0;background:white}</style></head>
+        <body><main data-composition-id="main" data-requires-webgpu data-width="320" data-height="240" data-fps="30" data-duration="2">
+          <canvas id="gpu" width="320" height="240"></canvas>
+        </main><script>
+          window.__timelines = {};
+          window.__hf = {buildReady: {gpu: (async () => {
+            const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+            const context = document.getElementById("gpu").getContext("webgpu");
+            context.configure({device, format: navigator.gpu.getPreferredCanvasFormat()});
+            const draw = (time) => {
+              const commands = device.createCommandEncoder();
+              commands.beginRenderPass({colorAttachments: [{
+                view: context.getCurrentTexture().createView(),
+                clearValue: time < 1 ? [0, 1, 0, 1] : [0, 0, 1, 1],
+                loadOp: "clear", storeOp: "store",
+              }]}).end();
+              device.queue.submit([commands.finish()]);
+            };
+            window.addEventListener("hf-seek", ({detail}) => {
+              draw(detail.time);
+              detail.waitUntil(device.queue.onSubmittedWorkDone());
+            });
+            draw(0);
+          })()}};
+        </script></body></html>`,
+      );
+      for (const [time, expected] of [
+        [0.5, "green"],
+        [1.5, "blue"],
+      ] as const) {
+        const frame = await fetch(
+          `${fixture.baseUrl}${frameCaptureUrl(fixture.project.id, {
+            time,
+            compositionPath: "index.html",
+          })}`,
+        );
+        expect(frame.status).toBe(200);
+        expect(
+          await frameColor(new Uint8Array(await frame.arrayBuffer())),
+        ).toBe(expected);
+      }
+      const video = await exportedVideo(fixture);
+      expect(await frameColor(video, 0.5)).toBe("green");
+      expect(await frameColor(video, 1.5)).toBe("blue");
+    } finally {
+      await fixture.close();
+    }
+  },
+  90_000,
+);
+
 test.skipIf(!browserExecutable())(
   "a failed scene setup returns an error instead of caching a time-zero frame",
   async () => {
