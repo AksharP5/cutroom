@@ -1,6 +1,5 @@
 // Modified by Cutroom to give each scene's `hf-seek` listeners and GPU clocks the scene's own time,
-// and so a scene never takes the timeline of the film or of another copy that shares its id,
-// nor animates another copy's elements through `window.gsap`.
+// and so a scene never takes the timeline of the film or of another copy that shares its id.
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 import { parseCss as parseProjectCss } from "@hyperframes/parsers/postcss";

@@ -79,6 +79,8 @@ test("the list keeps valid blocks and components, says which can't be added, and
       "lt-clean-bar",
       "blur-in",
       "grain",
+      "motion-blur",
+      "halo",
       "old-title",
       "future-chart",
       "elsewhere",
@@ -102,6 +104,10 @@ test("the list keeps valid blocks and components, says which can't be added, and
     expect(byName.get("old-title")?.disabled).toBe(
       "Deprecated: Use title-card instead",
     );
+    expect(byName.get("motion-blur")).toMatchObject({
+      disabled: "Needs your own HTML",
+      hidden: true,
+    });
     expect(byName.get("future-chart")?.disabled).toBe("Needs HyperFrames 0.11");
     // three.js from a CDN cannot load in preview or export; GSAP and its plugins can, locally.
     expect(byName.get("globe")?.disabled).toBe("Needs online scripts");
@@ -133,7 +139,7 @@ test("the list keeps valid blocks and components, says which can't be added, and
     const again = LibraryCatalogSchema.parse(
       await (await restarted.request("/library")).json(),
     );
-    expect(again.items).toHaveLength(11);
+    expect(again.items).toHaveLength(13);
     expect(again.offline).toBe(false);
     expect(registry.state.requests.length).toBe(requests);
   } finally {
@@ -543,6 +549,14 @@ test("refused items leave the project untouched", async () => {
       at: 0,
     });
     expect(deprecated.status).toBe(422);
+    // A release can bring effects the list does not know yet; they would place an empty clip.
+    const effect = await call(`/projects/${project.id}/library`, "POST", {
+      name: "halo",
+      track: 0,
+      at: 0,
+    });
+    expect(effect.status).toBe(422);
+    expect(effect.body).toMatchObject({ error: "Halo: Needs your own HTML" });
     // Items that would write outside the project, at its root (bunfig.toml), under node_modules, or
     // take code from outside the pinned registry are not in the library at all.
     for (const name of ["escape", "root-config", "node-modules", "cdn-code"]) {

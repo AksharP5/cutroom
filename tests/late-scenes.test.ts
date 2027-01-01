@@ -73,13 +73,12 @@ test.skipIf(!browserExecutable())(
 );
 
 test.skipIf(!browserExecutable())(
-  "the second half of a cut scene plays on from the cut when its script reuses a registered timeline",
+  "one half of a cut scene that animates through window.gsap leaves the other half alone",
   async () => {
     expect(
       await colorOfLateScene(
         "cut",
-        `window.__timelines["cut"] = window.__timelines["cut"] || gsap.timeline({ paused: true });
-        window.__timelines["cut"] = gsap.timeline({ paused: true }).set(".panel", { backgroundColor: "lime" }, 0.7).to({}, { duration: 0.5 }, 0.7);`,
+        `window.__timelines["cut"] = window.gsap.timeline({ paused: true }).set(".panel", { backgroundColor: (_index, _panel, reached) => reached.length === 1 ? "lime" : "red" }, 0).to({}, { duration: 1 }, 0);`,
         { cutFromAnEarlierCopy: true },
       ),
     ).toBe("green");
@@ -88,12 +87,13 @@ test.skipIf(!browserExecutable())(
 );
 
 test.skipIf(!browserExecutable())(
-  "one half of a cut scene that animates through window.gsap leaves the other half alone",
+  "the second half of a cut scene plays on from the cut when its script reuses a registered timeline",
   async () => {
     expect(
       await colorOfLateScene(
         "cut",
-        `window.__timelines["cut"] = window.gsap.timeline({ paused: true }).set(".panel", { backgroundColor: (_index, _panel, reached) => reached.length === 1 ? "lime" : "red" }, 0).to({}, { duration: 1 }, 0);`,
+        `window.__timelines["cut"] = window.__timelines["cut"] || gsap.timeline({ paused: true });
+        window.__timelines["cut"] = gsap.timeline({ paused: true }).set(".panel", { backgroundColor: "lime" }, 0.7).to({}, { duration: 0.5 }, 0.7);`,
         { cutFromAnEarlierCopy: true },
       ),
     ).toBe("green");

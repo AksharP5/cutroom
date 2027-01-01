@@ -111,6 +111,7 @@ import {
 import {
   isUnresolvedAssetPlaceholder,
   namesAnotherNetworkRoot,
+  existingInAnyUnicodeForm,
   projectAssetExists,
   readProjectFile,
   readTextFile,
@@ -1570,6 +1571,14 @@ function inlineSubCompositions(
       // Mirrors the preview bundler: a sub-composition's SIBLING assets resolve
       // against its own directory, project-root refs stay as authored.
       assetExists: projectAssetExists(projectDir),
+      readProjectScript: (path: string) => {
+        const local = decodedUrlPath(path);
+        if (!projectAssetExists(projectDir)(local)) return null;
+        const file = existingInAnyUnicodeForm(projectDir, resolve(projectDir, local));
+        if (!file || isPrivateCompositionFile(projectDir, file)) return null;
+        const read = readProjectFile(file);
+        return read.kind === "file" ? read.text : null;
+      },
       // Preserve the authored root wrapper as a child of the host, matching
       // the preview bundler's shape (htmlBundler.ts's prepareFlattenedInnerRoot,
       // which the runtime compositionLoader mirrors with its own copy for the
