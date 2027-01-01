@@ -16,5 +16,8 @@ export function captureBrowserArgs(args: string[]) {
     }
   }
   features.add("CDPScreenshotNewSurface");
+  // Headless Chromium offers WebGPU no GPU through its default Vulkan backend.
+  if (otherArgs.includes("--use-angle=gl-egl"))
+    otherArgs.push("--use-webgpu-adapter=opengles");
   return [...otherArgs, `${enableFeatures}${[...features].join(",")}`];
 }

@@ -24,6 +24,21 @@ export function previewPolicy(assets: string) {
 /** Headless pages also block navigation, redirects, and requests made outside CSP fetch directives. */
 export async function isolateCapturePage(page: Page, assets: string) {
   const base = new URL(assets);
+  // Through OpenGL, a GPU is only offered to pages that ask for WebGPU's compatibility mode.
+  await page.evaluateOnNewDocument(() => {
+    const { gpu } = navigator;
+    if (!gpu) return;
+    const request = gpu.requestAdapter.bind(gpu);
+    gpu.requestAdapter = async (options) => {
+      const adapter = await request(options);
+      if (adapter && !adapter.info.isFallbackAdapter) return adapter;
+      const compatible: GPURequestAdapterOptions & { featureLevel: string } = {
+        ...options,
+        featureLevel: "compatibility",
+      };
+      return (await request(compatible)) ?? adapter;
+    };
+  });
   await page.setRequestInterception(true);
   page.on("request", (request) => {
     if (request.isInterceptResolutionHandled()) return;

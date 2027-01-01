@@ -41,6 +41,9 @@ import { losslessFrames } from "./pngFrameBytes.ts";
 import { mountRenderSources } from "./renderPaths.ts";
 import { workerAbort } from "../workerAbort.ts";
 
+// Without a usable GPU, pages that need WebGPU draw it on the CPU instead of ending the export.
+process.env.PRODUCER_ALLOW_SOFTWARE_WEBGPU ??= "true";
+
 const Input = z.object({
   projectDir: z.string(),
   originalDir: z.string().optional(),
@@ -278,6 +281,9 @@ async function collectAdjustments(
   const adjustment = await grades(entryHtml, false);
   return { adjustment, lossless, documents };
 }
+
+const requiresWebGpu = (html: string) =>
+  /<[^>]+\bdata-requires-webgpu\b/.test(html);
 
 function isInsideDir(baseDir: string, candidate: string): boolean {
   const root = resolve(baseDir);
@@ -816,7 +822,7 @@ async function runExport(raw: unknown) {
     input.direct?.html ??
     input.sources[entryPath] ??
     (await readFile(entryPath, "utf8").catch(() => ""));
-  const { adjustment, lossless } = await collectAdjustments(
+  const { adjustment, lossless, documents } = await collectAdjustments(
     input.projectDir,
     entryPath,
     entry,
@@ -1127,10 +1133,12 @@ async function runExport(raw: unknown) {
     process.env.PRODUCER_MAX_WORKERS = String(browsers);
     process.env.PRODUCER_MIN_PARALLEL_FRAMES = String(Number.MAX_SAFE_INTEGER);
   }
-  // The browser grades a page with a colour adjustment in WebGL, several times faster on a GPU.
+  // The browser grades a page with a colour adjustment in WebGL, several times faster on a GPU,
+  // and draws WebGPU pages there without slowing the rest of the film.
   // HyperFrames checks that the GPU works, and spans read its mode from the environment.
   const triesGpu =
-    adjustment && process.env.PRODUCER_BROWSER_GPU_MODE === undefined;
+    (adjustment || documents.some(requiresWebGpu)) &&
+    process.env.PRODUCER_BROWSER_GPU_MODE === undefined;
   if (triesGpu) process.env.PRODUCER_BROWSER_GPU_MODE = "auto";
   const engineConfig = resolveConfig({
     ...(adjustment && { forceScreenshot: true, useDrawElement: false }),
