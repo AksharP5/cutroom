@@ -127,6 +127,11 @@ export function adjustmentCapture(index: typeof spanIndex) {
     output: HTMLDivElement;
     source: HTMLCanvasElement;
     context: CanvasRenderingContext2D;
+    /**
+     * The picture from the bands below, drawn under this band's clips when one of them reads what
+     * lies beneath it, as a blur does. It shows there one paint after it is drawn.
+     */
+    backdrop?: CanvasRenderingContext2D;
     value: string | undefined;
   };
   type Scene = {
@@ -142,6 +147,8 @@ export function adjustmentCapture(index: typeof spanIndex) {
      * made or resized, so clips move into it a frame later.
      */
     drawn: boolean;
+    /** Paints left until each backdrop has reached the band above it. */
+    paints: number;
     /**
      * The frame in which its clips moved back, while its last picture still covers them. Chromium
      * shows a video a frame after it moves, so without the cover the page would show through.
@@ -469,7 +476,29 @@ export function adjustmentCapture(index: typeof spanIndex) {
 
   const ungraded = "The adjustment layer's colour grade could not be drawn.";
 
-  function draw({ looks, bands, capture, context }: Scene) {
+  const paintsOf = ({ bands }: Scene) =>
+    1 + bands.filter(({ backdrop }) => backdrop).length;
+
+  /** Paints a scene until what its lowest band shows has reached the top. */
+  const paint = (scene: Scene) => {
+    scene.paints = paintsOf(scene);
+    scene.capture.requestPaint();
+  };
+
+  const canvasFor = ({ width, height }: HTMLCanvasElement) => {
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("data-hf-ignore", "");
+    canvas.style.cssText = fill;
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context)
+      throw new Error("The adjustment layer's output canvas is unavailable.");
+    return context;
+  };
+
+  function draw(scene: Scene) {
+    const { looks, bands, capture, context, paints } = scene;
     const { width, height } = capture;
     if (!width || !height)
       throw new Error("The adjustment layer has no composition size.");
@@ -479,9 +508,15 @@ export function adjustmentCapture(index: typeof spanIndex) {
     let below: HTMLCanvasElement | null = null;
     let changedLut = false;
     for (const band of bands) {
-      const { source, context: destination } = band;
+      const { source, context: destination, backdrop } = band;
       destination.clearRect(0, 0, width, height);
-      if (below) destination.drawImage(below, 0, 0);
+      // A graded canvas has the page's size, which a fitted viewer draws smaller.
+      if (below && !backdrop) destination.drawImage(below, 0, 0, width, height);
+      // Drawing a backdrop makes the browser paint again, so the last paint leaves it alone.
+      if (below && backdrop && paints) {
+        backdrop.clearRect(0, 0, width, height);
+        backdrop.drawImage(below, 0, 0, width, height);
+      }
       // Keep the layout canvas transparent on screen. Its HTML paint record can
       // supply the next band without drawing the same translucent pixels twice.
       context.drawElementImage(band.group, 0, 0, width, height);
@@ -505,7 +540,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
       if (request) request.needsLuts = true;
       else
         void renderer.waitForActiveLuts().then((pending) => {
-          if (pending && capture.isConnected) capture.requestPaint();
+          if (pending && capture.isConnected) paint(scene);
         });
     }
   }
@@ -532,16 +567,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
       output.setAttribute("data-hf-ignore", "");
       output.style.cssText = fill;
       output.style.opacity = "0";
-      const source = document.createElement("canvas");
+      const destination = canvasFor(capture);
+      const source = destination.canvas;
       source.id = "cutroom-adjustment-source-" + ++made;
-      source.setAttribute("data-hf-ignore", "");
-      source.style.cssText = fill;
-      source.width = width;
-      source.height = height;
       output.append(source);
-      const destination = source.getContext("2d");
-      if (!destination)
-        throw new Error("The adjustment layer's output canvas is unavailable.");
       return {
         track,
         group,
@@ -559,13 +588,19 @@ export function adjustmentCapture(index: typeof spanIndex) {
       bands,
       moved: [],
       drawn: false,
+      paints: 0,
     };
     capture.addEventListener("paint", () => {
       if (!capture.isConnected) return;
       scene.drawn = true;
+      // The page changed by itself, or is playing.
+      if (!scene.paints || (!request && win.__player?.isPlaying()))
+        scene.paints = paintsOf(scene);
+      scene.paints--;
       try {
         draw(scene);
-        request?.drawn(scene);
+        if (scene.paints) capture.requestPaint();
+        else request?.drawn(scene);
       } catch (error) {
         if (request) request.reject(error);
         else console.error(error);
@@ -597,8 +632,15 @@ export function adjustmentCapture(index: typeof spanIndex) {
       // A grade first set while the canvas paints shows a frame late.
       win.__hf?.colorGrading?.setGrading(band.source.id, grading);
     }
-    capture.requestPaint();
+    paint(scene);
   }
+
+  /** Whether a clip, or an adjustment layer in its scene, draws from what lies beneath it. */
+  const readsBackdrop = (clip: Element) =>
+    [clip, ...clip.querySelectorAll(marker)].some((element) => {
+      const { backdropFilter, mixBlendMode } = getComputedStyle(element);
+      return backdropFilter !== "none" || mixBlendMode !== "normal";
+    });
 
   /** Moves the clips under each look into the scene, and shows it. */
   function show(scene: Scene, looks: Looks) {
@@ -610,8 +652,10 @@ export function adjustmentCapture(index: typeof spanIndex) {
         node.hasAttribute("data-track-index") &&
         !node.matches("audio, img.__render_frame__"),
     );
-    for (const [at, { track, group }] of bands.entries()) {
+    for (const [at, band] of bands.entries()) {
+      const { track, group } = band;
       const last = bands[at - 1]?.track ?? -Infinity;
+      let reads = false;
       for (const element of children) {
         const index = Number(element.getAttribute("data-track-index"));
         const region = element.matches(marker + "[data-cutroom-region]");
@@ -628,8 +672,17 @@ export function adjustmentCapture(index: typeof spanIndex) {
         group.append(mark);
         for (const item of companions(element)) move(group, item, null);
         moved.push({ mark, slot });
+        reads ||= at > 0 && readsBackdrop(element);
       }
+      if (!reads) {
+        band.backdrop?.canvas.remove();
+        delete band.backdrop;
+        continue;
+      }
+      band.backdrop ??= canvasFor(scene.capture);
+      group.prepend(band.backdrop.canvas);
     }
+    paint(scene);
     bands.at(-1)!.output.style.opacity = "";
     scenes.set(root, scene);
   }
@@ -749,7 +802,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
       shareImages();
       shareElements(document);
     }
-    for (const { capture } of scenes.values()) capture.requestPaint();
+    for (const scene of scenes.values()) paint(scene);
     return wanted.size !== 0;
   };
 
@@ -835,7 +888,7 @@ export function adjustmentCapture(index: typeof spanIndex) {
       request = {
         drawn(scene) {
           if (settling.delete(scene)) {
-            scene.capture.requestPaint();
+            paint(scene);
             return;
           }
           pending.delete(scene);
@@ -845,18 +898,18 @@ export function adjustmentCapture(index: typeof spanIndex) {
         needsLuts: false,
       };
       try {
-        for (const { capture } of scenes.values()) capture.requestPaint();
+        for (const scene of scenes.values()) paint(scene);
         await frame.promise;
         if (
-          request.needsLuts &&
-          (await win.__hf?.colorGrading?.waitForActiveLuts())
-        ) {
-          for (const scene of scenes.values()) draw(scene);
-        }
+          !request.needsLuts ||
+          !(await win.__hf?.colorGrading?.waitForActiveLuts())
+        )
+          return;
       } finally {
         clearTimeout(timer);
         request = undefined;
       }
+      await this.render(time);
     },
   };
 }
