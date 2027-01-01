@@ -461,6 +461,69 @@ test("a host's recipe cannot close its script, and its declarations stay one att
   );
 });
 
+test("a host animates with every line of its note's example, and none of its words", () => {
+  const host = componentHost(
+    { name: "sign", variables: [] },
+    `<div class="sign">Open</div>
+<!--
+  Timeline integration example (paste into your timeline):
+  The sign swings (twice), then rests.
+
+  const startTime = 0;
+  const settle = (p) => 1 - Math.exp(-2 * p);
+  // Swing in
+  tl.fromTo(".sign", {
+    rotation: 40,
+  }, {
+    rotation: 0,
+    ease: settle,
+  }, startTime);
+  var STEPS = [
+    [0.5, 20],
+  ];
+  STEPS.forEach(function (step) {
+    tl.set(".sign", { y: step[1] }, startTime + step[0]);
+  });
+  gsap.utils.toArray(".lamp").forEach(function (lamp) {
+    tl.set(lamp, { opacity: 0 }, endTime);
+  });
+-->`,
+    { width: 1920, height: 1080 },
+    "compositions/sign.html",
+  );
+  const script = host.slice(
+    host.lastIndexOf("<script>") + 8,
+    host.lastIndexOf("</script>"),
+  );
+  const calls: unknown[][] = [];
+  const timeline = {
+    fromTo: (...args: unknown[]) => calls.push(args),
+    set: (...args: unknown[]) => calls.push(args),
+  };
+  new Function("window", "gsap", script)(
+    {},
+    { timeline: () => timeline, utils: { toArray: () => ["lamp"] } },
+  );
+  expect(calls).toEqual([
+    [".sign", { rotation: 40 }, { rotation: 0, ease: expect.any(Function) }, 0],
+    [".sign", { y: 20 }, 0.5],
+    ["lamp", { opacity: 0 }, 3],
+  ]);
+});
+
+test("a host loads the GSAP plugin its recipe moves with", () => {
+  const host = componentHost(
+    { name: "arc", variables: [] },
+    `<i class="dot"></i><!-- Timeline integration:
+  if (window.MotionPathPlugin) gsap.registerPlugin(MotionPathPlugin); tl.to(".dot", { motionPath: "#arc" }, startTime);
+-->`,
+    { width: 1920, height: 1080 },
+    "compositions/arc.html",
+  );
+  expect(host).toContain('src="../assets/vendor/MotionPathPlugin.min.js"');
+  expect(host).toContain('tl.to(".dot", { motionPath: "#arc" }, startTime);');
+});
+
 test("refused items leave the project untouched", async () => {
   const { fixture, project, call, read } = await libraryFixture();
   try {

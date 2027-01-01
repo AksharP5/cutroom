@@ -39,23 +39,37 @@ type TimelineRoutes = Pick<
 type LibraryAddInput = Required<Pick<LibraryAdd, "composition" | "mode">> &
   Omit<LibraryAdd, "composition" | "mode">;
 
-const PROJECT_GSAP = `${PROJECT_VENDOR}/gsap.min.js`;
-
 const sha256 = (bytes: Uint8Array | string) =>
   createHash("sha256").update(bytes).digest("hex");
 
 const attribute = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll("'", "&#39;");
 
-/** The `tl.` lines of a fragment's "Timeline integration" note, which animate it. */
+/**
+ * What a fragment's "Timeline integration" note adds to a host's timeline: its `tl.` statements
+ * and the helpers they use, each to its last line, without the note's words or the names the
+ * host sets itself.
+ */
 export function integrationRecipe(snippet: string) {
-  const note = /Timeline integration:([\s\S]*?)-->/.exec(snippet)?.[1] ?? "";
+  const note = /Timeline integration\b([\s\S]*?)-->/.exec(snippet)?.[1] ?? "";
+  const starts =
+    /^\s*(?:tl\.|if \(|gsap\.[\w.]+\(|\w+\.forEach\(|(?:const|let|var) (?!(?:tl|startTime|endTime)\b))/;
+  let open = 0;
   return note
     .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("tl."))
+    .filter((line) => {
+      if (!open && !starts.test(line)) return false;
+      open += line.split(/[([{]/).length - line.split(/[)\]}]/).length;
+      return true;
+    })
     .join("\n");
 }
+
+/** The GSAP files a fragment's recipe runs on. */
+const recipeScripts = (recipe: string) => [
+  "gsap.min.js",
+  ...(recipe.includes("MotionPathPlugin") ? ["MotionPathPlugin.min.js"] : []),
+];
 
 /** Whether a component's snippet is a whole composition, or a fragment to paste into one. */
 export const isComposition = (snippet: string) =>
@@ -81,7 +95,12 @@ export function componentHost(
 <html>
   <head>
     <meta charset="UTF-8" />
-    <script src="${sourceUrl(path, PROJECT_GSAP)}"></script>
+${recipeScripts(recipe)
+  .map(
+    (file) =>
+      `    <script src="${sourceUrl(path, `${PROJECT_VENDOR}/${file}`)}"></script>`,
+  )
+  .join("\n")}
   </head>
   <body>
     <div data-composition-id="${item.name}" data-width="${size.width}" data-height="${size.height}" data-duration="${COMPONENT_SECONDS}"${declarations}>
@@ -100,6 +119,7 @@ ${snippet}
         (function () {
           var tl = gsap.timeline({ paused: true });
           var startTime = 0;
+          var endTime = ${COMPONENT_SECONDS};
 ${recipe}
           window.__timelines = window.__timelines || {};
           window.__timelines["${item.name}"] = tl;
@@ -165,7 +185,8 @@ export async function itemProjectFiles(
   }
   const host = posix.join("compositions", `${item.name}.html`);
   if (fragment) {
-    vendored.add("gsap.min.js");
+    for (const file of recipeScripts(integrationRecipe(snippet)))
+      vendored.add(file);
     files.push({
       path: host,
       bytes: componentHost(item, local(snippet, host), size, host),
