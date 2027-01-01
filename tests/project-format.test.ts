@@ -580,21 +580,29 @@ test("a rate change moves every razored and linked piece of a take by the same a
   expect(line("other")).toBeCloseTo(1, 5);
 });
 
-test("a click keeps its first and last sample wherever it starts", () => {
-  for (let frame = 0; frame < 10; frame++) {
-    const clip = convert(
-      `<audio id="click" src="click.wav" data-start="${(frame / 30).toFixed(6)}" data-duration="0.033333"></audio>`,
-      30,
-      rate(24),
-      { "click.wav": 0.005 },
-    );
-    expect(clip("click")).toMatchObject({
-      start: Math.round(frame * 0.8),
-      duration: 1,
-    });
-    expect(clip("click").mediaStart).toBe(0);
-  }
-});
+test.each(["", 'data-link="shot"'])(
+  "a click keeps its first and last sample wherever it starts %s",
+  (link) => {
+    for (let frame = 4; frame < 14; frame++) {
+      const time = (at: number) => (at / 30).toFixed(6);
+      const clip = convert(
+        `<video id="shot" muted src="shot.mp4" ${link} data-start="${time(4)}" data-duration="2"></video>
+        <audio id="own" src="shot.mp4" ${link} data-track-index="1" data-start="${time(4)}" data-duration="2"></audio>
+        <audio id="click" src="click.wav" ${link} data-track-index="2" data-start="${time(frame)}" data-duration="0.033333"></audio>`,
+        30,
+        rate(24),
+        { "shot.mp4": 2, "click.wav": 0.005 },
+      );
+      expect(clip("click")).toMatchObject({
+        start: Math.round(frame * 0.8),
+        duration: 1,
+        mediaStart: 0,
+      });
+      const { start, duration, mediaStart } = clip("shot");
+      expect(clip("own")).toMatchObject({ start, duration, mediaStart });
+    }
+  },
+);
 
 test.each(["center", "start", "end"] as const)(
   "a %s dissolve of any length fits a slower rate on both sides of its cut",
