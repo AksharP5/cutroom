@@ -1879,7 +1879,12 @@ export function initSandboxRuntimeModular(): void {
   // Sub-composition timelines the runtime nested into the root: the host composition id, and where.
   const autoNested = new WeakMap<object, { hostId: string; parent: unknown; at: number }>();
   // The composite that holds the children of a root with no timeline, and how many it holds.
-  let missingRootComposite: { timeline: RuntimeTimelineLike; size: number } | null = null;
+  let missingRootComposite: {
+    timeline: RuntimeTimelineLike;
+    size: number;
+    /** Scenes on another copy of GSAP, which this one's timelines cannot hold. */
+    unheld: ReadonlySet<RuntimeTimelineLike>;
+  } | null = null;
   // Roots the runtime built. One it no longer holds would stay on GSAP's global timeline with all it last held.
   const builtRoots = new Set<RuntimeTimelineLike>();
   const dropUnusedBuiltRoots = () => {
@@ -2360,6 +2365,7 @@ export function initSandboxRuntimeModular(): void {
         held?.size === rootChildCandidates.length &&
         isUsableTimelineDuration(getTimelineDurationSeconds(held.timeline)) &&
         rootChildCandidates.every((candidate) => {
+          if (held.unheld.has(candidate.timeline)) return true;
           const placed = placedIn(held.timeline, candidate);
           return placed !== null && atHostStart(placed, candidate);
         })
@@ -2370,7 +2376,14 @@ export function initSandboxRuntimeModular(): void {
       const compositeDurationSeconds = getTimelineDurationSeconds(compositeTimeline);
       if (compositeTimeline) {
         if (!reused) {
-          missingRootComposite = { timeline: compositeTimeline, size: rootChildCandidates.length };
+          const nested = nestedCandidates(compositeTimeline, rootChildCandidates);
+          missingRootComposite = {
+            timeline: compositeTimeline,
+            size: rootChildCandidates.length,
+            unheld: new Set(
+              rootChildCandidates.filter((c) => !nested.includes(c)).map(({ timeline }) => timeline),
+            ),
+          };
         }
         return {
           timeline: compositeTimeline,
