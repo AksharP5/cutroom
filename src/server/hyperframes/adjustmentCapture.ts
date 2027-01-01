@@ -467,6 +467,8 @@ export function adjustmentCapture(index: typeof spanIndex) {
     ] as const;
   };
 
+  const ungraded = "The adjustment layer's colour grade could not be drawn.";
+
   function draw({ looks, bands, capture, context }: Scene) {
     const { width, height } = capture;
     if (!width || !height)
@@ -490,13 +492,13 @@ export function adjustmentCapture(index: typeof spanIndex) {
       const changed = band.value !== value;
       if (value !== undefined || changed) {
         if (!renderer.setGrading(source.id, grade?.grading ?? null))
-          throw new Error(
-            "The adjustment layer's colour grade could not be drawn.",
-          );
+          throw new Error(ungraded);
         band.value = value;
       }
       const graded = source.nextElementSibling;
       below = value && graded instanceof HTMLCanvasElement ? graded : source;
+      // The renderer hides its canvas when a draw fails, leaving the picture as it was.
+      if (request && below.style.display === "none") throw new Error(ungraded);
       if (changed && grade?.grading.lut?.src) changedLut = true;
     }
     if (changedLut) {

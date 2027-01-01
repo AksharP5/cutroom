@@ -150,11 +150,10 @@ test.use({
   },
 });
 
-async function exportedPixels(
+async function exportFrame(
   request: APIRequestContext,
   project: { id: string; path: string },
   frame: number,
-  samplePoints: SamplePoints,
 ) {
   const result = await request.post("/api/projects/" + project.id + "/export", {
     data: {
@@ -168,9 +167,18 @@ async function exportedPixels(
   expect(result.ok(), await result.text()).toBe(true);
   const { jobId } = await result.json();
   await request.get("/api/render/" + jobId + "/progress");
-  const job = ExportJobSchema.parse(
+  return ExportJobSchema.parse(
     await (await request.get("/api/render/" + jobId)).json(),
   );
+}
+
+async function exportedPixels(
+  request: APIRequestContext,
+  project: { id: string; path: string },
+  frame: number,
+  samplePoints: SamplePoints,
+) {
+  const job = await exportFrame(request, project, frame);
   expect(job.status, job.error ?? "MP4").toBe("complete");
   const { stdout } = await ffmpeg(
     "ffmpeg",
@@ -296,6 +304,50 @@ for (const native of [true, false])
     expect(mean).toBeLessThanOrEqual(3);
     expect(Math.max(...errors)).toBeLessThanOrEqual(6);
   });
+
+test("keeps its grade where the GPU halves an antialiased picture", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, true, false);
+  await page.addInitScript(() => {
+    if (self === top) localStorage.setItem("cutroom.footagePipeline", "false");
+    const gl = WebGLRenderingContext.prototype;
+    for (const name of ["drawingBufferWidth", "drawingBufferHeight"] as const) {
+      const { get } = Object.getOwnPropertyDescriptor(gl, name)!;
+      Object.defineProperty(gl, name, {
+        get(this: WebGLRenderingContext) {
+          const size: number = get!.call(this);
+          return this.getContextAttributes()?.antialias ? size / 2 : size;
+        },
+      });
+    }
+  });
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, 25);
+  await expect
+    .poll(async () => (await viewerPixels(page))[1])
+    .toEqual([72, 104, 24]);
+});
+
+test("an export fails rather than leave out a grade the GPU cannot draw", async ({
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, true, false);
+  const path = join(project.path, "index.html");
+  const html = await readFile(path, "utf8");
+  await writeFile(
+    path,
+    html.replace(
+      "</head>",
+      '<script>Object.defineProperty(WebGLRenderingContext.prototype, "drawingBufferWidth", { value: 1 })</script></head>',
+    ),
+  );
+  const job = await exportFrame(request, project, at);
+  expect(job.status).toBe("failed");
+  expect(job.error).toContain("colour grade could not be drawn");
+});
 
 test("uses CSS pixels while playing and restores the paused grade at full resolution", async ({
   page,
