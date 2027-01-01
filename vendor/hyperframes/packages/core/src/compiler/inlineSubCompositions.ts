@@ -1,5 +1,6 @@
 // Modified by Cutroom to canonicalize mount sources, refuse circular mounts, give hosts
-// introduced by inlining their own runtime composition ids, and read each source for its host.
+// introduced by inlining their own runtime composition ids, read each source for its host, and run
+// a script file that draws its scene once for every scene naming it.
 import {
   SVG_REFERENCE_ALIASES_ATTR,
   dropAuthoredSvgReferenceAliases,
@@ -7,6 +8,7 @@ import {
   type SvgReferenceAlias,
 } from "./svgSelectorAliases";
 import { readExternalScriptAttributes, type ExternalScriptAttributes } from "./externalScripts";
+import { escapeInlineScriptSource } from "./htmlTokens";
 import { parseImportMap, type ImportMap } from "./importMaps";
 import {
   compositionStyle,
@@ -138,6 +140,16 @@ const projectScriptRefusal = (text: string | null) =>
     : isLibraryCopy(text)
       ? null
       : sceneScriptSwapRefusal(text);
+
+const SEEK_LISTENER_RE = /addEventListener\(\s*["'`]hf-seek["'`]/;
+const CALLS_ITSELF_START_RE =
+  /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n|["']use strict["'];?)*[(!]/;
+const CALLS_ITSELF_END_RE = /\)\s*\(\s*\)\s*\)?\s*;?\s*(?:\/\/[^\n]*\s*)?$/;
+/** A file that draws on the player's seeks and leaves no names behind works for the scene it runs in, not the page. */
+const drawsItsScene = (script: string) =>
+  SEEK_LISTENER_RE.test(script) &&
+  CALLS_ITSELF_START_RE.test(script) &&
+  CALLS_ITSELF_END_RE.test(script.slice(-400));
 
 // A quoted string in a script, in any of the three quote styles.
 const STRING_LITERAL_RE = /(["'`])((?:\\.|(?!\1)[^\\\n])*?)\1/g;
@@ -459,6 +471,7 @@ export function inlineSubCompositions(
   let usedSharedScopedRuntime = false;
   const importMaps: ImportMap[] = [];
   const moduleScripts: string[] = [];
+  const sceneScripts = new Map<string, boolean>();
   const externalLinks: ExternalLink[] = [];
   const variablesByComp: Record<string, Record<string, unknown>> = {};
   const svgIdScopes: Array<SvgIdScope & { src: string; styleStart: number; styleEnd: number }> = [];
@@ -706,6 +719,24 @@ export function inlineSubCompositions(
     }
     const styleEnd = styles.length;
 
+    // The file's text joins the page once, as a function each of its scenes runs in its own scope.
+    const ownScript = (externalSrc: string, type: string): boolean => {
+      if (!scriptCompositionId || type === "module") return false;
+      const known = sceneScripts.get(externalSrc);
+      if (known !== undefined) return known;
+      const text = readProjectScript?.(externalSrc) ?? null;
+      const own = text !== null && drawsItsScene(text);
+      sceneScripts.set(externalSrc, own);
+      if (own) {
+        const content = escapeInlineScriptSource(
+          `(window.__hfSceneScripts ??= {})[${JSON.stringify(externalSrc)}] = function (document, gsap, window, __hyperframes) {\n${text}\n};`,
+        );
+        chargeEmitted?.(src, content.length);
+        scripts.push(content);
+        scriptItems.push({ kind: "inline", content });
+      }
+      return own;
+    };
     // Head- and content-sourced scripts take the same branch.
     for (const scriptEl of plan.scriptSources) {
       const externalSrc = resolveSubAssetPath(scriptEl.getAttribute("src"));
@@ -746,7 +777,7 @@ export function inlineSubCompositions(
         const moduleScript = `${prelude}${AUTHORED_SOURCE_BEGIN}\n${scriptEl.textContent || ""}\n${AUTHORED_SOURCE_END}`;
         chargeEmitted?.(src, moduleScript.length);
         moduleScripts.push(moduleScript);
-      } else if (externalSrc) {
+      } else if (externalSrc && !ownScript(externalSrc, type)) {
         if (!externalScriptSrcs.includes(externalSrc)) {
           externalScriptSrcs.push(externalSrc);
         }
@@ -760,7 +791,9 @@ export function inlineSubCompositions(
         if (scriptCompositionId && useSharedScopedRuntime) usedSharedScopedRuntime = true;
         const wrappedScript = scriptCompositionId
           ? wrapScopedCompositionScript(
-              scriptEl.textContent || "",
+              externalSrc
+                ? `window.__hfSceneScripts[${JSON.stringify(externalSrc)}].call(window, document, gsap, window, __hyperframes);`
+                : scriptEl.textContent || "",
               scriptCompositionId,
               scriptErrorLabel,
               runtimeScope || undefined,
