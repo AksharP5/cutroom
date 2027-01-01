@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { lintProject } from "@hyperframes/core/lint";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -364,5 +365,52 @@ test("a stock HyperFrames root lints as HyperFrames does, with Cutroom's advice 
   } finally {
     await linter.close();
     await rm(directory, { recursive: true });
+  }
+});
+
+test("a clip that reaches the end of a picture starting after its sound holds no frame", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-late-picture-"));
+  try {
+    for (const [name, lead] of [
+      ["late.mp4", "0.5"],
+      ["late.ts", "0.5"],
+      ["both-late.ts", "0"],
+    ] as const)
+      expect(
+        spawnSync("ffmpeg", [
+          ...["-v", "error", "-itsoffset", lead, "-f", "lavfi"],
+          ...["-i", "testsrc2=s=64x36:r=30:d=2", "-f", "lavfi"],
+          ...["-i", "sine=d=2.5", "-c:v", "libx264", "-bf", "0"],
+          ...["-fps_mode", "passthrough", "-c:a", "aac", join(dir, name)],
+        ]).status,
+      ).toBe(0);
+    const video = (id: string, src: string, start: number, duration: number) =>
+      `<video id="${id}" src="${src}" muted data-start="${start}" data-duration="${duration}" data-media-start="1" data-track-index="0"></video>`;
+    await writeFile(
+      join(dir, "index.html"),
+      fresh.replace(
+        "</main>",
+        [
+          video("whole", "late.mp4", 0, 1.5),
+          video("long", "late.mp4", 1.5, 2),
+          video("whole-ts", "late.ts", 3.5, 1.5),
+          video("long-ts", "both-late.ts", 5, 1.5),
+          "</main>",
+        ].join("\n"),
+      ),
+    );
+    const held = (await lintProject(dir)).results
+      .flatMap(({ result }) => result.findings)
+      .filter(({ code }) => code === "video_slot_outlasts_source")
+      .map(({ elementId, message }) => [elementId, message]);
+    expect(held).toEqual([
+      ["long", expect.stringContaining("runs out after 1.5s of its 2s slot")],
+      [
+        "long-ts",
+        expect.stringContaining("runs out after 1s of its 1.5s slot"),
+      ],
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

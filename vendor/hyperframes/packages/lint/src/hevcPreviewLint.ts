@@ -1,4 +1,5 @@
-// Modified by Cutroom to take a video's codec and length from the host's own read when it has one.
+// Modified by Cutroom to take a video's codec and length from the host's own read when it has one, and to measure a
+// video's end from where its picture starts.
 import { execFile } from "node:child_process";
 import { rewriteAssetPath } from "@hyperframes/parsers/asset-paths";
 import { parseNumeric } from "@hyperframes/parsers/composition-contract";
@@ -41,35 +42,44 @@ function execFileAsync(file: string, args: string[]): Promise<string> {
   });
 }
 
-/** ffprobe's JSON for the file's first video stream, with only `entries` when no host reads for this process. */
-async function readFirstVideo(
+interface ProbedStream {
+  codec_type?: string;
+  codec_name?: string;
+  start_time?: string;
+  duration?: string;
+  disposition?: { attached_pic?: number };
+}
+
+interface ProbedMedia {
+  streams?: ProbedStream[];
+  format?: { format_name?: string; duration?: string };
+}
+
+/** ffprobe's read of the file, with only `entries` when no host reads for this process. */
+async function probeMedia(
   ffprobePath: string,
   filePath: string,
   entries: string,
-): Promise<string> {
+): Promise<ProbedMedia> {
   const hosted = await hostMediaHeader(filePath);
-  if (hosted !== undefined) {
-    const { streams = [], format } = JSON.parse(hosted) as {
-      streams?: { codec_type?: string }[];
-      format?: unknown;
-    };
-    const video = streams.find((stream) => stream.codec_type === "video");
-    return JSON.stringify({ streams: video ? [video] : [], format });
-  }
-  return execFileAsync(ffprobePath, [
-    "-v",
-    "error",
-    ...mediaInputArgs(ffprobePath, filePath),
-    "-select_streams",
-    "v:0",
-    "-show_entries",
-    entries,
-    "-of",
-    "json",
-    "--",
-    filePath,
-  ]);
+  return JSON.parse(
+    hosted ??
+      (await execFileAsync(ffprobePath, [
+        "-v",
+        "error",
+        ...mediaInputArgs(ffprobePath, filePath),
+        "-show_entries",
+        entries,
+        "-of",
+        "json",
+        "--",
+        filePath,
+      ])),
+  ) as ProbedMedia;
 }
+
+const firstVideo = ({ streams = [] }: ProbedMedia): ProbedStream | undefined =>
+  streams.find((stream) => stream.codec_type === "video");
 
 async function mapWithProbeConcurrency<T, R>(
   entries: T[],
@@ -105,24 +115,13 @@ function resolveLocalVideoReference(
   return asset ? { resolved: asset.resolved, src } : null;
 }
 
-function hasHevcStream(json: unknown): boolean {
-  if (typeof json !== "object" || json === null) return false;
-  const streams = Reflect.get(json, "streams");
-  if (!Array.isArray(streams)) return false;
-  return streams.some((stream) => {
-    if (typeof stream !== "object" || stream === null) return false;
-    return Reflect.get(stream, "codec_name") === "hevc";
-  });
-}
-
 // Best-effort: any failure (ffprobe missing, times out, non-video file,
 // unparsable output) resolves to "not HEVC" rather than throwing. This rule
 // must never fail lint/check just because ffprobe isn't installed.
 async function probeIsHevc(ffprobePath: string, filePath: string): Promise<boolean> {
   try {
-    return hasHevcStream(
-      JSON.parse(await readFirstVideo(ffprobePath, filePath, "stream=codec_name")),
-    );
+    const media = await probeMedia(ffprobePath, filePath, "stream=codec_type,codec_name");
+    return firstVideo(media)?.codec_name === "hevc";
   } catch {
     return false;
   }
@@ -253,37 +252,38 @@ function collectLocalFiniteVideoSlots(
   return slotsByPath;
 }
 
-function parsePositiveDuration(value: unknown): number | null {
-  const duration = typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
-  return Number.isFinite(duration) && duration > 0 ? duration : null;
+/** Browsers play these from timestamp zero, and other containers from their earliest stream. */
+const PLAYS_FROM_ZERO = /\b(mp4|webm)\b/;
+
+/** Where the picture ends on the clock `data-media-start` counts on. A camera's sound can start before its picture. */
+function readPictureEnd(media: ProbedMedia): number | null {
+  const video = firstVideo(media);
+  const duration = readPositiveNumber(video?.duration ?? null);
+  if (duration === null) return readPositiveNumber(media.format?.duration ?? null);
+  const starts = (media.streams ?? [])
+    .filter(
+      (stream) =>
+        (stream.codec_type === "video" || stream.codec_type === "audio") &&
+        stream.disposition?.attached_pic !== 1,
+    )
+    .map((stream) => Number(stream.start_time))
+    .filter(Number.isFinite);
+  const origin = PLAYS_FROM_ZERO.test(media.format?.format_name ?? "")
+    ? 0
+    : Math.max(0, Math.min(...starts));
+  const start = Number(video?.start_time);
+  const end = Number.isFinite(start) ? start - origin + duration : duration;
+  return Math.round(end * 1e6) / 1e6;
 }
 
-function readPlayableVideoDuration(stdout: string): number | null {
+async function probePictureEnd(ffprobePath: string, filePath: string): Promise<number | null> {
   try {
-    const metadata: unknown = JSON.parse(stdout);
-    if (typeof metadata !== "object" || metadata === null) return null;
-    const streams = Reflect.get(metadata, "streams");
-    const stream = Array.isArray(streams)
-      ? streams.find((candidate) => typeof candidate === "object" && candidate !== null)
-      : null;
-    const streamDuration = stream ? parsePositiveDuration(Reflect.get(stream, "duration")) : null;
-    if (streamDuration !== null) return streamDuration;
-    const format = Reflect.get(metadata, "format");
-    return typeof format === "object" && format !== null
-      ? parsePositiveDuration(Reflect.get(format, "duration"))
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-async function probePlayableVideoDuration(
-  ffprobePath: string,
-  filePath: string,
-): Promise<number | null> {
-  try {
-    return readPlayableVideoDuration(
-      await readFirstVideo(ffprobePath, filePath, "stream=duration:format=duration"),
+    return readPictureEnd(
+      await probeMedia(
+        ffprobePath,
+        filePath,
+        "format=format_name,duration:stream=codec_type,start_time,duration:stream_disposition=attached_pic",
+      ),
     );
   } catch {
     return null;
@@ -301,7 +301,7 @@ export async function lintVideoMediaStartPastEof(
 
   const entries = [...slotsByPath.entries()];
   const durations = await mapWithProbeConcurrency(entries, (entry) =>
-    probePlayableVideoDuration(ffprobePath, entry[0]),
+    probePictureEnd(ffprobePath, entry[0]),
   );
   const findings: HyperframeLintFinding[] = [];
   for (const [index, [, slots]] of entries.entries()) {
