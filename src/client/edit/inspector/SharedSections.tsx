@@ -14,7 +14,7 @@ import {
 import { editTimeline } from "../timeline";
 import { BlendRow } from "./BlendRow";
 import { isKeyed, rounded } from "./Keyframes";
-import { TITLE_SIZE, TitleLookRows } from "./TitleSection";
+import { TITLE_SIZE, TitleLookRows, titleChange } from "./TitleSection";
 import type { TitleLook } from "./TitleSection";
 import { FieldRow, SHARED_TIP, ValueCell, ValueField } from "./ValueField";
 
@@ -365,12 +365,10 @@ export function SharedTitles({
     ...(shared("align") && { align: first.align }),
     ...(shared("position") && { position: first.position }),
   };
-  const edit = (title: TitleEdit, also: ClipEdit = {}) =>
-    void editEach(projectId, "Edit titles", clips, takes, (clip) => ({
-      title,
-      // A keyframed title keeps its path; the preset moves where the path starts from.
-      ...(isKeyed(clip, "position") ? {} : also),
-    }));
+  const edit = (title: TitleEdit) =>
+    void editEach(projectId, "Edit titles", clips, takes, (clip) =>
+      titleChange(clip, title),
+    );
   return (
     <SharedSection
       name="Title"

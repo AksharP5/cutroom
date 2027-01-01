@@ -14,7 +14,6 @@ import {
 } from "../../../shared/timeline/schema";
 import type {
   Clip,
-  CommandInput,
   Fps,
   Title,
   TitleEdit,
@@ -32,6 +31,7 @@ import { PROJECT_FONT } from "../../../shared/fonts";
 import { cornersCss } from "../../../shared/timeline/elementStyle";
 import { editTitle } from "../../../shared/timeline/title";
 import { parseField } from "./fields";
+import { isKeyed } from "./Keyframes";
 import { SHARED_TIP, ValueField } from "./ValueField";
 
 const POSITION_LABELS: Record<Title["position"], string> = {
@@ -275,6 +275,15 @@ export type TitleLook = Partial<
   >
 >;
 
+/**
+ * A title edit as its clip takes it. A position preset is a place on the picture, so an earlier
+ * drag away from one is dropped; Position keyframes stay, and play from the new place.
+ */
+export const titleChange = (clip: Clip, title: TitleEdit) => ({
+  title,
+  ...(title.position && !isKeyed(clip, "position") && { x: null, y: null }),
+});
+
 /** The rows that one title and a selection of titles both have. */
 export function TitleLookRows({
   projectId,
@@ -291,10 +300,7 @@ export function TitleLookRows({
   fonts: readonly string[];
   fps: Fps;
   disabled: boolean;
-  onEdit(
-    change: TitleEdit,
-    also?: Partial<Extract<CommandInput, { type: "setClip" }>>,
-  ): void;
+  onEdit(change: TitleEdit): void;
   onDraft?(change: TitleEdit | null): void;
   /** Resizes titles of different sizes by one ratio. */
   onScale?(ratio: number): void;
@@ -411,9 +417,8 @@ export function TitleLookRows({
             value: position,
             label: POSITION_LABELS[position],
           }))}
-          // A preset is a place on the picture, so an earlier drag away from one is dropped.
           onChange={(position) => {
-            if (position) onEdit({ position }, { x: null, y: null });
+            if (position) onEdit({ position });
           }}
         />
       </Row>
@@ -443,13 +448,10 @@ export function TitleSection({
   onToggle(open: boolean): void;
 }) {
   const title = clip.title;
-  const edit = (
-    change: TitleEdit,
-    also: Partial<Extract<CommandInput, { type: "setClip" }>> = {},
-  ) => {
+  const edit = (title: TitleEdit) => {
     void commitLookPreview(() =>
       editTimeline(projectId, "Edit title", () => [
-        { type: "setClip", clipId: clip.id, title: change, ...also },
+        { type: "setClip", clipId: clip.id, ...titleChange(clip, title) },
       ]),
     );
   };
