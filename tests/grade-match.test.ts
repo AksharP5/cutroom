@@ -54,17 +54,13 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         "-f",
         "lavfi",
         "-i",
-        "color=black:s=96x54:r=30:d=2,drawbox=color=gray:t=fill:enable='between(t,0.8,1.2)'",
+        "color=black:s=96x54:r=30:d=2,drawbox=color=gray:t=fill:enable='between(t,0.8,1.2)',setparams=color_trc=smpte2084:color_primaries=bt2020",
         "-c:v",
         "libx264",
         "-output_ts_offset",
         "2",
-        "-color_trc",
-        "smpte2084",
         "-colorspace",
         "bt2020nc",
-        "-color_primaries",
-        "bt2020",
         "camera.mp4",
       );
       const displayed = await readSourceStill(
