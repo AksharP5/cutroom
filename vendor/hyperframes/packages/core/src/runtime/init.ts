@@ -4,7 +4,7 @@
 // media its footage pipeline parked without a seek waiting for it, wait for segmented video without seeking, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window, and leave a clip where the pending seek put it. Play, Pause and paused seeks visit the clips near the
-// playhead, and Play paints the next video out of sight before its cut.
+// playhead, and Play paints the next video out of sight before its cut. A scene still building keeps its layout while hidden.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
@@ -4296,6 +4296,15 @@ export function initSandboxRuntimeModular(): void {
       } else if (isTimedClipLeaf(rawNode)) {
         hiddenLeaves.push(rawNode);
       }
+    }
+    // A scene may still be building in here: it reads its own layout, which display:none takes away.
+    // Its layer leaves the flow anyway, so that happens first.
+    const layersInFlow = hiddenLeaves.filter(
+      (node) => node.parentElement === rootComp && isTimedClipInFlow(node),
+    );
+    if (layersInFlow.length > 0) {
+      applyClipLayout();
+      for (const node of layersInFlow) timedClipInFlow.delete(node);
     }
     // Read `isTimedClipInFlow` in one batch after all `CLIP_HIDDEN_ATTR` and
     // visibility attributes are written so rules like `:has([data-hf-clip-hidden])`
