@@ -818,16 +818,26 @@ function buildScopedRuntimeInstallerExpression(): string {
     var host = __hfFindRoot();
     var ownLength = host && host.hasAttribute("data-duration") ? __hfOwnLength(host) : NaN;
     if (Number.isFinite(ownLength)) {
+      var dataset = host.dataset;
       host.getAttribute = function(name) {
         return name === "data-duration" ? String(ownLength) : Element.prototype.getAttribute.call(host, name);
       };
+      Object.defineProperty(host, "dataset", {
+        configurable: true,
+        value: new Proxy(dataset, {
+          get: function(_, name) { return name === "duration" ? String(ownLength) : dataset[name]; },
+        }),
+      });
     }
     try {
       __hfAuthoredFn.call(window, __hfScopedDocument, __hfScopedGsap, __hfScopedWindow, __hfScopedHyperframes);
     } catch (_err) {
       console.error(__hfErrorLabel, __hfCompId, _err);
     } finally {
-      if (host) delete host.getAttribute;
+      if (host) {
+        delete host.getAttribute;
+        delete host.dataset;
+      }
       if (typeof report === "function") report("finish", __hfCompositionSrc || "index.html");
     }
   };
