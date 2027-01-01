@@ -2561,7 +2561,7 @@ function installPreviewBridge(
     pipelineSheet.replaceSync(
       ":root { color-scheme: dark !important; } :where(:root) { color: #000; }" +
         `html, body, ${ROOT_COMPOSITION} { background: transparent !important; }` +
-        (drawn.length
+        (pipelineActive && drawn.length
           ? `${ROOT_COMPOSITION} > video:is(${drawn.join(", ")}) { filter: opacity(0) !important; }`
           : ""),
     );
@@ -3952,8 +3952,19 @@ function installPreviewBridge(
     loadForHandBack();
     return released;
   };
+  /** Whether the editor's canvas shows beneath what this page draws. */
+  const showBeneath = (shown: boolean) => {
+    const sheets = document.adoptedStyleSheets.filter(
+      (sheet) => sheet !== pipelineSheet,
+    );
+    document.adoptedStyleSheets = shown ? [...sheets, pipelineSheet] : sheets;
+  };
   /** True when media comes back, so the runtime must seek again for it to load and draw. */
-  const setPipeline = (active: boolean, drawn: Set<string>) => {
+  const setPipeline = (
+    active: boolean,
+    drawn: Set<string>,
+    seeThrough = active,
+  ) => {
     if (active)
       adjustment?.setOwnership(
         gradeBypass,
@@ -3962,10 +3973,7 @@ function installPreviewBridge(
     pipelineActive = active;
     pipelineDrawn = drawn;
     writePipelineSheet();
-    const sheets = document.adoptedStyleSheets.filter(
-      (sheet) => sheet !== pipelineSheet,
-    );
-    document.adoptedStyleSheets = active ? [...sheets, pipelineSheet] : sheets;
+    showBeneath(seeThrough);
     syncAudioResidency();
     pipelineMedia.disconnect();
     if (active) {
@@ -8105,18 +8113,26 @@ function installPreviewBridge(
             await paint();
             break;
           }
-          // The runtime took the parked videos as seeked; seek again so they load and draw. A Play
-          // still waiting to start syncs them as its clock starts, and a seek would cancel it.
-          if (
-            setPipeline(data.active, drawn) &&
-            !win.__player?.isPlaying() &&
-            !playRequested
-          ) {
-            seekRuntime(win.__player?.getTime() ?? 0);
-            await refreshPicture();
+          const atRest = !win.__player?.isPlaying() && !playRequested;
+          try {
+            // The runtime took the parked videos as seeked; seek again so they load and draw. A
+            // Play still waiting to start syncs them as its clock starts, and a seek would cancel
+            // it. Until they have loaded, the canvas's last picture shows in their place.
+            if (
+              setPipeline(data.active, drawn, data.active || atRest) &&
+              atRest
+            ) {
+              seekRuntime(win.__player?.getTime() ?? 0);
+              await refreshPicture();
+            }
+            // Parking does not replace a seek already drawing the remaining native videos.
+            for (let drawing; drawing !== picture;) {
+              drawing = picture;
+              await drawing;
+            }
+          } finally {
+            if (!pipelineActive) showBeneath(false);
           }
-          // Parking does not replace a seek already drawing the remaining native videos.
-          await picture;
           await paint();
           break;
         }

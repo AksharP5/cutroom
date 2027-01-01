@@ -1342,6 +1342,64 @@ test("a jump into a clip whose file is still opening lands once it has", async (
   });
 });
 
+test("a jump to footage the page draws keeps the last picture up until that footage has loaded", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    () =>
+      `<video id="a" src="a.mp4" muted data-start="0" data-duration="2" data-track-index="0" style="${fill}"></video>` +
+      `<video id="b" src="b.mp4" muted data-start="2" data-duration="2" data-track-index="0" style="${fill}"></video>` +
+      // White multiplied over the footage changes nothing, but only the page can draw it.
+      `<div id="blend" class="clip" data-start="2" data-duration="2" data-track-index="1" style="${fill};background:#fff;mix-blend-mode:multiply"></div>`,
+    "",
+    120,
+  );
+  for (const [name, colour] of [
+    ["a", "blue"],
+    ["b", "red"],
+  ])
+    await promisify(execFile)("ffmpeg", [
+      ...["-v", "error", "-f", "lavfi", "-i"],
+      `color=c=${colour}:size=${WIDTH}x${HEIGHT}:rate=30:duration=2`,
+      ...["-c:v", "libx264", "-pix_fmt", "yuv420p"],
+      join(created.path, `${name}.mp4`),
+    ]);
+  await page.goto(`/#project/${created.id}`);
+  const stage = page.locator(".edit-stage");
+  const shown = async () => {
+    const [red = 0, , blue = 0] = await sharp(
+      await capture(page.locator(".edit-picture")),
+    )
+      .resize(1, 1)
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    if (blue > 200) return "first clip";
+    return red > 200 ? "second clip" : "neither";
+  };
+  await expect(stage).toHaveAttribute("data-pipeline", "on");
+  await expect(stage).toHaveAttribute("data-preview-ready");
+  expect(await shown()).toBe("first clip");
+
+  const loading = Promise.withResolvers<void>();
+  await page.route(/\/b\.mp4/, async (route) => {
+    if (route.request().resourceType() === "media") await loading.promise;
+    await route.continue();
+  });
+  await typeFrame(page, 90, 30);
+  await expect(stage).toHaveAttribute("data-pipeline", "off");
+  for (let i = 0; i < 5; i++) {
+    expect(await shown()).toBe("first clip");
+    await page.waitForTimeout(100);
+  }
+  loading.resolve();
+  await expect.poll(shown).toBe("second clip");
+  await expect(page.locator(".edit-pipeline")).toBeHidden();
+});
+
 test("the footage pipeline draws punch-ins as HyperFrames does, through their ramps and over a moved picture", async ({
   browser,
   request,
