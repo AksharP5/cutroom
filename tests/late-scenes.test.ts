@@ -6,7 +6,11 @@ import { frameCaptureUrl } from "../src/client/review";
 import { captureFixture, frameColor } from "./frame-capture-fixture";
 
 /** The colour half a second into a scene placed one second into a two-second film named "main". */
-async function colorOfLateScene(id: string, scene: string) {
+async function colorOfLateScene(
+  id: string,
+  scene: string,
+  { cutFromAnEarlierCopy = false } = {},
+) {
   const fixture = await captureFixture();
   try {
     await writeFile(
@@ -22,7 +26,8 @@ async function colorOfLateScene(id: string, scene: string) {
     await writeFile(
       join(fixture.project.path, "index.html"),
       `<!doctype html><html><head><script src="gsap.min.js"></script><style>html,body{margin:0;background:#00f}</style></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="2">
-        <div id="late" class="clip" data-composition-id="${id}" data-composition-src="scene.html" data-start="1" data-duration="1" data-track-index="0"></div>
+        ${cutFromAnEarlierCopy ? `<div id="early" class="clip" data-composition-id="${id}" data-composition-src="scene.html" data-start="0" data-duration="1" data-track-index="0"></div>` : ""}
+        <div id="late" class="clip" data-composition-id="${id}" data-composition-src="scene.html" data-start="1" data-duration="1" data-track-index="0"${cutFromAnEarlierCopy ? ' data-playback-start="0.3"' : ""}></div>
       </main></body></html>`,
     );
     const frame = await fetch(
@@ -61,6 +66,21 @@ test.skipIf(!browserExecutable())(
       await colorOfLateScene(
         "main",
         `window.__timelines["main"] = gsap.timeline({ paused: true }).set(".panel", { backgroundColor: "lime" }, 0).set(".panel", { backgroundColor: "blue" }, 0.8).to({}, { duration: 0.2 }, 0.8);`,
+      ),
+    ).toBe("green");
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable())(
+  "the second half of a cut scene plays on from the cut when its script reuses a registered timeline",
+  async () => {
+    expect(
+      await colorOfLateScene(
+        "cut",
+        `window.__timelines["cut"] = window.__timelines["cut"] || gsap.timeline({ paused: true });
+        window.__timelines["cut"] = gsap.timeline({ paused: true }).set(".panel", { backgroundColor: "lime" }, 0.7).to({}, { duration: 0.5 }, 0.7);`,
+        { cutFromAnEarlierCopy: true },
       ),
     ).toBe("green");
   },
