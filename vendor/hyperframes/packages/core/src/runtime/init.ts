@@ -4,7 +4,7 @@
 // media its footage pipeline parked without a seek waiting for it, wait for segmented video without seeking, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window, and leave a clip where the pending seek put it. Play, Pause and paused seeks visit the clips near the
-// playhead, and Play paints the next video out of sight before its cut.
+// playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
@@ -6885,9 +6885,12 @@ export function initSandboxRuntimeModular(): void {
   };
   let sceneClocks = new WeakMap<object, SceneClock | null>();
   let sceneClocksRevision = -1;
-  const sceneClockOf = (compositionId: string, timeline: RuntimeTimelineLike) => {
-    if (sceneClocks.has(timeline)) return sceneClocks.get(timeline)!;
+  const sceneClockOf = (compositionId: string, timeline?: RuntimeTimelineLike) => {
+    if (timeline && sceneClocks.has(timeline)) return sceneClocks.get(timeline)!;
     const node = standaloneHostOf(compositionId);
+    const key = timeline ?? node;
+    if (!key) return null;
+    if (sceneClocks.has(key)) return sceneClocks.get(key)!;
     const start = node ? resolveStartForElement(node, 0) : Number.NaN;
     const clock: SceneClock | null =
       node && Number.isFinite(start)
@@ -6900,10 +6903,10 @@ export function initSandboxRuntimeModular(): void {
                 : Infinity,
             playbackStart: readElementPlaybackStart(node),
             rate: readElementRateSpec(node),
-            timelineDuration: getTimelineDurationSeconds(timeline),
+            timelineDuration: timeline ? getTimelineDurationSeconds(timeline) : null,
           }
         : null;
-    sceneClocks.set(timeline, clock);
+    sceneClocks.set(key, clock);
     return clock;
   };
   const restsAt = (timeline: RuntimeTimelineLike, time: number): boolean => {
@@ -6932,6 +6935,15 @@ export function initSandboxRuntimeModular(): void {
     const { timelineDuration } = scene;
     const ends = timelineDuration != null && timelineDuration > 0 ? timelineDuration : Infinity;
     return Math.max(0, Math.min(ends, sourceTime));
+  };
+  window.__hfSceneClock = (compositionId, timeSeconds) => {
+    const scene = sceneClockOf(compositionId, window.__timelines?.[compositionId]);
+    return (
+      scene && {
+        time: sceneTimeAt(scene, timeSeconds),
+        showing: timeSeconds >= scene.start && timeSeconds < scene.hiddenFrom,
+      }
+    );
   };
   const clipsFirstRenderedBy = (root: RuntimeTimelineLike, from: number, to: number) => {
     const scenes = new Map<object, SceneClock>();

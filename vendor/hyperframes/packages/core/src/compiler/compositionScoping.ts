@@ -1,3 +1,4 @@
+// Modified by Cutroom to give each scene's `hf-seek` listeners and GPU clocks the scene's own time.
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 import { parseCss as parseProjectCss } from "@hyperframes/parsers/postcss";
@@ -633,11 +634,43 @@ function buildScopedRuntimeInstallerExpression(): string {
   };
   var __hfBaseHyperframes = window.__hyperframes;
   var __hfScopedHyperframes = ${SCOPED_HYPERFRAMES_EXPRESSION};
+  var __hfSceneTime = function(time) {
+    var clock = window.__hfSceneClock && window.__hfSceneClock(__hfTimelineCompId, time);
+    return clock || { time: time, showing: true };
+  };
+  var __hfSceneSeekListeners = new Map();
+  var __hfSceneSeekListener = function(listener) {
+    if (!listener || __hfSceneSeekListeners.has(listener)) return __hfSceneSeekListeners.get(listener);
+    var drawn;
+    var own = function(event) {
+      var clock = __hfSceneTime(event.detail.time);
+      if (!clock.showing && drawn === clock.time) return;
+      drawn = clock.time;
+      var seek = new CustomEvent("hf-seek", { detail: Object.assign({}, event.detail, { time: clock.time }) });
+      if (typeof listener === "function") listener.call(window, seek);
+      else listener.handleEvent(seek);
+    };
+    __hfSceneSeekListeners.set(listener, own);
+    return own;
+  };
+  var __hfListening = function(method) {
+    return function(type, listener, options) {
+      return window[method](type, type === "hf-seek" ? __hfSceneSeekListener(listener) : listener, options);
+    };
+  };
+  var __hfSceneWindow = {
+    addEventListener: __hfListening("addEventListener"),
+    removeEventListener: __hfListening("removeEventListener"),
+  };
   var __hfScopedWindow = typeof Proxy === "function"
     ? new Proxy(window, {
         get: function(target, prop) {
           if (prop === "__timelines") return __hfGetTimelineRegistry();
           if (prop === "__hyperframes") return __hfScopedHyperframes;
+          if (Object.hasOwn(__hfSceneWindow, prop)) return __hfSceneWindow[prop];
+          if (prop === "__hfThreeTime" || prop === "__hfTypegpuTime") {
+            return target[prop] === undefined ? undefined : __hfSceneTime(target[prop]).time;
+          }
           var value = Reflect.get(target, prop, target);
           return typeof value === "function" && value.prototype === undefined
             ? value.bind(target)
@@ -797,10 +830,15 @@ export function scopedModulePrelude(
   compositionSrc?: string | null,
   options?: WrapScopedScriptOptions,
 ): string {
-  return `const __hyperframes = (function(__hfBaseHyperframes, __hfTimelineCompId, __hfCompositionSrc) {
+  return `const { window, __hyperframes } = (function(window) {
+  var __hfScene = {
+    __hyperframes: (function(__hfBaseHyperframes, __hfTimelineCompId, __hfCompositionSrc) {
   return ${SCOPED_HYPERFRAMES_EXPRESSION};
-})(window.__hyperframes, ${jsonScriptLiteral(timelineCompositionId)}, ${jsonScriptLiteral(compositionSrc?.trim() || null)});
-${wrapScopedCompositionScript("", timelineCompositionId, undefined, undefined, timelineCompositionId, undefined, undefined, options)}
+})(window.__hyperframes, ${jsonScriptLiteral(timelineCompositionId)}, ${jsonScriptLiteral(compositionSrc?.trim() || null)}),
+  };
+${wrapScopedCompositionScript("__hfScene.window = window;", timelineCompositionId, undefined, undefined, timelineCompositionId, undefined, undefined, options)}
+  return __hfScene;
+})(globalThis);
 `;
 }
 
