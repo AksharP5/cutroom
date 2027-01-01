@@ -40,6 +40,7 @@ import {
   BT709,
   source,
   decode,
+  frameNumber,
   sound,
   project,
   expectParity,
@@ -572,6 +573,67 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
     }
   },
   180_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "footage over a photo or with a shadow shows every frame once at a film rate",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-held-"));
+    const workers = createRenderWorkers({ scratchDir: `${root}-scratch` });
+    const fps = { num: 24000, den: 1001 };
+    const box = "position:absolute;inset:0;width:100%;height:100%";
+    try {
+      await source(join(root, "a.mp4"), "640x360", "24000/1001", BT709);
+      await command([
+        ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=64x36"],
+        ...["-vf", UNTAGGED_RGB, "-frames:v", "1", join(root, "photo.png")],
+      ]);
+      // 48 frames over the photo, then 48 with a shadow over the page.
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<style>* { box-sizing: border-box; } html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; } body { background: #111111; } .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }</style></head>
+<body><main id="main" data-composition-id="main" data-no-timeline data-width="${WIDTH}" data-height="${HEIGHT}" data-duration="0" class="stage">
+<img id="photo" class="clip" src="photo.png" style="${box}" data-start="0" data-duration="2.002" data-track-index="0">
+<video id="over" muted src="a.mp4" style="${box};border-radius:8px" data-start="0" data-duration="2.002" data-media-start="0" data-track-index="1"></video>
+<video id="shadowed" muted src="a.mp4" style="${box};scale:0.9;filter:drop-shadow(0px 8px 12px #000000)" data-start="2.002" data-duration="2.002" data-media-start="2.002" data-track-index="1"></video>
+</main></body></html>`,
+      );
+      const state = workers.start(
+        {
+          project: { id: "held", dir: root },
+          outputPath: join(root, "held.mp4"),
+          format: "mp4",
+          fps,
+          quality: "high",
+          jobId: "held.mp4",
+        },
+        { filename: "held.mp4", directory: root, range: null },
+      );
+      const deadline = Date.now() + 60_000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      expect(state.renderer).toBe("direct");
+      const pixels = await decode(state.outputPath);
+      const size = WIDTH * HEIGHT * 3;
+      const shown = Array.from({ length: pixels.length / size }, (_, index) =>
+        frameNumber(
+          pixels.subarray(index * size, (index + 1) * size),
+          index < 48
+            ? undefined
+            : (x, y) => [x * 0.9 + WIDTH * 0.05, y * 0.9 + HEIGHT * 0.05],
+        ),
+      );
+      expect(shown).toEqual([...Array(96).keys()]);
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-scratch`, { recursive: true, force: true });
+    }
+  },
+  90_000,
 );
 
 /**

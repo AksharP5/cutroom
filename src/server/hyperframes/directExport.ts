@@ -90,6 +90,11 @@ type Progress = (event: {
 const PART_FRAMES = 300;
 /** Inputs one FFmpeg process opens at a time; each holds a decoder. */
 const PART_INPUTS = 8;
+/**
+ * Numbers a held picture's frames. `setpts` cuts a fraction off, which alone would put some frames
+ * one early at most rates, so footage over them would repeat a frame and skip the next.
+ */
+const HELD_TIMES = "setpts=round(N/FRAME_RATE/TB)";
 
 type MediaInput = {
   path: string;
@@ -1261,7 +1266,7 @@ function castShadow(
       : []),
     `lutrgb=r=${red}:g=${green}:b=${blue}:a=val*${alpha / 255}`,
     "loop=loop=-1:size=1",
-    "setpts=N/FRAME_RATE/TB",
+    HELD_TIMES,
   ];
   return {
     left,
@@ -1722,7 +1727,7 @@ async function encodePartAttempt(
       const hold = [
         "trim=end_frame=1",
         `loop=loop=${frames - 1}:size=1:start=0`,
-        "setpts=N/FRAME_RATE/TB",
+        HELD_TIMES,
         // An adjustment grades the dimmed picture.
         ...(dimmed.length ? [...dimmed, ...adjustments] : []),
         ...(fades && piece.dissolve
