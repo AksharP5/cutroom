@@ -1,6 +1,5 @@
 // Modified by Cutroom to give each scene's `hf-seek` listeners and GPU clocks the scene's own time,
-// so a scene never takes the timeline of the film or of another copy that shares its id, and so a
-// scene that fits itself to its clip is told how far into its own time it plays.
+// and so a scene never takes the timeline of the film or of another copy that shares its id.
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 import { parseCss as parseProjectCss } from "@hyperframes/parsers/postcss";
@@ -782,62 +781,14 @@ function buildScopedRuntimeInstallerExpression(): string {
           return typeof value === "function" ? value.bind(target) : value;
         },
       });
-  // How far into its own time a mounted scene plays. Pieces of a cut scene that still meet play as one.
-  var __hfOwnLength = function(host) {
-    var read = function(el, name, otherwise) {
-      var value = parseFloat(el.getAttribute(name));
-      return Number.isFinite(value) ? value : otherwise;
-    };
-    var pieceOf = function(el) {
-      var start = read(el, "data-start", NaN);
-      var length = read(el, "data-duration", NaN);
-      var from = read(el, "data-playback-start", read(el, "data-media-start", 0));
-      return {
-        file: el.getAttribute("data-composition-file"),
-        start: start,
-        end: start + length,
-        from: from,
-        to: from + length * read(el, "data-playback-rate", 1),
-      };
-    };
-    var last = pieceOf(host);
-    if (!last.file) return last.to;
-    var pieces = Array.from(window.document.querySelectorAll("[data-composition-file]"), pieceOf);
-    for (var next = last; next; ) {
-      last = next;
-      next = pieces.find(function(piece) {
-        return piece.file === last.file && piece.to > last.to &&
-          Math.abs(piece.start - last.end) < 0.001 && Math.abs(piece.from - last.to) < 0.001;
-      });
-    }
-    return last.to;
-  };
   var __hfRun = function() {
     var report = window.__hfScriptState;
     if (typeof report === "function") report("start", __hfCompositionSrc || "index.html");
-    var host = __hfFindRoot();
-    var ownLength = host && host.hasAttribute("data-duration") ? __hfOwnLength(host) : NaN;
-    if (Number.isFinite(ownLength)) {
-      var dataset = host.dataset;
-      host.getAttribute = function(name) {
-        return name === "data-duration" ? String(ownLength) : Element.prototype.getAttribute.call(host, name);
-      };
-      Object.defineProperty(host, "dataset", {
-        configurable: true,
-        value: new Proxy(dataset, {
-          get: function(_, name) { return name === "duration" ? String(ownLength) : dataset[name]; },
-        }),
-      });
-    }
     try {
       __hfAuthoredFn.call(window, __hfScopedDocument, __hfScopedGsap, __hfScopedWindow, __hfScopedHyperframes);
     } catch (_err) {
       console.error(__hfErrorLabel, __hfCompId, _err);
     } finally {
-      if (host) {
-        delete host.getAttribute;
-        delete host.dataset;
-      }
       if (typeof report === "function") report("finish", __hfCompositionSrc || "index.html");
     }
   };
