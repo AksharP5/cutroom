@@ -1,4 +1,4 @@
-// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, to take over animations a selector starts after discovery, and to hold every animation until the first seek, however long the page takes to open.
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, to take over animations a selector starts after discovery, to hold every animation of a clip a backward seek shows again, and to hold every animation until the first seek, however long the page takes to open.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { isHtmlElement, isSvgGraphicsElement } from "../domRealm";
@@ -301,9 +301,25 @@ export function createCssAdapter(params?: {
         if (entry.pseudo) continue;
         toSeek.push({ entry, localTimeMs, handlesToUpdate: [] });
       }
+      // The delay a hidden clip was left with can start an animation already finished, so the scan
+      // misses it. Under its own delay it is listed again.
+      const shownAgain = toSeek.filter(
+        ({ entry }) =>
+          entry.handles?.length &&
+          !entry.pseudo &&
+          entry.el.style.animationDelay !== entry.baseDelay,
+      );
+      for (const { entry } of shownAgain) restoreInlineStyles(entry);
+      for (const { entry, handlesToUpdate } of shownAgain) {
+        for (const animation of safeGetAnimations(entry.el)) {
+          if (typeof CSSAnimation !== "undefined" && !(animation instanceof CSSAnimation)) continue;
+          if (entry.handles!.includes(animation)) continue;
+          entry.handles!.push(animation);
+          handlesToUpdate.push({ animation, paused: false });
+        }
+      }
       for (const { entry, localTimeMs, handlesToUpdate } of toSeek) {
         if (entry.handles?.length) {
-          if (entry.el.style.animationDelay !== entry.baseDelay) restoreInlineStyles(entry);
           for (const { animation, paused } of handlesToUpdate) {
             holdAnimationAt(
               animation,
