@@ -470,6 +470,8 @@ export function Viewer({
   const restoring =
     keepCanvas && currentDocument ? handoff.confirmed?.gen : null;
   const previewsParked = useRef(false);
+  /** The page is loading the footage the canvas drew, and shows it beneath itself until then. */
+  const [handingBack, setHandingBack] = useState(false);
   useLayoutEffect(() => {
     const send = () => {
       previewsParked.current = pipelineActive;
@@ -486,6 +488,8 @@ export function Viewer({
         else connection.pipeline(pipelineActive, pipelineDrawn, pipelineNative);
       }
     };
+    if (!pipelineActive && previewsParked.current)
+      setHandingBack(useTransport.getState().state.kind !== "playing");
     if (!pipelineActive || previewsParked.current) return send();
     // The preview is a separate document whose frames reach the screen on their own. Parking its
     // videos within a frame of first showing the canvas can blank the viewer before the canvas
@@ -502,6 +506,30 @@ export function Viewer({
     restoring,
     handoff.retiring,
   ]);
+
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (!handingBack || !element) return;
+    const update = () => {
+      const pending = element.querySelector(
+        "iframe[data-live][data-seek-pending]",
+      );
+      if (!pending || useTransport.getState().state.kind === "playing")
+        setHandingBack(false);
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(element, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-seek-pending", "data-live"],
+    });
+    const unsubscribe = useTransport.subscribe(update);
+    update();
+    return () => {
+      observer.disconnect();
+      unsubscribe();
+    };
+  }, [handingBack]);
 
   useEffect(() => {
     const picture = handoff.confirmed;
@@ -3019,7 +3047,7 @@ export function Viewer({
         <canvas
           ref={pipelineCanvas}
           className="edit-pipeline"
-          hidden={!pipelineActive && !keepCanvas}
+          hidden={!pipelineActive && !keepCanvas && !handingBack}
         />
         <canvas ref={directCanvas} className="edit-direct" hidden />
         {slots.map((gen) => {
