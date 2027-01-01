@@ -7,6 +7,20 @@ import { fieldFill, formatField, parseField, stepField } from "./fields";
 import type { FieldUnit } from "./fields";
 import type { PageValue } from "./pageLook";
 
+/** The tooltip of a field that reads Mixed. */
+export const SHARED_TIP =
+  "Drag the label or use Up/Down to move clips at different values together. Type to set them all.";
+
+/** How a drag or arrow steps on a mixed field move every clip from its own value. */
+export type FieldShift = {
+  /** What the shift reads in: gain and size move by a ratio, position by pixels. */
+  unit: FieldUnit;
+  /** No change: 1 for a ratio, 0 for a distance. */
+  from: 0 | 1;
+  onPreview?(value: number): void;
+  onCommit(value: number): void;
+};
+
 type FieldProps = {
   /** The input's accessible name, such as "Position X". */
   label: string;
@@ -46,8 +60,8 @@ type FieldProps = {
   /** Capture the source before a scrub, text edit, or run of arrow steps starts. */
   onStart?(): void;
   onCommit(value: number | null): void;
-  /** Takes a drag or arrow steps on a mixed field, which move every clip from its own value. */
-  onShift?(value: number): void;
+  /** Takes a drag or arrow steps while the field is mixed. */
+  shift?: FieldShift;
   onPreview?(value: number): void;
   onCancel?(): void;
 };
@@ -74,7 +88,7 @@ function useValue({
   bounded = false,
   onStart,
   onCommit,
-  onShift,
+  shift,
   onPreview,
   onCancel,
 }: FieldProps) {
@@ -110,6 +124,28 @@ function useValue({
     },
     [],
   );
+  const shiftBy = mixed ? shift : undefined;
+  /** What a drag or a run of arrow steps moves: the clips' shared value, or a shift of each. */
+  const move = shiftBy
+    ? {
+        unit: shiftBy.unit,
+        from: shiftBy.from,
+        min: shiftBy.from ? 0 : -Infinity,
+        max: Infinity,
+        format: (next: number) =>
+          `${shiftBy.from === 0 && next > 0 ? "+" : ""}${formatField(next, shiftBy.unit, fps)}`,
+        onPreview: shiftBy.onPreview,
+        onCommit: shiftBy.onCommit,
+      }
+    : {
+        unit,
+        from: value ?? unset?.value ?? 1,
+        min,
+        max,
+        format: (next: number) => format(next),
+        onPreview,
+        onCommit,
+      };
   const format = (next: number | null) =>
     bare && next !== null ? String(next) : formatField(next, unit, fps);
   const shownUnset =
@@ -118,7 +154,7 @@ function useValue({
         (unset?.value === undefined ? undefined : format(unset.value)))
       : undefined;
   const commit = () => {
-    const shift = shifting.current ? onShift : undefined;
+    const shifted = shifting.current ? shiftBy : undefined;
     shifting.current = false;
     if (draft === null) return;
     if (readOnly) {
@@ -128,6 +164,14 @@ function useValue({
       return;
     }
     try {
+      if (shifted) {
+        const by = parseField(draft, shifted.unit, fps);
+        if (by === shifted.from) onCancel?.();
+        else shifted.onCommit(by);
+        setDraft(null);
+        stepping.current = false;
+        return;
+      }
       const next =
         allowAuto && draft.trim().toLowerCase() === "auto"
           ? null
@@ -136,8 +180,7 @@ function useValue({
         throw new Error(
           `${label} must be between ${formatField(min, unit, fps)} and ${formatField(max, unit, fps)}.`,
         );
-      if (shift && next !== null) shift(next);
-      else if (next !== value) onCommit(next);
+      if (next !== value) onCommit(next);
       else onCancel?.();
     } catch (error) {
       onCancel?.();
@@ -154,7 +197,7 @@ function useValue({
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       onStart?.();
-      const start = value ?? unset?.value ?? 1;
+      const start = move.from;
       // Esc during a scrub cancels it, before the drawer or editor sees the key.
       const cancel = (key: KeyboardEvent) => {
         if (key.key !== "Escape") return;
@@ -184,18 +227,21 @@ function useValue({
       current.distance +=
         delta *
         step *
-        ((unit === "gain" ? event.altKey : event.shiftKey)
-          ? unit === "pixels" || unit === "degrees"
+        ((move.unit === "gain" ? event.altKey : event.shiftKey)
+          ? move.unit === "pixels" || move.unit === "degrees"
             ? 10
             : 0.1
           : 1);
       current.moved = true;
       current.next = Math.min(
-        max,
-        Math.max(min, stepField(current.value, current.distance, unit)),
+        move.max,
+        Math.max(
+          move.min,
+          stepField(current.value, current.distance, move.unit),
+        ),
       );
-      setDraft(format(current.next));
-      onPreview?.(current.next);
+      setDraft(move.format(current.next));
+      move.onPreview?.(current.next);
     },
     onPointerUp() {
       const current = drag.current;
@@ -203,8 +249,7 @@ function useValue({
       if (readOnly) return;
       if (!current) return;
       if (!current.moved) input.current?.focus();
-      else if (current.next !== current.value)
-        (mixed && onShift ? onShift : onCommit)(current.next);
+      else if (current.next !== current.value) move.onCommit(current.next);
       else onCancel?.();
     },
     onPointerCancel: () => endDrag(),
@@ -275,25 +320,30 @@ function useValue({
           try {
             if (draft === null) {
               onStart?.();
-              shifting.current = mixed && !!onShift;
+              shifting.current = !!shiftBy;
             }
+            // Arrow keys after typing step the typed value, which sets every clip.
+            const stepped =
+              shiftBy && !shifting.current
+                ? { ...move, unit, min, max, format, onPreview }
+                : move;
             const current =
               draft === null || draft.trim().toLowerCase() === "auto"
-                ? (value ?? unset?.value ?? 1)
-                : parseField(draft, unit, fps);
+                ? stepped.from
+                : parseField(draft, stepped.unit, fps);
             const delta =
               step *
               (event.shiftKey ? 10 : 1) *
-              (unit === "gain" && event.altKey ? 0.1 : 1) *
+              (stepped.unit === "gain" && event.altKey ? 0.1 : 1) *
               (event.key === "ArrowUp" ? 1 : -1);
             const next = Math.min(
-              max,
-              Math.max(min, stepField(current, delta, unit)),
+              stepped.max,
+              Math.max(stepped.min, stepField(current, delta, stepped.unit)),
             );
-            setDraft(format(next));
-            if (onPreview) {
+            setDraft(stepped.format(next));
+            if (stepped.onPreview) {
               stepping.current = true;
-              onPreview(next);
+              stepped.onPreview(next);
             }
           } catch (error) {
             showToast(error instanceof Error ? error.message : String(error));

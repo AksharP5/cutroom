@@ -91,7 +91,7 @@ export function parseField(text: string, unit: FieldUnit, fps: Fps): number {
     if (frame !== null) return frame;
     throw new Error("Use HH:MM:SS:FF, seconds with s, or frames with f.");
   }
-  if (!/^-?\d+(?:\.\d+)?\s*%?$/.test(input))
+  if (!/^[+-]?\d+(?:\.\d+)?\s*%?$/.test(input))
     throw new Error("Enter a percentage, such as 75%.");
   return Number(`${input.replace(/\s*%$/, "")}e-2`);
 }
