@@ -4,7 +4,7 @@ import { leaveComposition } from "./compositions";
 import { ROOT_COMPOSITION, useTimeline } from "./timeline";
 
 /** `compositions/intro.html` reads as `intro`; the root reads as the project. */
-const stepName = (path: string, projectName: string) =>
+export const stepName = (path: string, projectName: string) =>
   path === ROOT_COMPOSITION
     ? projectName
     : (path.split("/").at(-1) ?? path).replace(/\.html?$/i, "");

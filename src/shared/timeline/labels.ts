@@ -958,7 +958,7 @@ export function editLabel(
           return `${pending ? "Keep" : "Kept"} ${version}${named ? ` of ${target([command.clipId])}` : ""} and ${pending ? "drop" : "dropped"} the others`;
         }
         case "setFormat":
-          return `${pending ? "Change" : "Changed"} project format to ${command.width} × ${command.height}, ${rateLabel(command.fps)} fps`;
+          return `${pending ? "Change" : "Changed"} timeline format to ${command.width} × ${command.height}, ${rateLabel(command.fps)} fps`;
         case "setRange":
           return pending
             ? [
