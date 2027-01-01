@@ -81,6 +81,7 @@ export function adjustmentSources(html: string) {
  */
 export function adjustmentCapture(
   index: typeof spanIndex,
+  solidFilter: (id: string) => string,
   transparent = false,
 ) {
   const marker = "[data-cutroom-adjustment]";
@@ -130,6 +131,8 @@ export function adjustmentCapture(
   type Band = {
     track: number;
     group: HTMLDivElement;
+    /** Its own copy of the filter that makes a blur solid. */
+    solid: string;
     output: HTMLDivElement;
     source: HTMLCanvasElement;
     context: CanvasRenderingContext2D;
@@ -249,8 +252,6 @@ export function adjustmentCapture(
   const wait: (check: () => void, ms: number) => unknown =
     win.__HF_VIRTUAL_TIME__?.originalSetTimeout ?? setTimeout.bind(window);
   const sharedStyles = new WeakSet<CSSStyleSheet | CSSRule>();
-  /** Backs a picture with black in its own shape, as an exported page's blur filter does. */
-  const backing = " drop-shadow(0 0 0 #000)".repeat(7);
   /** The layers backed now, each with the filter its own style had. */
   const backed = new WeakMap<HTMLElement, string>();
 
@@ -582,6 +583,8 @@ export function adjustmentCapture(
       const group = document.createElement("div");
       group.setAttribute("drawable", "");
       group.style.cssText = fill;
+      const solid = "cutroom-adjustment-solid-" + ++made;
+      group.innerHTML = solidFilter(solid);
       capture.append(group);
       const output = document.createElement("div");
       output.setAttribute("data-hf-ignore", "");
@@ -594,6 +597,7 @@ export function adjustmentCapture(
       return {
         track,
         group,
+        solid,
         output,
         source,
         context: destination,
@@ -661,7 +665,7 @@ export function adjustmentCapture(
    */
   const fitBands = (scene: Scene) => {
     for (const [at, band] of scene.bands.entries()) {
-      const { group } = band;
+      const { group, solid } = band;
       const layers = [...group.querySelectorAll<HTMLElement>(marker)];
       layers.forEach(unback);
       const reads =
@@ -678,7 +682,7 @@ export function adjustmentCapture(
         delete band.backdrop;
       }
       // The canvas starts empty, so beneath a part-clear picture the unfiltered one would show
-      // through a filter. Chromium drops a page's own filters here.
+      // through a filter. Chromium applies only filters defined inside the canvas here.
       for (const layer of layers) {
         const filter = getComputedStyle(layer).backdropFilter.replace(
           / url\("[^"]*"\)/,
@@ -688,7 +692,7 @@ export function adjustmentCapture(
         if (filter === "none" || (transparent && !filter.startsWith("blur")))
           continue;
         backed.set(layer, layer.style.backdropFilter);
-        layer.style.backdropFilter = filter + backing;
+        layer.style.backdropFilter = `${filter} url(#${solid})`;
       }
     }
   };

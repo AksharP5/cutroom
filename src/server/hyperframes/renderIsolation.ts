@@ -26,7 +26,7 @@ import { ExportStageError } from "./renderFailure.ts";
 import { MEDIA_TRASH, mediaKind } from "../../shared/media.ts";
 import { adjustmentCapture } from "./adjustmentCapture.ts";
 import { spanIndex } from "../../shared/timeline/spanIndex.ts";
-import { solidBlurs } from "./solidBlurs.ts";
+import { solidBlurs, solidFilter } from "./solidBlurs.ts";
 import {
   holdCaptureSound,
   isolateCapturePage,
@@ -329,7 +329,7 @@ export function renderCaptureRuntime(
   const style = document.createElement("style");
   style.textContent = ${JSON.stringify(hideGradedFrame)};
   document.head.append(style);
-${adjustment ? "window.__cutroomAdjustmentCapture = (" + adjustmentCapture.toString() + ")(" + spanIndex.toString() + "," + transparent + ");" : ""}
+${adjustment ? "window.__cutroomAdjustmentCapture = (" + adjustmentCapture.toString() + ")(" + spanIndex.toString() + "," + solidFilter.toString() + "," + transparent + ");" : ""}
 }`;
 }
 
