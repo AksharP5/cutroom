@@ -1,5 +1,4 @@
 import { usePipeline } from "../../pipeline/setting";
-import { isRamped } from "../../../shared/matte";
 import { useEffect, useState } from "react";
 import { CircleHalf } from "@phosphor-icons/react";
 import { DEFAULT_BACKGROUND } from "../../../shared/timeline/background";
@@ -88,8 +87,6 @@ export function BackgroundRow({
     (pipeline) =>
       pipeline.enabled && pipeline.active && pipeline.drawn.includes(clip.id),
   );
-  const uncut =
-    removed && (isRamped(clip) || (state === "ready" && !pipelined));
   const ready = removed && state === "ready";
   const showing = useMatteView((view) => view.shown === clip.id);
   // Show matte turns off when the selection moves on.
@@ -162,13 +159,9 @@ export function BackgroundRow({
             disabled={disabled}
           />
         ))}
-      {uncut && (
+      {ready && !pipelined && (
         <div className="matte-note">
-          <span>
-            {isRamped(clip)
-              ? "Speed ramps keep their background for now."
-              : "The viewer shows this clip uncut here."}
-          </span>
+          <span>The viewer shows this clip uncut here.</span>
         </div>
       )}
       {needsModel && model.status === "missing" && (

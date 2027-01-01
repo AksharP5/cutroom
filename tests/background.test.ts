@@ -79,34 +79,25 @@ test("only video clips have a background, and refine needs Remove first", () => 
   ).toThrow();
 });
 
-test("a clip with a speed ramp keeps its background until the ramp is gone", () => {
+test("a background can be removed on a speed ramp, and a ramp added to a cutout", () => {
   const remove = {
     type: "setClip",
     clipId: "shot",
     background: { mode: "remove" },
   } as const;
-  const ramped = edit(page(shot), [
-    { type: "setSpeed", clipId: "shot", preset: "slow-mo-hit" },
-  ]);
-  expect(() => edit(ramped, [remove])).toThrow(
-    "Clip shot has a speed ramp. Set a constant speed before removing its background.",
-  );
-  const constant = edit(ramped, [
-    { type: "setSpeed", clipId: "shot", speed: 1 },
-    remove,
-  ]);
-  expect(background(constant)).toEqual({ shrink: 1, soften: 1 });
-  // A project saved with both can go back to Keep.
-  const both = ramped.replace(
-    'id="shot"',
-    'id="shot" data-cutroom-matte="shrink:1;soften:1"',
-  );
-  expect(background(both)).toEqual({ shrink: 1, soften: 1 });
-  expect(
-    background(
-      edit(both, [{ type: "setClip", clipId: "shot", background: null }]),
-    ),
-  ).toBeNull();
+  const ramp = {
+    type: "setSpeed",
+    clipId: "shot",
+    preset: "slow-mo-hit",
+  } as const;
+  for (const commands of [
+    [ramp, remove],
+    [remove, ramp],
+  ]) {
+    const html = edit(page(shot), commands);
+    expect(background(html)).toEqual({ shrink: 1, soften: 1 });
+    expect(html).toContain("&quot;rate&quot;");
+  }
 });
 
 test("a removed clip stays drawable by the footage pipeline and goes to frame capture for export", () => {
@@ -214,7 +205,7 @@ test("a cutout above a title draws over it, while uncut footage there still need
   expect(layers(html(""))).toBeNull();
 });
 
-test("a clip playing to its source's last frame is ready once that frame is made, and a ramp asks for no matte", () => {
+test("a clip playing to its source's last frame is ready once that frame is made, and a ramp asks for all it plays", () => {
   const grid = { start: 0, rate: 30, count: 73 };
   const status: MatteStatus = {
     model: { status: "ready" },
@@ -245,5 +236,8 @@ test("a clip playing to its source's last frame is ready once that frame is made
     "<video ",
     `<video data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":0.5},{"t":4,"v":2}]}]}' `,
   );
-  expect(matteNeeds(parse(ramped).timeline, "index.html")).toEqual([]);
+  // Speed rises by equal ratios, so 50% to 200% over 4 s plays 4 * 1.5 / ln 4 = 4.328 s from 2 s.
+  const [need] = matteNeeds(parse(ramped).timeline, "index.html");
+  expect(need!.from).toBe(1);
+  expect(need!.to).toBeCloseTo(7.328, 3);
 });
