@@ -1,3 +1,4 @@
+// Modified by Cutroom so a scene with the film's own id never registers its timeline as the film's.
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 import { parseCss as parseProjectCss } from "@hyperframes/parsers/postcss";
@@ -624,7 +625,7 @@ function buildScopedRuntimeInstallerExpression(): string {
             authoredValue === undefined ||
             authoredValue === Reflect.get(target, __hfTimelineCompId, target);
           var runtimeSet = Reflect.set(target, __hfTimelineCompId, value, target);
-          if (!ownsAuthored) return runtimeSet;
+          if (!ownsAuthored || window.document.querySelector('[data-composition-id="' + __hfEscapeAttr(__hfCompId) + '"]')) return runtimeSet;
           return Reflect.set(target, __hfCompId, value, target) && runtimeSet;
         },
       });
