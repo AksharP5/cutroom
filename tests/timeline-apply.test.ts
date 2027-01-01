@@ -3331,7 +3331,7 @@ test("overwriting a silent picture never cuts another picture's sound on the fal
   ).toBe(false);
 });
 
-test("overwrite keeps the existing audio fallback without a partner and refuses multiple partner destinations", () => {
+test("overwrite keeps the existing audio fallback without a partner", () => {
   const state = timeline([
     clip("first", 0, 0, 30, { link: "first" }),
     clip("first-sound", 2, 0, 30, { kind: "audio", link: "first" }),
@@ -3354,7 +3354,92 @@ test("overwrite keeps the existing audio fallback without a partner and refuses 
   expect(fallback.clips.filter((clip) => clip.src === "talk.mp4")).toEqual(
     state.clips,
   );
-  expect(failure(() => run(state, { ...command, at: 0 }))).toBe("unsupported");
+});
+
+test("overwriting across alternating dialogue replaces each covered voice and nothing else", () => {
+  const state = timeline([
+    clip("first", 0, 0, 100, { link: "first" }),
+    clip("first-sound", 2, 0, 100, { kind: "audio", link: "first" }),
+    clip("second", 0, 100, 100, { link: "second" }),
+    clip("second-sound", 3, 100, 100, { kind: "audio", link: "second" }),
+    clip("music", 4, 0, 300, { kind: "audio" }),
+  ]);
+  const command: CommandInput = {
+    type: "insert",
+    mode: "overwrite",
+    track: 0,
+    at: 70,
+    clip: { id: "b-roll", kind: "video", src: "b-roll.mp4", duration: 60 },
+    linkedAudio: { id: "b-roll-sound" },
+  };
+  const placed = (state: Timeline, track: number) =>
+    state.clips
+      .filter((clip) => clip.track === track)
+      .map(({ id, start, duration }) => [id, start, duration]);
+
+  const next = run(state, command);
+  expect(placed(next, 0)).toEqual([
+    ["first", 0, 70],
+    ["b-roll", 70, 60],
+    ["second", 130, 70],
+  ]);
+  expect(placed(next, 2)).toEqual([
+    ["first-sound", 0, 70],
+    ["b-roll-sound", 70, 60],
+  ]);
+  expect(placed(next, 3)).toEqual([["second-sound", 130, 70]]);
+  expect(placed(next, 4)).toEqual([["music", 0, 300]]);
+
+  // Another pair's sound on the first track stays, so the new sound takes the second.
+  const shared = timeline([
+    ...state.clips,
+    clip("cutaway", 1, 110, 10, { link: "cutaway" }),
+    clip("cutaway-sound", 2, 110, 10, { kind: "audio", link: "cutaway" }),
+  ]);
+  const beside = run(shared, command);
+  expect(placed(beside, 2)).toEqual([
+    ["first-sound", 0, 70],
+    ["cutaway-sound", 110, 10],
+  ]);
+  expect(placed(beside, 3)).toEqual([
+    ["b-roll-sound", 70, 60],
+    ["second-sound", 130, 70],
+  ]);
+
+  expect(
+    failure(() =>
+      run(state, { type: "setTrack", index: 3, locked: true }, command),
+    ),
+  ).toBe("locked");
+});
+
+test("overwriting part of a shot with two linked microphones replaces both", () => {
+  const state = timeline([
+    clip("talk", 0, 0, 200, { link: "talk" }),
+    clip("camera-mic", 2, 0, 200, { kind: "audio", link: "talk" }),
+    clip("lav", 3, 0, 200, { kind: "audio", link: "talk", src: "lav.wav" }),
+  ]);
+  const next = run(state, {
+    type: "insert",
+    mode: "overwrite",
+    track: 0,
+    at: 80,
+    clip: { id: "b-roll", kind: "video", src: "b-roll.mp4", duration: 40 },
+    linkedAudio: { id: "b-roll-sound" },
+  });
+  const spans = (track: number) =>
+    next.clips
+      .filter((clip) => clip.track === track)
+      .map(({ src, start, duration }) => [src, start, duration]);
+  expect(spans(2)).toEqual([
+    ["talk.mp4", 0, 80],
+    ["b-roll.mp4", 80, 40],
+    ["talk.mp4", 120, 80],
+  ]);
+  expect(spans(3)).toEqual([
+    ["lav.wav", 0, 80],
+    ["lav.wav", 120, 80],
+  ]);
 });
 
 test("a marker batch respects explicit IDs, freed numbers and chapter order on a shared frame", () => {
