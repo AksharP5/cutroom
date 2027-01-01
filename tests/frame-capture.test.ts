@@ -206,6 +206,67 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   90_000,
 );
 
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "stills and exports draw every scene that shares one script file",
+  async () => {
+    const fixture = await captureFixture();
+    try {
+      const { path } = fixture.project;
+      await writeFile(
+        join(path, "paint.js"),
+        `// Draws <!-- one --> scene's canvas, never </script> two.
+        (() => {
+          "use strict";
+          const canvas = document.getElementById("paint");
+          const context = canvas.getContext("2d");
+          window.addEventListener("hf-seek", () => {
+            context.fillStyle = canvas.dataset.colour;
+            context.fillRect(0, 0, 320, 240);
+          });
+        })();`,
+      );
+      for (const [name, colour] of [
+        ["first", "#0f0"],
+        ["second", "#00f"],
+      ])
+        await writeFile(
+          join(path, `${name}.html`),
+          `<!doctype html><html><body><div data-composition-id="${name}" data-width="320" data-height="240" data-duration="1" data-no-timeline>
+            <canvas id="paint" width="320" height="240" data-colour="${colour}"></canvas>
+            <script src="paint.js"></script>
+          </div></body></html>`,
+        );
+      await writeFile(
+        join(path, "index.html"),
+        `<!doctype html><html><head><style>html,body{margin:0;background:red}</style></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="2">
+          <div id="a" class="clip" data-composition-id="first" data-composition-src="first.html" data-start="0" data-duration="1" data-track-index="0"></div>
+          <div id="b" class="clip" data-composition-id="second" data-composition-src="second.html" data-start="1" data-duration="1" data-track-index="0"></div>
+        </main></body></html>`,
+      );
+      const video = await exportedVideo(fixture);
+      for (const [time, expected] of [
+        [0.5, "green"],
+        [1.5, "blue"],
+      ] as const) {
+        const frame = await fetch(
+          `${fixture.baseUrl}${frameCaptureUrl(fixture.project.id, {
+            time,
+            compositionPath: "index.html",
+          })}`,
+        );
+        expect(frame.status).toBe(200);
+        expect(
+          await frameColor(new Uint8Array(await frame.arrayBuffer())),
+        ).toBe(expected);
+        expect(await frameColor(video, time)).toBe(expected);
+      }
+    } finally {
+      await fixture.close();
+    }
+  },
+  90_000,
+);
+
 test.skipIf(!browserExecutable())(
   "a failed scene setup returns an error instead of caching a time-zero frame",
   async () => {
