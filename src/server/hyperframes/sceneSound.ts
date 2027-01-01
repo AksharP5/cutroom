@@ -4,11 +4,16 @@ import {
   sampleAutomationLane,
   VOLUME_TARGET,
 } from "@hyperframes/core/audio-automation";
-import { fadeGain, readElementFades } from "@hyperframes/core/audio-fade";
+import {
+  fadeGain,
+  HF_AUDIO_FADE_IN_ATTR,
+  HF_AUDIO_FADE_OUT_ATTR,
+  readElementFades,
+} from "@hyperframes/core/audio-fade";
 import { MAX_AUDIO_GAIN } from "@hyperframes/core/audio-gain";
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { scaledAutomation } from "../../shared/timeline/mix.ts";
+import { mixFromHead, scaledAutomation } from "../../shared/timeline/mix.ts";
 import { secondsOf, subtract } from "../../shared/timeline/piece.ts";
 import {
   HOST_ATTRIBUTES,
@@ -27,7 +32,8 @@ const gainOf = (value: string | undefined) => {
 /**
  * HyperFrames mixes each sound inside a scene and has no mix for the scene itself. In a document
  * with its scenes inlined, this writes each scene clip's gain, fades, volume points and silence, and those of the
- * scenes around it, onto the sounds it plays, so preview and export both hear them.
+ * scenes around it, onto the sounds it plays, so preview and export both hear them. A sound the scene
+ * clip ends early keeps its own fades where they were, rather than fitting them into what plays.
  */
 export function mixSceneSound(
   html: string,
@@ -109,12 +115,31 @@ export function mixSceneSound(
             ),
           ),
         );
-      if (!scene.shaped) continue;
+      const own = readElementFades(get);
+      const fades = own.fadeIn > 0 || own.fadeOut > 0;
+      if (!scene.shaped && !fades) continue;
       placed ??= placedMedia(html).placed;
       const item = placed.get(placedKey(node.tagName, get));
-      if (!item?.mixedHosts) continue;
+      if (!item) continue;
       const length = secondsOf(subtract(item.edge.end, item.edge.start));
-      const hosts = item.mixedHosts.map(
+      const volume = attrs.get("data-volume");
+      const cut = fades
+        ? mixFromHead(
+            {
+              ...own,
+              automation: get.getAttribute(HF_AUDIO_AUTOMATION_ATTR),
+              volume: volume === undefined ? null : gainOf(volume),
+            },
+            0,
+            secondsOf(subtract(item.local.end, item.local.start)),
+            length,
+          )
+        : null;
+      if (cut) {
+        if (own.fadeIn > 0) write(HF_AUDIO_FADE_IN_ATTR, String(cut.fadeIn));
+        if (own.fadeOut > 0) write(HF_AUDIO_FADE_OUT_ATTR, String(cut.fadeOut));
+      }
+      const hosts = (item.mixedHosts ?? []).map(
         ({ start, end, automation, ...fades }) => ({
           fades,
           volume: automation
@@ -127,7 +152,7 @@ export function mixSceneSound(
         }),
       );
       const automation = scaledAutomation(
-        get.getAttribute(HF_AUDIO_AUTOMATION_ATTR),
+        cut ? cut.automation : get.getAttribute(HF_AUDIO_AUTOMATION_ATTR),
         length,
         hosts.flatMap(({ at, length, fades, volume }) => [
           at,
