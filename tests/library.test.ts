@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { gsap } from "gsap";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -505,6 +506,7 @@ test("a host animates with every line of its note's example, and none of its wor
   const timeline = {
     fromTo: (...args: unknown[]) => calls.push(args),
     set: (...args: unknown[]) => calls.push(args),
+    getChildren: () => [],
   };
   new Function("window", "gsap", script)(
     {},
@@ -515,6 +517,29 @@ test("a host animates with every line of its note's example, and none of its wor
     [".sign", { y: 20 }, 0.5],
     ["lamp", { opacity: 0 }, 3],
   ]);
+});
+
+test("a recipe written for a later moment plays from the start of its clip", () => {
+  const host = componentHost(
+    { name: "wipe", variables: [] },
+    `<i class="cell"></i><!-- Timeline integration example:
+  tl.to({}, { duration: 0.6 }, 3.0);
+  tl.to({}, { duration: 0.6 }, 3.6);
+-->`,
+    { width: 1920, height: 1080 },
+    "compositions/wipe.html",
+  );
+  const script = host.slice(
+    host.lastIndexOf("<script>") + 8,
+    host.lastIndexOf("</script>"),
+  );
+  const window: { __timelines?: Record<string, gsap.core.Timeline> } = {};
+  new Function("window", "gsap", script)(window, gsap);
+  expect(
+    window.__timelines?.wipe
+      ?.getChildren(false)
+      .map((move) => Number(move.startTime().toFixed(3))),
+  ).toEqual([0, 0.6]);
 });
 
 test("a host loads the GSAP plugin its recipe moves with", () => {
