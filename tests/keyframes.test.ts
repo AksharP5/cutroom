@@ -400,6 +400,48 @@ test("a long shaky path is thinned to what a property can hold", () => {
   expect([track[0]!.frame, track.at(-1)!.frame]).toEqual([0, 2_999]);
 });
 
+test.each([1.5, 2, 4])(
+  "a hand-recorded move stays on the footage at %fx speed",
+  (playbackRate) => {
+    const points = Array.from({ length: 81 }, (_, frame) => ({
+      frame,
+      x: frame * 10,
+      y: (frame % 2) * 8,
+    }));
+    const { timeline } = edit(page(shot), [
+      { type: "recordMove", clipId: "a", points },
+      { type: "setTiming", clipId: "a", playbackRate },
+    ]);
+    const clip = clipOf(timeline, "a");
+    for (let frame = 0; frame * playbackRate <= 80; frame++) {
+      const due = frame * playbackRate * 10;
+      expect(
+        Math.abs(valueAt(clip, "position", frame).x - due),
+      ).toBeLessThanOrEqual(10 * playbackRate);
+    }
+    expect(valueAt(clip, "position", clip.duration).x).toBe(800);
+  },
+);
+
+test("neighbouring keyframes keep a jump when the clip plays four times faster", () => {
+  const key = {
+    type: "setKeyframe",
+    clipId: "a",
+    property: "opacity",
+  } as const;
+  const { timeline } = edit(page(shot), [
+    { ...key, frame: 0, value: 0 },
+    { ...key, frame: 40, value: 0 },
+    { ...key, frame: 41, value: 1 },
+    { ...key, frame: 80, value: 1 },
+    { type: "setTiming", clipId: "a", playbackRate: 4 },
+  ]);
+  const clip = clipOf(timeline, "a");
+  expect([9, 10, 11, 12].map((at) => valueAt(clip, "opacity", at))).toEqual([
+    0, 0, 1, 1,
+  ]);
+});
+
 test("a recorded move is refused outside its clip or out of order", () => {
   const move =
     (...frames: number[]) =>

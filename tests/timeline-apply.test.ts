@@ -4968,9 +4968,9 @@ test("a constant speed change keeps volume points and keyframes on the footage",
   }
   expect(keyed(speed(before, 0.5))).toEqual([-20, 62, 120, 122, 124, 540]);
   // The picture starts half a frame late, so 60, 61 and 62 fall on 29.5, 30 and 30.5.
-  expect(keyed(speed(before, 2))).toEqual([-5, 15, 30, 31, 32, 135]);
+  expect(keyed(speed(before, 2))).toEqual([-5, 15, 29, 30, 31, 135]);
   const back = speed(speed(before, 2), 1);
-  expect(keyed(back)).toEqual([-9, 31, 61, 63, 65, 271]);
+  expect(keyed(back)).toEqual([-9, 31, 59, 61, 63, 271]);
   times(before).forEach((lane, index) =>
     lane.forEach((t, point) =>
       expect(times(back)[index]![point]).toBeCloseTo(t, 4),

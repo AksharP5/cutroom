@@ -719,11 +719,14 @@ test("preview measures timing controls and keeps a one-frame fade", async () => 
       },
     ]);
     expect(keyed.status, await keyed.text()).toBe(200);
-    const refused = await preview();
-    expect(refused.status).toBe(422);
-    expect(await refused.text()).toContain(
-      "End card has opacity keyframes at clip frames 0 and 1",
-    );
+    const regridded = await edit([{ type: "setFormat", ...format }]);
+    const keys = TimelineViewSchema.parse(
+      await regridded.json(),
+    ).timeline.clips.find(({ id }) => id === "card")?.keyframes?.opacity;
+    expect(keys?.map(({ frame, value }) => [frame, value])).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
   } finally {
     await fixture.close();
   }
