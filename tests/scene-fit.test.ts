@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
 import { TimelineViewSchema } from "../src/shared/timeline/schema";
@@ -75,6 +75,73 @@ test("a scene of another size fits the frame when placed and when the format cha
       moved: [40, null, null, null],
       odd: [-418.5, 554.5, 0.5634, 0.5634],
     });
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a timeline placed in another keeps filling it when its own format changes", async () => {
+  const fixture = await projectFixture();
+  fixture.app.route(
+    "/api/cutroom",
+    createTimelineRoutes(fixture.store, fixture.review),
+  );
+  try {
+    const project = await fixture.store.create({ name: "Placed timelines" });
+    await writeFile(
+      join(project.path, "intro.html"),
+      `<!doctype html><main data-composition-id="intro" data-width="1920" data-height="1080" data-fps="30" data-duration="2"></main>`,
+    );
+    const path = `/projects/${project.id}`;
+    const read = async (composition = "index.html") =>
+      TimelineViewSchema.parse(
+        await (
+          await fixture.request(`${path}/timeline?composition=${composition}`)
+        ).json(),
+      );
+    const edit = async (composition: string, ...commands: object[]) => {
+      const reply = await fixture.request(`${path}/commands`, "POST", {
+        composition,
+        expectedRevision: (await read(composition)).revision,
+        commands,
+      });
+      expect(reply.status, await reply.clone().text()).toBe(200);
+    };
+    const insert = (id: string, at: number) => ({
+      type: "insert",
+      track: 0,
+      at,
+      clip: { kind: "composition", id, src: "intro.html", duration: 30 },
+    });
+    await edit("index.html", insert("filling", 0), insert("moved", 30), {
+      type: "setClip",
+      clipId: "moved",
+      x: 40,
+    });
+    const index = () => readFile(join(project.path, "index.html"), "utf8");
+    const before = await index();
+    await edit("intro.html", {
+      type: "setFormat",
+      width: 1080,
+      height: 1920,
+      fps: { num: 30, den: 1 },
+    });
+    expect(
+      (await read()).timeline.clips.map(({ id, x, y, scaleX }) => [
+        id,
+        x,
+        y,
+        scaleX,
+      ]),
+    ).toEqual([
+      ["filling", 420, -420, 0.5625],
+      ["moved", 40, null, null],
+    ]);
+    expect((await index()).match(/data-width="1080"/g)).toHaveLength(2);
+
+    const undo = await fixture.request(`${path}/history/undo`, "POST", {});
+    expect(undo.status, await undo.clone().text()).toBe(200);
+    expect(await index()).toBe(before);
   } finally {
     await fixture.close();
   }
