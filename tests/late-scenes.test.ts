@@ -44,6 +44,40 @@ async function colorOfLateScene(
   }
 }
 
+test.skipIf(!browserExecutable())(
+  "a scene keeps the page's GSAP plugins when another scene loads the same GSAP file",
+  async () => {
+    const fixture = await captureFixture();
+    try {
+      await writeFile(
+        join(fixture.project.path, "other.html"),
+        `<template><div data-composition-id="other" data-width="320" data-height="240" data-duration="1"><script src="gsap.min.js"></script><script>window.__timelines["other"] = gsap.timeline({ paused: true }).to({}, { duration: 1 });</script></div></template>`,
+      );
+      await writeFile(
+        join(fixture.project.path, "scene.html"),
+        `<template><div data-composition-id="painted" data-width="320" data-height="240" data-duration="1"><div class="panel" style="position:absolute;inset:0;background:red"></div><script>window.__timelines["painted"] = gsap.timeline({ paused: true }).set(".panel", { paint: "lime" }, 0).to({}, { duration: 1 });</script></div></template>`,
+      );
+      await writeFile(
+        join(fixture.project.path, "index.html"),
+        `<!doctype html><html><head><script src="gsap.min.js"></script><script>gsap.registerPlugin({ name: "paint", init(target, colour) { this.target = target; this.colour = colour; }, render(_, data) { data.target.style.background = data.colour; } });</script></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="2">
+          <div id="other" class="clip" data-composition-id="other" data-composition-src="other.html" data-start="1" data-duration="1" data-track-index="0"></div>
+          <div id="painted" class="clip" data-composition-id="painted" data-composition-src="scene.html" data-start="0" data-duration="1" data-track-index="0"></div>
+        </main></body></html>`,
+      );
+      const frame = await fetch(
+        `${fixture.baseUrl}${frameCaptureUrl(fixture.project.id, { time: 0.5, compositionPath: "index.html" })}`,
+      );
+      expect(frame.status).toBe(200);
+      expect(await frameColor(new Uint8Array(await frame.arrayBuffer()))).toBe(
+        "green",
+      );
+    } finally {
+      await fixture.close();
+    }
+  },
+  90_000,
+);
+
 const fitsItsClip = (outro: number, length: string) => `
   const host = document.querySelector(".panel").closest("[data-composition-id]");
   const length = Number(host.${length});
