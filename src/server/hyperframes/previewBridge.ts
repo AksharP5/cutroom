@@ -5479,8 +5479,8 @@ function installPreviewBridge(
     get(this: HTMLMediaElement): number {
       const at: number = nativeTime.get!.call(this);
       const entry = asked.get(this);
-      // Media clocks keep microseconds.
-      return entry && Math.abs(at - entry.at) < 1e-6 ? entry.time : at;
+      // Chromium's clock keeps whole microseconds, and a few positions lose another or two.
+      return entry && Math.abs(at - entry.at) < 1e-5 ? entry.time : at;
     },
     set(this: HTMLMediaElement, time: number) {
       if (this instanceof HTMLVideoElement) void loadPictures(this);
