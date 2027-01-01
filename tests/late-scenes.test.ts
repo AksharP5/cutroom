@@ -94,6 +94,30 @@ test.skipIf(!browserExecutable())(
 );
 
 test.skipIf(!browserExecutable())(
+  "the clips in a scene waiting for its turn keep the layout its script measures",
+  async () => {
+    expect(
+      await colorOfLateScene(
+        "measured",
+        `const panel = document.querySelector(".panel");
+        const clip = document.createElement("div");
+        clip.className = "clip";
+        clip.dataset.start = "0";
+        clip.dataset.duration = "1";
+        panel.replaceWith(clip);
+        clip.append(panel);
+        window.__timelines["measured"] = gsap.timeline({ paused: true }).to({}, { duration: 1 });
+        panel.style.backgroundColor = "lime";
+        new MutationObserver(() => {
+          if (panel.offsetHeight !== 160) panel.style.backgroundColor = "blue";
+        }).observe(clip, { attributes: true });`,
+      ),
+    ).toBe("green");
+  },
+  90_000,
+);
+
+test.skipIf(!browserExecutable())(
   "a scene with the film's own name plays at its own time",
   async () => {
     expect(
