@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { createRenderWorkers } from "../src/server/hyperframes/jobs";
+import type { Region } from "../src/shared/timeline/region";
+import { regionDraftRule } from "../src/shared/timeline/regionStyle";
 import {
   command,
   project,
@@ -242,6 +244,66 @@ test.skipIf(!ready)(
     }
   },
   300_000,
+);
+
+test.skipIf(!ready)(
+  "a blur hides a see-through picture, in a MOV and in a masked scene's MP4",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-blur-"));
+    const size = { width: 320, height: 180 };
+    const region: Region = {
+      effect: "blur",
+      box: { x: 0, y: 0, width: 1, height: 0.5 },
+      in: 0,
+      out: 0,
+      ease: "linear",
+      blur: 20,
+      dim: 0,
+      area: "inside",
+      radius: 0,
+      feather: 0,
+    };
+    const blurred = `<div class="clip" data-start="0" data-duration="0.2" data-track-index="0" style="position:absolute;inset:0;opacity:0.5;background:repeating-linear-gradient(90deg,#000 0 10px,#fff 10px 20px)"></div>
+<div id="blur" class="clip" data-cutroom-adjustment data-start="0" data-duration="0.2" data-track-index="1" style="position:absolute;inset:0"></div>
+<style>${regionDraftRule("blur", region, size)}</style>`;
+    const frame = `data-width="320" data-height="180" data-duration="0.2"`;
+    const main = (inner: string) =>
+      writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head><style>body{margin:0;background:#000}</style></head><body><main data-composition-id="main" ${frame} data-fps="30" style="position:relative;width:320px;height:180px">${inner}</main></body></html>`,
+      );
+    try {
+      await writeFile(
+        join(root, "scene.html"),
+        `<template><div data-composition-id="scene" data-no-timeline ${frame} style="position:relative;width:320px;height:180px">${blurred}</div></template>`,
+      );
+      for (const [format, inner] of [
+        ["mov", blurred],
+        [
+          "mp4",
+          `<div class="clip" data-composition-id="scene" data-composition-src="scene.html" ${frame} data-start="0" data-track-index="0" style="position:absolute;inset:0;mask:linear-gradient(#000,#000)"></div>`,
+        ],
+      ] as const) {
+        await main(inner);
+        const decoded = (
+          await frames(await render(root, format, { format }))
+        )[2]!;
+        const spread = (y: number) => {
+          const row = Array.from({ length: 100 }, (_, x) => {
+            const [r, , , alpha] = decoded.at(110 + x, y);
+            return (r * alpha) / 255;
+          });
+          return Math.max(...row) - Math.min(...row);
+        };
+        expect(spread(135), format + " beside the blur").toBeGreaterThan(100);
+        expect(spread(45), format + " under the blur").toBeLessThan(6);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-scratch`, { recursive: true, force: true });
+    }
+  },
+  120_000,
 );
 
 test.skipIf(!ready)(

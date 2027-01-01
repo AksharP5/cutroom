@@ -26,6 +26,7 @@ import { ExportStageError } from "./renderFailure.ts";
 import { MEDIA_TRASH, mediaKind } from "../../shared/media.ts";
 import { adjustmentCapture } from "./adjustmentCapture.ts";
 import { spanIndex } from "../../shared/timeline/spanIndex.ts";
+import { solidBlurs } from "./solidBlurs.ts";
 import {
   holdCaptureSound,
   isolateCapturePage,
@@ -394,7 +395,12 @@ export function registerRenderIsolation(
       const { rebaseCompiledImageVariables } =
         await import("./imageVariables.ts");
       return mixSceneSound(
-        rebaseCompiledImageVariables(html, projectDir, entryFile, variables),
+        rebaseCompiledImageVariables(
+          solidBlurs(html),
+          projectDir,
+          entryFile,
+          variables,
+        ),
       );
     },
     captureRuntime: (source) => renderCaptureRuntime(source, adjustment),
