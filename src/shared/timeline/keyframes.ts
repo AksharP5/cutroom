@@ -621,26 +621,60 @@ export function shiftKeyframes(
 }
 
 /**
- * Keyframes for the same media at another speed: each moves to the nearest whole frame.
- * Keyframes that would share a frame stay one frame apart, in order.
+ * Each key on its nearest whole frame. Keys that would share a frame take the free frames beside
+ * it, in order; without enough room, only the ones that fit stay, so the rest keep their times.
  */
+function fitToFrames<Key extends { frame: number }>(
+  keys: readonly Key[],
+  frameOf: (frame: number) => number,
+): Key[] {
+  const wanted = keys.map((key) => ({ key, at: frameOf(key.frame) }));
+  const fitted: Key[] = [];
+  for (let first = 0, end = 0; first < wanted.length; first = end) {
+    const frame = Math.round(wanted[first]!.at);
+    while (end < wanted.length && Math.round(wanted[end]!.at) <= frame) end++;
+    const sharing = wanted.slice(first, end);
+    const next = end < wanted.length ? Math.round(wanted[end]!.at) : Infinity;
+    const room = next - frame;
+    const place = (from: number, kept: typeof sharing) =>
+      fitted.push(
+        ...kept.map(({ key }, index) => ({ ...key, frame: from + index })),
+      );
+    if (sharing.length <= room) {
+      place(frame, sharing);
+      continue;
+    }
+    const last = sharing.at(-1)!;
+    if (room > 1) {
+      place(frame, [...sharing.slice(0, room - 1), last]);
+      continue;
+    }
+    if (frame > 0 && (fitted.at(-1)?.frame ?? -1) < frame - 1) {
+      place(frame - 1, [sharing[0]!, last]);
+      continue;
+    }
+    place(frame, [
+      sharing.reduce((nearest, other) =>
+        Math.abs(other.at - frame) <= Math.abs(nearest.at - frame)
+          ? other
+          : nearest,
+      ),
+    ]);
+  }
+  return fitted;
+}
+
+/** Keyframes for the same media at another speed or frame rate. */
 export function retimeKeyframes(
   keyframes: Keyframes | null,
   frameOf: (frame: number) => number,
 ): Keyframes | null {
   if (!keyframes) return keyframes;
   const tracks: Tracks = keyframes;
-  const retime = <P extends KeyframeProperty>(property: P): Tracks => {
-    let last = -Infinity;
-    return tracks[property]
-      ? {
-          [property]: tracks[property].map((keyframe) => {
-            last = Math.max(last + 1, Math.round(frameOf(keyframe.frame)));
-            return { ...keyframe, frame: last };
-          }),
-        }
+  const retime = <P extends KeyframeProperty>(property: P): Tracks =>
+    tracks[property]
+      ? { [property]: fitToFrames(tracks[property], frameOf) }
       : {};
-  };
   return KEYFRAME_PROPERTIES.reduce<Tracks>(
     (retimed, property) => ({ ...retimed, ...retime(property) }),
     {},

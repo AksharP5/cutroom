@@ -7,12 +7,14 @@ import {
   sourceAtEdge,
 } from "../../shared/timeline/clipTiming";
 import { TimelineError } from "../../shared/timeline/errors";
+import { retimeKeyframes } from "../../shared/timeline/keyframes";
 import { clipName } from "../../shared/timeline/labels";
 import {
   add,
   attrMicros,
   decodeLocal,
   firstFrame,
+  fraction,
   frames,
   micros,
   nearestFrame,
@@ -255,7 +257,7 @@ export function planFormat(
         `${name} would be shorter than one frame at the new rate.`,
       );
 
-    const { keyframes, title } = clip;
+    const { title } = clip;
     const region = shownRegion(clip);
     if (window.reference && !clip.startRef)
       throw new TimelineError(
@@ -303,27 +305,15 @@ export function planFormat(
       fadeOut,
       transitionIn,
       transitionOut: retimeTransition(clip.transitionOut, oldEnd, end),
-      keyframes:
-        keyframes &&
-        Object.fromEntries(
-          Object.entries(keyframes).map(([property, points]) => {
-            let previousFrame: number | undefined;
-            return [
-              property,
-              points.map((point, index) => {
-                const time = add(oldStart, frames(point.frame, oldRate));
-                const frame = measure(time, snap(time)) - start;
-                if (previousFrame === frame)
-                  throw new TimelineError(
-                    "unsupported",
-                    `${name} has ${property} keyframes at clip frames ${points[index - 1]!.frame} and ${point.frame} that both land on frame ${frame} at the new rate.`,
-                  );
-                previousFrame = frame;
-                return { ...point, frame };
-              }),
-            ];
-          }),
-        ),
+      keyframes: retimeKeyframes(clip.keyframes, (frame) => {
+        const time = add(oldStart, frames(frame, oldRate));
+        measure(time, snap(time));
+        const position = fraction(
+          time.n * BigInt(fps.num),
+          time.d * BigInt(fps.den),
+        );
+        return secondsOf(position) - start;
+      }),
       ...(clip.sceneSteps && {
         sceneSteps: clip.sceneSteps.map((step, index, steps) => {
           const time = add(oldStart, frames(step.frame, oldRate));
