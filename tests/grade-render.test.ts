@@ -309,6 +309,50 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "an adjustment layer's grade keeps the filters, masks and gradients clips share from outside them",
+  async () => {
+    const { baseUrl, project, close } = await captureFixture();
+    try {
+      const clip = (id: string, track: number, style: string) =>
+        `id="${id}" class="clip" style="position:absolute;top:0;width:80px;height:80px;${style}" data-start="0" data-duration="2" data-track-index="${track}"`;
+      await writeFile(
+        join(project.path, "index.html"),
+        `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main data-composition-id="main" data-width="${WIDTH}" data-height="${HEIGHT}" data-fps="30" data-duration="2">
+<svg width="0" height="0" style="position:absolute"><defs>
+<filter id="tint" x="0" y="0" width="1" height="1"><feFlood flood-color="#00ff00"/></filter>
+<mask id="half"><rect width="40" height="80" fill="#fff"/></mask>
+<linearGradient id="fade"><stop stop-color="#0000ff"/></linearGradient>
+</defs></svg>
+<div ${clip("tinted", 0, "left:0;background:#f00;filter:url(#tint)")}></div>
+<div ${clip("masked", 1, "left:100px;background:#f00;mask:url(#half)")}></div>
+<svg ${clip("filled", 2, "left:200px")}><rect width="80" height="80" fill="url(#fade)"/></svg>
+<div id="look" class="clip" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":0.01}}' data-start="1" data-duration="1" data-track-index="3"></div>
+</main></body></html>`,
+      );
+      const colours = async (seconds: number) => {
+        const image = await fetch(
+          `${baseUrl}/api/projects/${project.id}/thumbnail/index.html?t=${seconds}&format=png&output=source`,
+        );
+        expect(image.ok).toBe(true);
+        const picture = await pixels(new Uint8Array(await image.arrayBuffer()));
+        return [40, 120, 160, 240].map((x) => {
+          const at = (40 * WIDTH + x) * 3;
+          return ["red", "green", "blue"].filter(
+            (_, channel) => picture[at + channel]! > 128,
+          );
+        });
+      };
+      const shared = [["green"], ["red"], [], ["blue"]];
+      expect(await colours(0.5)).toEqual(shared);
+      expect(await colours(1.5)).toEqual(shared);
+    } finally {
+      await close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   "a grade set over MCP draws the same picture in the preview and the direct export, and its baked LUT draws it again",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-grade-"));
