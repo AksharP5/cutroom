@@ -846,6 +846,36 @@ test("Alt+D silences a playing clip and brings it back in sync before either edi
   }
 });
 
+test("without GPU playback muting A2 keeps A1 playing while the save waits", async ({
+  page,
+  request,
+}) => {
+  const { playPast, heard, next, laterPages } = await open(page, request, {
+    gpu: false,
+    silentCopy: true,
+  });
+  const save = Promise.withResolvers<void>();
+  await page.route("**/commands", async (route) => {
+    await save.promise;
+    await route.continue();
+  });
+  await page.keyboard.press("Space");
+  await playPast(3.2);
+  const pending = page.waitForRequest("**/commands");
+  try {
+    await page.getByRole("button", { name: "Mute A2" }).first().click();
+    await pending;
+    const at = (await heard()).at(-1)!.time;
+    await expect
+      .poll(async () => (await heard()).at(-1)!.time, { timeout: 4_000 })
+      .toBeGreaterThan(at + 0.5);
+  } finally {
+    save.resolve();
+  }
+  expect(misplaced(await next(0), () => 0)).toEqual([]);
+  expect(laterPages()).toBe(0);
+});
+
 test("Mute and Unmute are heard during Play without a new preview", async ({
   page,
   request,

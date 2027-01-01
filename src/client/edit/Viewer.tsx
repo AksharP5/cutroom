@@ -29,7 +29,7 @@ import type { EditorMode } from "../../shared/editor";
 import type { ReviewItem } from "../../shared/review";
 import { frameTime } from "../../shared/timeline/apply";
 import { isAudioKind } from "../../shared/timeline/schema";
-import type { Timeline } from "../../shared/timeline/schema";
+import type { AudioGroup, Timeline, Track } from "../../shared/timeline/schema";
 import type { FxNode } from "../../shared/timeline/fx";
 import { mixSilences, trackMix } from "../../shared/timeline/tracks";
 import { formatTimecode } from "../../shared/timeline/timecode";
@@ -182,6 +182,21 @@ function nativeSoundMatches(before: Timeline, after: Timeline, from: number) {
   const mixed = (track: Timeline["tracks"][number]) =>
     track.kind === "audio" || used.has(track.index);
   return sameValue(before.tracks.filter(mixed), after.tracks.filter(mixed));
+}
+
+/** The mixer sends these controls straight to the playing page, ahead of the save. */
+function liveMixChange(before: Timeline, after: Timeline) {
+  const fixed = ({ muted, solo, volume, ...rest }: Track | AudioGroup) => rest;
+  const withoutMix = ({ main, ...timeline }: Timeline) => {
+    const { volume, ...output } = main ?? { fx: [] };
+    return {
+      ...timeline,
+      tracks: timeline.tracks.map(fixed),
+      authoredAudioGroups: timeline.authoredAudioGroups?.map(fixed),
+      main: output,
+    };
+  };
+  return sameValue(withoutMix(before), withoutMix(after));
 }
 
 /** How long a page can play an edit whose graphics it does not have yet, before its replacement. */
@@ -1028,9 +1043,12 @@ export function Viewer({
         try {
           const { kind } = useTransport.getState().state;
           // Without the footage pipeline a playing page can take an edit further ahead.
-          const native =
-            !usePipeline.getState().active && change.path === ROOT_COMPOSITION;
-          const playing = kind === "playing" && native;
+          const native = !usePipeline.getState().active;
+          const playing =
+            kind === "playing" &&
+            native &&
+            (change.path === ROOT_COMPOSITION ||
+              change.path === PROJECT_DOCUMENT_PATH);
           // A layout update can move the pictures already on the page, never add or remove clips.
           const before = previousView.current;
           const clipCountChanged =
@@ -1040,6 +1058,7 @@ export function Viewer({
             lastSaved.current.clips.length !== before.timeline.clips.length;
           if (
             preview &&
+            change.path === ROOT_COMPOSITION &&
             (playing || (kind === "stopped" && native && !editPicture())) &&
             !clipCountChanged &&
             !needsScriptPreview() &&
@@ -1759,7 +1778,10 @@ export function Viewer({
         ) {
           nativeEdit = shownRevision.current;
           // The native page cannot remix a cut. Undo registers its save just after showing it.
-          if (playing)
+          if (
+            playing &&
+            !liveMixChange(before.view.timeline, now.view.timeline)
+          )
             queueMicrotask(() => {
               if (hasPendingTimelineSaves()) transport.waitForEdit();
             });
