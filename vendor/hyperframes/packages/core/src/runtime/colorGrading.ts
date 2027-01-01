@@ -1,8 +1,8 @@
 import { createStillImageTracker, type StillImageTracker } from "./imageStillness";
 // Modified by Cutroom to skip media its footage pipeline parked, regrade one clip at a time, redraw a
 // playing video once per frame, read a captured video's opacity from the video, keep a playing video's
-// fade and motion on time between its own frames, draw the source picture a frame capture supplies, and
-// paint an SVG at the size it is shown before grading it.
+// fade and motion on time between its own frames, draw the source picture a frame capture supplies,
+// paint an SVG at the size it is shown before grading it, and grade without antialiasing.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
@@ -226,6 +226,12 @@ interface EffectRenderState {
 }
 
 const CONTEXT_RESTORE_GRACE_MS = 3000;
+// A grade fills its canvas, so it has no edges to smooth, and Chromium can halve an antialiased buffer.
+const GRADING_CONTEXT: WebGLContextAttributes = {
+  alpha: true,
+  premultipliedAlpha: false,
+  antialias: false,
+};
 
 interface ColorGradingRenderer extends EffectRenderState {
   canvas: HTMLCanvasElement;
@@ -1880,10 +1886,7 @@ function createProgramInfo(canvas: HTMLCanvasElement): {
   gl: WebGLRenderingContext;
   program: ProgramInfo;
 } | null {
-  const gl = canvas.getContext("webgl", {
-    alpha: true,
-    premultipliedAlpha: false,
-  });
+  const gl = canvas.getContext("webgl", GRADING_CONTEXT);
   if (!gl) return null;
   const program = createProgramResources(gl);
   return program ? { gl, program } : null;
@@ -4267,7 +4270,7 @@ export function createColorGradingRuntime(pausedMediaLease?: {
   const sharedContext = () => {
     if (shared) return shared;
     const canvas = document.createElement("canvas");
-    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: false });
+    const gl = canvas.getContext("webgl", GRADING_CONTEXT);
     if (!gl) return null;
     canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
@@ -4318,7 +4321,7 @@ export function createColorGradingRuntime(pausedMediaLease?: {
 
   const ownContextRenderer = (element: ColorGradingMediaElement): ColorGradingRenderer | null => {
     const canvas = document.createElement("canvas");
-    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: false });
+    const gl = canvas.getContext("webgl", GRADING_CONTEXT);
     const program = gl && createProgramResources(gl);
     if (!gl || !program) {
       gl?.getExtension("WEBGL_lose_context")?.loseContext();
