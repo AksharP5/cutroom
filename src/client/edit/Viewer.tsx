@@ -3061,7 +3061,12 @@ export function Viewer({
           // page in whole steps to keep clip coordinates exact, then scale down.
           const scaleX = width / size.width;
           const scaleY = height / size.height;
-          const pageZoom = Math.ceil(Math.max(1, scaleX, scaleY));
+          // Without GPU compositing it also draws a backdrop filter from the wrong place inside
+          // a scaled iframe, so zoom the page all the way instead.
+          const pageZoom =
+            compositing === "0"
+              ? scaleX
+              : Math.ceil(Math.max(1, scaleX, scaleY));
           return (
             <iframe
               key={gen}

@@ -1646,8 +1646,8 @@ export function connectPreview(
       if (!state.adjustment) return;
       const bounds = frame.getBoundingClientRect();
       const scale = Math.min(
-        bounds.width / frame.clientWidth,
-        bounds.height / frame.clientHeight,
+        bounds.width / frame.clientWidth / frame.currentCSSZoom,
+        bounds.height / frame.clientHeight / frame.currentCSSZoom,
         1,
       );
       if (scale > 0) send("display-scale", { scale });
