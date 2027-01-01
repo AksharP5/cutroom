@@ -814,6 +814,14 @@ details.inspector-section:not([open]) {
 .inspector-swatch::-webkit-color-swatch {
   border: 0;
 }
+.inspector-swatch[data-mixed]::-webkit-color-swatch {
+  background: linear-gradient(
+    to bottom right,
+    transparent calc(50% - var(--stroke-hair)),
+    var(--text-tertiary) 50%,
+    transparent calc(50% + var(--stroke-hair))
+  ) !important;
+}
 .inspector-swatch:disabled {
   opacity: 0.4;
 }

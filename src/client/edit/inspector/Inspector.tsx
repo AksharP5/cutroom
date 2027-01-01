@@ -66,6 +66,11 @@ import {
   sourceName,
 } from "../../../shared/timeline/labels";
 import { BlendRow } from "./BlendRow";
+import {
+  SharedComposite,
+  SharedTitles,
+  SharedTransform,
+} from "./SharedSections";
 import { MaskRows } from "./MaskRows";
 import { StyleSection } from "./StyleSection";
 import { editStyle } from "../../../shared/timeline/elementStyle";
@@ -462,6 +467,14 @@ export function Inspector({
       : [];
   const selected =
     timeline?.clips.filter((item) => selection.ids.has(item.id)) ?? [];
+  const pictures = selected.filter(
+    (item) =>
+      !isAudioKind(item.kind) &&
+      !item.adjustment &&
+      !timeline?.tracks.find((track) => track.index === item.track)?.locked,
+  );
+  /** Another selection starts its shared fields afresh. */
+  const shared = [...selection.ids].join("|");
   const sources = [
     ...new Set(
       subject?.members.flatMap((item) =>
@@ -705,12 +718,37 @@ export function Inspector({
             clips={timeline.clips.filter((clip) => selection.ids.has(clip.id))}
             fps={timeline.fps}
           />
+          <SharedTitles
+            key={`${shared}:titles`}
+            projectId={projectId}
+            clips={pictures.filter(isTitle)}
+            fps={timeline.fps}
+            fonts={timeline.fonts ?? []}
+            open={titleOpen}
+            onToggle={setTitleOpen}
+          />
           <SceneSection
             projectId={projectId}
             timeline={timeline}
             frame={view!.size}
             clips={selected}
             stretch={selection.scene}
+          />
+          <SharedTransform
+            key={`${shared}:transform`}
+            projectId={projectId}
+            clips={pictures}
+            fps={timeline.fps}
+            open={transformOpen}
+            onToggle={setTransformOpen}
+          />
+          <SharedComposite
+            key={`${shared}:composite`}
+            projectId={projectId}
+            clips={pictures}
+            fps={timeline.fps}
+            open={compositeOpen}
+            onToggle={setCompositeOpen}
           />
           {sound.length > 0 && (
             <details
@@ -751,9 +789,12 @@ export function Inspector({
                 fps={timeline.fps}
                 after={<CombinedGain clips={sound} tracks={timeline.tracks} />}
                 tip="Gain in dB. Drag the label or use Up/Down to move clips at different levels together. Type a level to set them all."
-                onShift={(ratio) =>
-                  editSoundGain((clip) => shiftGain(clip.volume, ratio))
-                }
+                shift={{
+                  unit: "gain",
+                  from: 1,
+                  onCommit: (ratio) =>
+                    editSoundGain((clip) => shiftGain(clip.volume, ratio)),
+                }}
                 onCommit={(volume) => editSoundGain(() => volume)}
               />
               <MuteRow projectId={projectId} clips={sound} />

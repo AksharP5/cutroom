@@ -9,10 +9,13 @@ import { Row } from "./TitleSection";
 /** Composite's Blend row: how a clip, or a part of one, mixes with the picture beneath it. */
 export function BlendRow({
   value,
+  mixed = false,
   disabled,
   onChange,
 }: {
   value: BlendMode | undefined;
+  /** Several clips blend in different ways: choosing one sets them all. */
+  mixed?: boolean;
   disabled: boolean;
   onChange(value: BlendMode | null): void;
 }) {
@@ -20,16 +23,19 @@ export function BlendRow({
     <Row label="Blend">
       <SelectMenu
         label="Blend"
-        value={value ?? "normal"}
+        value={mixed ? "" : (value ?? "normal")}
+        placeholder="Mixed"
         disabled={disabled}
         options={[
-          { value: "normal", label: "Normal" },
+          { value: "normal" as const, label: "Normal" },
           ...BLEND_NAMES.map((value) => ({
             value,
             label: BLEND_MODES[value].label,
           })),
         ]}
-        onChange={(value) => onChange(value === "normal" ? null : value)}
+        onChange={(value) =>
+          onChange(value === "normal" || value === "" ? null : value)
+        }
       />
     </Row>
   );
