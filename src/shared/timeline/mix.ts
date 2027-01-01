@@ -661,19 +661,22 @@ export type ClipMix = {
 const MICROSECOND_GRID: Fps = { num: 1_000_000, den: 1 };
 
 /**
- * A clip's mix once something above it, such as a trimmed mount, lets it through `head` seconds
- * after its own start. Fades and lanes stay clip-local, as a cut leaves them: a fade-in already
- * under way is baked into the volume lane at the level it has reached, and lanes move earlier.
- * The tail is untouched. Null when nothing is cut or the bake would exceed HyperFrames' limits.
+ * A clip's mix once something above it, such as a trimmed mount, lets it through from `head` to
+ * `end` seconds after its own start. Fades and lanes stay clip-local, as a cut leaves them: a fade
+ * an edge cuts into is baked into the volume lane at the level it has reached, one past the edge is
+ * dropped, and lanes move earlier. Null when nothing is cut or the bake would exceed HyperFrames'
+ * limits.
  */
 export function mixFromHead(
   mix: ClipMix,
   head: number,
   length: number,
+  end = length,
 ): ClipMix | null {
   const from = Math.round(head * 1e6);
   const duration = Math.round(length * 1e6);
-  if (from <= 0 || from >= duration) return null;
+  const to = Math.min(Math.round(end * 1e6), duration);
+  if ((from <= 0 && to >= duration) || from >= to) return null;
   try {
     const cut = windowMix(
       {
@@ -685,7 +688,7 @@ export function mixFromHead(
         volume: mix.volume,
       },
       from,
-      duration - from,
+      to - from,
       MICROSECOND_GRID,
       "cut",
     );
