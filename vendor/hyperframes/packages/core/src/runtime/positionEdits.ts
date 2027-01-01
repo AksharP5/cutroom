@@ -1,4 +1,5 @@
 // fallow-ignore-file code-duplication
+// Modified by Cutroom to read an element's own position without what its CSS animations add to it.
 // (splitTopLevelWhitespace intentionally mirrors the studio-side copies in
 // manualEditsDom.ts / manualEditsRenderScript.ts — this module ships inside
 // the self-contained runtime bundle and cannot import studio code.)
@@ -105,6 +106,44 @@ export const readCurrentTranslate = (el: StylableElement): string => {
   }
 };
 
+const PLACED_BY = ["translate", "rotate", "scale", "transform"];
+
+/**
+ * Run `read` with the element's CSS animations out of effect, then put each one back where it was.
+ * An animation's offset at load is not the element's own position. Read as such, it would be added
+ * a second time on every frame, and GSAP would fold it into its cached transform as well.
+ */
+const withoutCssAnimations = (el: StylableElement, read: () => void): void => {
+  const view = el.ownerDocument.defaultView;
+  const CssAnimation = view?.CSSAnimation;
+  const animations =
+    CssAnimation && typeof el.getAnimations === "function"
+      ? el
+          .getAnimations()
+          .filter(
+            (animation) =>
+              animation instanceof CssAnimation &&
+              (animation.effect as KeyframeEffect | null)
+                ?.getKeyframes()
+                .some((keyframe) => PLACED_BY.some((property) => property in keyframe)),
+          )
+      : [];
+  const resume = animations.map((animation) => {
+    const { currentTime, playState } = animation;
+    animation.cancel();
+    return () => {
+      if (playState === "running") animation.play();
+      else animation.pause();
+      animation.currentTime = currentTime;
+    };
+  });
+  try {
+    read();
+  } finally {
+    for (const restore of resume) restore();
+  }
+};
+
 /**
  * The translate value this module last wrote per element. When a re-apply
  * (timeline rebind) finds the element's inline translate no longer matching,
@@ -146,10 +185,12 @@ export function applyPositionEditToElement(el: StylableElement, opts?: { force?:
   }
   const dx = num(el.getAttribute("data-x")) - num(el.getAttribute(EDIT_BASE_X_ATTR));
   const dy = num(el.getAttribute("data-y")) - num(el.getAttribute(EDIT_BASE_Y_ATTR));
-  if (!el.hasAttribute(EDIT_ORIGINAL_TRANSLATE_ATTR)) {
-    el.setAttribute(EDIT_ORIGINAL_TRANSLATE_ATTR, readCurrentTranslate(el));
-  }
-  if (previous === undefined) primeGsapTransformCache(el);
+  const captured = el.hasAttribute(EDIT_ORIGINAL_TRANSLATE_ATTR);
+  if (!captured || previous === undefined)
+    withoutCssAnimations(el, () => {
+      if (!captured) el.setAttribute(EDIT_ORIGINAL_TRANSLATE_ATTR, readCurrentTranslate(el));
+      if (previous === undefined) primeGsapTransformCache(el);
+    });
   const original = el.getAttribute(EDIT_ORIGINAL_TRANSLATE_ATTR) ?? "";
   const value = composeTranslate(original, `${dx}px`, `${dy}px`);
   el.style.setProperty("translate", value);
