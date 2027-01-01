@@ -1824,7 +1824,9 @@ export function planDirectExport(
         placement ??= FULL_FRAME;
         const runs = moveRuns(move, placement, start, end);
         if (runs.every(({ at }) => at.opacity === 0)) return;
-        if (runs.length === 1) placement = { ...placement, ...runs[0]!.at };
+        const rest = { ...placement, ...runs[0]!.at };
+        if (runs.length === 1 && cropsAt(drawn.shape, rest, box))
+          placement = rest;
         else moves = runs.map(({ start, end, at }) => ({ start, end, ...at }));
       }
       const clear = seeThrough({ placement, moves, clipMask: drawn.clipMask });
@@ -2464,6 +2466,18 @@ function placedAt(move: Move, placement: Placement, frame: number) {
     opacity: Number(opacity.toFixed(4)),
   };
 }
+
+/** Whether a fitted picture's crop takes whole pixels at this placement's scale. */
+const cropsAt = (
+  shape: SourceLayer["shape"],
+  placement: Placement,
+  box: Size,
+) => {
+  if (!shape || shape.fit === "fill") return true;
+  const content = contentRect(shape.fit, shape, box);
+  const shown = visibleRect(content, placement.crop, box);
+  return !!shown && !!cropSize(content, shown, shape, placement);
+};
 
 /** Where a zoom over a placed clip puts it: scaled about the frame's top left with its offset, and moved. */
 const magnifiedMove =

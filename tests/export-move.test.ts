@@ -390,6 +390,50 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   300_000,
 );
 
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a cropped clip of another shape keeps its crop while a zoom over it rests",
+  () =>
+    compare(
+      40,
+      [
+        // The cuts beneath leave a stretch in which the zoom only rests.
+        clip("before", "a.mp4", 0, [0, 15]),
+        clip("during", "b.mp4", 0, [15, 25]),
+        clip("after", "a.mp4", 0, [25, 40]),
+        clip("wide", "wide.mp4", 1, [0, 40]),
+      ],
+      {
+        limit: 4.5,
+        prepare: (root) =>
+          source(join(root, "wide.mp4"), "854x360", "30", BT709),
+        commands: [
+          {
+            type: "setClip",
+            clipId: "wide",
+            crop: { top: 0, right: 90, bottom: 0, left: 90 },
+          },
+          {
+            type: "insert",
+            track: 2,
+            at: 5,
+            clip: {
+              kind: "adjustment",
+              id: "zoom",
+              duration: 30,
+              region: {
+                effect: "zoom",
+                box: { x: 0.4, y: 0.35, width: 0.57, height: 0.57 },
+                in: 5,
+                out: 5,
+              },
+            },
+          },
+        ],
+      },
+    ),
+  300_000,
+);
+
 const boxed = (
   id: string,
   track: number,
