@@ -1,5 +1,5 @@
 // Modified by Cutroom to declare its live preview's adapter discovery hook, parked media, captured
-// source pictures, audition gains, and continuous audio runs.
+// source pictures, audition gains, continuous audio runs, and each scene's clock.
 import type {
   RuntimeTimelineChildLike,
   RuntimeTimelineMessage,
@@ -102,6 +102,11 @@ declare global {
      * freshly-injected `__render_frame__` images. See `forceDispatchSeekEvent`.
      */
     __hfReseekGpu?: (time: number) => void;
+    /** A mounted scene's own time at a time of the film, and whether its clip is on screen then. */
+    __hfSceneClock?: (
+      compositionId: string,
+      timeSeconds: number,
+    ) => { time: number; showing: boolean } | null;
     /** Run every adapter's discovery at the current time. Paused previews only. */
     __hfDiscoverAdapters?: () => void;
     __hfApplyPositionEdit?: (element: HTMLElement) => void;

@@ -67,12 +67,7 @@ export function compositionScriptSources(
       .map((node) => ("value" in node ? node.value : ""))
       .join("");
     // HyperFrames 0.9.26 puts module identity in its prelude rather than data-hf-scene.
-    if (
-      !scene &&
-      content.startsWith(
-        "const __hyperframes = (function(__hfBaseHyperframes, __hfTimelineCompId, __hfCompositionSrc) {",
-      )
-    ) {
+    if (!scene && content.startsWith("const { window, __hyperframes } = (")) {
       const identity =
         /\}\)\(window\.__hyperframes,\s*("(?:\\.|[^"\\])*"),/.exec(
           content,
