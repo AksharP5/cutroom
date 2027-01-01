@@ -161,21 +161,31 @@ interface SceneContents {
   sources: string[];
   /** Whether its own markup plays a video or audio file. */
   footage: boolean;
+  /** The length its root declares, in seconds. */
+  length?: number;
 }
 
 const readScene = cachedSource((html): SceneContents => {
   const sources = new Set<string>();
   let footage = false;
-  if (/data-composition-src|<(?:video|audio)\b/i.test(html))
-    for (const { name, attributes } of scanHtmlOpeningTags(html)) {
-      if (name === "video" || name === "audio") footage = true;
-      const attr = attributes.find(
-        ({ name }) => name === "data-composition-src",
-      );
-      if (attr?.kind === "value")
-        sources.add(decodeAuthoredAttribute(attr.value));
-    }
-  return { sources: [...sources], footage };
+  let root = false;
+  let length: number | undefined;
+  for (const { name, attributes } of scanHtmlOpeningTags(html)) {
+    if (name === "video" || name === "audio") footage = true;
+    const attr = (name: string) => {
+      const found = attributes.find((item) => item.name === name);
+      return found?.kind === "value"
+        ? decodeAuthoredAttribute(found.value)
+        : undefined;
+    };
+    const src = attr("data-composition-src");
+    if (src !== undefined) sources.add(src);
+    if (root || attr("data-composition-id") === undefined) continue;
+    root = true;
+    const seconds = Number(attr("data-duration"));
+    if (seconds > 0 && Number.isFinite(seconds)) length = seconds;
+  }
+  return { sources: [...sources], footage, length };
 });
 
 /** What `path` holds itself; nothing when the file is missing or unreadable. */
@@ -281,8 +291,15 @@ export async function sceneElements(
   return new Map<string, readonly SceneElement[]>(found);
 }
 
-/** Which of the scenes `owner` names by `src` play video or audio, through their own scenes too. */
-export async function scenesWithFootage(
+export interface SceneFacts {
+  /** Whether it plays video or audio, through its own scenes too. */
+  footage: boolean;
+  /** The length its root declares, in seconds. */
+  length?: number;
+}
+
+/** What the scenes `owner` names by `src` hold, for those that can be found. */
+export async function sceneFacts(
   projectDir: string,
   owner: string,
   sources: readonly string[],
@@ -292,12 +309,14 @@ export async function scenesWithFootage(
       const selected = resolvePreviewCompositionSrc(projectDir, owner, src);
       if (!selected) return [];
       const path = relative(projectDir, selected.file).split(sep).join("/");
+      const { length } = await sceneContents(projectDir, path);
+      const facts = { footage: false, length };
       for (const played of await playedCompositions(projectDir, path))
-        if ((await sceneContents(projectDir, played)).footage) return [src];
-      return [];
+        facts.footage ||= (await sceneContents(projectDir, played)).footage;
+      return [[src, facts] as const];
     }),
   );
-  return new Set(found.flat());
+  return new Map<string, SceneFacts>(found.flat());
 }
 
 /**

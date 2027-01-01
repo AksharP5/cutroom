@@ -2652,6 +2652,7 @@ function run(
               kind: "composition",
               mediaStart: 0,
               src: input.src,
+              sceneLength: batch.sceneLengths.get(input.src),
               ...(size && batch.frameSize && fitFrame(size, batch.frameSize)),
             }),
           ],
@@ -2899,7 +2900,7 @@ function run(
           if (!takesTransition(clip))
             throw new TimelineError(
               "unsupported",
-              `Transitions join video, image and audio clips, and ${clipName(clip)} is not one.`,
+              `Transitions join video, image, audio and composition clips, and ${clipName(clip)} is not one.`,
             );
         const pairs =
           command.type === "setTransition" && command.linked
@@ -7569,7 +7570,10 @@ export function transitionRoom(
       ? clipFades(to).fadeOut
       : 0;
   const beforeIn = framesBeforeIn(to, fps);
-  const afterOut = framesAfterOut(from, fps);
+  const afterOut =
+    from.sceneLength === undefined
+      ? framesAfterOut(from, fps)
+      : framesAfterOut({ ...from, sourceDuration: from.sceneLength }, fps);
   const before = limit([
     [
       beforeIn,
@@ -7623,6 +7627,27 @@ export function cutRoom(
       transitionRoom(timeline.fps, outgoing, incoming, alignment),
     )
     .reduce((least, next) => (next.frames < least.frames ? next : least));
+}
+
+/**
+ * How a new transition sits on a cut: centred, or on the side that has media to play when the other
+ * has none, such as into a scene that plays from its first frame.
+ */
+export function placeTransition(
+  roomAt: (alignment: Transition["alignment"]) => {
+    frames: number;
+    reason: string;
+  },
+) {
+  const [centred, ...sides] = (["center", "start", "end"] as const).map(
+    (alignment) => ({ alignment, ...roomAt(alignment) }),
+  );
+  // One centred frame is all after the cut, so it says nothing of the media before it.
+  if (centred!.frames > 1) return centred!;
+  return sides.reduce(
+    (best, next) => (next.frames > best.frames ? next : best),
+    centred!,
+  );
 }
 
 type TransitionCut = Extract<
@@ -7715,7 +7740,9 @@ export function planBatchTransitions(
       ends.set(end, to);
       continue;
     }
-    const room = transitionRoom(fps, from, to, "center");
+    const room = placeTransition((alignment) =>
+      transitionRoom(fps, from, to, alignment),
+    );
     const duration = Math.min(requested, room.frames);
     if (duration <= 0) {
       skipped++;
@@ -7726,7 +7753,7 @@ export function planBatchTransitions(
     const transition = {
       kind: "dissolve",
       duration,
-      alignment: "center",
+      alignment: room.alignment,
     } as const;
     cuts.push({ from: from.id, to: to.id, transition });
     // The following cut has to fit alongside this one on the shared clip.

@@ -15,26 +15,29 @@ import { framesAfter, framesBefore, takesTransition } from "./transition";
 /** Breakpoints per crossfade side; straight pieces of a sine stay within 0.05 dB of equal power. */
 const CROSSFADE_STEPS = 8;
 
+/** A scene or nested timeline can have sound of its own, which the clip itself doesn't say. */
+const crossfades = (clip: Clip) => clip.hasAudio || clip.kind === "composition";
+
 /**
  * The volume envelope a clip with sound plays across its transitions, in element-local seconds:
  * up on a quarter sine and down on a quarter cosine, so the two sides keep a steady power whether
- * or not their sound is related. Null for a clip without sound or without transitions.
+ * or not their sound is related. Null for a clip that can't sound or has no transitions.
  */
 export function crossfadeAutomation(clip: Clip, fps: Fps): string | null {
   const { transitionIn, transitionOut } = clip;
-  if (!clip.hasAudio || (!transitionIn && !transitionOut)) return null;
+  if (!crossfades(clip) || (!transitionIn && !transitionOut)) return null;
   const edge = (transition: Transition | null) =>
     transition ? `${transition.duration} ${transition.alignment}` : "-";
   const key = `${fps.num}/${fps.den} ${clip.duration} ${edge(transitionIn)} ${edge(transitionOut)}`;
-  const known = crossfades.get(key);
+  const known = envelopes.get(key);
   if (known !== undefined) return known;
   const envelope = crossfadeEnvelope(clip, fps);
-  if (crossfades.size >= 4096) crossfades.clear();
-  crossfades.set(key, envelope);
+  if (envelopes.size >= 4096) envelopes.clear();
+  envelopes.set(key, envelope);
   return envelope;
 }
 
-const crossfades = new Map<string, string>();
+const envelopes = new Map<string, string>();
 
 function crossfadeEnvelope(
   { duration, transitionIn, transitionOut }: Clip,
@@ -81,7 +84,7 @@ export function elementClip(clip: Clip, fps: Fps): Clip {
   if (!takesTransition(clip) || (!transitionIn && !transitionOut)) return clip;
   const { start, end } = elementBounds(clip);
   const before = clip.start - start;
-  const straight = clip.hasAudio && clip.automation !== null;
+  const straight = crossfades(clip) && clip.automation !== null;
   const source = sourceAtEdge(
     clip,
     frames(clip.start, fps),

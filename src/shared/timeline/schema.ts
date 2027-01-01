@@ -467,6 +467,14 @@ export const ClipSchema = z.object({
     .describe(
       "Set on an element that holds a video, or sound and no text. A ripple cuts it as it cuts footage, and shortens other elements in place",
     ),
+  /** Projected by the parser from the scene's file, never written back. */
+  sceneLength: z
+    .number()
+    .positive()
+    .optional()
+    .describe(
+      "How long the composition this clip plays is, in seconds. The clip can be longer, which holds or hides what the composition ends on; a transition out of it needs composition left to play",
+    ),
   /** Static inline opacity; null leaves the authored stylesheet in control. */
   opacity: opacity.nullable(),
   x: position.default(null),
@@ -1640,7 +1648,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
         ),
     })
     .describe(
-      "Set or remove the transition on a cut between two video, image or audio clips. Linked partners meeting at the same cut get it too, unless linked is false. The outgoing clip needs media past its out point and the incoming clip before its in point; a length that does not fit is refused with the longest that does. A transition owns its audio edge fades. Trims keep it on the cut and shorten it to fit; moving a clip away or deleting one removes it.",
+      "Set or remove the transition on a cut between two video, image, audio or composition clips. Linked partners meeting at the same cut get it too, unless linked is false. The outgoing clip needs media past its out point and the incoming clip before its in point; a length that does not fit is refused with the longest that does. A transition owns its audio edge fades. Trims keep it on the cut and shorten it to fit; moving a clip away or deleting one removes it.",
     ),
   z
     .object({

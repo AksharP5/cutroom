@@ -5,6 +5,7 @@ import {
 import { toFrames, toSeconds } from "../../shared/timeline/apply";
 import { crossfadeAutomation } from "../../shared/timeline/element";
 import { TransitionSchema } from "../../shared/timeline/schema";
+import { CLIP_LENGTH } from "../../shared/timeline/keyframes";
 import { KEYFRAME_ANIMATION } from "./keyframes";
 import { REGION_ANIMATION } from "../../shared/timeline/regionStyle";
 import type { Clip, Fps, Transition } from "../../shared/timeline/schema";
@@ -33,7 +34,7 @@ const RULES = [
   "@keyframes cutroom-dip-in{0%{opacity:0;filter:brightness(0);animation-timing-function:steps(1,end)}50%{opacity:1;filter:brightness(0)}to{opacity:1;filter:brightness(1)}}",
   "@keyframes cutroom-dip-out{0%{filter:brightness(1)}50%{opacity:1;filter:brightness(0);animation-timing-function:steps(1,start)}to{opacity:0;filter:brightness(0)}}",
   `${selector}{` +
-    "--cutroom-transition-length:attr(data-duration type(<number>),0);" +
+    `--cutroom-transition-length:${CLIP_LENGTH};` +
     "--cutroom-transition-in:0;--cutroom-transition-out:0;" +
     "--cutroom-transition-in-name:none;--cutroom-transition-out-name:none;" +
     // A keyframed clip's own animation comes first, so the transition draws over it.

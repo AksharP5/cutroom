@@ -3,7 +3,7 @@ import { parseFps } from "@hyperframes/core";
 import { applyAll } from "../src/shared/timeline/apply";
 import { fraction } from "../src/shared/timeline/piece";
 import { CommandSchema, TimelineSchema } from "../src/shared/timeline/schema";
-import type { CommandInput } from "../src/shared/timeline/schema";
+import type { CommandInput, Transition } from "../src/shared/timeline/schema";
 import { newTrack } from "../src/shared/timeline/tracks";
 import {
   escapeXml,
@@ -84,26 +84,27 @@ const facts = (
   duration: 20,
 });
 
+const empty = TimelineSchema.parse({
+  fps: NTSC,
+  duration: 390,
+  tracks: [
+    newTrack(0, "video"),
+    newTrack(1, "video"),
+    newTrack(2, "video"),
+    newTrack(3, "audio"),
+    newTrack(4, "audio"),
+  ],
+  clips: [],
+  markers: [],
+  range: { in: null, out: null },
+});
+
 /** A 29.97 edit: two shots and their sound with a dissolve, an animated inset, music, a title. */
 function edit(
   extra: readonly CommandInput[] = [],
   timecode = 107892,
   fps = NTSC,
 ) {
-  const empty = TimelineSchema.parse({
-    fps,
-    duration: 390,
-    tracks: [
-      newTrack(0, "video"),
-      newTrack(1, "video"),
-      newTrack(2, "video"),
-      newTrack(3, "audio"),
-      newTrack(4, "audio"),
-    ],
-    clips: [],
-    markers: [],
-    range: { in: null, out: null },
-  });
   const commands: CommandInput[] = [
     {
       type: "insert",
@@ -217,7 +218,7 @@ function edit(
     ["music.wav", 20],
   ]);
   const timeline = applyAll(
-    empty,
+    { ...empty, fps },
     commands.map((command) => CommandSchema.parse(command)),
     { mediaLengths: lengths },
   );
@@ -515,6 +516,73 @@ test("upper video and linked audio transitions are restored at their cuts", () =
       linear: false,
     },
   ]);
+});
+
+test("a scene's sound plays to the end of the fade already in its layer", () => {
+  const dissolve: Transition = {
+    kind: "dissolve",
+    duration: 30,
+    alignment: "center",
+  };
+  const { clips, ...rest } = applyAll(
+    empty,
+    [
+      { type: "insert" as const, track: 0, at: 0, id: "before" },
+      { type: "insert" as const, track: 0, at: 60, id: "scene" },
+      { type: "insert" as const, track: 0, at: 120, id: "after" },
+    ].map(({ id, ...insert }) =>
+      CommandSchema.parse({
+        ...insert,
+        clip: {
+          id,
+          kind: "video",
+          src: `${id}.mp4`,
+          mediaStart: 2,
+          duration: 60,
+          muted: true,
+        },
+      }),
+    ),
+    {
+      mediaLengths: new Map(
+        ["before.mp4", "scene.mp4", "after.mp4"].map((src) => [src, 20]),
+      ),
+    },
+  );
+  const { fcpxml, notes, placements } = planResolveTimeline({
+    name: "Scene",
+    timeline: {
+      ...rest,
+      clips: clips.map((clip) => ({
+        ...clip,
+        hasAudio: clip.id === "scene",
+        transitionIn: clip.id === "before" ? null : dissolve,
+        transitionOut: clip.id === "after" ? null : dissolve,
+      })),
+    },
+    size: { width: 1920, height: 1080 },
+    media: new Map(
+      clips.map(({ id }) => [
+        id,
+        { kind: "file", facts: facts(`/media/${id}.mp4`) },
+      ]),
+    ),
+    baked: new Set(["scene"]),
+  });
+  // The picture keeps its cuts; the sound runs half a second past each one.
+  expect(
+    placements
+      .filter(({ label }) => label === "scene.mp4")
+      .map(({ kind, track, start, end }) => ({ kind, track, start, end })),
+  ).toEqual([
+    { kind: "video", track: 1, start: 60, end: 120 },
+    { kind: "audio", track: 3, start: 45, end: 135 },
+  ]);
+  const sound = [...fcpxml.matchAll(/<asset-clip [^>]*name="scene.mp4"[^>]*>/g)]
+    .map(([tag]) => tag)
+    .find((tag) => tag.includes("audioRole"));
+  expect(sound).toContain(`duration="${fcpTime(framesAt(90, empty.fps))}"`);
+  expect(notes.filter((note) => note.includes("scene.mp4"))).toEqual([]);
 });
 
 test("standalone audio keeps a 24-frame crossfade and reports a mixed fade curve", () => {
