@@ -405,9 +405,10 @@ test("a clip that reaches the end of a picture starting after its sound holds no
       .map(({ elementId, message }) => [elementId, message]);
     expect(held).toEqual([
       ["long", expect.stringContaining("runs out after 1.5s of its 2s slot")],
+      // AAC opens 21 ms before the picture, and a transport stream counts from there.
       [
         "long-ts",
-        expect.stringContaining("runs out after 1s of its 1.5s slot"),
+        expect.stringContaining("runs out after 1.02s of its 1.5s slot"),
       ],
     ]);
   } finally {
