@@ -361,6 +361,58 @@ test("a blur between two graded layers blurs what the lower one graded", async (
     expect(Math.abs(level - exported[index]!)).toBeLessThanOrEqual(6);
 });
 
+test("a part-clear picture does not show through a blur or highlight under a grade", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, false, false);
+  const path = join(project.path, "index.html");
+  const html = await readFile(path, "utf8");
+  const clip = (track: number, attributes: string) =>
+    `<div class="clip" data-start="0" data-duration="3" data-track-index="${track}" ${attributes}></div>`;
+  const region = (id: string) =>
+    `id="${id}" data-cutroom-adjustment data-cutroom-region style="position:absolute;inset:0"`;
+  await writeFile(
+    path,
+    html
+      .replace(
+        "</head>",
+        "<style>#blur{backdrop-filter:blur(40px);clip-path:inset(0 0 180px 0)}#highlight{backdrop-filter:brightness(0.5);clip-path:inset(180px 0 0 0)}</style></head>",
+      )
+      .replace(
+        /<video[^]*(?=<\/main>)/,
+        clip(
+          0,
+          'style="position:absolute;inset:0;opacity:0.5;background:linear-gradient(90deg,#000 50%,#fff 50%)"',
+        ) +
+          clip(1, region("blur")) +
+          clip(2, region("highlight")) +
+          clip(
+            3,
+            `data-cutroom-adjustment data-color-grading='{"adjust":{"saturation":-0.5}}'`,
+          ),
+      ),
+  );
+  await page.addInitScript(() => {
+    if (self === top) localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, at);
+  // Either side of the picture's edge under the blur, then its white half under the highlight.
+  const places = [
+    [0.48, 0.25],
+    [0.52, 0.25],
+    [0.75, 0.75],
+  ] as const;
+  const expected = [48, 80, 64].map((level) => expect.closeTo(level, -1));
+  await expect
+    .poll(async () => (await viewerPixels(page, places)).map(([red]) => red))
+    .toEqual(expected);
+  const exported = await exportedPixels(request, project, at, places);
+  expect(exported.map(([red]) => red)).toEqual(expected);
+});
+
 test("keeps its grade where the GPU halves an antialiased picture", async ({
   page,
   request,

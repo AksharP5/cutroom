@@ -6921,6 +6921,7 @@ function installPreviewBridge(
           )
             return;
           writeRegion(data.css);
+          adjustment?.update();
           // A zoom set aside or brought back is a new CSS animation: seek it to the frame shown,
           // which also redraws held video frames at their new place.
           if (data.seek && win.__player && !win.__player.isPlaying()) {
