@@ -24,6 +24,43 @@ export function previewPolicy(assets: string) {
 /** Headless pages also block navigation, redirects, and requests made outside CSP fetch directives. */
 export async function isolateCapturePage(page: Page, assets: string) {
   const base = new URL(assets);
+  // Through OpenGL, a GPU is only offered to pages that ask for WebGPU's compatibility mode.
+  // That mode lacks some features, so a drawing it refuses fails the seek instead of going missing.
+  await page.evaluateOnNewDocument(() => {
+    const { gpu } = navigator;
+    if (!gpu) return;
+    const requestAdapter = gpu.requestAdapter.bind(gpu);
+    gpu.requestAdapter = async (options) => {
+      const offered = await requestAdapter(options);
+      if (offered?.features.has("core-features-and-limits") === true) {
+        if (!offered.info.isFallbackAdapter) return offered;
+      }
+      const compatible: GPURequestAdapterOptions & { featureLevel: string } = {
+        ...options,
+        featureLevel: "compatibility",
+      };
+      const adapter = (await requestAdapter(compatible)) ?? offered;
+      if (!adapter || adapter.info.isFallbackAdapter) return offered;
+      const requestDevice = adapter.requestDevice.bind(adapter);
+      adapter.requestDevice = async (descriptor) => {
+        const device = await requestDevice(descriptor);
+        const refused = new Promise<never>((_, reject) => {
+          device.addEventListener("uncapturederror", ({ error }) =>
+            reject(new Error(`WebGPU: ${error.message}`)),
+          );
+        });
+        refused.catch(() => {});
+        window.addEventListener("hf-seek", (event) => {
+          if (!(event instanceof CustomEvent)) return;
+          event.detail.waitUntil(
+            Promise.race([device.queue.onSubmittedWorkDone(), refused]),
+          );
+        });
+        return device;
+      };
+      return adapter;
+    };
+  });
   await page.setRequestInterception(true);
   page.on("request", (request) => {
     if (request.isInterceptResolutionHandled()) return;

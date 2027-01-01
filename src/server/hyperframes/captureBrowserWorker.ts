@@ -89,6 +89,9 @@ async function capture() {
       "--use-gl=angle",
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
+      "--enable-unsafe-webgpu",
+      "--use-vulkan=swiftshader",
+      "--enable-features=Vulkan",
     ]),
   });
   browser.once("disconnected", () => stopped.resolve());
