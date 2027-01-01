@@ -79,3 +79,68 @@ test("corner handles and Ctrl+T fade a picture, and each is one undo step", asyn
   await page.keyboard.press("Control+z");
   await expect.poll(fades).toEqual([0, 0]);
 });
+
+test("a jump back into a scene's fade rests on that frame after the playhead has been past the scene", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const { id, path } = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        headers: { origin },
+        data: { name: "Back into a fade", duration: 6 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(path, "card.html"),
+    `<template id="card"><div data-composition-id="card" data-width="320" data-height="180" data-duration="2" style="position:relative;width:320px;height:180px;background:#fff"></div></template>`,
+  );
+  await writeFile(
+    join(path, "index.html"),
+    `<!doctype html><main data-composition-id="main" data-duration="6" data-fps="30" data-width="320" data-height="180">
+      <div id="scene" class="clip" data-composition-id="card" data-composition-src="card.html" data-track-index="0" data-start="1" data-duration="2" data-width="320" data-height="180"></div>
+      <div id="last" class="clip" data-track-index="0" data-start="5" data-duration="1"></div>
+    </main>`,
+  );
+  const { revision } = TimelineViewSchema.parse(
+    await (
+      await request.get(
+        `/api/cutroom/projects/${id}/timeline?composition=index.html`,
+      )
+    ).json(),
+  );
+  const faded = await request.post(`/api/cutroom/projects/${id}/commands`, {
+    headers: { origin },
+    data: {
+      composition: "index.html",
+      expectedRevision: revision,
+      commands: [
+        {
+          type: "setClip",
+          clipId: "scene",
+          pictureFadeIn: 20,
+          pictureFadeOut: 20,
+        },
+      ],
+    },
+  });
+  expect(faded.status(), await faded.text()).toBe(200);
+  await page.goto(`/#project/${id}`);
+  await page.waitForSelector(".edit-stage[data-preview-ready]");
+  const jump = async (timecode: string) => {
+    await page.locator(".edit-now").click();
+    await page.keyboard.type(timecode);
+    await page.keyboard.press("Enter");
+  };
+  const scene = page.frameLocator("iframe.edit-frame").locator("#scene");
+  await jump("0500");
+  await expect(scene).toBeHidden();
+  await jump("0110");
+  await expect(scene).toBeVisible();
+  // A fade left running would reach its end well within this.
+  await page.waitForTimeout(800);
+  await expect(scene).toHaveCSS("opacity", "0.5");
+});
