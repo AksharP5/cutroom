@@ -86,3 +86,17 @@ test.skipIf(!browserExecutable())(
   },
   90_000,
 );
+
+test.skipIf(!browserExecutable())(
+  "one half of a cut scene that animates through window.gsap leaves the other half alone",
+  async () => {
+    expect(
+      await colorOfLateScene(
+        "cut",
+        `window.__timelines["cut"] = window.gsap.timeline({ paused: true }).set(".panel", { backgroundColor: (_index, _panel, reached) => reached.length === 1 ? "lime" : "red" }, 0).to({}, { duration: 1 }, 0);`,
+        { cutFromAnEarlierCopy: true },
+      ),
+    ).toBe("green");
+  },
+  90_000,
+);
