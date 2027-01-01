@@ -1,5 +1,9 @@
 import { createFileAtomically } from "@hyperframes/core/atomic-file";
-import { extractMediaMetadata, isHdrColorSpace } from "@hyperframes/engine";
+import {
+  extractMediaMetadata,
+  hdrCanvasColourFilters,
+  isHdrColorSpace,
+} from "@hyperframes/engine";
 import type { VideoMetadata } from "@hyperframes/engine";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { stat, unlink } from "node:fs/promises";
@@ -36,12 +40,22 @@ export async function prepareFrozenFrames(
       const path = await projectPath(project, frame.media);
       const version = pictureRevision(path, await stat(path, { bigint: true }));
       const metadata = await extractMediaMetadata(path);
-      if (isHdrColorSpace(metadata.colorSpace))
-        throw new TimelineError(
-          "unsupported",
-          "Freeze frame is available for SDR video.",
+      const colour = isHdrColorSpace(metadata.colorSpace)
+        ? await hdrCanvasColourFilters(path, metadata)
+        : chromeSdrColourFilters(metadata);
+      if (!colour)
+        throw new HttpError(
+          503,
+          "Freezing an HDR frame needs an FFmpeg with the zscale filter.",
         );
-      return { frame, path, projectDir: project.path, version, metadata };
+      return {
+        frame,
+        path,
+        projectDir: project.path,
+        version,
+        metadata,
+        colour,
+      };
     }),
   );
 }
@@ -136,7 +150,7 @@ async function frozenPicture(input: FrozenFrame) {
   const ffmpeg = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpeg)
     throw new HttpError(503, "FFmpeg is required to freeze a frame.");
-  const { frame, path, projectDir, metadata, version } = input;
+  const { frame, path, projectDir, metadata, colour, version } = input;
   const signal = AbortSignal.timeout(30_000);
   const source = await sourcePictures(path, { signal, projectDir });
   // The picture export shows at the frozen frame, held past the source's last.
@@ -151,7 +165,7 @@ async function frozenPicture(input: FrozenFrame) {
     source,
     Number(ordinal),
     metadata,
-    chromeSdrColourFilters(metadata),
+    colour,
     signal,
   ).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
