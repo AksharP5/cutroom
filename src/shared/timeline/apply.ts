@@ -183,6 +183,7 @@ import {
 } from "./scene";
 import type { Scene } from "./scene";
 import { formatTimecode } from "./timecode";
+import { withArticle } from "../article";
 
 export { TimelineError } from "./errors";
 export type { TimelineErrorCode } from "./errors";
@@ -3323,7 +3324,7 @@ function run(
           if (!moving.has(to) && at(to))
             throw new TimelineError(
               "overlap",
-              `${clipName(target)} already has a ${property} keyframe at frame ${to}.`,
+              `${clipName(target)} already has ${withArticle(property)} keyframe at frame ${to}.`,
             );
         }
         return moveKeyframes(target, property, moving, by);
@@ -4371,7 +4372,7 @@ function editVersions(
     )
       throw new TimelineError(
         "unsupported",
-        `"${version.src}" is not a source for a ${target.kind} version.`,
+        `"${version.src}" is not a source for ${withArticle(target.kind)} version.`,
       );
     if (!media) return version;
     const rated = {

@@ -26,6 +26,7 @@ import {
 } from "../preview";
 import { editTransform } from "../../../shared/timeline/transform";
 import { useTransport } from "../transport";
+import { withArticle } from "../../../shared/article";
 
 const NAMES = {
   position: "Position",
@@ -283,7 +284,7 @@ export function KeyframeButton({
           ? "Move the playhead over the clip to set a keyframe"
           : on
             ? `Remove the ${name.toLowerCase()} keyframe here`
-            : `Add a ${name.toLowerCase()} keyframe here`
+            : `Add ${withArticle(name.toLowerCase())} keyframe here`
       }
       disabled={disabled || !inside}
       onClick={(event) => {

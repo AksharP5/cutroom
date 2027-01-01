@@ -2,6 +2,7 @@ import { HttpError } from "../../shared/errors";
 import { SUBTITLE_LIMITS, captionText } from "../../shared/captions";
 import type { SubtitleFormat } from "../../shared/captions";
 import type { TranscriptWord } from "../../shared/project";
+import { withArticle } from "../../shared/article";
 
 export interface Cue {
   start: number;
@@ -34,7 +35,7 @@ function timestamp(raw: string, format: SubtitleFormat, line: number) {
   if (!match)
     return refuse(
       line,
-      `"${raw.slice(0, 40)}" is not a ${format.toUpperCase()} time like ${EXAMPLE[format]}.`,
+      `"${raw.slice(0, 40)}" is not ${withArticle(format.toUpperCase())} time like ${EXAMPLE[format]}.`,
     );
   const [, hours = "0", minutes, secs, millis] = match;
   const value =

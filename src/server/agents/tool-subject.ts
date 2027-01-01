@@ -12,6 +12,7 @@ import type { ReviewService } from "../projects/review";
 import { readSource } from "../projects/store";
 import type { ProjectStore } from "../projects/store";
 import { compositionScope, parseComposition } from "../timeline/composition";
+import { withArticle } from "../../shared/article";
 
 /** What the editor calls the things a tool call names by id. */
 export interface ToolNames {
@@ -145,7 +146,7 @@ async function editedClips(input: unknown, names?: ToolNames) {
     if (ids.length > 1) return `${ids.length} clips`;
     const kind = known?.get(ids[0])?.kind;
     if (!kind) return "a clip";
-    return `a ${kind === "element" ? "text" : kind} clip`;
+    return withArticle(`${kind === "element" ? "text" : kind} clip`);
   }
   const more = named.length - 1 + unnamed;
   if (!more) return first;

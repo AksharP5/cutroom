@@ -77,7 +77,7 @@ test("malformed or oversized subtitle files are refused with the line at fault",
   const cue = (time: string) => `1\n${time}\nText\n`;
   expect(
     refusal(() => parseSubtitles(cue("00:00:01 --> 00:00:02,000"), "srt")),
-  ).toBe('Line 2: "00:00:01" is not a SRT time like 00:00:01,500.');
+  ).toBe('Line 2: "00:00:01" is not an SRT time like 00:00:01,500.');
   expect(
     refusal(() => parseSubtitles(cue("00:61:00,000 --> 00:62:00,000"), "srt")),
   ).toContain("Line 2");

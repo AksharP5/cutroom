@@ -21,6 +21,7 @@ import {
 } from "./elementStyle";
 import type { StyleField } from "./elementStyle";
 import { MASK_SHAPES } from "./mask";
+import { withArticle } from "../article";
 
 /** How a summary names each style field, in the inspector's words. */
 const STYLE_NAMES = new Map<string, string>(
@@ -244,7 +245,9 @@ export function editLabel(
             (clip.src === null ? undefined : sourceName(clip.src)) ??
             ((clip.title && clip.textPreview) ||
               (clip.adjustment && clipName(clip)) ||
-              `a ${clip.kind === "element" ? "text" : clip.kind} clip`))
+              withArticle(
+                `${clip.kind === "element" ? "text" : clip.kind} clip`,
+              )))
         : "a clip";
     };
     return ids.length > 2

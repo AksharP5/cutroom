@@ -260,6 +260,7 @@ import {
 } from "./pictureCheck";
 import type { PictureCheckSchema } from "../../shared/pictureCheck";
 import type { MediaService, SoundChecks, RampPins } from "../media/service";
+import { withArticle } from "../../shared/article";
 
 export interface FileChange {
   projectId: string;
@@ -1475,7 +1476,7 @@ export function createHyperframesApi(
     if (extname(cutroom.filename).slice(1).toLowerCase() !== format)
       throw new HttpError(
         400,
-        `Name a ${format.toUpperCase()} export with .${format}.`,
+        `Name ${withArticle(format.toUpperCase())} export with .${format}.`,
       );
     if (!isAbsolute(cutroom.directory))
       throw new HttpError(400, "Enter an absolute output folder.");
