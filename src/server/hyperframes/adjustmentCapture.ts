@@ -102,6 +102,10 @@ export function adjustmentCapture(
         waitForActiveLuts(): Promise<number>;
       };
     };
+    __hfReseekGpu?(time: number): void;
+    __hfWaitForSeekCompletion?(options: {
+      videoFrames: boolean;
+    }): Promise<void>;
     __player?: { getTime(): number; isPlaying(): boolean };
     __HF_VIRTUAL_TIME__?: {
       originalSetTimeout(callback: () => void, ms: number): number;
@@ -160,6 +164,8 @@ export function adjustmentCapture(
      * made or resized, so clips move into it a frame later.
      */
     drawn: boolean;
+    /** Whether its clips have just moved in, which empties their WebGL canvases and delays their SVG masks a paint. */
+    fresh: boolean;
     /** Paints left until each backdrop has reached the band above it. */
     paints: number;
     /**
@@ -711,6 +717,7 @@ export function adjustmentCapture(
       bands,
       moved: [],
       drawn: false,
+      fresh: false,
       paints: 0,
     };
     capture.addEventListener("paint", () => {
@@ -839,6 +846,7 @@ export function adjustmentCapture(
   function show(scene: Scene, looks: Looks) {
     delete scene.leaving;
     attach(scene, looks);
+    scene.fresh = true;
     const { root, bands } = scene;
     const children = [...root.children].filter(
       (node) =>
@@ -1055,6 +1063,10 @@ export function adjustmentCapture(
     },
     async render(time: number) {
       if (!prepare(time, true)) return;
+      if ([...scenes.values()].some((scene) => scene.fresh)) {
+        win.__hfReseekGpu?.(time);
+        await win.__hfWaitForSeekCompletion?.({ videoFrames: false });
+      }
       shareImages();
       await imagesReady();
       const frame = Promise.withResolvers<void>();
@@ -1071,7 +1083,10 @@ export function adjustmentCapture(
       );
       const pending = new Set(scenes.values());
       // The first paint of a picture CSS draws can come before the picture.
-      const settling = new Set(loads.size ? pending : []);
+      const settling = new Set(
+        loads.size ? pending : [...pending].filter((scene) => scene.fresh),
+      );
+      for (const scene of pending) scene.fresh = false;
       request = {
         drawn(scene) {
           if (settling.delete(scene)) {

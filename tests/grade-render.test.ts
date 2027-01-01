@@ -328,7 +328,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 <svg ${clip("filled", 2, "left:200px")}><rect width="80" height="80" fill="url(#fade)"/></svg>
 <div ${clip("drawn", 3, "left:100px;top:100px")}><canvas width="80" height="80"></canvas></div>
 <script>const canvas = document.querySelector("canvas").getContext("2d"); canvas.fillStyle = "#00ff00"; canvas.fillRect(0, 0, 80, 80);</script>
-<div id="look" class="clip" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":0.01}}' data-start="1" data-duration="1" data-track-index="4"></div>
+<div ${clip("shaded", 4, "left:200px;top:100px")}><canvas id="shader" width="80" height="80"></canvas></div>
+<script>const gl = document.querySelector("#shader").getContext("webgl"); addEventListener("hf-seek", () => { gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT); });</script>
+<div id="look" class="clip" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":0.01}}' data-start="1" data-duration="1" data-track-index="5"></div>
 </main></body></html>`,
       );
       const colours = async (seconds: number) => {
@@ -344,6 +346,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           [240, 40],
           [110, 110],
           [170, 170],
+          [240, 140],
         ].map(([x = 0, y = 0]) => {
           const at = (y * WIDTH + x) * 3;
           return ["red", "green", "blue"].filter(
@@ -351,9 +354,18 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
           );
         });
       };
-      const shared = [["green"], ["red"], [], ["blue"], ["green"], ["green"]];
-      expect(await colours(0.5)).toEqual(shared);
+      const shared = [
+        ["green"],
+        ["red"],
+        [],
+        ["blue"],
+        ["green"],
+        ["green"],
+        ["blue"],
+      ];
+      // The first picture of a new page is under the grade.
       expect(await colours(1.5)).toEqual(shared);
+      expect(await colours(0.5)).toEqual(shared);
     } finally {
       await close();
     }
