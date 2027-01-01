@@ -309,7 +309,7 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "an adjustment layer's grade keeps the filters, masks and gradients clips share from outside them",
+  "an adjustment layer's grade keeps clips' own canvases, and the filters, masks and gradients they share from outside them",
   async () => {
     const { baseUrl, project, close } = await captureFixture();
     try {
@@ -326,7 +326,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
 <div ${clip("tinted", 0, "left:0;background:#f00;filter:url(#tint)")}></div>
 <div ${clip("masked", 1, "left:100px;background:#f00;mask:url(#half)")}></div>
 <svg ${clip("filled", 2, "left:200px")}><rect width="80" height="80" fill="url(#fade)"/></svg>
-<div id="look" class="clip" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":0.01}}' data-start="1" data-duration="1" data-track-index="3"></div>
+<div ${clip("drawn", 3, "left:100px;top:100px")}><canvas width="80" height="80"></canvas></div>
+<script>const canvas = document.querySelector("canvas").getContext("2d"); canvas.fillStyle = "#00ff00"; canvas.fillRect(0, 0, 80, 80);</script>
+<div id="look" class="clip" data-cutroom-adjustment data-color-grading='{"adjust":{"exposure":0.01}}' data-start="1" data-duration="1" data-track-index="4"></div>
 </main></body></html>`,
       );
       const colours = async (seconds: number) => {
@@ -335,14 +337,21 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         );
         expect(image.ok).toBe(true);
         const picture = await pixels(new Uint8Array(await image.arrayBuffer()));
-        return [40, 120, 160, 240].map((x) => {
-          const at = (40 * WIDTH + x) * 3;
+        return [
+          [40, 40],
+          [120, 40],
+          [160, 40],
+          [240, 40],
+          [110, 110],
+          [170, 170],
+        ].map(([x = 0, y = 0]) => {
+          const at = (y * WIDTH + x) * 3;
           return ["red", "green", "blue"].filter(
             (_, channel) => picture[at + channel]! > 128,
           );
         });
       };
-      const shared = [["green"], ["red"], [], ["blue"]];
+      const shared = [["green"], ["red"], [], ["blue"], ["green"], ["green"]];
       expect(await colours(0.5)).toEqual(shared);
       expect(await colours(1.5)).toEqual(shared);
     } finally {
