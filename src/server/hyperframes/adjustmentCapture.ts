@@ -177,7 +177,8 @@ export function adjustmentCapture(
   // Here Chromium draws a clip's own canvas at the top left corner and clips it at its real place.
   // Paint containment starts its coordinates afresh, so both land where they should.
   const ownCanvases = new CSSStyleSheet();
-  ownCanvases.replaceSync("[drawable] canvas { contain: paint; }");
+  // A paused video's stand-in carries every style of its video, so the rule outranks it.
+  ownCanvases.replaceSync("[drawable] canvas { contain: paint !important; }");
   document.adoptedStyleSheets.push(ownCanvases);
   const scenes = new Map<HTMLElement, Scene>();
   /** Canvases without clips, kept for the next look that needs as many of the same size. */

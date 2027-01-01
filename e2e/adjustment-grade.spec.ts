@@ -752,6 +752,33 @@ for (const [kind, photo] of [
     await expect.poll(shown).toEqual([72, 104, 24]);
   });
 
+test("paused footage placed inside a block stays in the picture under a look", async ({
+  page,
+  request,
+}) => {
+  const project = await projectWithAdjustment(request, false, false);
+  const index = join(project.path, "index.html");
+  const html = await readFile(index, "utf8");
+  await writeFile(
+    index,
+    html.replace(
+      '<div id="look"',
+      `<div class="clip" data-start="0" data-duration="3" data-track-index="1" style="position:absolute;inset:0"><video id="tile" muted src="b.mp4" data-start="0" data-duration="3" data-track-index="0" style="position:absolute;left:400px;top:200px;width:160px;height:90px"></video></div>$&`,
+    ),
+  );
+  await page.addInitScript(() => {
+    if (self === top) localStorage.setItem("cutroom.footagePipeline", "false");
+  });
+  await page.goto("/#project/" + project.id);
+  await waitForPreview(page, { timing: true });
+  await seekFrame(page, at - 5);
+  const tile = async () =>
+    (await viewerPixels(page, [[0.75, 0.68]]))[0]!.map((level) =>
+      Math.round(level / 20),
+    );
+  await expect.poll(tile).toEqual([2, 2, 5]);
+});
+
 test("adds the first graded adjustment to a loaded plain preview", async ({
   page,
   request,
