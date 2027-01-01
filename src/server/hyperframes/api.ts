@@ -1337,6 +1337,7 @@ export function createHyperframesApi(
             range: choice === "timeline" ? null : frames,
             gpu: input.gpu,
             loudness: input.loudness,
+            gifTransparent: input.gifTransparent,
             chapters: input.chapters,
             captions: input.captions,
             stems: input.stems,

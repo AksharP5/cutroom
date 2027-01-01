@@ -186,6 +186,8 @@ export interface RenderHost {
    * matrix. The `colorspace` conversions it returns become part of the extraction cache key.
    */
   sdrColourFilters?: (metadata: VideoMetadata) => string[];
+  /** Draws every frame over the page's own background, even for an output that keeps alpha. */
+  opaqueFrames?: boolean;
   /** Keeps full chroma in intermediate JPEG frames, which otherwise subsample it to 4:2:0. */
   fullChromaJpeg?: boolean;
   /**

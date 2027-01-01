@@ -61,6 +61,7 @@ export async function render(
     range?: { start: number; end: number } | null;
     outputResolution?: "landscape";
     frameCache?: string;
+    gifTransparent?: boolean;
   },
 ) {
   const workers = createRenderWorkers({
@@ -80,7 +81,12 @@ export async function render(
       jobId: name,
       outputResolution: options.outputResolution,
     },
-    { filename, directory: root, range: options.range ?? null },
+    {
+      filename,
+      directory: root,
+      range: options.range ?? null,
+      gifTransparent: options.gifTransparent,
+    },
   );
   const deadline = Date.now() + 120_000;
   while (state.status === "rendering" && Date.now() < deadline)
