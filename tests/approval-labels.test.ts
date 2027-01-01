@@ -194,7 +194,7 @@ test("creating a track includes its supplied name and settings", () => {
       "pending",
     ),
   ).toBe(
-    "Add audio track 3; Rename track to Music; Lock track; Disable track; Disable track auto-select; Mute track; Solo track",
+    "Add audio track 3; Rename track 3 to Music; Lock track 3; Disable track 3; Turn auto-select off on track 3; Mute track 3; Solo track 3",
   );
 });
 
@@ -242,8 +242,23 @@ test("an approval names every part of an edit, including sound effects, zoom, ba
   ] satisfies [CommandInput, string][])
     expect(label(command)).toBe(`${expected} for Call to action`);
   expect(label({ type: "setTrack", index: 0, muted: true, fx: [] })).toBe(
-    "Mute track; Remove V1 effects",
+    "Mute V1; Remove V1 effects",
   );
+  expect(
+    editLabel(
+      [
+        CommandSchema.parse({
+          type: "setTrack",
+          index: 0,
+          name: "Interview",
+          enabled: false,
+        }),
+      ],
+      timeline,
+      "Track",
+      "history",
+    ),
+  ).toBe("Renamed V1 to Interview; Disabled V1");
   expect(label({ type: "setMaster", volume: 0.5, fx: [] })).toBe(
     "Set Main gain to -6.0 dB; Change Main effects",
   );

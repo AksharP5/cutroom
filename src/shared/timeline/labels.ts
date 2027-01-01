@@ -771,75 +771,62 @@ export function editLabel(
             !timeline.tracks.some((track) => track.index === command.index);
           if (creating && !pending)
             return `Added ${command.kind ?? "video"} track`;
+          const track = trackName(command.index);
           const parts: string[] = [];
           if (command.name !== undefined)
             parts.push(
               command.name === null
-                ? `${pending ? "Clear" : "Cleared"} track name`
-                : `${pending ? "Rename" : "Renamed"} track to ${command.name}`,
+                ? `${pending ? "Clear" : "Cleared"} the name of ${track}`
+                : `${pending ? "Rename" : "Renamed"} ${track} to ${command.name}`,
             );
           if (command.role !== undefined)
             parts.push(
               command.role === null
-                ? `${pending ? "Clear" : "Cleared"} track role`
-                : `Set track role to ${audioTrackRoleLabels[command.role]}`,
+                ? `${pending ? "Clear" : "Cleared"} track role on ${track}`
+                : `Set track role to ${audioTrackRoleLabels[command.role]} on ${track}`,
             );
           if (command.locked !== undefined)
             parts.push(
               command.locked
-                ? `${pending ? "Lock" : "Locked"} track`
-                : `${pending ? "Unlock" : "Unlocked"} track`,
+                ? `${pending ? "Lock" : "Locked"} ${track}`
+                : `${pending ? "Unlock" : "Unlocked"} ${track}`,
             );
           if (command.enabled !== undefined)
-            parts.push(
-              command.enabled
-                ? `${pending ? "Enable" : "Enabled"} track`
-                : `${pending ? "Disable" : "Disabled"} track`,
-            );
+            parts.push(`${enableVerb(command.enabled)} ${track}`);
           if (command.autoSelect !== undefined)
             parts.push(
-              command.autoSelect
-                ? `${pending ? "Enable" : "Enabled"} track auto-select`
-                : `${pending ? "Disable" : "Disabled"} track auto-select`,
+              `${pending ? "Turn" : "Turned"} auto-select ${command.autoSelect ? "on" : "off"} on ${track}`,
             );
           if (command.syncLock !== undefined)
             parts.push(
-              `${pending ? "Turn" : "Turned"} sync lock ${command.syncLock ? "on" : "off"}`,
+              `${pending ? "Turn" : "Turned"} sync lock ${command.syncLock ? "on" : "off"} on ${track}`,
             );
           if (command.muted !== undefined)
             parts.push(
               command.muted
-                ? `${pending ? "Mute" : "Muted"} track`
-                : `${pending ? "Unmute" : "Unmuted"} track`,
+                ? `${pending ? "Mute" : "Muted"} ${track}`
+                : `${pending ? "Unmute" : "Unmuted"} ${track}`,
             );
           if (command.solo !== undefined)
             parts.push(
               command.solo
-                ? `${pending ? "Solo" : "Soloed"} track`
-                : `${pending ? "Unsolo" : "Unsoloed"} track`,
+                ? `${pending ? "Solo" : "Soloed"} ${track}`
+                : `${pending ? "Unsolo" : "Unsoloed"} ${track}`,
             );
           if (command.volume !== undefined)
             parts.push(
-              `Set ${trackName(command.index)} gain to ${audioGainToText(command.volume)}`,
+              `Set ${track} gain to ${audioGainToText(command.volume)}`,
             );
           if (command.fx !== undefined && (tense !== "history" || parts.length))
             parts.push(
-              `${command.fx.length ? (pending ? "Change" : "Changed") : pending ? "Remove" : "Removed"} ${trackName(command.index)} effects`,
+              `${command.fx.length ? (pending ? "Change" : "Changed") : pending ? "Remove" : "Removed"} ${track} effects`,
             );
           if (creating)
             return [
               `Add ${command.kind ?? "video"} track ${command.index}`,
               ...parts,
             ].join("; ");
-          return (
-            (parts.join("; ") || fallback) +
-            (named &&
-            command.volume === undefined &&
-            command.fx === undefined &&
-            trackName(command.index)
-              ? `${parts.length === 1 && (command.syncLock !== undefined || command.role !== undefined) ? " on" : ""} ${trackName(command.index)}`
-              : "")
-          );
+          return parts.join("; ") || fallback;
         }
         case "routeAudioGroup": {
           const { group } = command;

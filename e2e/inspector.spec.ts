@@ -820,11 +820,11 @@ test("with nothing selected the inspector shows the timeline, its markers and it
 
   const batch = inspector
     .locator(".inspector-change")
-    .filter({ hasText: "Renamed track to Interview A cameras" });
+    .filter({ hasText: "Renamed V1 to Interview A cameras" });
   await expect(batch).toContainText("and 4 more");
   await expect(batch).toHaveAttribute(
     "title",
-    /Renamed track to Archival images from the studio/,
+    /Renamed V4 to Archival images from the studio/,
   );
   await expect(batch.locator("time")).toHaveText("0:00");
   await batch.click();
