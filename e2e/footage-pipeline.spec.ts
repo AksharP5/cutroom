@@ -3026,6 +3026,58 @@ test("a picture still decoding for the opening playhead never covers a later jum
   expect(await shown()).toBe(100);
 });
 
+test("a seek just before HyperFrames takes over never waits for footage the pipeline draws", async ({
+  page,
+  request,
+}) => {
+  // HyperFrames draws `over`, and the whole picture once the title plays beneath v0 at frame 80.
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) => `
+    <div class="clip" id="under" data-start="${seconds(80)}" data-duration="${seconds(10)}" data-track-index="0" style="position:absolute;inset:0;background:#369">Behind the video</div>
+    <video id="v0" src="a.mp4" muted data-start="0" data-duration="${seconds(110)}" data-track-index="1" style="${fill};opacity:0.8"></video>
+    <video id="over" class="tinted" src="a.mp4" muted data-start="${seconds(50)}" data-duration="${seconds(25)}" data-media-start="1" data-track-index="2" style="${fill}"></video>`,
+  );
+  await numbered(join(created.path, "a.mp4"), "30");
+  // v0's own file loads before the page has to draw it. Keep `over` seeking until it has.
+  await page.addInitScript(() => {
+    if (window === window.top) return;
+    const native = Object.getOwnPropertyDescriptor(
+      HTMLMediaElement.prototype,
+      "seeking",
+    )!;
+    const loaded = () =>
+      !!document.querySelector<HTMLVideoElement>("#v0")?.videoWidth;
+    Object.defineProperty(HTMLMediaElement.prototype, "seeking", {
+      ...native,
+      get(this: HTMLMediaElement) {
+        return native.get!.call(this) || (this.id === "over" && !loaded());
+      },
+    });
+    document.addEventListener(
+      "loadedmetadata",
+      ({ target }) => {
+        if (target instanceof HTMLVideoElement && target.id === "v0")
+          document.querySelector("#over")!.dispatchEvent(new Event("seeked"));
+      },
+      true,
+    );
+  });
+  await page.goto(`/#project/${created.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  await typeFrame(page, 65, 30);
+  await expect(page.locator(".edit-frame")).not.toHaveAttribute(
+    "data-seek-pending",
+    { timeout: 3_000 },
+  );
+  const shot = await settledShot(page);
+  const [result] = await compare(page, [shot], [shot]);
+  expect(result!.numbers[1]).toBe(45);
+});
+
 test("the footage pipeline blends footage as HyperFrames does: faded, turned, cropped, dissolving and graded", async ({
   browser,
   request,
