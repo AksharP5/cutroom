@@ -491,25 +491,18 @@ test("constant speed with linked false leaves even a following linked partner in
   expect(after.clips[1]).toEqual(partner);
 });
 
-test("a ramp edit refuses a background-removed linked picture", () => {
+test("a ramp on linked sound takes a background-removed picture with it", () => {
   const base = linked();
   const state = timeline([
     { ...base.clips[0]!, background: { shrink: 1, soften: 1 } },
     base.clips[1]!,
   ]);
-  expect(() =>
-    edit(state, {
-      clipId: "kick-a",
-      points: [{ frame: 0, speed: 0.5 }],
-    }),
-  ).toThrow(/background is removed/);
-  expect(
-    edit(state, {
-      clipId: "kick-a",
-      points: [{ frame: 0, speed: 0.5 }],
-      linked: false,
-    }).clips[0]!.background,
-  ).toEqual({ shrink: 1, soften: 1 });
+  const [picture] = edit(state, {
+    clipId: "kick-a",
+    points: [{ frame: 0, speed: 0.5 }],
+  }).clips;
+  expect(speedPoints(picture!, fps)).toMatchObject([{ frame: 0, speed: 0.5 }]);
+  expect(picture!.background).toEqual({ shrink: 1, soften: 1 });
 });
 
 test("Slow-mo hit must aim at an actual clip frame", () => {

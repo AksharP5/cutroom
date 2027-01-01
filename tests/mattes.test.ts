@@ -961,16 +961,6 @@ test.skipIf(!tools)(
     await expect(
       prepare(project, service, exportHtml("missing.mp4")),
     ).rejects.toThrow("cannot be removed");
-    await expect(
-      prepare(
-        project,
-        service,
-        exportHtml(
-          "talk.mp4",
-          ` data-automation='{"version":1,"lanes":[{"target":"rate","points":[{"t":0,"v":0.5},{"t":1,"v":2}]}]}'`,
-        ),
-      ),
-    ).rejects.toThrow("speed ramp");
   },
 );
 
@@ -1014,22 +1004,24 @@ test.skipIf(!tools)(
   },
 );
 
-test("an export refuses a speed ramp Cutroom saved on a clip with its background removed", () => {
+test("an export cuts out all the source a speed ramp plays", () => {
   const ramp = JSON.stringify({
     version: 1,
     lanes: [
       {
         target: "rate",
         points: [
-          { t: 0, v: 0.5 },
-          { t: 1, v: 2 },
+          { t: 0, v: 2, ease: "hold" },
+          { t: 0.25, v: 0.5 },
         ],
       },
     ],
   }).replaceAll('"', "&quot;");
-  expect(() =>
-    mattedVideos(exportHtml("talk.mp4", ` data-automation="${ramp}"`)),
-  ).toThrow("v has a speed ramp and its background removed");
+  const [video] = mattedVideos(
+    exportHtml("talk.mp4", ` data-automation="${ramp}"`),
+  );
+  // A quarter second at 200%, then a quarter second at 50%.
+  expect(video!.played).toBeCloseTo(0.625, 4);
 });
 
 test.skipIf(!tools)(

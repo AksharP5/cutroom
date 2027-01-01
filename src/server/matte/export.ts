@@ -5,7 +5,7 @@ import {
   decodeAuthoredAttribute,
   scanHtmlOpeningTags,
 } from "@hyperframes/parsers";
-import { parseRateLane } from "@hyperframes/core/speed-ramp";
+import { resolveRateSpec, sourceTimeAt } from "@hyperframes/core/speed-ramp";
 import { findFfBinary } from "@hyperframes/parsers/ff-binaries";
 import { z } from "zod";
 import { localMediaPath } from "../../shared/media.ts";
@@ -100,13 +100,13 @@ export function mattedVideos(
       )
         return [];
     }
+    if (!(rate > 0))
+      throw new Error(
+        `${value("id")?.value ?? src.value} has a playback rate of ${rate}. Set its speed again.`,
+      );
     const automation = decodeAuthoredAttribute(
       value("data-automation")?.value ?? "",
     );
-    if (!(rate > 0) || parseRateLane(automation) !== null)
-      throw new Error(
-        `${value("id")?.value ?? src.value} has a speed ramp and its background removed, which cannot be exported yet. Set a constant speed, or keep its background.`,
-      );
     const mediaStart = value("data-media-start");
     return [
       {
@@ -120,7 +120,7 @@ export function mattedVideos(
             }
           : null,
         mediaStart: Number(mediaStart?.value ?? 0) || 0,
-        played: duration * rate,
+        played: sourceTimeAt(resolveRateSpec(automation, rate), duration),
         background: readBackground(
           marked.kind === "value" ? marked.value : "",
         )!,

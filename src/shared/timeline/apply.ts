@@ -1212,11 +1212,6 @@ function editClip(clip: Clip, command: ClipChanges, fps: Fps): Clip {
         "unsupported",
         `${clipName(clip)} has no background to remove. Only video clips do.`,
       );
-    if (editBackground(clip.background, command.background) && hasRamp(clip))
-      throw new TimelineError(
-        "unsupported",
-        `Clip ${clip.id} has a speed ramp. Set a constant speed before removing its background.`,
-      );
     if (command.background && !command.background.mode && !clip.background)
       throw new TimelineError(
         "unsupported",
@@ -3002,12 +2997,6 @@ function run(
           `Clip ${target.id} is too short for the ${preset.label} preset.`,
         );
       const points = command.points ?? presetPoints;
-      const matte = points && targets.find((clip) => clip.background);
-      if (matte)
-        throw new TimelineError(
-          "unsupported",
-          `Clip ${matte.id}'s background is removed. Keep its background before adding a speed ramp.`,
-        );
       const hit = preset?.id === "slow-mo-hit" ? target.start + at : undefined;
       const project = speedProjection(target, targets, fps, hit);
       const fitted =
