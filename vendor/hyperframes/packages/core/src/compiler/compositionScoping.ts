@@ -676,6 +676,7 @@ function buildScopedRuntimeInstallerExpression(): string {
         get: function(target, prop) {
           if (prop === "__timelines") return __hfGetTimelineRegistry();
           if (prop === "__hyperframes") return __hfScopedHyperframes;
+          if (prop === "gsap" && target.gsap === __hfBaseGsap) return __hfScopedGsap;
           if (Object.hasOwn(__hfSceneWindow, prop)) return __hfSceneWindow[prop];
           if (prop === "__hfThreeTime" || prop === "__hfTypegpuTime") {
             return target[prop] === undefined ? undefined : __hfSceneTime(target[prop]).time;
@@ -731,6 +732,7 @@ function buildScopedRuntimeInstallerExpression(): string {
     } catch {}
     return timeline;
   };
+  var __hfGsapTargetMethods = ["to", "from", "fromTo", "set", "quickTo", "quickSetter", "getTweensOf", "killTweensOf"];
   var __hfScopedGsap = !__hfBaseGsap || typeof Proxy !== "function"
     ? __hfBaseGsap
     : new Proxy(__hfBaseGsap, {
@@ -740,11 +742,16 @@ function buildScopedRuntimeInstallerExpression(): string {
               return __hfScopeTimeline(target.timeline.apply(target, arguments));
             };
           }
-          if (prop === "to" || prop === "from" || prop === "fromTo" || prop === "set") {
+          if (__hfGsapTargetMethods.includes(prop)) {
             return function(firstArg) {
               var args = Array.prototype.slice.call(arguments);
               args[0] = __hfResolveGsapTarget(firstArg);
               return target[prop].apply(target, args);
+            };
+          }
+          if (prop === "getProperty") {
+            return function(element, property, unit, uncache) {
+              return target.getProperty(typeof element === "string" ? __hfQueryOne(element) : element, property, unit, uncache);
             };
           }
           if (prop === "utils" && target.utils && typeof Proxy === "function") {
