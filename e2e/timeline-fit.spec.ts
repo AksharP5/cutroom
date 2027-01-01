@@ -176,6 +176,42 @@ test("a waveform repeats from the trim and draws each cut from the incoming soun
     });
 });
 
+test("a one-frame sound stays visible and selectable at Fit", async ({
+  page,
+  baseURL,
+}) => {
+  const project = await createEmptyProject(page, baseURL, {
+    name: "Short sound at Fit",
+  });
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=880:duration=0.005",
+    "-af",
+    "volume=0.05",
+    join(project.path, "click.wav"),
+  ]);
+  await openAtFit(
+    page,
+    project,
+    [
+      '<audio id="hit" class="clip" data-track-index="0" data-start="8" data-duration="0.033333" src="click.wav"></audio>',
+    ],
+    4,
+  );
+  const hit = page.locator('[data-clip="hit"]');
+  await expect(hit).toBeVisible();
+  const { x, y, height } = (await hit.boundingBox())!;
+  const aboveWave = y + height / 4;
+  const [empty, sound] = await screenRow(page, x - 1, aboveWave, 2);
+  expect(sound![1] - empty![1]).toBeGreaterThan(50);
+  await page.mouse.click(Math.round(x), aboveWave);
+  await expect(page.locator('[data-clip-outline="hit"]')).toBeVisible();
+});
+
 test("cuts between narrow and wide clips always break the rail", async ({
   page,
   request,

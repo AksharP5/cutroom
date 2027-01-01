@@ -699,8 +699,9 @@ input.tl-track-gain {
   --clip-notch: 1px;
   border-radius: 0;
 }
-/* Too narrow for its words, a title is a solid mark of its kind. */
-.tl-clip.notched:is(.composition, .element):not(.offline) {
+/* A title too narrow for words or a sound too narrow for a wave uses its rail colour. */
+.tl-clip.notched:is(.composition, .element):not(.offline),
+.tl-clip[data-narrow-sound] {
   background: linear-gradient(
     to left,
     var(--surface-ground) clamp(0px, 100% - 2px, var(--clip-notch)),
