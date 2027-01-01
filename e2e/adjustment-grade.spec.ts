@@ -426,9 +426,10 @@ test("uses CSS pixels while playing and restores the paused grade at full resolu
     .poll(async () => (await viewerPixels(page))[1])
     .toEqual([72, 104, 24]);
   const paused = await viewerPixels(page);
+  // A canvas of the next size gets ready beside the one that holds the clips.
   const canvas = page
     .frameLocator("iframe[data-live]")
-    .locator("canvas[layoutsubtree]");
+    .locator("canvas[layoutsubtree]:has([data-track-index])");
   const full = Number(await canvas.getAttribute("width"));
   expect(full).toBeGreaterThan(1);
   // Rounding an odd device-pixel width can put the CSS width on either side.
