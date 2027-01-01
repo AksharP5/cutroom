@@ -3991,6 +3991,9 @@ function installPreviewBridge(
   };
   const holdStyle = document.createElement("style");
   holdStyle.textContent =
+    // Chromium leaves a video's corners square under a zoom's perspective unless the element that
+    // rounds them is drawn on a surface of its own, which any filter gives it.
+    `:where(:root:has([data-cutroom-region*='"zoom"']) :is(video, :has(video))[style*="border-radius"]) { filter: brightness(1); }` +
     `:where(video[data-cutroom-sd]) { filter: ${canvasColourFilter}; }` +
     // Keep Chromium painting the video beneath the still. A hidden video can report
     // a decoded frame before its layer is ready to take over on Play. One pixel is enough, and

@@ -1199,6 +1199,81 @@ test("a placed picture that starts during a punch-in returns to its own place af
   expect(box).toEqual([WIDTH / 4 + 80, HEIGHT / 4 - 40, WIDTH / 2, HEIGHT / 2]);
 });
 
+test("a video keeps its rounded corners while a zoom moves over it", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      `<video id="inset" src="a.mp4" muted data-start="0" data-duration="${seconds(60)}" data-track-index="0" style="${fill}"></video>`,
+  );
+  await numbered(join(created.path, "a.mp4"), "30", "1280x720");
+  await edit(request, created, [
+    {
+      type: "setClip",
+      clipId: "inset",
+      scaleX: 0.5,
+      scaleY: 0.5,
+      style: { borderRadius: 120 },
+    },
+    { type: "setTrack", index: 1, kind: "video" },
+    {
+      type: "insert",
+      track: 1,
+      at: 0,
+      clip: {
+        kind: "adjustment",
+        duration: 60,
+        region: {
+          effect: "zoom",
+          box: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 },
+        },
+      },
+    },
+  ]);
+  await page.goto(`/#project/${created.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  await typeFrame(page, 30, 30);
+  const { data, info } = await sharp(
+    Buffer.from(await settledShot(page), "base64"),
+  )
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const inset = await page
+    .frameLocator(".edit-frame")
+    .locator("#inset")
+    .evaluate((video) => {
+      const { left, top, right, bottom } = video.getBoundingClientRect();
+      return { left, top, right, bottom };
+    });
+  // The zoom has drawn the half-size picture larger.
+  expect(inset.right - inset.left).toBeGreaterThan(WIDTH / 2 + 50);
+  const brightness = (x: number, y: number) => {
+    const at =
+      (Math.round((y * info.height) / HEIGHT) * info.width +
+        Math.round((x * info.width) / WIDTH)) *
+      info.channels;
+    return Math.max(data[at]!, data[at + 1]!, data[at + 2]!);
+  };
+  const { left, top, right, bottom } = inset;
+  const outside = brightness(4, 4);
+  for (const [x, y] of [
+    [left + 6, top + 6],
+    [right - 6, top + 6],
+    [left + 6, bottom - 6],
+    [right - 6, bottom - 6],
+  ] as const)
+    expect(Math.abs(brightness(x, y) - outside), `${x}, ${y}`).toBeLessThan(8);
+  expect(brightness((left + right) / 2, bottom - 6)).toBeGreaterThan(
+    outside + 40,
+  );
+});
+
 test("the footage pipeline draws punch-ins as HyperFrames does, through their ramps and over a moved picture", async ({
   browser,
   request,
