@@ -226,6 +226,27 @@ test("each Title control changes the picture and is one undo step", async ({
     .poll(title)
     .toMatchObject({ x: 300, y: -200, title: { position: "lower-left" } });
   await expect.poll(shownY).toBe(lowerLeft.y);
+
+  // Position keyframes stay, and play from the new preset.
+  await edit([
+    { type: "setClip", clipId: "lower", x: null, y: null },
+    {
+      type: "setKeyframes",
+      clipId: "lower",
+      property: "position",
+      points: [
+        { frame: 0, value: { x: 0, y: 0 } },
+        { frame: 30, value: { x: 30, y: 0 } },
+      ],
+    },
+  ]);
+  await expect.poll(async () => (await title())?.keyframes).toBeTruthy();
+  const { keyframes } = (await title())!;
+  await change(choose("Position", "Top"));
+  expect(await title()).toMatchObject({
+    keyframes,
+    title: { position: "top" },
+  });
 });
 
 test("a title Cutroom cannot read shows why in place of its controls", async ({
