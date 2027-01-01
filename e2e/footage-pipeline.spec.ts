@@ -1274,6 +1274,34 @@ test("a video keeps its rounded corners while a zoom moves over it", async ({
   );
 });
 
+test("a jump lands at once where Chromium reads the video's position back short", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      `<video id="film" src="a.mp4" muted data-start="0" data-duration="${seconds(140)}" data-track-index="0" style="${fill};border-radius:8px"></video>`,
+    "",
+    140,
+  );
+  await numbered(join(created.path, "a.mp4"), "24", "1280x720");
+  await page.goto(`/#project/${created.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  const preview = page.locator(".edit-frame");
+  // Chromium reads the rest position of 24 fps picture 100 back over a microsecond short. Frame
+  // 126 asks for that picture near its end, more than the runtime's 20 ms from the position.
+  for (const frame of [20, 126]) {
+    await typeFrame(page, frame, 30);
+    await expect(preview).not.toHaveAttribute("data-seek-pending", {
+      timeout: 2_500,
+    });
+  }
+});
+
 test("the footage pipeline draws punch-ins as HyperFrames does, through their ramps and over a moved picture", async ({
   browser,
   request,
