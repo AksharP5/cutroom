@@ -874,3 +874,79 @@ test("an export without a browser says what to install", () => {
     ),
   ).toStartWith("Cutroom needs Google Chrome or Chromium");
 });
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a scene cut before its video starts doesn't make the export wait for the rest of it",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "export-"));
+    const scratchDir = `${root}-scratch`;
+    const workers = createRenderWorkers({ scratchDir });
+    try {
+      await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:size=160x120:rate=30:duration=1",
+        "-pix_fmt",
+        "yuv420p",
+        join(root, "source.mp4"),
+      ]);
+      await writeFile(
+        join(root, "scene.html"),
+        `<!doctype html><html><body><template id="scene-template"><div data-composition-id="scene" data-width="160" data-height="120" data-duration="0.5" style="position:relative;width:160px;height:120px"><video id="shot" class="clip" muted playsinline src="source.mp4" data-start="0.2" data-duration="0.3" data-track-index="0" style="position:absolute;inset:0;width:160px;height:120px"></video><script>window.__timelines=window.__timelines||{};window.__timelines["scene"]={duration:()=>0.5,seek(){},pause(){},play(){},time:()=>0,totalTime(){},getChildren:()=>[]};</script></div></template></body></html>`,
+      );
+      const scene = (id: string, start: number, duration: number) =>
+        `<div id="${id}" class="clip" data-composition-id="scene" data-composition-src="scene.html" data-start="${start}" data-duration="${duration}" data-track-index="0" style="position:absolute;inset:0"></div>`;
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#00f}</style></head><body><main data-composition-id="main" data-width="160" data-height="120" data-fps="30" data-duration="0.6" style="position:relative;width:160px;height:120px">${scene("first", 0, 0.1)}${scene("second", 0.1, 0.5)}</main></body></html>`,
+      );
+      const outputPath = join(root, "twice.webm");
+      const state = workers.start(
+        {
+          project: { id: "twice", dir: root },
+          outputPath,
+          format: "webm",
+          fps: { num: 30, den: 1 },
+          quality: "draft",
+          jobId: "twice",
+        },
+        { filename: "twice.webm", directory: root, range: null },
+      );
+      // A video that never loads holds the page for 45 seconds.
+      const deadline = Date.now() + 40000;
+      while (state.status === "rendering" && Date.now() < deadline)
+        await Bun.sleep(50);
+      expect(state.error).toBeUndefined();
+      expect(state.status).toBe("complete");
+      const pixels = await command([
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        outputPath,
+        "-vf",
+        "scale=1:1",
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "rawvideo",
+        "-",
+      ]);
+      expect(pixels.length).toBe(54);
+      for (let frame = 9; frame < 18; frame++) {
+        expect(pixels[frame * 3]).toBeGreaterThan(200);
+        expect(pixels[frame * 3 + 2]).toBeLessThan(40);
+      }
+    } finally {
+      await workers.cancelAll();
+      await rm(root, { recursive: true, force: true });
+      await rm(scratchDir, { recursive: true, force: true });
+    }
+  },
+  60000,
+);
