@@ -1302,6 +1302,46 @@ test("a jump lands at once where Chromium reads the video's position back short"
   }
 });
 
+test("a jump into a clip whose file is still opening lands once it has", async ({
+  page,
+  request,
+}) => {
+  const created = await project(
+    request,
+    { num: 30, den: 1 },
+    (seconds) =>
+      `<video id="film" src="a.mp4" muted data-start="${seconds(600)}" data-duration="${seconds(90)}" data-track-index="0" style="${fill};border-radius:8px"></video>`,
+    "",
+    690,
+  );
+  await numbered(join(created.path, "a.mp4"), "30", "1280x720");
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  await page.route(/\/a\.mp4/, async (route) => {
+    if (route.request().resourceType() === "media") await opened;
+    await route.continue();
+  });
+  await page.goto(`/#project/${created.id}`);
+  await expect(page.locator(".edit-stage")).toHaveAttribute(
+    "data-preview-ready",
+  );
+  // Just before the clip, which starts to load for its first picture.
+  const asked = page.waitForRequest(
+    (wanted) =>
+      wanted.resourceType() === "media" && /\/a\.mp4/.test(wanted.url()),
+  );
+  await typeFrame(page, 590, 30);
+  await asked;
+  // The jump asks for a later picture before the file has opened.
+  await typeFrame(page, 660, 30);
+  const preview = page.locator(".edit-frame");
+  await expect(preview).toHaveAttribute("data-seek-pending");
+  open();
+  await expect(preview).not.toHaveAttribute("data-seek-pending", {
+    timeout: 2_500,
+  });
+});
+
 test("the footage pipeline draws punch-ins as HyperFrames does, through their ramps and over a moved picture", async ({
   browser,
   request,
