@@ -619,14 +619,15 @@ export function scaledAutomation(
     ? parseAutomation(automation)
     : { version: HF_AUDIO_AUTOMATION_VERSION, lanes: [] };
   const volume = parsed.lanes.find(({ target }) => target === VOLUME_TARGET);
+  const end = microseconds(length);
   const times = [
     ...new Set(
-      [0, ...turns, ...(volume?.points.map(({ t }) => t) ?? []), length].map(
+      [0, ...turns, ...(volume?.points.map(({ t }) => t) ?? []), end].map(
         microseconds,
       ),
     ),
   ]
-    .filter((time) => time >= 0 && time <= length)
+    .filter((time) => time >= 0 && time <= end)
     .sort((a, b) => a - b);
   const middles = times.slice(1).map((time, i) => (times[i]! + time) / 2);
   if ([...times, ...middles].every((time) => level(time) === 1))
