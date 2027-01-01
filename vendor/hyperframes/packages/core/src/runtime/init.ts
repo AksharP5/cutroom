@@ -1,7 +1,7 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to let its live preview rediscover adapter animations after adding clips,
 // tick between frames where the next sound starts, leave proxy decisions to the preload pass, keep
-// media its footage pipeline parked, wait for segmented video without seeking, read
+// media its footage pipeline parked without a seek waiting for it, wait for segmented video without seeking, read
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window. Play, Pause and paused seeks visit the clips near the
 // playhead, and Play paints the next video out of sight before its cut.
@@ -6159,6 +6159,8 @@ export function initSandboxRuntimeModular(): void {
       return (transportMovableClips(buildRuntimeMediaCache(near).mediaClips) ?? []).filter(
         (clip) =>
           isVideoElement(clip.el) &&
+          // A seek never waits for a clip Cutroom's pipeline draws, also once its file loads early.
+          !window.__cutroomParkedMedia?.has(clip.el) &&
           !(browserReadyState(clip.el) >= 1 && clip.el.videoWidth === 0) &&
           !isSilencedByHidden(clip.el) &&
           (clip.el.hasAttribute("src") || clip.el.querySelector("source[src]") !== null) &&
