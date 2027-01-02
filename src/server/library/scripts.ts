@@ -11,9 +11,9 @@ export const gsapDist = dirname(
   fileURLToPath(import.meta.resolve("gsap/dist/gsap.min.js")),
 );
 
-/** GSAP from the CDN registry items and stock HyperFrames examples use, which Cutroom ships. */
-const CDN_GSAP_URL =
-  /https:\/\/cdn\.jsdelivr\.net\/npm\/gsap@[\d.]+\/dist\/([A-Za-z0-9]+(?:\.min)?\.js)/;
+/** GSAP 3 at the web addresses its own docs, registry items and stock examples use, which Cutroom ships. */
+export const CDN_GSAP_URL =
+  /(?:https:)?\/\/(?:(?:cdn\.jsdelivr\.net\/npm|unpkg\.com)\/gsap(?:@(?:3[\d.]*|latest))?\/dist|cdnjs\.cloudflare\.com\/ajax\/libs\/gsap\/3[\d.]*)\/([A-Za-z0-9]+(?:\.min)?\.js)/;
 const CDN_GSAP = new RegExp(`(["'])${CDN_GSAP_URL.source}\\1`, "g");
 const CDN_GSAP_ONLY = new RegExp(`^${CDN_GSAP_URL.source}$`);
 

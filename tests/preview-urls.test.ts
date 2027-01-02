@@ -54,7 +54,10 @@ describe("rewriteIsolatedPreviewUrls", () => {
 <script src="${cdn}gsap.min.js" integrity="sha384-pinned"></script>
 <script src="${cdn}CustomEase.min.js"></script>
 <script src="${cdn}NotShipped.min.js"></script>
-<script src="https://unpkg.com/gsap@3.14.2/dist/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://unpkg.com/gsap@3/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap/dist/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/2.1.3/TweenMax.min.js"></script>
 </head><body><script>gsap.timeline()</script></body></html>`,
       "proj",
       prefix,
@@ -71,7 +74,12 @@ describe("rewriteIsolatedPreviewUrls", () => {
       { src: `${prefix}vendor/npm/gsap@3.15.0/dist/gsap.min.js` },
       { src: `${prefix}vendor/npm/gsap@3.15.0/dist/CustomEase.min.js` },
       { src: `${cdn}NotShipped.min.js` },
-      { src: "https://unpkg.com/gsap@3.14.2/dist/gsap.min.js" },
+      ...Array.from({ length: 3 }, () => ({
+        src: `${prefix}vendor/npm/gsap@3.15.0/dist/gsap.min.js`,
+      })),
+      {
+        src: "https://cdnjs.cloudflare.com/ajax/libs/gsap/2.1.3/TweenMax.min.js",
+      },
     ]);
   });
 

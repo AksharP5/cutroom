@@ -7,6 +7,7 @@ import {
 } from "@hyperframes/core/compiler/selector-id-tokens";
 import { parseStartExpression } from "@hyperframes/parsers/composition-contract";
 import { parseCss } from "@hyperframes/parsers/postcss";
+import { bundledGsapFile } from "../library/scripts";
 import type { AttributeChange, SourceElement } from "./composition";
 import {
   pieceScript,
@@ -570,13 +571,7 @@ const scriptUses = ({ type }: SourceElement["attrs"], text: string) =>
 
 /** What the page links to from the web, where only GSAP and web fonts are known. */
 export const linkedAddress = (url: string): LinkedFile[] =>
-  WEB_FONTS.test(url) ||
-  /^https:\/\/(?:cdn\.jsdelivr\.net\/npm|unpkg\.com)\/gsap@[\d.]+\/dist\/\w+(?:\.min)?\.js$/.test(
-    url,
-  ) ||
-  /^https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/gsap\/[\d.]+\/\w+(?:\.min)?\.js$/.test(
-    url,
-  )
+  WEB_FONTS.test(url) || bundledGsapFile(url)
     ? []
     : [{ path: url, script: null }];
 

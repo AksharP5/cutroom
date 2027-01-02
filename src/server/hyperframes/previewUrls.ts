@@ -19,7 +19,7 @@ import {
   parseDeclarations,
   rewriteImageDeclarationUrls,
 } from "../../shared/variables";
-import { bundledGsapFile } from "../library/scripts";
+import { bundledGsapFile, CDN_GSAP_URL } from "../library/scripts";
 import { sceneMountId } from "../projects/sceneSources";
 import { sceneImageIds } from "./imageVariables";
 
@@ -52,7 +52,6 @@ const VENDOR_ROOT = "/api/vendor/npm";
 const VENDOR_BASE = `${VENDOR_ROOT}/`;
 const GSAP_BASE_URL_META = "hyperframes-gsap-base-url";
 const GSAP_FALLBACK_ATTR = "data-hf-gsap-fallback";
-const CDN_GSAP = "https://cdn.jsdelivr.net/npm/gsap@";
 const EARLY_ERRORS_PREFIX = "(function(){var seen=window.__hfPreviewErrors=";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -641,7 +640,7 @@ export function rewriteIsolatedPreviewUrls(
     value.includes(VENDOR_ROOT) ||
     value.includes(revisionParam);
 
-  if (!hasTargetPrefix(html) && !html.includes(CDN_GSAP)) {
+  if (!hasTargetPrefix(html) && !CDN_GSAP_URL.test(html)) {
     return html;
   }
 
