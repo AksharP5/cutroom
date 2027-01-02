@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { HttpError } from "../../shared/errors";
 import { z } from "zod";
 import { COMPONENT_SECONDS } from "../../shared/library";
+import { fitFrame } from "../../shared/timeline/fitFrame";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { previewPolicy } from "../hyperframes/isolation";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
@@ -31,10 +32,15 @@ function previewPage(
   size: Size,
   seconds: number,
 ) {
-  const sceneSize =
-    root["data-width"] && root["data-height"]
-      ? ` data-width="${attribute(root["data-width"])}" data-height="${attribute(root["data-height"])}"`
-      : "";
+  const own = {
+    width: Number(root["data-width"]),
+    height: Number(root["data-height"]),
+  };
+  let sceneSize = "";
+  if (own.width > 0 && own.height > 0) {
+    const { x, y, scaleX } = fitFrame(own, size);
+    sceneSize = ` data-width="${own.width}" data-height="${own.height}" style="translate: ${x ?? 0}px ${y ?? 0}px; scale: ${scaleX ?? 1}"`;
+  }
   const id = root["data-composition-id"]
     ? ` data-composition-id="${attribute(root["data-composition-id"])}"`
     : "";

@@ -195,6 +195,21 @@ test("a library item plays live in the source viewer, and its marked part places
   expect(errors).toEqual([]);
 });
 
+test("a library item shows whole and centred in a film of another shape, as it does once added", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await page.goto(
+    "/api/cutroom/library/lt-fixture/preview?width=1080&height=1920",
+  );
+  await expect
+    .poll(async () => {
+      const box = await page.locator("#item").boundingBox();
+      return box && Object.values(box).map(Math.round);
+    })
+    .toEqual([0, 656, 1080, 608]);
+});
+
 test("a transition dropped on a cut plays over both clips, on the track above", async ({
   page,
   request,
