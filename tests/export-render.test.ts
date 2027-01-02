@@ -866,6 +866,28 @@ test("a page that stops answering is not blamed on the Chromium installation", (
   );
 });
 
+test.each([
+  [
+    "sub_timeline_script_failure: A composition script threw before its timeline registered (still unregistered: main, intro) (runtime-error:intro TypeError: box(...).spin is not a function [thrown at: hyperframes-composition://intro:7:4]). Fix the error; a composition animated by CSS or rAF…",
+    'The export stopped because a script in the scene "intro" failed: TypeError: box(...).spin is not a function.',
+  ],
+  [
+    "sub_timeline_script_failure: A composition script threw before its timeline registered (still unregistered: main) (runtime-error:ReferenceError: gsap is not defined). GSAP was not loaded yet when that script ran: load the GSAP script before the first script that uses gsap. Fix the error…",
+    "The export stopped because a script in the film failed: ReferenceError: gsap is not defined. Load GSAP before the first script that uses it.",
+  ],
+  [
+    "media_readiness_timeout: image media did not finish decoding within 30000ms",
+    "The export stopped because the film would have come out wrong: image media did not finish decoding within 30000ms",
+  ],
+])("a fault in the film is not blamed on Chromium: %s", (warning, message) => {
+  expect(
+    renderFailure(
+      "start_browsers",
+      `Render blocked by 1 correctness warning:\n- ${warning}`,
+    ),
+  ).toBe(message);
+});
+
 test("an export without a browser says what to install", () => {
   expect(
     renderFailure(

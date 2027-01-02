@@ -57,6 +57,27 @@ export const diskFull = (cause: string) =>
     cause,
   );
 
+/** HyperFrames refuses to export a film it found a fault in. The fault is in the film, not in a step. */
+function faultInFilm(cause: string) {
+  const fault =
+    /Render blocked by \d+ correctness warnings?:\n- \w+: (.+)/.exec(
+      cause,
+    )?.[1];
+  if (!fault) return;
+  const thrown =
+    /runtime-error:(?:([\w-]+) )?(\w*Error: .+?)(?: \[thrown at:|\)\. |…?$)/.exec(
+      fault,
+    );
+  if (!thrown)
+    return `The export stopped because the film would have come out wrong: ${fault.slice(0, 300)}`;
+  const [, scene, error] = thrown;
+  const place = scene ? `in the scene "${scene}"` : "in the film";
+  const order = fault.includes("GSAP was not loaded yet")
+    ? " Load GSAP before the first script that uses it."
+    : "";
+  return `The export stopped because a script ${place} failed: ${error}.${order}`;
+}
+
 /** Keep browser diagnostics and stacks in the server log, and give the editor a next step. */
 export function renderFailure(reported: ExportStage["code"], cause: string) {
   // HyperFrames' chunk renderer fails inside capture, whichever startup step was last reported.
@@ -83,6 +104,8 @@ export function renderFailure(reported: ExportStage["code"], cause: string) {
   const prefix = `${label} failed.`;
   if (diskFull(cause))
     return `${prefix} Free space on the export and Cutroom data drives, then try again.`;
+  const fault = faultInFilm(cause);
+  if (fault) return fault;
   if (/\b(?:EPIPE|EIO)\b|unknown error, write|broken pipe/i.test(cause))
     return `${prefix} A write stopped before it finished. Check available disk space. ${retry}`;
   if (/Runtime\.evaluate timed out|Navigation timeout of/i.test(cause))
