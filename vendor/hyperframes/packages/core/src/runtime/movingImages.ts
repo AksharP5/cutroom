@@ -24,7 +24,6 @@ function playsOf(image: Element, bytes: Uint8Array, repeats: number): number {
   const asked = image.getAttribute("data-loop")?.trim().toLowerCase();
   if (asked !== undefined) return ["false", "0", "no"].includes(asked) ? 1 : Infinity;
   const gif = parseAnimatedGifMetadata(bytes);
-  // As a render's copy of the GIF counts them.
   if (gif) return gif.loopCount === 0 ? Infinity : Math.max(1, gif.loopCount ?? 1);
   return repeats + 1;
 }

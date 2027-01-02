@@ -274,7 +274,7 @@ import { playsProxyPlaylist } from "./proxyWait";
 import { stillStandsIn, unheldPoster, unproxiedSrc } from "./proxySrc";
 import { applyVariableBindings, unproxiedMediaSrc } from "./applyVariableBindings";
 import { followMovingImages } from "./movingImages";
-import { holdRenderUntilRuntimeGifsAreRead, scriptSetGifs } from "./runtimeGif";
+import { scriptSetGifs } from "./runtimeGif";
 import { createColorGradingRuntime } from "./colorGrading";
 import type { RuntimeColorGradingApi } from "./colorGradingApi";
 import { COLOR_GRADING_AUTHORED_OPACITY_ATTR, HF_COLOR_GRADING_ATTR } from "../colorGrading";
@@ -804,7 +804,6 @@ export function initSandboxRuntimeModular(): void {
   runtimeCleanupCallbacks.push(() => {
     if (window.__hfRuntimeGifs === listRuntimeGifs) delete window.__hfRuntimeGifs;
   });
-  holdRenderUntilRuntimeGifsAreRead(listRuntimeGifs);
   runtimeCleanupCallbacks.push(followMovingImages());
   // `_auto` is a Studio-internal keyframe marker (an auto-tracked endpoint the
   // parser reads back), NOT an animatable property. Register it as a no-op GSAP
