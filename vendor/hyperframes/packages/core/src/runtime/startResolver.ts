@@ -3,6 +3,7 @@ import { sourceLengthOf } from "./sourceLength";
 import type { RuntimeTimelineLike } from "./types";
 import { readTimelineDurationSeconds } from "./timelineDuration";
 import { resolveAuthoredTimingWindow } from "./authoredTiming";
+import { SCENE_DURATION_ATTR } from "./flattenedRoot";
 // Straight from playbackRate, not through media.ts's re-export: media.ts
 // imports mediaVolumeEnvelope, which needs this resolver, and the round trip
 // would be an import cycle.
@@ -121,6 +122,15 @@ export function createRuntimeStartTimeResolver(params: {
       : null;
   };
 
+  const resolveSceneDuration = (element: Element): number | null =>
+    positive(
+      parseStrictFiniteTimingNumber(
+        element
+          .querySelector(`:scope > [${SCENE_DURATION_ATTR}]`)
+          ?.getAttribute(SCENE_DURATION_ATTR),
+      ),
+    );
+
   const resolveDurationForElement = (element: Element): number | null => {
     const cached = durationCache.get(element);
     if (cached !== undefined) return cached;
@@ -132,6 +142,7 @@ export function createRuntimeStartTimeResolver(params: {
           : null,
       ) ??
       positive(resolveTimedImageDurationSeconds(element)) ??
+      resolveSceneDuration(element) ??
       resolveRegisteredTimelineDuration(element);
     durationCache.set(element, resolved);
     return resolved;
