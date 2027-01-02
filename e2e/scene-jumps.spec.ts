@@ -199,6 +199,35 @@ test("a fade starts from the written opacity in the opening scene and in one the
   }
 });
 
+test("a canvas ready after the playhead stops is drawn at the playhead, in its scene's time", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Late canvas", width: 640, height: 360, duration: 5 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "canvas.html"),
+    `<template><div data-composition-id="canvas" data-width="640" data-height="360" data-duration="4"><b>setting up</b><script>window.addEventListener("textures-loaded", () => window.addEventListener("hf-seek", (event) => { document.querySelector("b").textContent = event.detail.time.toFixed(2); }));</script></div></template>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}</style><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="5"><div id="clip" class="clip" data-composition-id="canvas" data-composition-src="canvas.html" data-start="1" data-duration="4" data-width="640" data-height="360" data-track-index="0"></div></main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const label = page.frameLocator("iframe[data-live]").locator("#clip b");
+  await seekFrame(page, 75);
+  await expect(label).toHaveText("setting up");
+  await label.evaluate(() =>
+    window.dispatchEvent(new Event("textures-loaded")),
+  );
+  await expect(label).toHaveText("1.50");
+});
+
 test("overlapping moves put an element where playing does, whichever way the playhead jumps", async ({
   page,
   request,

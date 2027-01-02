@@ -1,5 +1,6 @@
 // Modified by Cutroom to hold CSS animations until the runtime seeks them, to lay out scenes
-// without a size before their scripts run, and to read the text of scenes still hidden.
+// without a size before their scripts run, to read the text of scenes still hidden, and to draw
+// canvases that set up late.
 import { refreshSvgSelectorAliases } from "../compiler/svgSelectorAliases";
 import { postPageStep, recordStartupFailure } from "./bridge";
 import {
@@ -10,6 +11,7 @@ import {
 import { installAuthoredOpacityCapture } from "./colorGrading";
 import { deferMediaUntilDue } from "./preloadMedia";
 import { holdCssAnimationsUntilFirstSeek } from "./adapters/css";
+import { installLateSeekListeners } from "./adapters/lateSeekListeners";
 import { readHiddenText } from "./hiddenText";
 import { hideTimedClipsUntilFirstPass, keepInlineHideRulesForOlderShaders } from "./timedClipHide";
 import { fitTextFontSize } from "../text/fitTextFontSize";
@@ -62,6 +64,7 @@ corsForSealedMedia();
 installPreviewKeyShield();
 installPausedVideoCallbacks();
 installFlatGsapTransforms();
+installLateSeekListeners();
 trackAcceleratedCanvases();
 readHiddenText();
 window.__hfHasFrameSources = hasFrameSources;

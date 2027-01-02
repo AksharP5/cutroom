@@ -1,3 +1,4 @@
+// Modified by Cutroom to repeat the last seek for a listener added after it.
 import { wallClearTimeout, wallSetTimeout } from "../wallClock";
 import { swallow } from "../diagnostics";
 
@@ -55,7 +56,9 @@ export interface HfSeekEventDetail {
   waitUntil: (promise: PromiseLike<unknown>) => void;
 }
 
-function dispatch(time: number): void {
+let _dispatching = false;
+
+function dispatch(time: number, only?: EventListenerOrEventListenerObject): void {
   const pending: PromiseLike<unknown>[] = [];
   let accepting = true;
   const detail: HfSeekEventDetail = {
@@ -70,12 +73,17 @@ function dispatch(time: number): void {
   const gpuWindow = window as Window & { __hfThreeTime?: number; __hfTypegpuTime?: number };
   gpuWindow.__hfThreeTime = time;
   gpuWindow.__hfTypegpuTime = time;
+  _dispatching = true;
   try {
-    window.dispatchEvent(new CustomEvent<HfSeekEventDetail>("hf-seek", { detail }));
+    const event = new CustomEvent<HfSeekEventDetail>("hf-seek", { detail });
+    if (!only) window.dispatchEvent(event);
+    else if (typeof only === "function") only.call(window, event);
+    else only.handleEvent(event);
   } catch (err) {
     swallow("runtime.adapters.seek-dispatch.site1", err);
   } finally {
     accepting = false;
+    _dispatching = false;
   }
   if (pending.length === 0) return;
   registerSeekCompletion(Promise.all(pending), "hf-seek");
@@ -107,6 +115,13 @@ export function registerSeekCompletion(
       _pendingFailure = { reason: result.reason };
     }
   });
+}
+
+export const isSendingSeek = () => _dispatching;
+
+/** Draws a listener added since the last seek at that seek's time. */
+export function replaySeekTo(listener: EventListenerOrEventListenerObject): void {
+  if (_lastDispatchedTime >= 0) dispatch(_lastDispatchedTime, listener);
 }
 
 export function dispatchSeekEvent(time: number): void {
