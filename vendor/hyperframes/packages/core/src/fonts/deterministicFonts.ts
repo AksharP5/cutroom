@@ -1,5 +1,5 @@
-// Modified by Cutroom to let a caller keep characters a page no longer holds, and to replace
-// fixed-width and serif system fonts with a bundled font of the same kind.
+// Modified by Cutroom to let a caller keep characters a page no longer holds, to replace fixed-width
+// and serif system fonts with a bundled font of the same kind, and to embed a font only a script names.
 /// <reference types="./postcss-tokenize" />
 
 import { createHash } from "node:crypto";
@@ -1058,6 +1058,22 @@ function googleFontsUrlFamilies(rawUrl: string): string[] {
     .flatMap((value) => value.split("|"))
     .map((entry) => (entry.split(":", 1)[0] ?? "").trim())
     .filter((family) => family.length > 0);
+}
+
+const GOOGLE_FONTS_URL = /https:\/\/fonts\.googleapis\.com\/[^"'\s)>]*/gi;
+
+/** Families a Google Fonts link loads and the page names outside its CSS, as a script or canvas does. */
+function requestFamiliesNamedByScripts(html: string, requested: Map<string, ResolvedFamily>): void {
+  const urls = html.match(GOOGLE_FONTS_URL);
+  if (!urls) return;
+  const page = html.replace(GOOGLE_FONTS_URL, "");
+  for (const family of urls.flatMap((url) => googleFontsUrlFamilies(url.replace(/&amp;/g, "&")))) {
+    const normalized = family.toLowerCase();
+    if (requested.has(normalized)) continue;
+    const name = family.replace(/[^\w\s]/g, "\\$&");
+    if (new RegExp(`["'\`\\s,:]${name}["'\`,;&\\\\]`, "i").test(page))
+      requested.set(normalized, { family, optional: true });
+  }
 }
 
 function importRuleUrl(params: string): string | null {
@@ -2713,6 +2729,7 @@ export async function injectDeterministicFontFaces(
   for (const family of options.projectFontFamilies ?? [])
     existingFaces.add(normalizeFamilyName(family));
   const requestedFamilies = extractRequestedFontFamilies(html, existingFaces);
+  requestFamiliesNamedByScripts(html, requestedFamilies);
   const pendingFamilies = new Map<string, ResolvedFamily>();
 
   for (const [normalizedFamily, requested] of requestedFamilies) {
