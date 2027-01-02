@@ -1,5 +1,7 @@
+// Modified by Cutroom so a canvas drawing random values draws the same ones at a time of the film.
 import { wallClearTimeout, wallSetTimeout } from "../wallClock";
 import { swallow } from "../diagnostics";
+import { seededRandom } from "../seededRandom";
 
 /**
  * Shared, deduplicated `"hf-seek"` CustomEvent dispatcher for GPU adapters.
@@ -70,6 +72,7 @@ function dispatch(time: number): void {
   const gpuWindow = window as Window & { __hfThreeTime?: number; __hfTypegpuTime?: number };
   gpuWindow.__hfThreeTime = time;
   gpuWindow.__hfTypegpuTime = time;
+  seededRandom()?.seed(Math.round(time * 1000));
   try {
     window.dispatchEvent(new CustomEvent<HfSeekEventDetail>("hf-seek", { detail }));
   } catch (err) {

@@ -683,6 +683,12 @@
       "import": "./src/compiler/pngColourTags.ts",
       "types": "./src/compiler/pngColourTags.ts"
     },
+    "./runtime/seeded-random": {
+      "bun": "./src/runtime/seededRandom.ts",
+      "node": "./dist/runtime/seededRandom.js",
+      "import": "./src/runtime/seededRandom.ts",
+      "types": "./src/runtime/seededRandom.ts"
+    },
     "./runtime/hit-test": {
       "bun": "./src/runtime/hitTest.ts",
       "node": "./dist/runtime/hitTest.js",
@@ -1397,6 +1403,11 @@
         "import": "./dist/compiler/pngColourTags.js",
         "types": "./dist/compiler/pngColourTags.d.ts",
         "default": "./dist/compiler/pngColourTags.js"
+      },
+      "./runtime/seeded-random": {
+        "import": "./dist/runtime/seededRandom.js",
+        "types": "./dist/runtime/seededRandom.d.ts",
+        "default": "./dist/runtime/seededRandom.js"
       },
       "./runtime/hit-test": {
         "import": "./dist/runtime/hitTest.js",

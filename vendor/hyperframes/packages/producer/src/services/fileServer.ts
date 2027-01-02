@@ -44,6 +44,7 @@ import { markForAnotherSite } from "@hyperframes/core/compiler/html-document";
 import { serviceWorkerScriptFetch } from "@hyperframes/core/studio-preview-mark";
 import { fpsToNumber, type Fps, terminalText } from "@hyperframes/core";
 import { isPrivateFileUnder, isStudioPrivatePath } from "@hyperframes/core/safe-path";
+import { SEEDED_RANDOM_SCRIPT } from "@hyperframes/core/runtime/seeded-random";
 import { stripSdrPngColourTags } from "@hyperframes/core/compiler/png-colour-tags";
 import { openRangeEnd } from "@hyperframes/studio-server/media-range";
 import { getVerifiedHyperframeRuntimeSource } from "./hyperframeRuntimeLoader.js";
@@ -227,10 +228,11 @@ export function parseRangeHeader(
 /**
  * Page-side virtual-time shim, installed before page scripts on every render path.
  * Holds Date.now, performance.now, rAF and later timers at the seek time, and seeds Math.random and
- * crypto.getRandomValues from it, so a re-render repeats. Draws at page load or inside a frame also match
- * across worker counts; a value resolved on a tween's first render depends on the frame a worker reaches first.
+ * crypto.getRandomValues, so a re-render repeats whatever the worker count. The runtime seeds each scene's
+ * script, each tween and each seek by what they are, so the viewer draws the same numbers.
  */
-const VIRTUAL_TIME_SHIM = String.raw`(function() {
+const VIRTUAL_TIME_SHIM = String.raw`${SEEDED_RANDOM_SCRIPT}
+(function() {
   if (window.__HF_VIRTUAL_TIME__) return;
 
   var virtualNowMs = 0;
@@ -248,27 +250,7 @@ const VIRTUAL_TIME_SHIM = String.raw`(function() {
     ? window.cancelAnimationFrame.bind(window)
     : null;
 
-  // Seeded Math.random / crypto.getRandomValues, keyed by virtual time.
-  // Mulberry32: single uint32 state, deterministic, fast.
-  var rngState = 0;
-  function mulberry32() {
-    rngState |= 0; rngState = (rngState + 0x6D2B79F5) | 0;
-    var t = rngState;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  }
-  function reseedRngFromTime(ms) {
-    var ms32 = Math.max(0, Math.floor(Number(ms) || 0)) | 0;
-    // Knuth's multiplicative hash + golden-ratio offset gives a well-
-    // distributed seed even for frame 0 (otherwise rngState=0 degenerates
-    // the PRNG's first few outputs).
-    rngState = (Math.imul(ms32, -1640531527) + 0x9E3779B9) | 0;
-  }
-  reseedRngFromTime(0);
-  try {
-    Math.random = function() { return mulberry32(); };
-  } catch (e) {}
+  var seededRandom = Math.random;
   if (window.crypto && typeof window.crypto.getRandomValues === "function") {
     try {
       var __seededGetRandomValues = function(arr) {
@@ -278,11 +260,11 @@ const VIRTUAL_TIME_SHIM = String.raw`(function() {
         var view = new DataView(arr.buffer, arr.byteOffset, byteLen);
         var i = 0;
         for (; i + 4 <= byteLen; i += 4) {
-          var word = ((mulberry32() * 4294967296) >>> 0);
+          var word = ((seededRandom() * 4294967296) >>> 0);
           view.setUint32(i, word, true);
         }
         for (; i < byteLen; i++) {
-          view.setUint8(i, (mulberry32() * 256) | 0);
+          view.setUint8(i, (seededRandom() * 256) | 0);
         }
         return arr;
       };
@@ -420,7 +402,7 @@ const VIRTUAL_TIME_SHIM = String.raw`(function() {
       // page starts there keep the schedule a one-worker render gives them.
       if (safeTimeMs > 0) seekToTime(0);
     }
-    reseedRngFromTime(safeTimeMs);
+    window.__hfRandom.seed(safeTimeMs);
     fireDueTimers(safeTimeMs);
     virtualNowMs = safeTimeMs;
     flushAnimationFrame();
