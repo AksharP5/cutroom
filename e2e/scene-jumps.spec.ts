@@ -362,3 +362,38 @@ test("staggered moves that overlap land where playing puts them, in a film that 
       .toBeCloseTo(300, 0);
   }
 });
+
+test("a jump draws from onUpdate what playing up to that frame would have drawn", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Drawn on update", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="4"><b class="clip" data-start="0" data-duration="4">?</b><i class="clip" data-start="0" data-duration="4">passed</i></main><script>
+      const moved = { frame: 0 };
+      window.__timelines = { main: gsap.timeline({ paused: true })
+        .to({}, { duration: 4, onUpdate() { document.querySelector("b").textContent = Math.round(moved.frame); } }, 0)
+        .to(moved, { frame: 120, duration: 4, ease: "none" }, 0)
+        .call(() => document.querySelector("i").append("!"), null, 59.5 / 30) };
+    </script></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const frame = page.frameLocator("iframe[data-live]");
+  // The drawing tween comes first, so at every frame it draws where the one before left off.
+  for (const [at, drawn, passed] of [
+    [60, "59", "passed!"],
+    [30, "29", "passed"],
+    [90, "89", "passed!"],
+  ] as const) {
+    await seekFrame(page, at);
+    await expect(frame.locator("b")).toHaveText(drawn);
+    await expect(frame.locator("i")).toHaveText(passed);
+  }
+});
