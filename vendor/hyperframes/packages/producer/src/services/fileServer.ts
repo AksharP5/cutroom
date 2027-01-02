@@ -272,7 +272,7 @@ const VIRTUAL_TIME_SHIM = String.raw`${SEEDED_RANDOM_SCRIPT}
     } catch (e) {}
   }
 
-  function flushAnimationFrame() {
+  function flushAnimationFrame(reportErrors) {
     if (!rafQueue.length) return;
     var current = rafQueue.slice();
     rafQueue.length = 0;
@@ -281,7 +281,9 @@ const VIRTUAL_TIME_SHIM = String.raw`${SEEDED_RANDOM_SCRIPT}
       if (entry.cancelled) continue;
       try {
         entry.callback(virtualNowMs);
-      } catch {}
+      } catch (err) {
+        if (reportErrors) originalSetTimeout(function() { throw err; }, 0);
+      }
     }
   }
 
@@ -417,6 +419,10 @@ const VIRTUAL_TIME_SHIM = String.raw`${SEEDED_RANDOM_SCRIPT}
     originalRequestAnimationFrame: originalRequestAnimationFrame,
     originalCancelAnimationFrame: originalCancelAnimationFrame,
     seekToTime: seekToTime,
+    // A scene may make its timeline in a frame callback, and no seek runs those until every timeline is there.
+    runWaitingFrames: function() {
+      if (!rendering) flushAnimationFrame(true);
+    },
     getTime: function() {
       return virtualNowMs;
     },

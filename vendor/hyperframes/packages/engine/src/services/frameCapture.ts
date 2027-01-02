@@ -1,6 +1,6 @@
 // Modified by Cutroom to let the render host prepare capture pages and frames, leave sounds
 // unfetched, have the pictures a scene draws ready before each seek, report a page whose process died, and not wait for held videos that share an id or for
-// scenes that no script animates.
+// scenes that no script animates, and run the frame callbacks a scene sets up in.
 // fallow-ignore-file complexity code-duplication
 /**
  * Frame Capture Service
@@ -2722,6 +2722,7 @@ export async function pollSubCompositionTimelines(
       );
       break;
     }
+    await page.evaluate(`window.__HF_VIRTUAL_TIME__?.runWaitingFrames?.()`);
     await new Promise((resolve) => setTimeout(resolve, nextPollDelay()));
   }
   if (lastAnswerOutlastedDeadline) ready = Boolean(await page.evaluate(expression));
