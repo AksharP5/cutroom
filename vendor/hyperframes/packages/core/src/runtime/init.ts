@@ -123,6 +123,7 @@ import {
 } from "./timedClipHide";
 import { markHiddenByDisplay } from "./clipReveal";
 import { paintHiddenCanvases } from "./hiddenCanvasPaint";
+import { redrawCanvasesOncePainted } from "./drawnCanvasSeek";
 import {
   capturePageIn,
   inPlayerFrame,
@@ -144,6 +145,7 @@ import {
   muteDiscreteCallbacks,
   redrawGsapTimelineAt,
   gsapTimelineOf,
+  LONGEST_STEP_OF_PLAYING,
   seekGsapTimeline,
   startOverlappingTweens,
   type GsapStructureKey,
@@ -6264,6 +6266,11 @@ export function initSandboxRuntimeModular(): void {
   };
   runtimeCleanupCallbacks.push(pausedPictures.clear);
 
+  const seekedTimelines = () =>
+    [state.capturedTimeline, ...Object.values(window.__timelines ?? {})].filter(
+      (timeline): timeline is RuntimeTimelineLike => !!timeline,
+    );
+
   const applySeek = (quantized: number, options?: { keepPlaying?: boolean }) => {
     webAudio.stopAll();
     clock.detachAudioSource();
@@ -6292,6 +6299,7 @@ export function initSandboxRuntimeModular(): void {
     colorGrading.holdSeekUntilDrawn();
     colorGrading.redraw();
     paintVfx(state.currentTime);
+    redrawCanvasesOncePainted(seekedTimelines());
     const blurred = paintCaptureMotionBlur(state.currentTime);
     if (blurred) registerSeekCompletion(blurred, "motion-blur");
     keepPictures();
@@ -6697,6 +6705,7 @@ export function initSandboxRuntimeModular(): void {
       webAudio.stopAll();
       clock.detachAudioSource();
       if (clock.isPlaying()) clock.pause();
+      const from = state.currentTime;
       clock.seek(seekTime);
       ranSincePlaced = false;
       state.currentTime = clock.now();
@@ -6713,6 +6722,8 @@ export function initSandboxRuntimeModular(): void {
       syncMediaForCurrentState();
       colorGrading.redraw({ skipVideos: isExportRenderDrivingFrames() });
       paintVfx(state.currentTime, { engineMode: true });
+      if (Math.abs(seekTime - from) > LONGEST_STEP_OF_PLAYING)
+        redrawCanvasesOncePainted(seekedTimelines());
       const blurred = paintCaptureMotionBlur(state.currentTime, { engineMode: true });
       if (blurred) registerSeekCompletion(blurred, "motion-blur");
       postState(true);

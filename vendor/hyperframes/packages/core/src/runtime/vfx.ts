@@ -1,3 +1,4 @@
+// Modified by Cutroom to share its wait for a canvas to paint its HTML.
 /**
  * VFX chain runtime — paints every `data-vfx-chain` host's WebGL2 canvas from
  * `(t, params)` after each seek.
@@ -15,7 +16,7 @@
  * prefix as a composition script error, which fails a render whose timeline wait times out.
  */
 
-import { wallClearTimeout, wallSetTimeout } from "./wallClock";
+import { wallClearTimeout, wallRequestAnimationFrame, wallSetTimeout } from "./wallClock";
 import {
   HF_VFX_ATTR,
   VfxChainError,
@@ -1206,7 +1207,7 @@ const CAPTURE_PAINT_TIMEOUT_MS = 2000;
  * as burning "on every frame" under BeginFrame control, which can only happen
  * if the timer fires — so this ceiling is what keeps the barrier live.
  */
-function awaitCanvasPaint(canvas: HTMLCanvasElement): Promise<"painted" | "timeout"> {
+export function awaitCanvasPaint(canvas: HTMLCanvasElement): Promise<"painted" | "timeout"> {
   return new Promise<"painted" | "timeout">((resolve) => {
     let settled = false;
     const finish = (outcome: "painted" | "timeout"): void => {
@@ -1230,7 +1231,7 @@ function awaitCanvasPaint(canvas: HTMLCanvasElement): Promise<"painted" | "timeo
       finish("painted");
       return;
     }
-    requestAnimationFrame(() => requestAnimationFrame(() => finish("painted")));
+    wallRequestAnimationFrame(() => wallRequestAnimationFrame(() => finish("painted")));
   });
 }
 

@@ -414,7 +414,7 @@ function landOn(
   return { from, tweens };
 }
 
-const LONGEST_STEP_OF_PLAYING = 0.1;
+export const LONGEST_STEP_OF_PLAYING = 0.1;
 
 /**
  * An `onUpdate` that draws what later tweens move sees them where the last frame left them: one frame ago while

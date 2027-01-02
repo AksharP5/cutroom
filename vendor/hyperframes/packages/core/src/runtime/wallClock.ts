@@ -1,4 +1,5 @@
-// During a render the page's setTimeout and setInterval run on film time and fire only at the next seek.
+// Modified by Cutroom to offer the browser's own animation frames too.
+// During a render the page's setTimeout, setInterval and requestAnimationFrame run on film time and fire only at the next seek.
 // The runtime's own waits and deadlines must not depend on that seek, so they use the browser's timers.
 type TimeoutId = ReturnType<typeof setTimeout>;
 type IntervalId = ReturnType<typeof setInterval>;
@@ -8,6 +9,7 @@ interface VirtualTimeTimers {
   originalClearTimeout?: typeof clearTimeout;
   originalSetInterval?: typeof setInterval;
   originalClearInterval?: typeof clearInterval;
+  originalRequestAnimationFrame?: typeof requestAnimationFrame;
 }
 
 const shim = (): VirtualTimeTimers | undefined =>
@@ -41,4 +43,8 @@ export function wallSetInterval(
 
 export function wallClearInterval(id: IntervalId | null | undefined): void {
   (shim()?.originalClearInterval ?? clearInterval)(id ?? undefined);
+}
+
+export function wallRequestAnimationFrame(callback: FrameRequestCallback): number {
+  return (shim()?.originalRequestAnimationFrame ?? requestAnimationFrame)(callback);
 }
