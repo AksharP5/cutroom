@@ -820,6 +820,49 @@ ${Object.keys(ends)
     await expect(film.locator(`#${name} .box`)).toHaveCSS("translate", end);
 });
 
+test("a scene's script that finds its scene from its own place leaves the next scene alone", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Script place", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  const script =
+    'const root=document.currentScript.parentElement;const tl=gsap.timeline({paused:true});tl.from(root.querySelectorAll(".button"),{opacity:0,duration:.5,ease:"none"},1);window.__timelines=window.__timelines||{};window.__timelines[root.dataset.compositionId]=tl;';
+  const names = ["one", "two"];
+  for (const name of names)
+    await writeFile(
+      join(project.path, `${name}.html`),
+      `<template id="${name}"><div data-composition-id="${name}" data-width="640" data-height="360" data-duration="2"><div class="button">${name}</div><script>${script}</script></div></template>`,
+    );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script><style>html,body{margin:0}</style></head><body>
+<main data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30" data-duration="4" style="position:relative;width:640px;height:360px">
+${names
+  .map(
+    (name, index) =>
+      `<div id="${name}" class="clip" data-composition-id="${name}" data-composition-src="${name}.html" data-start="${index * 2}" data-duration="2" data-track-index="0" data-width="640" data-height="360"></div>`,
+  )
+  .join("")}
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const film = page.frameLocator("iframe[data-live]");
+  for (const [name, frame] of [
+    ["one", 54],
+    ["two", 114],
+  ] as const) {
+    await seekFrame(page, frame);
+    await expect(film.locator(`#${name} .button`)).toHaveCSS("opacity", "1");
+  }
+});
+
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({
   page,
   request,

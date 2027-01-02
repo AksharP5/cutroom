@@ -2,7 +2,8 @@
 // so a scene never takes the timeline of the film or of another copy that shares its id, and so a
 // scene that fits itself to its clip is told how far into its own time it plays, and to keep the GSAP
 // defaults a scene sets to that scene, to keep a scene's `*` rules to that scene, and
-// to play each scene's own `@keyframes` when another scene uses the same name.
+// to play each scene's own `@keyframes` when another scene uses the same name, and to let a scene's
+// script find the scene through `document.currentScript`.
 import { fnv1a32 } from "../canary";
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
@@ -638,9 +639,33 @@ function buildScopedRuntimeInstallerExpression(): string {
     } catch {}
     return null;
   };
+  // A scene's scripts run at the end of the page. To the scene they sit last inside it, as written.
+  var __hfPlacedScripts = new WeakMap();
+  var __hfPlacedScript = function(script) {
+    var root = __hfFindRoot();
+    if (!script || !root || root.contains(script)) return script;
+    if (!__hfPlacedScripts.has(script)) __hfPlacedScripts.set(script, new Proxy(script, {
+      get: function(target, prop) {
+        if (prop === "parentElement" || prop === "parentNode") return root;
+        if (prop === "previousElementSibling") return root.lastElementChild;
+        if (prop === "nextElementSibling") return null;
+        if (prop === "closest") {
+          return function(selector) {
+            var normalized = __hfNormalizeSelector(selector);
+            return target.matches(normalized) ? target : root.closest(normalized);
+          };
+        }
+        var value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+      set: function(target, prop, value) { return Reflect.set(target, prop, value, target); },
+    }));
+    return __hfPlacedScripts.get(script);
+  };
   var __hfScopedDocument = typeof Proxy === "function"
     ? new Proxy(window.document, {
         get: function(target, prop) {
+          if (prop === "currentScript") return __hfPlacedScript(target.currentScript);
           if (prop === "querySelector") return __hfQueryOne;
           if (prop === "querySelectorAll") return __hfQueryAll;
           if (prop === "getElementById") return __hfGetElementById;
