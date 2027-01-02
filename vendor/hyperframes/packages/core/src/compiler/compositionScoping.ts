@@ -939,8 +939,28 @@ function buildScopedRuntimeInstallerExpression(): string {
       if (autoRemove && !animation.getChildren && animation.totalProgress() === 1) globalTimeline.remove(animation);
     });
   };
+  // A tween looks its ease up by name when it first plays; by then another scene may have taken the name.
+  var __hfKeepOwnEases = function(run) {
+    var globalTimeline = __hfBaseGsap && __hfBaseGsap.globalTimeline;
+    if (!globalTimeline) return run();
+    var before = new Set(globalTimeline.getChildren());
+    var names = new Set();
+    var registerEase = __hfBaseGsap.registerEase;
+    __hfBaseGsap.registerEase = function(name, ease) {
+      names.add(name);
+      return registerEase(name, ease);
+    };
+    run();
+    __hfBaseGsap.registerEase = registerEase;
+    if (!names.size) return;
+    globalTimeline.getChildren().forEach(function(animation) {
+      var ease = animation.vars.ease;
+      if (before.has(animation) || typeof ease !== "string" || !names.has(ease.split("(")[0])) return;
+      animation.vars.ease = __hfBaseGsap.parseEase(ease);
+    });
+  };
   __hfFindRoot();
-  __hfRecordAnimations(__hfRun);
+  __hfRecordAnimations(function() { __hfKeepOwnEases(__hfRun); });
 }`;
 }
 

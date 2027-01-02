@@ -587,6 +587,43 @@ test("a duplicated timeline, and a scene opened on its own, play a scene's own m
   }
 });
 
+test("scenes that register an ease under the same name each move with their own", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Same ease", width: 640, height: 360, duration: 2 },
+      })
+    ).json(),
+  );
+  const holds = { one: 0.25, two: 0.75 };
+  for (const [name, hold] of Object.entries(holds))
+    await writeFile(
+      join(project.path, `${name}.html`),
+      `<template id="${name}"><div data-composition-id="${name}" data-width="640" data-height="180" data-duration="2"><div class="box">${name}</div><script>gsap.registerEase("hop", (p) => (p < 1 ? ${hold} : 1)); window.__timelines = window.__timelines || {}; window.__timelines["${name}"] = gsap.timeline({ paused: true }).to(".box", { width: 400, startAt: { width: 0 }, duration: 1, ease: "hop" }, 0.5);</script></div></template>`,
+    );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0}</style><script src="assets/vendor/gsap.min.js"></script></head><body>
+<main data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30" data-duration="2" style="position:relative;width:640px;height:360px">
+${Object.keys(holds)
+  .map(
+    (name, track) =>
+      `<div id="${name}" class="clip" data-composition-id="${name}" data-composition-src="${name}.html" data-start="0" data-duration="2" data-track-index="${track}" data-width="640" data-height="180"></div>`,
+  )
+  .join("")}
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await seekFrame(page, 30);
+  const film = page.frameLocator("iframe[data-live]");
+  await expect(film.locator("#one .box")).toHaveCSS("width", "100px");
+  await expect(film.locator("#two .box")).toHaveCSS("width", "300px");
+});
+
 test("a slow scene leaves its neighbours usable and scrolling loads later lengths", async ({
   page,
   request,
