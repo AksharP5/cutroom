@@ -1036,6 +1036,7 @@ option {
 }
 /* A Library item draws at the project's size and scales to the stage; its box takes the drag. */
 .library-source > iframe {
+  color-scheme: light;
   position: absolute;
   inset: 0 auto auto 0;
   border: 0;
