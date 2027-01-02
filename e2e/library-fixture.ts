@@ -146,7 +146,7 @@ export async function seedLibrary() {
   await write(
     "catalog.json",
     JSON.stringify({
-      version: 3,
+      version: 4,
       savedAt: new Date().toISOString(),
       complete: true,
       items,

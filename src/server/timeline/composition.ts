@@ -3278,6 +3278,15 @@ export function sceneInstanceSource(parsed: ParsedComposition, clipId: string) {
 
 const VARIABLES_ATTRIBUTE = "data-composition-variables";
 
+/** The seconds a scene's rendered root says it runs, or undefined when it names none. */
+export function declaredSceneSeconds(html: string, scope: CompositionScope) {
+  const root = scopeElements(parseElements(html).roots, scope).find(
+    (element) => element.attrs["data-composition-id"] !== undefined,
+  );
+  const seconds = Number(root?.attrs["data-duration"]);
+  return seconds > 0 ? seconds : undefined;
+}
+
 /** Live declarations and their source owners, in the order HyperFrames reads them. */
 export function sourceVariables(html: string, scope: CompositionScope) {
   const { roots, nodes } = parseElements(html);
