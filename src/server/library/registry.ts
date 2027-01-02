@@ -14,6 +14,7 @@ import {
   compositionScope,
   declaredSceneSeconds,
 } from "../timeline/composition";
+import { npmFileHash, npmFileUrl } from "./npmFiles";
 import { onlineReferences } from "./scripts";
 import drawnFrames from "./posters/frames.json" with { type: "json" };
 
@@ -202,7 +203,7 @@ const CachedItemSchema = RegistryItemSchema.extend({
 type CachedItem = z.infer<typeof CachedItemSchema>;
 
 const CatalogCacheSchema = z.object({
-  version: z.literal(4),
+  version: z.literal(5),
   savedAt: z.string(),
   /** Every manifest entry was read, so the pinned list never needs the network again. */
   complete: z.boolean(),
@@ -292,9 +293,10 @@ const sha256 = (bytes: Uint8Array) =>
 
 /**
  * The registry over HTTPS at one tag, cached in Cutroom's data folder. Only two prefixes are
- * reachable: the registry folder at that tag, and HyperFrames' asset folder on its CDN. Redirects
- * are refused, every body is size-capped, and every manifest is validated before it is used or
- * cached. `fetchImpl` is the only way out to the network, so tests stand in for the registry.
+ * reachable: the registry folder at that tag, and HyperFrames' asset folder on its CDN; and, one
+ * by one, the npm files pinned by hash. Redirects are refused, every body is size-capped, and
+ * every manifest is validated before it is used or cached. `fetchImpl` is the only way out to the
+ * network, so tests stand in for the registry.
  */
 export function createLibrary({
   dataDir,
@@ -334,6 +336,9 @@ export function createLibrary({
         422,
         `The HyperFrames library refers to a file outside it: ${url.origin}.`,
       );
+    return download(url, limit);
+  }
+  async function download(url: URL, limit: number) {
     const stalled = new AbortController();
     const timer = setTimeout(
       () => stalled.abort(new Error("The connection timed out.")),
@@ -382,6 +387,30 @@ export function createLibrary({
       throw unreachable(`${href} is not JSON.`);
     }
   };
+
+  const npmDownloads = new Map<string, Promise<Uint8Array>>();
+  /** A pinned npm file's bytes, downloaded once and refused unless they are the ones pinned. */
+  function npmFileBytes(path: string) {
+    let pending = npmDownloads.get(path);
+    if (pending) return pending;
+    pending = (async () => {
+      const cachePath = join(root, "npm", path);
+      const wanted = npmFileHash(path);
+      if (!wanted) throw new Error(`${path} is not a pinned npm file.`);
+      const cached = await readFile(cachePath).catch(() => null);
+      if (cached && sha256(cached) === wanted) return cached;
+      const { bytes } = await download(new URL(npmFileUrl(path)), FILE_BYTES);
+      if (sha256(bytes) !== wanted)
+        throw new HttpError(
+          502,
+          `${npmFileUrl(path)} is not the file Cutroom checked, so it was not used.`,
+        );
+      await atomicWrite(cachePath, bytes);
+      return bytes;
+    })().finally(() => npmDownloads.delete(path));
+    npmDownloads.set(path, pending);
+    return pending;
+  }
 
   const itemUrl = (item: Pick<RegistryItem, "name" | "type">, path: string) =>
     new URL(
@@ -486,7 +515,7 @@ export function createLibrary({
     const order = new Map(wanted.map((entry, index) => [entry.name, index]));
     items.sort((a, b) => order.get(a.name)! - order.get(b.name)!);
     const saved = {
-      version: 4 as const,
+      version: 5 as const,
       savedAt: new Date().toISOString(),
       complete,
       items,
@@ -684,6 +713,7 @@ export function createLibrary({
     item,
     files,
     cachedFiles,
+    npmFileBytes,
     poster,
     describe,
     /** Where an item's cached files live, for preview and copying. */

@@ -53,6 +53,7 @@ interface PosterWindow {
   __renderReady?: boolean;
   __hfStartupError?: string;
   __player?: { renderSeek(time: number): void };
+  __hfWaitForSeekCompletion?: () => Promise<void>;
 }
 
 const { values } = parseArgs({ options: { only: { type: "string" } } });
@@ -163,6 +164,7 @@ async function drawItem(
         if (media instanceof HTMLMediaElement) media.muted = true;
       });
       preview.__player?.renderSeek(time);
+      await preview.__hfWaitForSeekCompletion?.();
       await document.fonts.ready;
       await new Promise((painted) =>
         requestAnimationFrame(() => requestAnimationFrame(painted)),

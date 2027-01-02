@@ -28,6 +28,7 @@ import {
 } from "../timeline/composition";
 import { NEEDS_MARKUP, REGISTRY_LICENSE, sceneFile } from "./registry";
 import type { Library, RegistryItem } from "./registry";
+import { npmFileHash, npmModule } from "./npmFiles";
 import { PROJECT_VENDOR, gsapDist, withProjectScripts } from "./scripts";
 import { bindSceneWords } from "./textFields";
 
@@ -91,6 +92,12 @@ export function componentHost(
   path: string,
 ) {
   const recipe = integrationRecipe(snippet).replaceAll("</", "<\\/");
+  // Modules run after the page's other scripts, in order, so a recipe that uses what one made is one too.
+  const afterModules = /<script\b[^>]*\btype\s*=\s*["']module["']/i.test(
+    snippet,
+  )
+    ? ' type="module"'
+    : "";
   const declarations = item.variables.length
     ? ` data-composition-variables='${attribute(JSON.stringify(item.variables))}'`
     : "";
@@ -118,7 +125,7 @@ ${recipeScripts(recipe)
         }
       </style>
 ${snippet}
-      <script>
+      <script${afterModules}>
         (function () {
           var tl = gsap.timeline({ paused: true });
           var startTime = 0;
@@ -141,9 +148,9 @@ const numbered = (path: string, copy: number) =>
   copy === 1 ? path : path.replace(/(\.[^./]+)?$/, `-${copy}$1`);
 
 /**
- * An item's files as they land in a project, its scene first: GSAP and its plugins pointed at the
- * project's own copies (which join the list), and a fragment component replaced by its host.
- * `size` is the timeline's, which a host is drawn at.
+ * An item's files as they land in a project, its scene first: GSAP, its plugins and the pinned npm
+ * files pointed at the project's own copies (which join the list), and a fragment component
+ * replaced by its host. `size` is the timeline's, which a host is drawn at.
  */
 export async function itemProjectFiles(
   library: Library,
@@ -198,11 +205,20 @@ export async function itemProjectFiles(
       bytes: componentHost(item, local(snippet, host), size, host),
     });
   }
-  for (const file of vendored)
-    files.push({
-      path: `${PROJECT_VENDOR}/${file}`,
-      bytes: await readFile(join(gsapDist, file)),
-    });
+  // A set yields what is added while it is read, so a module's own imports follow it.
+  for (const file of vendored) {
+    let bytes: Uint8Array | string;
+    if (!npmFileHash(file)) bytes = await readFile(join(gsapDist, file));
+    else {
+      bytes = await library.npmFileBytes(file);
+      if (file.endsWith(".js")) {
+        const module = npmModule(file, text.decode(bytes));
+        bytes = module.code;
+        for (const needed of module.imports) vendored.add(needed);
+      }
+    }
+    files.push({ path: `${PROJECT_VENDOR}/${file}`, bytes });
+  }
   const scenePath = fragment ? host : scene.target;
   files.sort(
     (a, b) => Number(b.path === scenePath) - Number(a.path === scenePath),

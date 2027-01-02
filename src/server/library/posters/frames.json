@@ -98,6 +98,9 @@
       "at": 3.25,
       "poster": true
     },
+    "canopy-part-title": {
+      "at": 6.5
+    },
     "caption-camera-follow": {
       "at": 5.25,
       "poster": true
@@ -264,6 +267,9 @@
     "claude-exchange": {
       "at": 11.59
     },
+    "code-3d-extrude": {
+      "at": 4
+    },
     "code-diff": {
       "at": 3.25
     },
@@ -273,8 +279,14 @@
     "code-morph": {
       "at": 2.63
     },
+    "code-particle-assemble": {
+      "at": 2.67
+    },
     "code-scroll": {
       "at": 2.75
+    },
+    "code-shader-dissolve": {
+      "at": 2.33
     },
     "code-slice-hero": {
       "at": 4
@@ -400,6 +412,14 @@
     "editorial-flash-overlay": {
       "at": 2.5
     },
+    "exploded-stack": {
+      "at": 2.5,
+      "poster": true
+    },
+    "extruded-logo": {
+      "at": 2.92,
+      "poster": true
+    },
     "facet-morph": {
       "at": 3.33,
       "poster": true
@@ -424,9 +444,20 @@
     "freeze-frame-dressing": {
       "at": 2
     },
+    "gallery-tunnel": {
+      "at": 6.5,
+      "poster": true
+    },
     "gesture-tap": {
       "at": 1.5,
       "poster": true
+    },
+    "glass-hero": {
+      "at": 2.5,
+      "poster": true
+    },
+    "glass-shard-title": {
+      "at": 7.09
     },
     "glitch": {
       "at": 2
@@ -534,6 +565,9 @@
     "instagram-follow": {
       "at": 2.25
     },
+    "ios26-liquid-glass": {
+      "at": 5.63
+    },
     "iris-reveal": {
       "at": 1.75,
       "poster": true
@@ -556,6 +590,12 @@
       "at": 2.19,
       "poster": true
     },
+    "liquid-glass-notification": {
+      "at": 4
+    },
+    "liquid-glass-widgets": {
+      "at": 4
+    },
     "locked-nucleus-orbit": {
       "at": 1.67,
       "poster": true
@@ -573,6 +613,10 @@
     },
     "logo-wall": {
       "at": 2.5,
+      "poster": true
+    },
+    "lottie-character-walk": {
+      "at": 3.75,
       "poster": true
     },
     "lower-third-bild": {
@@ -625,6 +669,9 @@
     },
     "macos-notification": {
       "at": 2.5
+    },
+    "macos-tahoe-liquid-glass": {
+      "at": 5.63
     },
     "magnetic-cursor": {
       "at": 1.8,
@@ -825,6 +872,10 @@
       "at": 1.2,
       "poster": true
     },
+    "product-turntable": {
+      "at": 3,
+      "poster": true
+    },
     "pull-back-reveal": {
       "at": 2.25,
       "poster": true
@@ -936,6 +987,10 @@
     },
     "spain-map": {
       "at": 6
+    },
+    "spiral-galaxy": {
+      "at": 3.75,
+      "poster": true
     },
     "split-flap-board": {
       "at": 1.75,
@@ -1049,6 +1104,9 @@
       "at": 4,
       "poster": true
     },
+    "three-orbiting-cards": {
+      "at": 1.88
+    },
     "ticker-takeover": {
       "at": 1.88,
       "poster": true
@@ -1160,6 +1218,10 @@
       "at": 0.87,
       "poster": true
     },
+    "variable-font-flex": {
+      "at": 1.75,
+      "poster": true
+    },
     "vector-editor-rig": {
       "at": 2.25,
       "poster": true
@@ -1172,8 +1234,23 @@
       "at": 4.58,
       "poster": true
     },
+    "vfx-iphone-device": {
+      "at": 10
+    },
+    "vfx-liquid-background": {
+      "at": 5.5
+    },
+    "vfx-liquid-glass": {
+      "at": 10
+    },
     "vfx-magnetic": {
       "at": 8.75
+    },
+    "vfx-portal": {
+      "at": 3.33
+    },
+    "vfx-shatter": {
+      "at": 4
     },
     "vfx-text-cursor": {
       "at": 2.67
@@ -1203,6 +1280,9 @@
     "whiteboard-ink": {
       "at": 2.5,
       "poster": true
+    },
+    "wireframe-portal-title": {
+      "at": 2.67
     },
     "wordmark-tiles": {
       "at": 3.25,

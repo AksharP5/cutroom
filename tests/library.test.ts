@@ -21,6 +21,8 @@ import {
   LibraryFramesSchema,
   createLibrary,
 } from "../src/server/library/registry";
+import { npmModule } from "../src/server/library/npmFiles";
+import { withProjectScripts } from "../src/server/library/scripts";
 import { createMcpServer } from "../src/server/mcp/server";
 import { createLibraryRoutes } from "../src/server/library/routes";
 import { createTimelineRoutes } from "../src/server/timeline/routes";
@@ -86,6 +88,8 @@ test("the list keeps valid blocks and components, says which can't be added, and
       "future-chart",
       "elsewhere",
       "globe",
+      "pinned",
+      "swapped",
       "eased",
       "redirected",
       "oversize",
@@ -110,9 +114,10 @@ test("the list keeps valid blocks and components, says which can't be added, and
       hidden: true,
     });
     expect(byName.get("future-chart")?.disabled).toBe("Needs HyperFrames 0.11");
-    // three.js from a CDN cannot load in preview or export; GSAP and its plugins can, locally,
-    // and so can Google Fonts.
+    // three.js from a CDN cannot load in preview or export, unless it is a release Cutroom pins;
+    // GSAP and its plugins can, locally, and so can Google Fonts.
     expect(byName.get("globe")?.disabled).toBe("Needs online scripts");
+    expect(byName.get("pinned")?.disabled).toBeUndefined();
     expect(byName.get("eased")?.disabled).toBeUndefined();
     // HyperFrames tags its demos as transitions too; only one checked over a cut stays one.
     expect(byName.get("eased")?.category).toBe("demos");
@@ -141,7 +146,7 @@ test("the list keeps valid blocks and components, says which can't be added, and
     const again = LibraryCatalogSchema.parse(
       await (await restarted.request("/library")).json(),
     );
-    expect(again.items).toHaveLength(13);
+    expect(again.items).toHaveLength(15);
     expect(again.offline).toBe(false);
     expect(registry.state.requests.length).toBe(requests);
   } finally {
@@ -571,7 +576,7 @@ test("refused items leave the project untouched", async () => {
     });
     expect(outside.status).toBe(422);
     expect(outside.body).toMatchObject({
-      error: expect.stringContaining("https://example.com"),
+      error: expect.stringContaining("https://cdn.jsdelivr.net"),
     });
     const deprecated = await call(`/projects/${project.id}/library`, "POST", {
       name: "old-title",
@@ -694,6 +699,84 @@ test("item files and posters refuse redirects and bodies past their caps", async
   } finally {
     await fixture.close();
   }
+});
+
+test("a script an item loads from npm goes into the project once its bytes match the pinned ones", async () => {
+  const { fixture, project, ok, call, read } = await libraryFixture();
+  try {
+    const swapped = await call(`/projects/${project.id}/library`, "POST", {
+      name: "swapped",
+      track: 0,
+      at: 0,
+    });
+    expect(swapped.status).toBe(502);
+    expect(existsSync(join(project.path, "compositions"))).toBe(false);
+
+    await ok(`/projects/${project.id}/library`, "POST", {
+      name: "pinned",
+      track: 0,
+      at: 0,
+    });
+    expect(await read("compositions/pinned.html")).toContain(
+      `<script src="../assets/vendor/three%400.147.0/examples/js/shaders/CopyShader.js"></script>`,
+    );
+    expect(
+      await read(
+        "assets/vendor/three@0.147.0/examples/js/shaders/CopyShader.js",
+      ),
+    ).toContain("THREE.CopyShader = CopyShader;");
+
+    const copied = "three@0.147.0/examples/js/shaders/CopyShader.js";
+    await writeFile(
+      join(fixture.directory, "data/library", REF, "npm", copied),
+      "tampered",
+    );
+    await rm(join(project.path, "assets/vendor", copied));
+    await ok(`/projects/${project.id}/library`, "POST", {
+      name: "pinned",
+      track: 0,
+      at: 200,
+    });
+    expect(await read(`assets/vendor/${copied}`)).toContain(
+      "THREE.CopyShader = CopyShader;",
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("modules load from the project, with the import map and the package's own names resolved", () => {
+  const { html, vendored } = withProjectScripts(
+    `<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">import * as THREE from "three"; import { RenderPass } from "three/addons/postprocessing/RenderPass.js"; import other from "https://example.com/other.js";</script>
+<script>import("https://cdn.jsdelivr.net/npm/three@0.184.0/+esm");</script>`,
+    "compositions/components/scene.html",
+  );
+  expect(html.trim())
+    .toBe(`<script type="module">import * as THREE from "./assets/vendor/three%400.170.0/build/three.module.js"; import { RenderPass } from "./assets/vendor/three%400.170.0/examples/jsm/postprocessing/RenderPass.js"; import other from "https://example.com/other.js";</script>
+<script>import("./assets/vendor/three%400.184.0/build/three.module.js");</script>`);
+  expect([...vendored]).toEqual([
+    "three@0.170.0/build/three.module.js",
+    "three@0.170.0/examples/jsm/postprocessing/RenderPass.js",
+    "three@0.184.0/build/three.module.js",
+  ]);
+
+  // An item's own files can use its map's names, so a map to them stays as written.
+  const own = `<script type="importmap">{"imports":{"three":"./assets/three.module.min.js"}}</script><script type="module">import * as THREE from "three";</script>`;
+  expect(withProjectScripts(own, "compositions/scene.html").html).toBe(own);
+
+  expect(
+    npmModule(
+      "three@0.170.0/examples/jsm/postprocessing/RenderPass.js",
+      `import {\n\tColor\n} from 'three';\nimport { Pass } from './Pass.js';\n// from 'three'\n`,
+    ),
+  ).toEqual({
+    code: `import {\n\tColor\n} from '../../../build/three.module.js';\nimport { Pass } from './Pass.js';\n// from 'three'\n`,
+    imports: [
+      "three@0.170.0/build/three.module.js",
+      "three@0.170.0/examples/jsm/postprocessing/Pass.js",
+    ],
+  });
 });
 
 test("a damaged or tampered cache counts as not downloaded", async () => {

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 /**
  * A small HyperFrames registry served through an injected fetch, so library tests never reach
  * the network. Each file is what the real registry serves, cut down.
@@ -283,7 +285,8 @@ const items: Record<string, unknown> = {
       },
       {
         path: "bar.png",
-        url: "https://example.com/bar.png",
+        // Pinned by hash for a scene's own script, which a manifest's file is not checked against.
+        url: "https://cdn.jsdelivr.net/fontsource/fonts/inter@latest/latin-500-normal.woff2",
         target: "assets/elsewhere.png",
         type: "hyperframes:asset",
       },
@@ -301,6 +304,38 @@ const items: Record<string, unknown> = {
       {
         path: "globe.html",
         target: "compositions/globe.html",
+        type: "hyperframes:composition",
+      },
+    ],
+  },
+  "blocks/pinned": {
+    name: "pinned",
+    type: "hyperframes:block",
+    title: "pinned",
+    description: "A fixture block",
+    tags: [],
+    dimensions: { width: 1920, height: 1080 },
+    duration: 3,
+    files: [
+      {
+        path: "pinned.html",
+        target: "compositions/pinned.html",
+        type: "hyperframes:composition",
+      },
+    ],
+  },
+  "blocks/swapped": {
+    name: "swapped",
+    type: "hyperframes:block",
+    title: "swapped",
+    description: "A fixture block",
+    tags: [],
+    dimensions: { width: 1920, height: 1080 },
+    duration: 3,
+    files: [
+      {
+        path: "swapped.html",
+        target: "compositions/swapped.html",
         type: "hyperframes:composition",
       },
     ],
@@ -368,6 +403,8 @@ const items: Record<string, unknown> = {
   },
 };
 
+const THREE = "https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/";
+
 const page = (id: string, body = "") =>
   `<!doctype html><html><body><div id="root" data-composition-id="${id}" data-duration="3" data-width="1920" data-height="1080">${body}</div></body></html>`;
 
@@ -388,6 +425,19 @@ const files: Record<string, string> = {
     "globe",
     '<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>',
   ),
+  [`${BASE}blocks/pinned/pinned.html`]: page(
+    "pinned",
+    `<script src="${THREE}shaders/CopyShader.js"></script>`,
+  ),
+  [`${THREE}shaders/CopyShader.js`]: readFileSync(
+    new URL("fixtures/three-copy-shader.txt", import.meta.url),
+    "utf8",
+  ),
+  [`${BASE}blocks/swapped/swapped.html`]: page(
+    "swapped",
+    `<script src="${THREE}postprocessing/RenderPass.js"></script>`,
+  ),
+  [`${THREE}postprocessing/RenderPass.js`]: "other bytes",
   [`${BASE}blocks/eased/eased.html`]: page(
     "eased",
     '<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/CustomEase.min.js"></script><link rel="preconnect" href="https://fonts.gstatic.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&amp;display=block">',
