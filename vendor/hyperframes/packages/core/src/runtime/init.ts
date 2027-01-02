@@ -122,6 +122,7 @@ import {
   skipsHiddenImages,
 } from "./timedClipHide";
 import { markHiddenByDisplay } from "./clipReveal";
+import { paintHiddenCanvases } from "./hiddenCanvasPaint";
 import {
   capturePageIn,
   inPlayerFrame,
@@ -823,6 +824,7 @@ export function initSandboxRuntimeModular(): void {
     if (window.__hfRuntimeGifs === listRuntimeGifs) delete window.__hfRuntimeGifs;
   });
   runtimeCleanupCallbacks.push(followMovingImages());
+  runtimeCleanupCallbacks.push(paintHiddenCanvases());
   // `_auto` is a Studio-internal keyframe marker (an auto-tracked endpoint the
   // parser reads back), NOT an animatable property. Register it as a no-op GSAP
   // plugin so GSAP doesn't log "Invalid property _auto" on every tween build —
