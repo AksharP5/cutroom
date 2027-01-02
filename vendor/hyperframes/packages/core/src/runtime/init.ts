@@ -5485,6 +5485,8 @@ export function initSandboxRuntimeModular(): void {
   const runSceneScripts = async (hosts: Element[], scripts: Element[]) => {
     const putHidesBack = layOutHiddenHosts(hosts);
     try {
+      // A script can measure its scene, and one without a size fills the film only once laid out.
+      applyClipLayout();
       await runSceneScriptsLaidOut(hosts, scripts);
     } finally {
       putHidesBack();
