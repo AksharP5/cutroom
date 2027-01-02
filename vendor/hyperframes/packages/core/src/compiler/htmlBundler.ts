@@ -1417,6 +1417,13 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
     paths: new Set(),
     inlineFile: (src, js) => inlinedScriptFile(js, () => keepsCompPinned(src), budget),
   };
+  // A second copy of the page's GSAP would replace it, losing the plugins and timelines scenes made with the first.
+  for (const el of document.querySelectorAll("script[src]")) {
+    const src = el.getAttribute("src") ?? "";
+    if (!isRelativeUrl(src) || !isJavaScriptType(el) || el.hasAttribute("nomodule")) continue;
+    const path = resolveEntryUrl(src);
+    if (path && isLibraryCopy(readScriptOnce(path) ?? "")) seenCompScripts.paths.add(path);
+  }
   const scriptFile = (src: string) => (isRelativeUrl(src) && resolveEntryUrl(src)) || src;
   const scenesByFile = new Map<string, Set<string | undefined>>();
   for (const item of subCompResult.scriptItems)
