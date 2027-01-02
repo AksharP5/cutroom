@@ -991,6 +991,68 @@ test("lines break at sentences and pauses, into the fewest even lines, at a clau
   ]);
 });
 
+test("Arabic captions read right to left, and Chinese ones have no spaces but those a subtitle file has", async () => {
+  const { fixture, project, json } = await captionsFixture();
+  const captioned = async (path: string, body: unknown) => {
+    const { id } = z
+      .object({ id: z.string() })
+      .parse(await json(path, "POST", body));
+    const { cues, file } = CaptionsViewSchema.parse(
+      await json("/captions", "POST", { action: "generate", transcriptId: id }),
+    );
+    const html = await readFile(join(project.path, file), "utf8");
+    return { file, html, text: cues.map((cue) => cue.text) };
+  };
+  const spoken = (text: string) => ({
+    mediaPath: "talk.mp4",
+    replace: true,
+    words: text.split(" ").map((word, at) => ({
+      id: `w${at}`,
+      text: word,
+      start: at / 2,
+      end: at / 2 + 0.4,
+    })),
+  });
+  const subtitles = {
+    mediaPath: "talk.mp4",
+    format: "srt",
+    text: "1\n00:00:00,000 --> 00:00:03,000\n你好 世界\n",
+  };
+  try {
+    const fromFile = await captioned("/transcripts/subtitles", subtitles);
+    expect(fromFile.text).toEqual(["你好 世界"]);
+
+    const chinese = await captioned(
+      "/transcripts/import",
+      spoken("今 天 用 Cutroom 剪 辑 。 很 好 ！"),
+    );
+    expect(chinese.text).toEqual(["今天用 Cutroom 剪辑。", "很好！"]);
+    expect(lines(chinese.html).map(({ text }) => text)).toEqual(chinese.text);
+    // Captions from before 2027 had a space between all words. They are not hand edits.
+    await writeFile(
+      join(project.path, chinese.file),
+      chinese.html
+        .replaceAll(/;padding:[\d.em ]+"/g, '"')
+        .replaceAll("</span><span", "</span> <span"),
+    );
+    const { captions } = z
+      .object({ captions: z.array(CaptionsViewSchema) })
+      .parse(await json("/captions"));
+    expect(captions.map(({ handEdits }) => handEdits)).toEqual([[]]);
+
+    const arabic = await captioned(
+      "/transcripts/import",
+      spoken("مرحبا بالعالم اليوم"),
+    );
+    expect(arabic.text).toEqual(["مرحبا بالعالم اليوم"]);
+    expect(arabic.html).toContain('dir="auto"');
+    const english = await captioned("/transcripts/import", spoken("Hello you"));
+    expect(english.html).not.toContain("dir=");
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("imported subtitles keep their cues as caption lines, timed as written, in and out of Cutroom", async () => {
   const { fixture, project, json } = await captionsFixture();
   try {

@@ -7,7 +7,7 @@ export const plain = (text: string) =>
 
 /** The longest passage a speaker is taken to have started again. */
 const REPEAT_WORDS = 8;
-export const SENTENCE_END = /[.!?…。！？]["'”’)\]]*$/;
+export const SENTENCE_END = /[.!?…。！？؟۔।]["'”’)\]」』）]*$/;
 
 /**
  * Words said twice in a row, such as "on the, on the", in words listed as they play. Each match is

@@ -24,6 +24,7 @@ import { TranscriptImportSchema } from "../../shared/project";
 import type { Project, Transcript } from "../../shared/project";
 import { AGENT_HEADER } from "../../shared/review";
 import { sourceUrl } from "../../shared/media";
+import { joinWords } from "../../shared/joinWords";
 import { toSeconds } from "../../shared/timeline/apply";
 import { projectMutationGuard } from "../projects/authorization";
 import { projectWritePath } from "../projects/path";
@@ -618,7 +619,7 @@ export function createCaptionRoutes(
           lines: placed.captions.groups.map((group) => ({
             start: group.start,
             end: group.end,
-            text: group.words.map((word) => word.text).join(" "),
+            text: joinWords(group.words),
           })),
         });
     return c.json({ files: [...files.values()] } satisfies CaptionsFiles);

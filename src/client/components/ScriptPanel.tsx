@@ -117,6 +117,7 @@ import { ValueCell } from "../edit/inspector/ValueField";
 import { useFps, useWorkspace } from "../workspace";
 import { scriptSearch, timesSaid } from "./scriptFind";
 import { findRepeats } from "../../shared/repeats";
+import { joinWords } from "../../shared/joinWords";
 
 function readJob(projectId: string) {
   try {
@@ -329,7 +330,7 @@ const TranscriptLine = memo(function TranscriptLine({
       ) : (
         <span className="script-time" data-time={time} />
       )}
-      <p>
+      <p dir="auto">
         {line.words.length ? (
           wordRuns(line.words).map((run, at) => {
             const words = hidden.size ? run.filter(shown) : run;
@@ -1055,7 +1056,7 @@ export const ScriptPanel = memo(function ScriptPanel({
     return {
       kind: "text" as const,
       wordIds: runs.map((run) => run.map(({ id }) => id)),
-      text: bareWord(captionText(times[0]!.map(({ text }) => text).join(" "))),
+      text: bareWord(captionText(joinWords(times[0]!))),
     };
   }, [active, activeCaptions, selectedWords, sourceOrder]);
   // The last gesture on a word is what the reader sees, even before the first save lands.
@@ -2055,7 +2056,7 @@ export const ScriptPanel = memo(function ScriptPanel({
           ? `cut at ${timecode(time)}`
           : timecode(time);
     onAsk(
-      `About this passage in ${active.sourceFile} (${position}), starting at ${timecode(first.start)} in ${active.mediaPath}:\n\n"${selectedWords.map((word) => word.text).join(" ")}"\n\n`,
+      `About this passage in ${active.sourceFile} (${position}), starting at ${timecode(first.start)} in ${active.mediaPath}:\n\n"${joinWords(selectedWords)}"\n\n`,
     );
   }
 
@@ -2821,7 +2822,7 @@ export const ScriptPanel = memo(function ScriptPanel({
                     const at = sourceOrder.get(first.id)!;
                     const words = run.length === 1 ? active.words : undefined;
                     return {
-                      label: run.map((word) => word.text).join(" "),
+                      label: joinWords(run),
                       passage: {
                         timecode: timecode(first.start),
                         before: words?.[at - 1]?.text,

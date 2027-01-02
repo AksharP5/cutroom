@@ -24,6 +24,7 @@ import type {
   SubtitleFormat,
 } from "../../shared/captions";
 import type { TranscriptView } from "../../shared/project";
+import { joinWords } from "../../shared/joinWords";
 import { frameTime } from "../../shared/timeline/time";
 import { useTransport } from "../edit/transport";
 import { previewCaption } from "../edit/preview";
@@ -448,7 +449,7 @@ function CaptionLines({
   };
   return (
     <div className="caption-lines">
-      <div className="caption-line">
+      <div className="caption-line" dir="auto">
         {selected.placed.map(({ word, at }, index) => {
           const text = edits[word.id] || word.text;
           return (
@@ -477,7 +478,7 @@ function CaptionLines({
         className="text-button"
         data-tip={
           previous
-            ? `Join with “${previous.placed.map(({ word }) => edits[word.id] || word.text).join(" ")}”`
+            ? `Join with “${joinWords(previous.placed.map(({ word }) => ({ id: word.id, text: edits[word.id] || word.text })))}”`
             : "First caption"
         }
         disabled={
