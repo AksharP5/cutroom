@@ -1,24 +1,50 @@
-// Added by Cutroom so animated GIF, WebP and AVIF images follow the timeline, not the browser's clock.
+// Added by Cutroom so animated GIF, WebP, AVIF and SVG images follow the timeline, not the browser's clock.
 import { parseAnimatedGifMetadata } from "../media/gif";
 import { withoutAssetRevision } from "../previewProxyBox";
 import { swallow } from "./diagnostics";
 import { registerFrameSource } from "./frameSources";
 import { sniffImageMimeType } from "./imageStillness";
+import { readMovingDrawing } from "./movingDrawing";
 import { swappedElements } from "./proxySrc";
 
-const MAY_MOVE = /\.(?:gif|webp|avif|apng)$/i;
+const MAY_MOVE = /\.(?:gif|webp|avif|apng|svg)$/i;
 /** Pictures kept ready to show, so a loop is decoded once unless it is long. */
 const KEPT_PICTURES = 120;
 
 type Pictures = {
-  /** Each picture's end, in seconds from the first one's start. */
-  ends: number[];
-  /** How often they play before the last one holds. */
-  plays: number;
-  /** The picture at `index`, loaded and decoded. */
-  picture: (index: number) => Promise<HTMLImageElement>;
+  /** The address of the picture at `time` seconds, loaded and decoded. */
+  at: (time: number) => Promise<string>;
   close: () => void;
 };
+
+async function decoded(picture: Blob): Promise<HTMLImageElement> {
+  const image = new Image();
+  image.src = URL.createObjectURL(picture);
+  await image.decode();
+  return image;
+}
+
+async function readDrawing(address: string): Promise<Pictures | null> {
+  const response = await fetch(address);
+  if (!response.ok) return null;
+  const drawing = readMovingDrawing(await response.text());
+  if (!drawing) return null;
+  let shown: { svg: string; image: HTMLImageElement } | null = null;
+  return {
+    async at(time) {
+      const svg = drawing.at(time);
+      if (shown?.svg === svg) return shown.image.src;
+      const last = shown;
+      shown = { svg, image: await decoded(new Blob([svg], { type: "image/svg+xml" })) };
+      if (last) URL.revokeObjectURL(last.image.src);
+      return shown.image.src;
+    },
+    close() {
+      if (shown) URL.revokeObjectURL(shown.image.src);
+      drawing.close();
+    },
+  };
+}
 
 function playsOf(image: Element, bytes: Uint8Array, repeats: number): number {
   const asked = image.getAttribute("data-loop")?.trim().toLowerCase();
@@ -54,10 +80,7 @@ async function readPictures(image: Element, address: string): Promise<Pictures |
     const canvas = new OffscreenCanvas(picture.displayWidth, picture.displayHeight);
     canvas.getContext("2d")!.drawImage(picture, 0, 0);
     picture.close();
-    const drawn = new Image();
-    drawn.src = URL.createObjectURL(await canvas.convertToBlob());
-    await drawn.decode();
-    return drawn;
+    return decoded(await canvas.convertToBlob());
   };
   const forget = (index: number) => {
     void kept.get(index)?.then(
@@ -66,29 +89,34 @@ async function readPictures(image: Element, address: string): Promise<Pictures |
     );
     kept.delete(index);
   };
+  const length = ends.at(-1)!;
+  const plays = playsOf(image, bytes, track.repetitionCount);
+  const indexAt = (time: number) => {
+    if (time >= length * plays) return ends.length - 1;
+    // A frame's own time can land a rounding error before the picture that starts there.
+    const into = (time + 1e-6) % length;
+    return ends.findIndex((end) => into < end);
+  };
+  const picture = (index: number) => {
+    const drawn = kept.get(index) ?? draw(index);
+    kept.delete(index);
+    kept.set(index, drawn);
+    if (kept.size > KEPT_PICTURES) forget(kept.keys().next().value!);
+    return drawn;
+  };
   return {
-    ends,
-    plays: playsOf(image, bytes, track.repetitionCount),
-    picture(index) {
-      const drawn = kept.get(index) ?? draw(index);
-      kept.delete(index);
-      kept.set(index, drawn);
-      if (kept.size > KEPT_PICTURES) forget(kept.keys().next().value!);
-      return drawn;
+    async at(time) {
+      const index = indexAt(time);
+      const { src } = await picture(index);
+      // Playback asks for the next one soon.
+      void picture((index + 1) % ends.length).catch(() => {});
+      return src;
     },
     close() {
       for (const index of [...kept.keys()]) forget(index);
       decoder.close();
     },
   };
-}
-
-function pictureAt({ ends, plays }: Pictures, time: number): number {
-  const length = ends.at(-1)!;
-  if (time >= length * plays) return ends.length - 1;
-  // A frame's own time can land a rounding error before the picture that starts there.
-  const into = (time + 1e-6) % length;
-  return ends.findIndex((end) => into < end);
 }
 
 /** Keeps every moving image in the page on the picture its clip's time shows. Returns its clean-up. */
@@ -102,11 +130,14 @@ export function followMovingImages(): () => void {
       known.stop();
       followed.delete(image);
     }
-    if (!src || image.srcset || !MAY_MOVE.test(withoutAssetRevision(src).replace(/[?#].*$/, "")))
-      return;
+    const path = withoutAssetRevision(src ?? "").replace(/[?#].*$/, "");
+    if (!src || image.srcset || !MAY_MOVE.test(path)) return;
     let pictures: Pictures | null = null;
     const entry = { shown: src, stop: () => {} };
-    const ready = readPictures(image, image.src)
+    const reading = /\.svg$/i.test(path)
+      ? readDrawing(image.src)
+      : readPictures(image, image.src);
+    const ready = reading
       .catch((error: unknown) => {
         // A picture this page may not read plays as the browser plays it.
         swallow("runtime.movingImages.read", error);
@@ -129,8 +160,7 @@ export function followMovingImages(): () => void {
         },
         async render(time, signal) {
           if (!pictures) return;
-          const index = pictureAt(pictures, time);
-          const { src: drawn } = await pictures.picture(index);
+          const drawn = await pictures.at(time);
           if (signal.aborted) return;
           if (drawn !== entry.shown) {
             entry.shown = drawn;
@@ -138,8 +168,6 @@ export function followMovingImages(): () => void {
             image.src = drawn;
             await image.decode();
           }
-          // Playback asks for the next one soon.
-          void pictures.picture((index + 1) % pictures.ends.length).catch(() => {});
         },
       });
     } catch (error) {
