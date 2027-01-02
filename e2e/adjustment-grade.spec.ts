@@ -1165,7 +1165,7 @@ for (const native of [true, false])
     await expect.poll(red).toBe(graded);
   });
 
-test("a clip keeps its border, shadow and background in the export, and under a grade", async ({
+test("a clip keeps its border, shadow and background in the export and under a grade, whatever the page does to its images", async ({
   page,
   request,
 }) => {
@@ -1186,7 +1186,7 @@ test("a clip keeps its border, shadow and background in the export, and under a 
     `<video id="${id}" muted src="clip.mp4" data-start="0" data-duration="1" data-track-index="0" style="left:${left}px"${grade}></video>`;
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}video{position:absolute;top:80px;width:200px;height:200px;box-sizing:border-box;border:20px solid #00f;padding:20px;background:#f00;box-shadow:0 0 0 20px #0f0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-duration="1" data-fps="30" style="position:relative;width:640px;height:360px">${clip("plain", 60, "")}${clip("graded", 380, ` data-color-grading='{"adjust":{"exposure":0.01}}'`)}</main></body></html>`,
+    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}img,canvas{max-width:60px;transition:all 2s;animation:turn 1s linear infinite}@keyframes turn{to{transform:rotate(1turn)}}video{position:absolute;top:80px;width:200px;height:200px;box-sizing:border-box;border:20px solid #00f;padding:20px;background:#f00;box-shadow:0 0 0 20px #0f0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-duration="1" data-fps="30" style="position:relative;width:640px;height:360px">${clip("plain", 60, "")}${clip("graded", 380, ` data-color-grading='{"adjust":{"exposure":0.01}}'`)}</main></body></html>`,
   );
   // The shadow, the border, the padding and the picture of each clip, along its middle.
   const across = [60, 380].flatMap((left) =>

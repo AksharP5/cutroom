@@ -377,6 +377,7 @@ export {
   type HyperframesRuntimeBuildOptions,
 } from "./inline-scripts/hyperframesRuntime.engine";
 export {
+  MEDIA_STAND_IN_STYLE,
   MEDIA_VISUAL_STYLE_PROPERTIES,
   copyMediaVisualStyles,
   exportClipWindow,

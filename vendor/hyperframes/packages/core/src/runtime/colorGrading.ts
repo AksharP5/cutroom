@@ -58,6 +58,7 @@ import {
 } from "../colorLuts";
 import {
   copyMediaVisualStyles,
+  MEDIA_STAND_IN_STYLE,
   MEDIA_VISUAL_STYLE_PROPERTIES,
 } from "../inline-scripts/parityContract";
 import { readVariablesForElement } from "./variableScope";
@@ -4240,7 +4241,6 @@ function attachCanvas(
   canvas: HTMLCanvasElement,
   element: ColorGradingMediaElement,
 ): HTMLCanvasElement {
-  canvas.removeAttribute("style");
   if (element.id) canvas.id = `${HF_COLOR_GRADING_CANVAS_ID_PREFIX}${element.id}`;
   else canvas.removeAttribute("id");
   canvas.className = COLOR_GRADING_CANVAS_CLASS;
@@ -4249,7 +4249,7 @@ function attachCanvas(
   canvas.setAttribute("data-hyperframes-picker-ignore", "");
   canvas.setAttribute("data-hf-ignore", "");
   canvas.setAttribute("aria-hidden", "true");
-  canvas.style.pointerEvents = "none";
+  canvas.style.cssText = MEDIA_STAND_IN_STYLE;
   canvas.style.display = "none";
   element.parentNode?.insertBefore(canvas, element.nextSibling);
   return canvas;

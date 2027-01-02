@@ -19,6 +19,8 @@ export const MEDIA_VISUAL_STYLE_PROPERTIES = [
   "border-style",
   "border-color",
   "border-radius",
+  "border-image",
+  "corner-shape",
   "outline-width",
   "outline-style",
   "outline-color",
@@ -39,8 +41,14 @@ export const MEDIA_VISUAL_STYLE_PROPERTIES = [
   "translate",
   "rotate",
   "scale",
+  "backface-visibility",
+  "zoom",
   "box-sizing",
 ] as const;
+
+/** What a picture drawn in a clip's place starts from, so the page's rules for its own images and canvases cannot move, squeeze, fade or animate it. */
+export const MEDIA_STAND_IN_STYLE =
+  "animation: none; transition: none; margin: 0; min-width: 0; min-height: 0; max-width: none; max-height: none; pointer-events: none;";
 
 export type MediaVisualStyleProperty = (typeof MEDIA_VISUAL_STYLE_PROPERTIES)[number];
 
