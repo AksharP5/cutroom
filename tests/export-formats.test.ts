@@ -4,7 +4,15 @@ import {
   getEncoderPreset,
   spawnStreamingEncoder,
 } from "@hyperframes/engine";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -22,6 +30,7 @@ import {
   near,
   ready,
 } from "./export-formats-fixture";
+import { pngWith } from "./export-fixture";
 
 test.skipIf(!Bun.which("ffmpeg"))(
   "WebM file and streaming encoders convert SDR frames to BT.709 and preserve alpha",
@@ -336,6 +345,42 @@ test.skipIf(!ready)(
         };
         expect(spread(135), name + " beside the blur").toBeGreaterThan(100);
         expect(spread(45), name + " under the blur").toBeLessThan(6);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-scratch`, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!ready)(
+  "a graded still has its grade from its first frame, however long it takes to load",
+  async () => {
+    const root = await project();
+    try {
+      const red = join(root, "red.png");
+      await command([
+        ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i"],
+        ...["color=red:s=320x180,format=rgb24", "-frames:v", "1", red],
+      ]);
+      await writeFile(
+        red,
+        pngWith(await readFile(red), "paDd", randomBytes(80_000_000)),
+      );
+      await writeFile(
+        join(root, "index.html"),
+        `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-width="320" data-height="180" data-duration="0.3" data-fps="30" style="position:relative;width:320px;height:180px"><img id="still" class="clip" src="red.png" data-start="0.1" data-duration="0.2" data-track-index="0" data-color-grading='{"adjust":{"saturation":-1}}' style="position:absolute;inset:0;width:100%;height:100%"></main></body></html>`,
+      );
+      const decoded = await frames(
+        await render(root, "graded", { format: "mov" }),
+      );
+      for (const frame of [3, 8]) {
+        const [r, g, b] = decoded[frame]!.at(160, 90);
+        expect(
+          Math.abs(r - g) + Math.abs(g - b),
+          `frame ${frame}`,
+        ).toBeLessThan(12);
       }
     } finally {
       await rm(root, { recursive: true, force: true });
