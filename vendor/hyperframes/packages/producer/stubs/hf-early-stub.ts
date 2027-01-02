@@ -1,4 +1,5 @@
-// Modified by Cutroom so a tween made later than its scene asked for it keeps its random numbers.
+// Modified by Cutroom so a tween made later than its scene asked for it keeps its random numbers, and so
+// timelines take GSAP effects registered after them and can remove each other.
 // fallow-ignore-file unused-file complexity
 /**
  * HyperFrames early stub — injected at the very start of `<head>` before any
@@ -338,13 +339,13 @@ function forwardRemainingMethods(proxy: TimelineProxy, real: GsapTimeline): void
         forwardMember(proxy, real, key);
         continue;
       }
-      const fn = desc.value as (...a: unknown[]) => unknown;
       (proxy as Record<string, unknown>)[key] = function (
         this: unknown,
         ...args: unknown[]
       ): unknown {
         flushPendingOperations();
-        const result = fn.call(real, ...args);
+        const method = real[key] as (...a: unknown[]) => unknown;
+        const result = method.apply(real, args.map(unwrapTimelineArg));
         return result === real ? proxy : result;
       };
     }
@@ -425,6 +426,31 @@ function wrapTimeline(real: GsapTimeline): TimelineProxy {
   return proxy;
 }
 
+type Effect = { effect?: (...args: unknown[]) => unknown };
+
+/** An effect is a new method on every timeline, and GSAP adds what it returns to the timeline itself. */
+function takeLateEffects(g: GsapInstance): void {
+  const { registerEffect } = g;
+  if (typeof registerEffect !== "function") return;
+  g.registerEffect = (config: Effect): void => {
+    const make = config?.effect;
+    registerEffect.call(
+      g,
+      typeof make !== "function"
+        ? config
+        : {
+            ...config,
+            effect: (...args: unknown[]) => {
+              const made = unwrapTimelineArg(make(...args));
+              flushPendingOperations();
+              return made;
+            },
+          },
+    );
+    for (const proxy of activeProxies) forwardRemainingMethods(proxy, proxy.__hfReal);
+  };
+}
+
 // ─── Entry point ─────────────────────────────────────────────────────────────
 
 if (typeof window !== "undefined") {
@@ -466,6 +492,7 @@ if (typeof window !== "undefined") {
             ? wrapTimeline(real)
             : real;
         };
+        takeLateEffects(g);
         // Tween-target tracking for top-level gsap.to/from/set/fromTo calls
         // (compositions often use `gsap.set(el, { opacity: 0 })` for initial
         // state — the timeline proxy never sees those).
