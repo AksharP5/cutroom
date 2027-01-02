@@ -1349,6 +1349,14 @@ export function initSandboxRuntimeModular(): void {
       fallback,
     );
 
+  /** When what an element does by itself begins: with its clip, or with its scene, wherever that was cut. */
+  const resolveMotionStart = (element: Element): number => {
+    const owner = element.closest("[data-start], [data-composition-id]");
+    return owner && owner !== element && owner.hasAttribute("data-composition-id")
+      ? timingResolverFor(true).resolveHostStartForElement(element)
+      : resolveStartForElement(owner ?? element, 0);
+  };
+
   const resolveDurationForElement = (
     element: Element,
     opts?: { includeAuthoredTimingAttrs?: boolean },
@@ -6686,12 +6694,11 @@ export function initSandboxRuntimeModular(): void {
     compositionId: findRootCompositionElement()?.getAttribute("data-composition-id") ?? null,
   });
 
-  const cssAdapter = createCssAdapter({
-    resolveStartSeconds: (element) => resolveStartForElement(element, 0),
-  });
+  const cssAdapter = createCssAdapter({ resolveStartSeconds: resolveMotionStart });
   state.deterministicAdapters = [
     createFrameSourceAdapter({
       start: (element) => resolveStartForElement(element, 0),
+      motionStart: resolveMotionStart,
       duration: (element) => resolveDurationForElement(element),
       compositionDuration: () => getSafeTimelineDurationSeconds(state.capturedTimeline, 0),
       canonicalFps: () => state.canonicalFps,
@@ -6701,12 +6708,11 @@ export function initSandboxRuntimeModular(): void {
       hasCssAnimations: cssAdapter.hasEntries,
     }),
     cssAdapter,
-    createSvgAdapter({
-      resolveStartSeconds: (svg) => resolveStartForElement(svg.closest("[data-start]") ?? svg, 0),
-    }),
+    createSvgAdapter({ resolveStartSeconds: resolveMotionStart }),
     createAnimeJsAdapter(),
     createLottieAdapter({
-      resolveStartSeconds: (element) => resolveStartForElement(element, 0),
+      resolveStartSeconds: (element) =>
+        timingResolverFor(true).resolveHostStartForElement(element),
     }),
     createThreeAdapter(),
     createMapboxAdapter(),

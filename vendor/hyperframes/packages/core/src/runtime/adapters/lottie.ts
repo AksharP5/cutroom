@@ -1,3 +1,4 @@
+// Modified by Cutroom so a cut scene's second half carries its animations on.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 
@@ -9,11 +10,9 @@ export function createLottieAdapter(params?: {
 }): RuntimeDeterministicAdapter {
   const compositionStartSeconds = (anim: unknown): number => {
     const el = lottieElement(anim);
-    const composition =
-      el && typeof (el as Element).closest === "function"
-        ? (el as Element).closest("[data-composition-id]")
-        : null;
-    return composition && params?.resolveStartSeconds ? params.resolveStartSeconds(composition) : 0;
+    return el instanceof Element && params?.resolveStartSeconds
+      ? params.resolveStartSeconds(el)
+      : 0;
   };
   const secondsIntoComposition = (anim: unknown, pageTime: number): number =>
     Math.max(0, pageTime - compositionStartSeconds(anim));
