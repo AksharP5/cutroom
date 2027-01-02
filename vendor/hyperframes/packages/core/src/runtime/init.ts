@@ -140,6 +140,7 @@ import {
   redrawGsapTimelineAt,
   gsapTimelineOf,
   seekGsapTimeline,
+  startOverlappingTweens,
   type GsapStructureKey,
 } from "./adapters/gsap";
 import { stampAuthoredOrder } from "./adapters/gsapAuthoredOrder";
@@ -2547,6 +2548,7 @@ export function initSandboxRuntimeModular(): void {
           state.capturedTimeline.progress(0.0001, true);
         }
         const seekTime = Math.max(0, state.currentTime || 0);
+        startOverlappingTweens(state.capturedTimeline, seekTime, false, state.canonicalFps);
         state.capturedTimeline.totalTime(seekTime, false);
         pauseTimelineIfPossible(state.capturedTimeline);
       }
@@ -6919,7 +6921,10 @@ export function initSandboxRuntimeModular(): void {
       // Guarded: a partial timeline without pause() must still get its seek.
       pauseTimelineIfPossible(timeline);
       const structure = gsapStructureOf(timeline);
-      const redrawn = seekGsapTimeline(timeline, timeSeconds, suppressEvents, structure, renderFps);
+      const redrawn = seekGsapTimeline(timeline, timeSeconds, suppressEvents, structure, {
+        renderFps,
+        previewFps: state.canonicalFps,
+      });
       if (redrawDue && !redrawn) redrawGsapTimelineAt(timeline, timeSeconds, structure);
     } catch (err) {
       // The scene's own callback threw. A warning, not a script error: it must not turn a
@@ -7195,7 +7200,10 @@ export function initSandboxRuntimeModular(): void {
       try {
         if (typeof tl.totalTime === "function") {
           const structure = gsapStructureOf(tl);
-          const redrawn = seekGsapTimeline(tl, tlSeekTime, suppressEvents, structure, renderFps);
+          const redrawn = seekGsapTimeline(tl, tlSeekTime, suppressEvents, structure, {
+            renderFps,
+            previewFps: state.canonicalFps,
+          });
           if (!redrawn && !suppressEvents && !hasZeroDurationCallbackTween(tl, structure)) {
             // The first seek is the only eventful one; the re-render only refreshes styles.
             redrawGsapTimelineAt(tl, tlSeekTime, structure);

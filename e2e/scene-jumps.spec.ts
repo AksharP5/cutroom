@@ -171,3 +171,46 @@ test("a fade starts from the written opacity in the opening scene and in one the
     await expect(scene.locator("i")).toBeVisible();
   }
 });
+
+test("overlapping moves put an element where playing does, whichever way the playhead jumps", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Overlapping moves",
+          width: 640,
+          height: 360,
+          duration: 60,
+        },
+      })
+    ).json(),
+  );
+  const starts = [0, 40];
+  for (const start of starts)
+    await writeFile(
+      join(project.path, `at${start}.html`),
+      `<template><div data-composition-id="at${start}" data-width="640" data-height="360" data-duration="3"><b style="position: absolute">Moves</b><script>window.__timelines = window.__timelines || {}; window.__timelines.at${start} = gsap.timeline({ paused: true }).to("b", { x: 300, duration: 3, ease: "none" }, 0).to("b", { x: 500, duration: 1, ease: "none" }, 1);</script></div></template>`,
+    );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}</style><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="60">
+      ${starts.map((start) => `<div id="clip${start}" class="clip" data-composition-id="at${start}" data-composition-src="at${start}.html" data-start="${start}" data-duration="3" data-width="640" data-height="360" data-track-index="0"></div>`).join("")}
+    </main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const frame = page.frameLocator("iframe[data-live]");
+  for (const at of [1.5, 2.5, 1.5, 41.5, 1.5]) {
+    await seekFrame(page, at * 30);
+    const moving = frame.locator(at > 40 ? "#clip40 b" : "#clip0 b");
+    await expect
+      .poll(() =>
+        moving.evaluate(
+          (box) => new DOMMatrix(getComputedStyle(box).transform).m41,
+        ),
+      )
+      .toBeCloseTo(at === 2.5 ? 500 : 300, 0);
+  }
+});
