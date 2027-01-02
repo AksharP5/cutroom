@@ -157,6 +157,7 @@ import { createMaplibreAdapter } from "./adapters/maplibre";
 import { createD3Adapter } from "./adapters/d3";
 import { createTypegpuAdapter } from "./adapters/typegpu";
 import { createFrameSourceAdapter } from "./frameSources";
+import { installExportedPictures } from "./drawnVideos";
 import {
   patchVideoTextureCompat,
   patchWebGLVideoTextureCompat,
@@ -6717,6 +6718,7 @@ export function initSandboxRuntimeModular(): void {
   patchWebGLVideoTextureCompat();
   patchCanvasVideoFrameCompat();
   patchExternalVideoTextureCompat();
+  installExportedPictures();
   // Lets the engine re-render GPU compositions after it injects decoded video
   // frames, so video-textured WebGL/WebGPU scenes sample the correct frame.
   window.__hfReseekGpu = (time: number) => {

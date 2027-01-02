@@ -232,6 +232,7 @@ export {
   pageScreenshotCapture,
   getCdpSession,
   injectVideoFramesBatch,
+  pageMayDrawVideos,
   syncVideoFrameVisibility,
   cdpSessionCache,
   probeBeginFrameLiveness,

@@ -1,5 +1,5 @@
 // Modified by Cutroom to let the render host prepare capture pages and frames, leave sounds
-// unfetched, report a page whose process died, and not wait for held videos that share an id or for
+// unfetched, have the pictures a scene draws ready before each seek, report a page whose process died, and not wait for held videos that share an id or for
 // scenes that no script animates.
 // fallow-ignore-file complexity code-duplication
 /**
@@ -191,6 +191,8 @@ export type BeforeCaptureHook = ((
 ) => Promise<void>) & {
   /** A hook with state of its own, for a second page; absent when the hook cannot be copied. */
   fresh?: () => BeforeCaptureHook | null;
+  /** Called before the page is taken to a frame, with what its scripts may read there. */
+  beforeSeek?: (page: Page, time: number) => Promise<void>;
 };
 
 /** The per-frame wait a capture is in, worded for the stall error a user reads. */
@@ -4409,6 +4411,10 @@ async function prepareFrameForCapture(
   const hasLateImages = Boolean(session.lateImages?.size);
   let hasPendingComposite: boolean;
   let completedInSeek = false;
+  if (session.onBeforeCapture?.beforeSeek) {
+    session.captureStep = "injecting video frames";
+    await session.onBeforeCapture.beforeSeek(page, heldVideoTime ?? quantizedTime);
+  }
   if (!hasLateImages) {
     const includeCompletionAndLuts = !session.onBeforeCapture;
     session.captureStep = includeCompletionAndLuts ? "preparing the frame" : "seeking the timeline";
@@ -6264,6 +6270,7 @@ async function captureAccumulatedFrame(
   const frameTime = quantizeSeekTime(absFrameIndex / fps, fps);
 
   const eventfulSeekStart = Date.now();
+  await session.onBeforeCapture?.beforeSeek?.(session.page, frameTime);
   session.captureStep = "seeking the timeline";
   await seekPageTimeline(session.page, frameTime, undefined);
   await waitForShownLateImages(session, frameIndex);
@@ -7136,6 +7143,7 @@ export async function captureDeVerificationFrames(
       if (skip(idx)) continue;
       if (frames.has(idx)) continue;
       const t = quantizeTimeToFrame(idx / fps, fps);
+      await injectFrames?.beforeSeek?.(truthPage, t);
       await seekTo(t);
       // Video frame injection (same hook the real capture paths run) — without
       // it, <video> elements screenshot black and every video comp would

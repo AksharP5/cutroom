@@ -1,3 +1,4 @@
+// Modified by Cutroom to have the pictures a scene draws on a canvas ready before each seek.
 /**
  * Video Frame Injector
  *
@@ -11,7 +12,12 @@ import { type Page } from "puppeteer-core";
 import { promises as fs } from "fs";
 import { type FrameLookupTable } from "./videoFrameExtractor.js";
 import { touchCacheDir } from "./extractionCache.js";
-import { injectVideoFramesBatch, syncVideoFrameVisibility } from "./screenshotService.js";
+import {
+  decodeVideoFramesAhead,
+  injectVideoFramesBatch,
+  pageMayDrawVideos,
+  syncVideoFrameVisibility,
+} from "./screenshotService.js";
 import { type BeforeCaptureHook } from "./frameCapture.js";
 import { DEFAULT_CONFIG, type EngineConfig } from "../config.js";
 import {
@@ -266,7 +272,29 @@ export function createVideoFrameInjector(
       await syncVideoFrameVisibility(page, activeVideoIds);
     }
   };
-  return Object.assign(inject, { fresh: () => createVideoFrameInjector(frameLookup, config) });
+  const drawsVideos = new WeakMap<Page, Promise<boolean>>();
+  const beforeSeek = async (page: Page, time: number) => {
+    const active = [...frameLookup.getActiveFramePayloads(time)].filter(
+      ([videoId, payload]) => lastInjectedFrameByVideo.get(videoId) !== payload.frameIndex,
+    );
+    if (active.length === 0) return;
+    const draws = drawsVideos.get(page) ?? pageMayDrawVideos(page);
+    drawsVideos.set(page, draws);
+    if (!(await draws)) return;
+    await decodeVideoFramesAhead(
+      page,
+      await Promise.all(
+        active.map(async ([videoId, payload]) => ({
+          videoId,
+          dataUri: await frameCache.get(payload.framePath),
+        })),
+      ),
+    );
+  };
+  return Object.assign(inject, {
+    beforeSeek,
+    fresh: () => createVideoFrameInjector(frameLookup, config),
+  });
 }
 
 // ── HDR compositing utilities ─────────────────────────────────────────────────

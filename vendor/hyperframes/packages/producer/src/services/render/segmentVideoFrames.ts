@@ -1,8 +1,10 @@
+// Modified by Cutroom to have the pictures a scene draws on a canvas ready before each seek.
 import { join } from "node:path";
 import type { Page } from "puppeteer-core";
 import {
   createFrameLookupTable,
   createVideoFrameInjector,
+  pageMayDrawVideos,
   type BeforeCaptureHook,
   type EngineConfig,
   type ExtractedFrames,
@@ -93,25 +95,35 @@ export function createSegmentVideoFrames(input: {
    * full route would show. Each call reads just the frames it is asked for.
    */
   let onDemandCalls = 0;
+  const withFramesAt = async (
+    times: readonly number[],
+    use: (injector: BeforeCaptureHook | null) => Promise<void> | undefined,
+  ) => {
+    const dir = join(
+      input.rootDir,
+      "segment-frames",
+      `on-demand_${String(onDemandCalls++).padStart(5, "0")}`,
+    );
+    try {
+      const frames = times.map((t) => Math.round((t * input.fps.num) / input.fps.den));
+      await use(await injectorFor(frames, dir));
+    } finally {
+      removeIntermediate(dir);
+    }
+  };
   const onDemandHook = (): BeforeCaptureHook =>
     Object.assign(
-      async (page: Page, time: number, heldVideoTime?: number) => {
-        const dir = join(
-          input.rootDir,
-          "segment-frames",
-          `on-demand_${String(onDemandCalls++).padStart(5, "0")}`,
-        );
-        try {
-          const frames = [time, heldVideoTime]
-            .filter((t): t is number => t !== undefined)
-            .map((t) => Math.round((t * input.fps.num) / input.fps.den));
-          const injector = await injectorFor(frames, dir);
-          await injector?.(page, time, heldVideoTime);
-        } finally {
-          removeIntermediate(dir);
-        }
+      (page: Page, time: number, heldVideoTime?: number) =>
+        withFramesAt(heldVideoTime === undefined ? [time] : [time, heldVideoTime], (injector) =>
+          injector?.(page, time, heldVideoTime),
+        ),
+      {
+        fresh: onDemandHook,
+        beforeSeek: async (page: Page, time: number) => {
+          if (await pageMayDrawVideos(page))
+            await withFramesAt([time], (injector) => injector?.beforeSeek?.(page, time));
+        },
       },
-      { fresh: onDemandHook },
     );
 
   return {
@@ -142,7 +154,11 @@ export function createSegmentVideoFrames(input: {
         hook: Object.assign(
           (page: Page, time: number, heldVideoTime?: number) =>
             (injector ?? onDemand)(page, time, heldVideoTime),
-          { fresh: onDemandHook },
+          {
+            fresh: onDemandHook,
+            beforeSeek: async (page: Page, time: number) =>
+              (injector ?? onDemand).beforeSeek?.(page, time),
+          },
         ),
         release,
         async prepare(segment) {

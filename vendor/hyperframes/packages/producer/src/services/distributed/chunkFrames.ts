@@ -1,7 +1,9 @@
-// Modified by Cutroom to read a span plan's video sources from the project in place.
+// Modified by Cutroom to read a span plan's video sources from the project in place,
+// and to have a frame's pictures ready before its seek.
 // What a chunk capture session is built from, shared with the planner's frame-cost measurement.
 import { existsSync, readdirSync } from "node:fs";
 import { extname, join } from "node:path";
+import type { Page } from "puppeteer-core";
 import {
   type BeforeCaptureHook,
   BROWSER_GPU_NOT_SOFTWARE,
@@ -68,10 +70,19 @@ export function createChunkVideoFrameInjectorFactory(
     return () => chunkFrameInjectorDependencies.createVideoFrameInjector(frameLookup, options);
   return () => {
     let hook: BeforeCaptureHook | null | undefined;
-    return async (page, time, heldVideoTime) => {
-      hook ??= chunkFrameInjectorDependencies.createVideoFrameInjector(await frameLookup, options);
-      await hook?.(page, time, heldVideoTime);
+    const ready = async () =>
+      (hook ??= chunkFrameInjectorDependencies.createVideoFrameInjector(
+        await frameLookup,
+        options,
+      ));
+    const inject: BeforeCaptureHook = async (page, time, heldVideoTime) => {
+      await (await ready())?.(page, time, heldVideoTime);
     };
+    return Object.assign(inject, {
+      beforeSeek: async (page: Page, time: number) => {
+        await (await ready())?.beforeSeek?.(page, time);
+      },
+    });
   };
 }
 
