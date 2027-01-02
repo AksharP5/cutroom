@@ -26,6 +26,7 @@ import {
 declare global {
   interface Window {
     __hfMakePlaceForStandIn?: (media: HTMLElement) => void;
+    __hfAnnounceExportedPicture?: (video: HTMLVideoElement) => void;
   }
 }
 
@@ -1128,6 +1129,49 @@ async function injectResolvedVideoFramesBatch(
     MEDIA_STAND_IN_STYLE,
     options?.activeVideoIds ?? null,
     options?.reseekGpuTime ?? null,
+  );
+}
+
+/** Whether a scene may draw its videos itself, on a canvas of its own or through a library. */
+export function pageMayDrawVideos(page: Page): Promise<boolean> {
+  return page.evaluate(
+    (gradingCanvasPrefix: string) =>
+      Array.from(document.querySelectorAll("canvas")).some(
+        (canvas) => !canvas.id.startsWith(gradingCanvasPrefix),
+      ) ||
+      Array.from(document.scripts).some((script) =>
+        /drawImage|VideoTexture|texImage2D|texSubImage2D|copyExternalImageToTexture/.test(
+          script.textContent ?? "",
+        ),
+      ),
+    HF_COLOR_GRADING_CANVAS_ID_PREFIX,
+  );
+}
+
+/** Decodes each video's next picture ahead of the seek, whose handlers may draw it on a canvas. */
+export function decodeVideoFramesAhead(
+  page: Page,
+  frames: readonly { videoId: string; dataUri: string }[],
+): Promise<void> {
+  return page.evaluate(
+    async (items: { videoId: string; dataUri: string }[]) => {
+      await Promise.all(
+        items.map(async ({ videoId, dataUri }) => {
+          const video = window.__hfMediaEl?.(videoId) ?? document.getElementById(videoId);
+          const img = video?.nextElementSibling;
+          if (!(video instanceof HTMLVideoElement) || !(img instanceof HTMLImageElement)) return;
+          if (!img.classList.contains("__render_frame__")) return;
+          if (img.getAttribute("src") !== dataUri) img.src = dataUri;
+          // The injection that follows the seek reports a picture that cannot be read.
+          const decoded = await img.decode().then(
+            () => true,
+            () => false,
+          );
+          if (decoded) window.__hfAnnounceExportedPicture?.(video);
+        }),
+      );
+    },
+    [...frames],
   );
 }
 
