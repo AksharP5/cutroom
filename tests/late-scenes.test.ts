@@ -78,6 +78,45 @@ test.skipIf(!browserExecutable())(
   90_000,
 );
 
+test.skipIf(!browserExecutable())(
+  "the GSAP defaults a scene sets apply to that scene alone",
+  async () => {
+    const fixture = await captureFixture();
+    const scene = (name: string, setup: string) =>
+      writeFile(
+        join(fixture.project.path, `${name}.html`),
+        `<template><div data-composition-id="${name}" data-width="320" data-height="240" data-duration="1"><div class="panel" style="position:absolute;inset:0;background:red"></div><script>${setup}window.__timelines["${name}"] = gsap.timeline({ paused: true }).to(".panel", { duration: 0.1 }).to({}, { duration: 1, backgroundColor: "red" });</script></div></template>`,
+      );
+    try {
+      await Promise.all([
+        scene("sets", 'gsap.defaults({ backgroundColor: "blue" });'),
+        scene("plain", ""),
+        writeFile(
+          join(fixture.project.path, "index.html"),
+          `<!doctype html><html><head><script src="gsap.min.js"></script></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="2">
+            <div id="a" class="clip" data-composition-id="sets" data-composition-src="sets.html" data-start="0" data-duration="1" data-track-index="0"></div>
+            <div id="b" class="clip" data-composition-id="plain" data-composition-src="plain.html" data-start="1" data-duration="1" data-track-index="0"></div>
+          </main></body></html>`,
+        ),
+      ]);
+      for (const [time, expected] of [
+        [0.5, "blue"],
+        [1.5, "red"],
+      ] as const) {
+        const frame = await fetch(
+          `${fixture.baseUrl}${frameCaptureUrl(fixture.project.id, { time, compositionPath: "index.html" })}`,
+        );
+        expect(
+          await frameColor(new Uint8Array(await frame.arrayBuffer())),
+        ).toBe(expected);
+      }
+    } finally {
+      await fixture.close();
+    }
+  },
+  90_000,
+);
+
 const fitsItsClip = (outro: number, length: string) => `
   const host = document.querySelector(".panel").closest("[data-composition-id]");
   const length = Number(host.${length});
