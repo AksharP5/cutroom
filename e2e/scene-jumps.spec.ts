@@ -161,6 +161,64 @@ test("a scene that counts frames from its own time shows each frame's number, wh
   }
 });
 
+test("random placements are the same after a reload, a jump and in the export", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Random places", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "dots.html"),
+    `<template><style>i{position:absolute;left:0;width:20px;height:40px;background:#fff}</style><div data-composition-id="dots" data-width="640" data-height="360" data-duration="4"><i id="loaded" style="top:0"></i><i id="tweened" style="top:100px"></i><i id="updated" style="top:200px"></i><script>document.querySelector("#loaded").style.left = Math.random() * 600 + "px";
+    window.__timelines = window.__timelines || {};
+    window.__timelines.dots = gsap.timeline({ paused: true }).to("#tweened", { x: "random(200, 600)", duration: 1 }).to({}, { duration: 4, onUpdate() { document.querySelector("#updated").style.left = Math.random() * 600 + "px"; } }, 0);</script></div></template>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="4"><div id="clip" class="clip" data-composition-id="dots" data-composition-src="dots.html" data-start="0" data-duration="4" data-width="640" data-height="360" data-track-index="0"></div></main></body></html>`,
+  );
+  const places = () =>
+    page
+      .frameLocator("iframe[data-live]")
+      .locator("#clip i")
+      .evaluateAll((dots) =>
+        dots.map((dot) => Math.round(dot.getBoundingClientRect().left)),
+      );
+  await page.goto(`/#project/${project.id}`);
+  for (const frame of [20, 40, 60]) await seekFrame(page, frame);
+  const played = await places();
+  await page.reload();
+  await seekFrame(page, 60);
+  expect(await places()).toEqual(played);
+
+  const started = await request.post(`/api/projects/${project.id}/export`, {
+    data: {
+      format: "mp4",
+      quality: "high",
+      range: { start: 60, end: 61 },
+      directory: project.path,
+      filename: "dots.mp4",
+    },
+  });
+  expect(started.ok(), await started.text()).toBe(true);
+  const { jobId } = await started.json();
+  await request.get(`/api/render/${jobId}/progress`);
+  const gray = execFileSync("ffmpeg", [
+    ...["-v", "error", "-i", join(project.path, "dots.mp4")],
+    ...["-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"],
+  ]);
+  const exported = [20, 120, 220].map((row) =>
+    gray.subarray(row * 640, (row + 1) * 640).findIndex((light) => light > 128),
+  );
+  for (const [index, left] of played.entries())
+    expect(Math.abs(exported[index]! - left)).toBeLessThanOrEqual(2);
+});
+
 test("a fade starts from the written opacity in the opening scene and in one the playhead returns to", async ({
   page,
   request,

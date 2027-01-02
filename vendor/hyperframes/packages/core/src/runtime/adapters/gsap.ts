@@ -1,7 +1,9 @@
-// Modified by Cutroom to start overlapping tweens in order when the playhead jumps past them.
+// Modified by Cutroom to start overlapping tweens in order when the playhead jumps past them, and to draw
+// the same random numbers at a time of a timeline however the playhead got there.
 import type { RuntimeDeterministicAdapter, RuntimeTimelineLike } from "../types";
 import { reportPageProgress } from "../../pageProgress";
 import { authoredOrderOf } from "./gsapAuthoredOrder";
+import { seededRandom } from "../seededRandom";
 
 type GsapAdapterDeps = {
   getTimeline: () => RuntimeTimelineLike | null;
@@ -13,6 +15,7 @@ type Seekable = {
 };
 
 function seekStep(timeline: Seekable, t: number, suppressEvents: boolean): void {
+  seededRandom()?.seed(Math.round(t * 1000));
   if (typeof timeline.totalTime === "function") timeline.totalTime(t, suppressEvents);
   else if (typeof timeline.seek === "function") timeline.seek(t, suppressEvents);
   else return;

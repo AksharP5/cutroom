@@ -1,3 +1,4 @@
+// Modified by Cutroom so a tween made later than its scene asked for it keeps its random numbers.
 // fallow-ignore-file unused-file complexity
 /**
  * HyperFrames early stub — injected at the very start of `<head>` before any
@@ -58,6 +59,7 @@ declare global {
   interface Window {
     __hf?: Record<string, unknown>;
     __hfTimelinesBuilding?: boolean;
+    __hfRandom?: { tween?: number };
     __HF_VIRTUAL_TIME__?: {
       originalRequestAnimationFrame?: typeof window.requestAnimationFrame;
       originalSetTimeout?: typeof window.setTimeout;
@@ -73,6 +75,7 @@ interface TimelineOperation {
   proxy: TimelineProxy;
   method: TimelineOperationMethod;
   args: unknown[];
+  random?: number;
 }
 
 /**
@@ -220,6 +223,7 @@ function applyTimelineOperation(entry: TimelineOperation): void {
   const fn = real[entry.method];
   if (typeof fn === "function") {
     const args = entry.method === "add" ? entry.args.map(unwrapTimelineArg) : entry.args;
+    if (window.__hfRandom) window.__hfRandom.tween = entry.random;
     (fn as (...args: unknown[]) => unknown).call(real, ...args);
   }
 }
@@ -230,7 +234,8 @@ function enqueueTimelineOperation(
   args: unknown[],
 ): TimelineProxy {
   observeTweenCall(method, args);
-  const entry = { proxy, method, args };
+  const random = method === "add" ? undefined : Math.random() * 2 ** 32;
+  const entry = { proxy, method, args, random };
   proxy.__hfQueue.push(entry);
   pendingOperations.push(entry);
   scheduleBatch();
