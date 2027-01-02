@@ -1,3 +1,4 @@
+// Modified by Cutroom to start overlapping tweens in order when the playhead jumps past them.
 import type { RuntimeDeterministicAdapter, RuntimeTimelineLike } from "../types";
 import { reportPageProgress } from "../../pageProgress";
 import { authoredOrderOf } from "./gsapAuthoredOrder";
@@ -125,6 +126,7 @@ function gsapNeverRendered(timeline: RuntimeTimelineLike): boolean {
 
 const lastRenderSeek = new WeakMap<object, number>();
 type OverlapSpan = {
+  later: PlacedTween;
   laterStart: number;
   sharedEnd: number;
   earlierEnd: number;
@@ -167,6 +169,7 @@ type PlacedTween = GsapPlaced & {
   targets?: () => object[];
 };
 type PropertyWrite = {
+  tween: PlacedTween;
   start: number;
   end: number;
   properties: Set<string> | null;
@@ -218,6 +221,7 @@ function writeOf(tween: PlacedTween, timeline: RuntimeTimelineLike): PropertyWri
   }
   return (
     span && {
+      tween,
       start: span[0],
       end: span[0] + span[1],
       properties: propertiesWritten(tween.vars ?? {}),
@@ -254,6 +258,7 @@ function overlapsOnOneTarget(writes: PropertyWrite[]): OverlapSpan[] {
       if (second.start >= first.end) break;
       if (sharesAProperty(first, second))
         spans.push({
+          later: second.tween,
           laterStart: second.start,
           sharedEnd: Math.min(first.end, second.end),
           earlierEnd: first.end,
@@ -310,6 +315,30 @@ function framesSkippedSinceLastSeek(
     for (let back = nearest; back <= farthest; back++) replay.add(back);
   }
   return [...replay].sort((x, y) => y - x).map((back) => t - back / fps);
+}
+
+/**
+ * A tween to a value starts from where its target is when GSAP first draws it. Passed in one jump, a tween that
+ * overlaps an earlier one would start from the jump's landing: each is drawn at the frame playing would start it on.
+ */
+export function startOverlappingTweens(
+  timeline: RuntimeTimelineLike,
+  to: number,
+  suppressEvents: boolean,
+  fps: number,
+  version?: string,
+): void {
+  const from = Number(timeline.totalTime?.());
+  const spans =
+    version === undefined
+      ? spansWhereTweensShareAProperty(timeline)
+      : overlapSpansOf(timeline, version);
+  const starts = spans
+    .filter(({ later }) => !(later as GsapRenderState)._initted)
+    .map(({ laterStart }) => Math.ceil(laterStart * fps - 1e-6) / fps)
+    .filter((start) => start > from && start < to);
+  for (const start of [...new Set(starts)].sort((a, b) => a - b))
+    seekStep(timeline, start, suppressEvents);
 }
 
 type SeekTween = GsapPlaced & GsapAnimation;
@@ -376,7 +405,7 @@ export function seekGsapTimeline(
   t: number,
   suppressEvents: boolean,
   structure?: GsapStructureKey,
-  renderFps?: number,
+  { renderFps, previewFps }: { renderFps?: number; previewFps?: number } = {},
 ): boolean {
   if (typeof timeline.totalTime !== "function") {
     seekStep(timeline, t, suppressEvents);
@@ -387,8 +416,17 @@ export function seekGsapTimeline(
     for (const time of framesSkippedSinceLastSeek(timeline, t, renderFps, version)) {
       landOn(timeline, time, suppressEvents, version);
     }
-  }
+  } else if (previewFps) startOverlappingTweens(timeline, t, suppressEvents, previewFps, version);
   const { from, tweens } = landOn(timeline, t, suppressEvents, version);
+  const overlapHere = () =>
+    overlapSpansOf(timeline, version).some(
+      ({ laterStart, sharedEnd }) => laterStart <= t && t < sharedEnd,
+    );
+  // GSAP draws tweens last to first on the way back, which leaves the earlier of two on top.
+  if (t < from && overlapHere()) {
+    seekStep(timeline, Math.max(0, t - REDRAW_STEP), true);
+    seekStep(timeline, t, true);
+  }
   if (t < from || (t > from && startsNestedFromTo(tweens, timeline, t))) {
     const own = structure ?? ownStructureOf(timeline.getChildren?.(false, true, true) ?? []);
     reapplyStepsInAuthoredOrder(timeline, own, t, t > from);
