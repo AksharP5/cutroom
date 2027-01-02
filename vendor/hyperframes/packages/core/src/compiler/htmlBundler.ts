@@ -1142,12 +1142,20 @@ function hoistCompositionScripts(
         );
     } else if (!externalSrc && type === "module") {
       if (opts.compId && opts.useSharedScopedRuntime) opts.onUsedSharedScopedRuntime();
+      const code = scriptEl.textContent || "";
       const prelude = opts.compId
-        ? scopedModulePrelude(opts.runtimeCompId || opts.compId, undefined, {
-            sharedRuntime: opts.useSharedScopedRuntime,
-          })
+        ? scopedModulePrelude(
+            code,
+            opts.compId,
+            "[HyperFrames] composition script error:",
+            opts.runtimeScope,
+            opts.runtimeCompId || opts.compId,
+            opts.authoredRootId,
+            undefined,
+            { sharedRuntime: opts.useSharedScopedRuntime },
+          )
         : "";
-      opts.moduleScripts.push(prelude + (scriptEl.textContent || ""));
+      opts.moduleScripts.push(prelude + code);
     } else if (externalSrc) {
       hoistExternalScript(
         externalSrc,

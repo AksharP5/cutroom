@@ -67,12 +67,14 @@ export function compositionScriptSources(
     const content = script.childNodes
       .map((node) => ("value" in node ? node.value : ""))
       .join("");
-    // HyperFrames 0.9.26 puts module identity in its prelude rather than data-hf-scene.
-    if (!scene && content.startsWith("const { window, __hyperframes } = (")) {
-      const identity =
-        /\}\)\(window\.__hyperframes,\s*("(?:\\.|[^"\\])*"),/.exec(
-          content,
-        )?.[1];
+    // HyperFrames puts a module's scene in its prelude rather than data-hf-scene.
+    if (
+      !scene &&
+      /^const \{[^}]*\} = \(function\(window, gsap\)/.test(content)
+    ) {
+      const identity = /var __hfTimelineCompId = ("(?:\\.|[^"\\])*");/.exec(
+        content,
+      )?.[1];
       const id: unknown = identity ? JSON.parse(identity) : undefined;
       file = typeof id === "string" ? files.get(id) : undefined;
     }

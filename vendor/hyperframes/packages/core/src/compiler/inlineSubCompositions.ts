@@ -158,11 +158,19 @@ const SEEK_LISTENER_RE = /addEventListener\(\s*["'`]hf-seek["'`]/;
 const CALLS_ITSELF_START_RE =
   /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n|["']use strict["'];?)*[(!]/;
 const CALLS_ITSELF_END_RE = /\)\s*\(\s*\)\s*\)?\s*;?\s*(?:\/\/[^\n]*\s*)?$/;
-/** A file that draws on the player's seeks and leaves no names behind works for the scene it runs in, not the page. */
-const drawsItsScene = (script: string) =>
-  SEEK_LISTENER_RE.test(script) &&
+// Bundlers list the licenses of what they packed after the script.
+const withoutClosingComment = (script: string) => {
+  const text = script.trimEnd();
+  return text.endsWith("*/") ? text.slice(0, text.lastIndexOf("/*")) : text;
+};
+const NAMED_ELEMENT_RE = /\bgetElementById\(\s*(["'`])([^"'`]+)\1/g;
+/** A file that draws on the player's seeks, or on an element of the scene, and leaves no names behind
+ * works for the scene it runs in, not the page. */
+const drawsItsScene = (script: string, scene: Document) =>
+  (SEEK_LISTENER_RE.test(script) ||
+    [...script.matchAll(NAMED_ELEMENT_RE)].some(([, , id]) => scene.getElementById(id ?? ""))) &&
   CALLS_ITSELF_START_RE.test(script) &&
-  CALLS_ITSELF_END_RE.test(script.slice(-400));
+  CALLS_ITSELF_END_RE.test(withoutClosingComment(script).slice(-400));
 
 // A quoted string in a script, in any of the three quote styles.
 const STRING_LITERAL_RE = /(["'`])((?:\\.|(?!\1)[^\\\n])*?)\1/g;
@@ -724,7 +732,7 @@ export function inlineSubCompositions(
       const known = sceneScripts.get(externalSrc);
       if (known !== undefined) return known;
       const text = readProjectScript?.(externalSrc) ?? null;
-      const own = text !== null && drawsItsScene(text);
+      const own = text !== null && drawsItsScene(text, contentDoc);
       sceneScripts.set(externalSrc, own);
       if (own) {
         const content = escapeInlineScriptSource(
@@ -781,9 +789,16 @@ export function inlineSubCompositions(
       } else if (type === "module" && !externalSrc) {
         if (scriptCompositionId && useSharedScopedRuntime) usedSharedScopedRuntime = true;
         const prelude = scriptCompositionId
-          ? scopedModulePrelude(runtimeCompId || scopeCompId || scriptCompositionId, filePath, {
-              sharedRuntime: useSharedScopedRuntime,
-            })
+          ? scopedModulePrelude(
+              code,
+              scriptCompositionId,
+              scriptErrorLabel,
+              runtimeScope || undefined,
+              runtimeCompId || scopeCompId || scriptCompositionId,
+              authoredRootId,
+              filePath,
+              { sharedRuntime: useSharedScopedRuntime },
+            )
           : "";
         const moduleScript = `${prelude}${AUTHORED_SOURCE_BEGIN}\n${code}\n${AUTHORED_SOURCE_END}`;
         chargeEmitted?.(src, moduleScript.length);

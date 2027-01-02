@@ -1,4 +1,5 @@
-// Modified by Cutroom so a fetched scene uses the compiler's template selection and variable default order.
+// Modified by Cutroom so a fetched scene uses the compiler's template selection and variable default
+// order, and its module scripts get the scene's own names.
 import { rawCssUrlMatches, replaceMatches } from "@hyperframes/parsers/css-url-scans";
 import {
   selectMountedTemplate,
@@ -673,7 +674,12 @@ async function mountCompositionContent(params: {
         } else if (scriptPayload.type.toLowerCase() === "module") {
           const prelude = scriptPayload.scopeCompositionId
             ? scopedModulePrelude(
+                scriptPayload.content,
+                scriptPayload.scopeCompositionId,
+                "[HyperFrames] composition script error:",
+                runtimeScopeSelector,
                 runtimeScopeCompositionId || scriptPayload.scopeCompositionId,
+                authoredRootId,
                 params.compositionUrl?.href,
               )
             : "";
