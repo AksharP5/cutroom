@@ -7,11 +7,21 @@ const LONGEST_GPU_SETUP_MS = 10_000;
 type GpuAnswer = { requestDevice?: (...args: unknown[]) => Promise<unknown> } | null;
 type Gpu = { requestAdapter: (...args: unknown[]) => Promise<GpuAnswer> };
 
-/** Holds the seek until `answer` has come and the code awaiting it has run. */
-function holdSeekFor(answer: Promise<unknown>): void {
+let redrawOnceReady: () => Promise<void> | void = () => {};
+
+/** Runs `redraw` when a scene has its GPU device, as part of the seek then under way. Returns its removal. */
+export function onceGpuIsReady(redraw: () => Promise<void>): () => void {
+  redrawOnceReady = redraw;
+  return () => {
+    if (redrawOnceReady === redraw) redrawOnceReady = () => {};
+  };
+}
+
+/** Holds the seek until `answer` has come and the code awaiting it, then `next`, has run. */
+function holdSeekFor(answer: Promise<unknown>, next?: () => Promise<void> | void): void {
   const after = (ms: number) => new Promise((resolve) => wallSetTimeout(() => resolve(null), ms));
   const handled = answer.then(
-    () => after(0),
+    () => after(0).then(next),
     () => null,
   );
   registerSeekCompletion(Promise.race([handled, after(LONGEST_GPU_SETUP_MS)]), "hf-seek");
@@ -43,7 +53,7 @@ export function installLateSeekListeners(): void {
       if (!adapter || !requestDevice) return adapter;
       adapter.requestDevice = (...deviceArgs) => {
         const device = requestDevice.apply(adapter, deviceArgs);
-        holdSeekFor(device);
+        holdSeekFor(device, () => redrawOnceReady());
         return device;
       };
       return adapter;

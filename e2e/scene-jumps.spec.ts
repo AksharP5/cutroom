@@ -286,6 +286,52 @@ test("a canvas ready after the playhead stops is drawn at the playhead, in its s
   await expect(label).toHaveText("1.50");
 });
 
+test("a scene whose GPU is ready after the playhead stops is drawn at the playhead", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Late GPU", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  await page.addInitScript(() => {
+    if (window === window.top) return;
+    const adapter = {
+      requestDevice: () =>
+        new Promise((resolve) =>
+          window.addEventListener("gpu-ready", () => resolve({})),
+        ),
+    };
+    Object.defineProperty(navigator, "gpu", {
+      value: { requestAdapter: async () => adapter },
+    });
+  });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="4"><b>setting up</b></main><script>
+      let ready = false;
+      const draw = (time) => { if (ready) document.querySelector("b").textContent = time.toFixed(2); };
+      const timeline = gsap.timeline({ paused: true });
+      timeline.to({}, { duration: 4, onUpdate: () => draw(timeline.time()) });
+      window.__timelines = { main: timeline };
+      navigator.gpu.requestAdapter().then((adapter) => adapter.requestDevice()).then(() => { ready = true; draw(0); });
+    </script></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const label = page.frameLocator("iframe").locator("b");
+  await expect(label).toHaveText("setting up");
+  await label.evaluate(() => {
+    (
+      window as unknown as { __player: { renderSeek(time: number): void } }
+    ).__player.renderSeek(2.5);
+    window.dispatchEvent(new Event("gpu-ready"));
+  });
+  await expect(label).toHaveText("2.50");
+});
+
 test("overlapping moves put an element where playing does, whichever way the playhead jumps", async ({
   page,
   request,
