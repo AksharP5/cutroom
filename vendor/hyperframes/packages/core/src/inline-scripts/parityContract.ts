@@ -1,4 +1,4 @@
-// Modified by Cutroom to carry an outline from a video to the frame drawn over it.
+// Modified by Cutroom to carry an outline, shadow, background, padding and crop from a video to the frame drawn over it.
 export const MEDIA_VISUAL_STYLE_PROPERTIES = [
   "width",
   "height",
@@ -23,6 +23,10 @@ export const MEDIA_VISUAL_STYLE_PROPERTIES = [
   "outline-style",
   "outline-color",
   "outline-offset",
+  "box-shadow",
+  "background",
+  "padding",
+  "object-view-box",
   "overflow",
   "clip-path",
   "mask",

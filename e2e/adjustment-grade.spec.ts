@@ -1164,3 +1164,52 @@ for (const native of [true, false])
     await page.mouse.up();
     await expect.poll(red).toBe(graded);
   });
+
+test("a clip keeps its border, shadow and background in the export, and under a grade", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Framed clips", width, height, duration: 1 },
+      })
+    ).json(),
+  );
+  await ffmpeg("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=1"],
+    "-vf",
+    "format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+    join(project.path, "clip.mp4"),
+  ]);
+  const clip = (id: string, left: number, grade: string) =>
+    `<video id="${id}" muted src="clip.mp4" data-start="0" data-duration="1" data-track-index="0" style="left:${left}px"${grade}></video>`;
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}video{position:absolute;top:80px;width:200px;height:200px;box-sizing:border-box;border:20px solid #00f;padding:20px;background:#f00;box-shadow:0 0 0 20px #0f0}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-duration="1" data-fps="30" style="position:relative;width:640px;height:360px">${clip("plain", 60, "")}${clip("graded", 380, ` data-color-grading='{"adjust":{"exposure":0.01}}'`)}</main></body></html>`,
+  );
+  // The shadow, the border, the padding and the picture of each clip, along its middle.
+  const across = [60, 380].flatMap((left) =>
+    [-10, 10, 30, 100].map((x) => [(left + x) / width, 0.5] as const),
+  );
+  const drawn = [
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 0, 0],
+    [0, 0, 0],
+  ];
+  const matches = (pixels: number[][]) =>
+    pixels.every((pixel, index) =>
+      pixel.every(
+        (v, channel) => Math.abs(v - drawn[index % 4]![channel]!) < 9,
+      ),
+    );
+  await page.goto(`/#project/${project.id}`);
+  await seekFrame(page, 15);
+  await expect
+    .poll(async () => matches(await viewerPixels(page, across)))
+    .toBe(true);
+  expect(matches(await exportedPixels(request, project, 15, across))).toBe(
+    true,
+  );
+});

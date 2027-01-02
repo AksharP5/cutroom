@@ -3081,7 +3081,9 @@ const COLOR_GRADING_OVERRIDDEN_STYLE_PROPERTIES = new Set<string>([
   "opacity",
   "visibility",
   "filter",
-  "border-style",
+  // The grade draws the whole source, so cropping its canvas would crop twice.
+  "object-view-box",
+  "box-sizing",
 ]);
 
 const COLOR_GRADING_COPIED_STYLE_PROPERTIES = MEDIA_VISUAL_STYLE_PROPERTIES.filter(
@@ -3105,7 +3107,7 @@ function updateCanvasLayout(
   const computed = window.getComputedStyle(styleSource);
   copyMediaVisualStyles(canvas.style, computed, COLOR_GRADING_COPIED_STYLE_PROPERTIES);
   setStyleProp(canvas.style, "filter", ownFilter(element));
-  setStyleProp(canvas.style, "border-style", "none");
+  setStyleProp(canvas.style, "box-sizing", "border-box");
   setStyleProp(canvas.style, "pointer-events", "none");
   setStyleProp(canvas.style, "position", "absolute");
   setStyleProp(canvas.style, "left", `${element.offsetLeft}px`);
@@ -3126,7 +3128,17 @@ function updateCanvasLayout(
     return null;
   }
   const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
-  const { width, height } = fitToGpuLimits(cssWidth * pixelRatio, cssHeight * pixelRatio);
+  const edges = (...sides: string[]) =>
+    sides.reduce(
+      (total, side) => total + (Number.parseFloat(computed.getPropertyValue(side)) || 0),
+      0,
+    );
+  const across = edges("border-left-width", "border-right-width", "padding-left", "padding-right");
+  const down = edges("border-top-width", "border-bottom-width", "padding-top", "padding-bottom");
+  const { width, height } = fitToGpuLimits(
+    Math.max(1, cssWidth - across) * pixelRatio,
+    Math.max(1, cssHeight - down) * pixelRatio,
+  );
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   return { width, height };
