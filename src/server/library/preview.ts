@@ -1,6 +1,10 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import {
+  injectDeterministicFontFaces,
+  normalizePageFonts,
+} from "@hyperframes/core/fonts/embed";
 import { Hono } from "hono";
 import { HttpError } from "../../shared/errors";
 import { z } from "zod";
@@ -8,6 +12,7 @@ import { COMPONENT_SECONDS } from "../../shared/library";
 import { fitFrame } from "../../shared/timeline/fitFrame";
 import { emptyTimelineSettings } from "../../shared/timeline/schema";
 import { previewPolicy } from "../hyperframes/isolation";
+import { createPreviewFontFetch } from "../hyperframes/previewFonts";
 import { getHyperframeRuntimeScript } from "@hyperframes/core/runtime-script";
 import { compositionScope, parseComposition } from "../timeline/composition";
 import { itemProjectFiles } from "./add";
@@ -70,6 +75,7 @@ export function createLibraryPreviews(library: Library) {
   const builds = new Map<string, Promise<void>>();
   /** Each item's files, written once per server run and shared by every size. */
   const written = new Map<string, Promise<void>>();
+  const fontFetch = createPreviewFontFetch();
 
   /**
    * Builds the item's preview at `size` once per server run, into the library cache: its files
@@ -128,13 +134,17 @@ export function createLibraryPreviews(library: Library) {
           item.duration ?? COMPONENT_SECONDS,
         ),
       );
-      // One document with the item's scene inside and the runtime from this prefix.
-      const html = await bundleToSingleHtml(dir, {
+      // One document with the item's scene and fonts inside and the runtime from this prefix.
+      const bundle = await bundleToSingleHtml(dir, {
         entryFile,
         runtime: "placeholder",
         inlineAssets: false,
         staticGuard: false,
         sceneParts: false,
+        normalizePageFonts,
+      });
+      const html = await injectDeterministicFontFaces(bundle, {
+        fetchImpl: fontFetch,
       });
       await writeFile(
         join(dir, `.preview@${sized}.html`),
