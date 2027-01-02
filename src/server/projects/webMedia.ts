@@ -31,7 +31,7 @@ import type { Project } from "../../shared/project";
 import type { WebMedia } from "../../shared/webMedia";
 import { fontFileExtension } from "../fonts/fontFile";
 import type { HistoryWho } from "../history/historyLog";
-import { bundledGsapFile } from "../library/scripts";
+import { bundledGsapFile, fontsAlreadyEmbedded } from "../library/scripts";
 import { localMediaInputOptions } from "../media/input";
 import { importMedia } from "./mediaImport";
 import { projectSources } from "./mediaFiles";
@@ -96,17 +96,6 @@ const namesAsset = (address: string) => {
     FONT_FILE_EXTENSIONS.some((extension) => pathname.endsWith(extension))
   );
 };
-
-function fontsAlreadyEmbedded(address: string) {
-  const { hostname, pathname, searchParams } = new URL(address);
-  return (
-    hostname === "fonts.googleapis.com" &&
-    /^\/css2?$/.test(pathname) &&
-    !searchParams
-      .getAll("family")
-      .some((family) => /(?:^|\|)Material (?:Icons|Symbols)/.test(family))
-  );
-}
 
 function webKind(address: string, place: ReferencePlace): WebKind | null {
   if (place === "css") return "media";

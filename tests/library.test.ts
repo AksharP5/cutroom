@@ -110,7 +110,8 @@ test("the list keeps valid blocks and components, says which can't be added, and
       hidden: true,
     });
     expect(byName.get("future-chart")?.disabled).toBe("Needs HyperFrames 0.11");
-    // three.js from a CDN cannot load in preview or export; GSAP and its plugins can, locally.
+    // three.js from a CDN cannot load in preview or export; GSAP and its plugins can, locally,
+    // and so can Google Fonts.
     expect(byName.get("globe")?.disabled).toBe("Needs online scripts");
     expect(byName.get("eased")?.disabled).toBeUndefined();
     // HyperFrames tags its demos as transitions too; only one checked over a cut stays one.
