@@ -149,6 +149,7 @@ import { stampAuthoredOrder } from "./adapters/gsapAuthoredOrder";
 import { seedTweens } from "./adapters/gsapRandom";
 import { createAnimeJsAdapter } from "./adapters/animejs";
 import { createLottieAdapter } from "./adapters/lottie";
+import { createSvgAdapter } from "./adapters/svg";
 import { createThreeAdapter } from "./adapters/three";
 import { createMapboxAdapter } from "./adapters/mapbox";
 import { createLeafletAdapter } from "./adapters/leaflet";
@@ -6700,6 +6701,9 @@ export function initSandboxRuntimeModular(): void {
       hasCssAnimations: cssAdapter.hasEntries,
     }),
     cssAdapter,
+    createSvgAdapter({
+      resolveStartSeconds: (svg) => resolveStartForElement(svg.closest("[data-start]") ?? svg, 0),
+    }),
     createAnimeJsAdapter(),
     createLottieAdapter({
       resolveStartSeconds: (element) => resolveStartForElement(element, 0),
