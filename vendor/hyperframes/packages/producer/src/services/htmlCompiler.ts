@@ -1586,7 +1586,7 @@ function inlineSubCompositions(
       // class/id) is discarded and any CSS anchored on it —
       // `.wrapper-class .title`, `#wrapper-id` — is dead at render time even
       // though it works in preview.
-      flattenInnerRoot: prepareFlattenedInnerRoot as (innerRoot: Element) => Element,
+      flattenInnerRoot: prepareFlattenedInnerRoot,
       onMissingComposition: (srcPath: string, reason?: string) => {
         // In the render path this is normally unreachable — compileForRender
         // calls assertSubCompositionsUsable() before any of this runs, so a

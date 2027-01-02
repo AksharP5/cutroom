@@ -23,6 +23,7 @@ import type {
   VariableValues,
 } from "../../shared/variables";
 import { projectPath, unavailableProjectFile } from "../projects/path";
+import { sceneFacts } from "../projects/sceneSources";
 import { elementBounds } from "../../shared/timeline/clipTiming";
 import { compositionScope, mediaSources } from "./composition";
 import { footageHeader } from "../media/header";
@@ -217,7 +218,7 @@ export async function mediaFileDetails(
 }
 
 export interface MediaFacts {
-  /** Last usable out-point on each source's media clock, in seconds. */
+  /** Last usable out-point on each source's media clock, or a scene's own length, in seconds. */
   lengths: Map<string, number>;
   videoRanges: Map<string, VideoRange>;
   /** Every `src` that was read and holds no usable audio stream. */
@@ -254,6 +255,12 @@ export async function mediaFacts(
     [...new Set(sources)].map(async (src) => {
       const relative = localMediaPath(composition, src);
       if (relative === null) return;
+      if (/\.html?$/i.test(relative)) {
+        const scenes = await sceneFacts(project.path, composition, [src]);
+        const length = scenes.get(src)?.length;
+        if (length) facts.lengths.set(src, length);
+        return;
+      }
       const probed = await probeFile(project, relative, ffprobe);
       if (probed) facts.files.add(src);
       // The timeline still opens; this file's length and sound stay unknown until a later read.
