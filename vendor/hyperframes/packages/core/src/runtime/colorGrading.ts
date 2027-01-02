@@ -3,7 +3,7 @@ import { createStillImageTracker, type StillImageTracker } from "./imageStillnes
 // playing video once per frame, read a captured video's opacity from the video, keep a playing video's
 // fade and motion on time between its own frames, draw the source picture a frame capture supplies,
 // paint an SVG at the size it is shown before grading it, grade without antialiasing, and hold a captured
-// frame until a graded still's pixels have loaded.
+// frame until a graded still's pixels have loaded, and grade a video in the colours it plays in.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
@@ -3551,7 +3551,7 @@ function uploadSourceTexture(
     gl.RGBA,
     gl.RGBA,
     gl.UNSIGNED_BYTE,
-    paintSvg(source, shown),
+    (isVideoElement(source) && window.__cutroomPlayedColours?.(source)) || paintSvg(source, shown),
   );
 }
 
