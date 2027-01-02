@@ -267,6 +267,69 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   90_000,
 );
 
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "a scene nothing animates does not hold up stills and exports of an animated one",
+  async () => {
+    const fixture = await captureFixture();
+    const warned = spyOn(console, "warn");
+    try {
+      const { path } = fixture.project;
+      await writeFile(
+        join(path, "plain.html"),
+        `<!doctype html><html><body><div data-composition-id="plain" data-width="320" data-height="240" data-duration="1" style="position:relative;width:320px;height:240px;background:blue"></div></body></html>`,
+      );
+      await writeFile(
+        join(path, "moving.html"),
+        `<!doctype html><html><body><div data-composition-id="moving" data-width="320" data-height="240" data-duration="1" style="position:relative;width:320px;height:240px">
+          <div id="colour" style="position:absolute;inset:0;background:red"></div>
+          <script>
+            const name = "moving";
+            const timeline = gsap.timeline({ paused: true });
+            timeline.set("#colour", { backgroundColor: "lime" }, 0.3);
+            window.__timelines = window.__timelines || {};
+            window.__timelines[name] = timeline;
+          </script>
+        </div></body></html>`,
+      );
+      await writeFile(
+        join(path, "index.html"),
+        `<!doctype html><html><head><style>html,body{margin:0}</style><script src="gsap.min.js"></script></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="2">
+          <div id="a" class="clip" data-composition-id="moving" data-composition-src="moving.html" data-start="0" data-duration="1" data-track-index="0"></div>
+          <div id="b" class="clip" data-composition-id="plain" data-composition-src="plain.html" data-start="1" data-duration="1" data-track-index="0"></div>
+        </main></body></html>`,
+      );
+      const started = performance.now();
+      const video = await exportedVideo(fixture);
+      // The wait for a timeline that never comes is 45 seconds.
+      expect(performance.now() - started).toBeLessThan(40_000);
+      for (const [time, expected] of [
+        [0.5, "green"],
+        [1.5, "blue"],
+      ] as const) {
+        const frame = await fetch(
+          `${fixture.baseUrl}${frameCaptureUrl(fixture.project.id, {
+            time,
+            compositionPath: "index.html",
+          })}`,
+        );
+        expect(
+          await frameColor(new Uint8Array(await frame.arrayBuffer())),
+        ).toBe(expected);
+        expect(await frameColor(video, time)).toBe(expected);
+      }
+      expect(
+        warned.mock.calls.filter(([text]) =>
+          String(text).includes("timelines not registered"),
+        ),
+      ).toEqual([]);
+    } finally {
+      warned.mockRestore();
+      await fixture.close();
+    }
+  },
+  120_000,
+);
+
 test.skipIf(!browserExecutable())(
   "a failed scene setup returns an error instead of caching a time-zero frame",
   async () => {
