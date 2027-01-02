@@ -1,6 +1,7 @@
 // Modified by Cutroom to start overlapping tweens in order when the playhead jumps past them, and to draw
 // the same random numbers at a time of a timeline however the playhead got there, and to take back what a
-// callback changed on the page when the playhead goes back past it.
+// callback changed on the page when the playhead goes back past it, and to draw from `onUpdate` after a jump
+// what playing would have drawn there.
 import type { RuntimeDeterministicAdapter, RuntimeTimelineLike } from "../types";
 import { reportPageProgress } from "../../pageProgress";
 import { authoredOrderOf } from "./gsapAuthoredOrder";
@@ -413,6 +414,27 @@ function landOn(
   return { from, tweens };
 }
 
+const LONGEST_STEP_OF_PLAYING = 0.1;
+
+/**
+ * An `onUpdate` that draws what later tweens move sees them where the last frame left them: one frame ago while
+ * playing, but wherever the playhead was after a jump. Returns the frame to land on first, if there is one.
+ */
+function frameBeforeJump(timeline: RuntimeTimelineLike, t: number, fps: number): number | null {
+  const from = Number(timeline.totalTime?.());
+  const before = t - 1 / fps;
+  const playing = t >= from && t - from <= Math.max(LONGEST_STEP_OF_PLAYING, 1 / fps);
+  if (playing || before < -PLAYHEAD_FLOAT_NOISE) return null;
+  const owner = gsapTimelineOf(timeline);
+  const drawsHere = seekTweens(timeline).some((tween) => {
+    if (typeof tween.vars?.onUpdate !== "function") return false;
+    const start = startOnOwner(tween, owner);
+    const length = tween.totalDuration() / tween.timeScale();
+    return start === null || (start < t && start + length > before);
+  });
+  return drawsHere ? Math.max(0, before) : null;
+}
+
 export function seekGsapTimeline(
   timeline: RuntimeTimelineLike,
   t: number,
@@ -425,14 +447,17 @@ export function seekGsapTimeline(
     return false;
   }
   const version = structure?.version ?? "";
+  const fps = renderFps ?? previewFps;
+  const before = fps && !suppressEvents ? frameBeforeJump(timeline, t, fps) : null;
   if (!suppressEvents && !callbacksMuted) {
     const owner = gsapTimelineOf(timeline);
     followCallbacks(
       owner,
       () => timeline.getChildren?.(true, true, true) ?? [],
-      t,
+      before ?? t,
       version,
       (child) => startOnOwner(child, owner),
+      t,
     );
   }
   if (renderFps) {
@@ -440,6 +465,20 @@ export function seekGsapTimeline(
       landOn(timeline, time, suppressEvents, version);
     }
   } else if (previewFps) startOverlappingTweens(timeline, t, suppressEvents, previewFps, version);
+  if (before !== null) landInAuthoredOrder(timeline, before, suppressEvents, version, structure);
+  const from = landInAuthoredOrder(timeline, t, suppressEvents, version, structure);
+  if (from !== t || !gsapNeverRendered(timeline)) return false;
+  redrawGsapTimelineAt(timeline, t, structure);
+  return true;
+}
+
+function landInAuthoredOrder(
+  timeline: RuntimeTimelineLike,
+  t: number,
+  suppressEvents: boolean,
+  version: string,
+  structure: GsapStructureKey | undefined,
+): number {
   const { from, tweens } = landOn(timeline, t, suppressEvents, version);
   const overlapHere = () =>
     overlapSpansOf(timeline, version).some(
@@ -454,9 +493,7 @@ export function seekGsapTimeline(
     const own = structure ?? ownStructureOf(timeline.getChildren?.(false, true, true) ?? []);
     reapplyStepsInAuthoredOrder(timeline, own, t, t > from);
   }
-  if (from !== t || !gsapNeverRendered(timeline)) return false;
-  redrawGsapTimelineAt(timeline, t, structure);
-  return true;
+  return from;
 }
 
 export function redrawGsapTimelineAt(

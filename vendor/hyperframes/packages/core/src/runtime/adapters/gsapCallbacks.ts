@@ -131,15 +131,16 @@ function placeOfCallback(tween: PlacedCallbacks, name: CallbackName, placeOf: Pl
   return placeOf(name === "onStart" ? tween : { _start: tween._end, parent: tween.parent });
 }
 
-/** Call before a seek that lets callbacks run. */
+/** Call before a seek that lets callbacks run. One that lands short of its target first takes back from there. */
 export function followCallbacks(
   owner: object,
   animations: () => unknown[],
   t: number,
   version: string,
   placeOf: PlaceOf,
+  target = t,
 ): void {
-  landing = t;
+  landing = target;
   let changes = changesOf.get(owner);
   if (!changes) changesOf.set(owner, (changes = []));
   if (!version || followedVersions.get(owner) !== version) {
