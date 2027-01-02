@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cueOf } from "../captions/subtitles.ts";
+import { cueOf, joinWords } from "../../shared/joinWords.ts";
 import {
   TranscriptImportedSchema,
   TranscriptEditSchema,
@@ -129,7 +129,7 @@ function repeatsIn(words: readonly Word[]) {
     ...(repeats.length && {
       repeats: repeats.slice(0, REPEATS_LISTED).map((said) => ({
         at: said[0]!.timelineStart!,
-        text: said.map((word) => word.text).join(" "),
+        text: joinWords(said),
         wordIds: said.map((word) => word.id),
       })),
     }),

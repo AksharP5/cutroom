@@ -124,9 +124,6 @@ export function parseSubtitles(raw: string, format: SubtitleFormat): Cue[] {
   return cues.sort((a, b) => a.start - b.start);
 }
 
-/** The cue an imported subtitle word came from, so captions keep the file's line breaks. */
-export const cueOf = (wordId: string) => /^cue-(\d+)-\d+$/.exec(wordId)?.[1];
-
 /**
  * Transcript words from cues. A cue has no word timing, so its words share its time in
  * proportion to their length; they start in order and end before the next word starts.

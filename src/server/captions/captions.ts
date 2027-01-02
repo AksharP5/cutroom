@@ -16,9 +16,10 @@ import type {
 } from "../../shared/captions";
 import { canonicalSeconds } from "../../shared/timeline/apply";
 import { PROJECT_FONT } from "../../shared/fonts";
+import { cueOf, spaceBetween } from "../../shared/joinWords";
+import { SENTENCE_END } from "../../shared/repeats";
 import { captionInset } from "../../shared/safeZones";
 import { declaredFonts, defaultFontFamily } from "../timeline/titles";
-import { cueOf } from "./subtitles";
 import { escapeHtml, wordChoices } from "./wordChoices";
 
 /** Marks a captions composition's root; the value is the file format's version. */
@@ -47,8 +48,7 @@ export interface CaptionsFrame {
 export const PAUSE = 0.5;
 /** How long a line stays up after its last word, unless the next line starts sooner. */
 export const HOLD = 0.6;
-const SENTENCE_END = /[.!?…]["'”’)\]]*$/;
-const CLAUSE_END = /[,;:–—]["'”’)\]]*$/;
+const CLAUSE_END = /[,;:–—，、；：،؛]["'”’)\]」』）]*$/;
 
 /** Words split before each word for which `breaks` is true. */
 const runs = (
@@ -212,6 +212,8 @@ export function groupWords(
   });
 }
 
+const RIGHT_TO_LEFT = /[\p{scx=Hebr}\p{scx=Arab}\p{scx=Syrc}\p{scx=Thaa}]/u;
+
 const captionWeight = (style: CaptionStyle) => (style === "plain" ? 600 : 700);
 
 export const LINE_HEIGHT = 1.25;
@@ -368,10 +370,19 @@ export function renderCaptions(
       const { at, length } = wordTiming(group, index);
       const transform = captions.wordTransforms[word.id];
       const style = transform ? wordTransformStyle(transform) : "";
-      return `<span class="caption-word" data-word-id="${escapeHtml(word.id)}" style="--a:${at}s;--d:${length}s${style}">${escapeHtml(word.text)}</span>`;
+      const joinsNext =
+        index + 1 < group.words.length &&
+        !spaceBetween(word, group.words[index + 1]!);
+      const joinsPrevious =
+        index > 0 && !spaceBetween(group.words[index - 1]!, word);
+      const padding =
+        joinsPrevious || joinsNext
+          ? `;padding:0 ${joinsNext ? 0 : ".12em"} 0 ${joinsPrevious ? 0 : ".12em"}`
+          : "";
+      return `<span class="caption-word" data-word-id="${escapeHtml(word.id)}" style="--a:${at}s;--d:${length}s${padding}${style}">${escapeHtml(word.text)}</span>${joinsNext ? "" : " "}`;
     });
     // Lint and Studio address timed elements by id; the composition id keeps them unique.
-    return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}"${group.cutAway ? " data-cut-away" : ""} style="--l:${seconds(group.end - group.start)}s">${words.join(" ")}</div>`;
+    return `<div id="${frame.id}-line-${line + 1}" class="caption-group clip" data-start="${seconds(group.start)}" data-duration="${seconds(group.end - group.start)}"${group.cutAway ? " data-cut-away" : ""} style="--l:${seconds(group.end - group.start)}s"${group.words.some(({ text }) => RIGHT_TO_LEFT.test(text)) ? ' dir="auto"' : ""}>${words.join("").trimEnd()}</div>`;
   });
   const overrides =
     (captions.layout
@@ -444,6 +455,19 @@ function stylesheets(captions: Captions, frame: CaptionsFrame, page: string) {
 }
 
 /**
+ * Lines as they were written before 1 January 2027: every script left to right, with a space
+ * between all words.
+ */
+const withoutScripts = (html: string) =>
+  html
+    .replaceAll(' dir="auto">', ">")
+    .replaceAll(/(;--d:[\d.]+s);padding:[\d.em ]+/g, "$1")
+    .replaceAll(
+      '</span><span class="caption-word"',
+      '</span> <span class="caption-word"',
+    );
+
+/**
  * Whether Cutroom wrote this file as it stands: rendering what it reads back gives the same
  * bytes, as this version draws captions or as an earlier one did.
  */
@@ -465,7 +489,7 @@ export function writtenByCutroom(
   const open = head!.slice(0, head!.indexOf("<style>\n") + "<style>\n".length);
   if (!source.startsWith(open)) return false;
   const [written, markup] = source.slice(open.length).split(STYLESHEET_END);
-  if (markup === body)
+  if (markup === body || markup === withoutScripts(body!))
     return stylesheets(captions, frame, page).includes(written!);
   // Before 10 December 2026 each word ran its own animation, so lines carried no clock.
   return (
@@ -502,8 +526,11 @@ export function handStylesheet(
     return;
   const written = renderCaptions(captions, frame, fileDuration, page);
   const ours = withStylesheet(written, css);
-  return source === ours ||
-    source === ours.replace(/ data-caption-layout="[^"]*"/, "")
+  return [ours, withoutScripts(ours)].some(
+    (html) =>
+      source === html ||
+      source === html.replace(/ data-caption-layout="[^"]*"/, ""),
+  )
     ? css
     : undefined;
 }
@@ -576,7 +603,8 @@ export class CaptionTimingError extends HttpError {
 
 function wordDelay(style: string) {
   // Avoid constructing a CSS tree for every word in an unedited transcript.
-  const generated = /^--a:(\d+(?:\.\d+)?)s;--d:[\d.]+s$/.exec(style);
+  const generated =
+    /^--a:(\d+(?:\.\d+)?)s;--d:[\d.]+s(?:;padding:[\d.em ]+)?$/.exec(style);
   if (generated) return Number(generated[1]);
 
   let value = "";

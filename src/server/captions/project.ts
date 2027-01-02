@@ -90,7 +90,7 @@ import {
   writtenByCutroom,
 } from "./captions";
 import type { CaptionsFrame, TimedWord } from "./captions";
-import { cueOf } from "./subtitles";
+import { cueOf, joinWords } from "../../shared/joinWords";
 
 /** The track kind HyperFrames Studio and lint read on a captions host. */
 export const CAPTIONS_TRACK_KIND = "captions";
@@ -777,7 +777,7 @@ const cue = ({
 }: ReturnType<typeof placedLines>[number]) => ({
   start,
   end,
-  text: group.words.map((word) => word.text).join(" "),
+  text: joinWords(group.words),
 });
 
 /**
