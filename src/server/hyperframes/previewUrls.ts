@@ -754,6 +754,9 @@ export function rewriteIsolatedPreviewUrls(
   const importMapAliases: ReadonlyArray<readonly [string, string]> = [
     [previewBase, isolatedPreviewBase],
     [VENDOR_BASE, isolatedVendorBase],
+    [isolatedVendorBase, isolatedVendorBase],
+    // A mounted scene's `../assets/a.js` is the file `assets/a.js` names, loaded once.
+    [prefix, isolatedPreviewBase],
   ];
 
   const earlyRuntimeToken = `runtime=${JSON.stringify(RUNTIME_URL)}`;

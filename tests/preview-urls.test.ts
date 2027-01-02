@@ -171,6 +171,8 @@ describe("rewriteIsolatedPreviewUrls", () => {
         [`${prefix}preview/`]: `${prefix}preview/`,
         [previewBase]: `${prefix}preview/`,
         "/api/vendor/npm/": `${prefix}vendor/npm/`,
+        [`${prefix}vendor/npm/`]: `${prefix}vendor/npm/`,
+        [prefix]: `${prefix}preview/`,
         gsap: `${prefix}vendor/npm/gsap@3.15.0/dist/gsap.min.js`,
       },
       scopes: {

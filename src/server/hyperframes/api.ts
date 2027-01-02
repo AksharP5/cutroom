@@ -2569,13 +2569,12 @@ export function createHyperframesApi(
       isolate(response.headers);
       return response;
     }
+    // A mounted scene's script runs in the page at the project's root, so its `../assets/a.png` lands
+    // beside `preview/`. In an export the same address stops at the root.
     let target =
       path === "runtime.js" || path.startsWith("vendor/npm/")
         ? `/${path}`
-        : path === "preview" || path.startsWith("preview/")
-          ? `/projects/${encodeURIComponent(projectId)}/${path}`
-          : null;
-    if (!target) return c.notFound();
+        : `/projects/${encodeURIComponent(projectId)}/${path === "preview" || path.startsWith("preview/") ? path : `preview/${path}`}`;
     const documentId = url.searchParams.get("document");
     if (url.searchParams.has("cutroom-audio-ready")) {
       const record = timingDocuments.get(documentId ?? "");
