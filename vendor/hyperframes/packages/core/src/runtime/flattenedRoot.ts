@@ -23,14 +23,15 @@ export const FLATTENED_INNER_ROOT_STRIP_ATTRS = [
   "data-hf-authored-end",
 ];
 
-/** The length a scene's own file declares, which a clip that names none takes. */
+/** The length a scene's own file declares, on a scene whose clip names none. */
 export const SCENE_DURATION_ATTR = "data-hf-scene-duration";
 
 /** Strip timing attrs, demote the authored id, and mark the flattened root. */
-export function markFlattenedInnerRoot(prepared: Element): void {
+export function markFlattenedInnerRoot(prepared: Element, host: Element): void {
   const authoredRootId = prepared.getAttribute("id")?.trim();
   const duration = prepared.getAttribute("data-duration");
-  if (duration) prepared.setAttribute(SCENE_DURATION_ATTR, duration);
+  if (duration && !host.matches("[data-duration], [data-end]"))
+    prepared.setAttribute(SCENE_DURATION_ATTR, duration);
   for (const attrName of FLATTENED_INNER_ROOT_STRIP_ATTRS) {
     prepared.removeAttribute(attrName);
   }

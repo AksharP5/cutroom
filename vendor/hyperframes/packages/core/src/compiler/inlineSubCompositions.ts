@@ -276,7 +276,7 @@ export interface InlineSubCompositionsOptions {
    * timing attributes, and adds `data-hf-inner-root`. When omitted, the
    * inner root's outerHTML is injected as-is.
    */
-  flattenInnerRoot?: (innerRoot: Element) => Element;
+  flattenInnerRoot?: (innerRoot: Element, host: Element) => Element;
 
   /**
    * When true, CSS selectors targeting the authored root use a compound
@@ -864,7 +864,7 @@ export function inlineSubCompositions(
       innerRoot.setAttribute("data-composition-file", src);
       for (const child of extractedCompositionAssets(innerRoot)) child.remove();
       if (flattenInnerRoot) {
-        const prepared = flattenInnerRoot(innerRoot);
+        const prepared = flattenInnerRoot(innerRoot, hostEl);
         if (!compId && scopeCompId) {
           // Anonymous host: flattenInnerRoot strips data-composition-id,
           // assuming the host already carries the composition's identity.
