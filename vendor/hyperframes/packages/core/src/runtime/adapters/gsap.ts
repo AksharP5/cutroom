@@ -1,9 +1,11 @@
 // Modified by Cutroom to start overlapping tweens in order when the playhead jumps past them, and to draw
-// the same random numbers at a time of a timeline however the playhead got there.
+// the same random numbers at a time of a timeline however the playhead got there, and to take back what a
+// callback changed on the page when the playhead goes back past it.
 import type { RuntimeDeterministicAdapter, RuntimeTimelineLike } from "../types";
 import { reportPageProgress } from "../../pageProgress";
 import { authoredOrderOf } from "./gsapAuthoredOrder";
 import { seededRandom } from "../seededRandom";
+import { followCallbacks } from "./gsapCallbacks";
 
 type GsapAdapterDeps = {
   getTimeline: () => RuntimeTimelineLike | null;
@@ -423,6 +425,16 @@ export function seekGsapTimeline(
     return false;
   }
   const version = structure?.version ?? "";
+  if (!suppressEvents && !callbacksMuted) {
+    const owner = gsapTimelineOf(timeline);
+    followCallbacks(
+      owner,
+      () => timeline.getChildren?.(true, true, true) ?? [],
+      t,
+      version,
+      (child) => startOnOwner(child, owner),
+    );
+  }
   if (renderFps) {
     for (const time of framesSkippedSinceLastSeek(timeline, t, renderFps, version)) {
       landOn(timeline, time, suppressEvents, version);
@@ -541,8 +553,8 @@ function startOnOwner(child: GsapPlaced, owner: object): number | null {
   const timeline = gsapTimelineOf(owner);
   let at = Number(child._start);
   for (let parent = child.parent; parent && parent !== timeline; parent = parent.parent) {
-    if (parent._repeat || !parent._ts) return null;
-    at = Number(parent._start) + at / parent._ts;
+    if (parent._repeat || !(Number(parent._ts) > 0)) return null;
+    at = Number(parent._start) + at / Number(parent._ts);
   }
   return Number.isFinite(at) ? at : null;
 }
@@ -706,6 +718,7 @@ type GsapCallbackHolder = {
 const DISCRETE_CALLBACKS = ["onStart", "onComplete", "onReverseComplete", "onRepeat"] as const;
 
 const noOpInPlaceOfCallback = (): void => {};
+let callbacksMuted = 0;
 
 function eachAnimationIn(
   animation: GsapCallbackHolder,
@@ -719,6 +732,7 @@ function eachAnimationIn(
 
 export function muteDiscreteCallbacks(timelines: RuntimeTimelineLike[]): () => void {
   const held: Array<[Record<string, unknown>, string, unknown]> = [];
+  callbacksMuted++;
   for (const timeline of timelines) {
     eachAnimationIn(gsapTimelineOf(timeline) as GsapCallbackHolder, ({ vars }) => {
       if (!vars) return;
@@ -730,6 +744,7 @@ export function muteDiscreteCallbacks(timelines: RuntimeTimelineLike[]): () => v
     });
   }
   return () => {
+    callbacksMuted--;
     for (const [vars, name, callback] of held) vars[name] = callback;
   };
 }
