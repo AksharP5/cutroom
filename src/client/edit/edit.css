@@ -162,7 +162,9 @@
   height: 100%;
   pointer-events: none;
 }
+/* Light, as in an export, or the page inherits the editor's dark scheme. */
 .edit-frame {
+  color-scheme: light;
   position: absolute;
   top: 0;
   left: 0;

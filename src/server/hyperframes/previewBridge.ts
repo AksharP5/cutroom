@@ -2556,18 +2556,24 @@ function installPreviewBridge(
   /** A video on a track that is off shows nothing, so Play must not wait for its file either. */
   const needsNoFile = (video: HTMLVideoElement) =>
     drawnByPipeline(video) || video.hasAttribute("data-hidden");
+  /** The page's own colour scheme and text colour, read before the sheet below overrides them. */
+  let authoredScheme: { colorScheme: string; color: string } | undefined;
   const writePipelineSheet = () => {
+    if (!authoredScheme) {
+      const { colorScheme, color } = getComputedStyle(document.documentElement);
+      authoredScheme = { colorScheme, color };
+    }
     // Ids reach the selector escaped, as CSS strings.
     const drawn = [...pipelineDrawn].flatMap((id) => [
       `[id="${CSS.escape(id)}"]`,
       `:not([id])[data-hf-id="${CSS.escape(id)}"]`,
       `[data-cutroom-version-owner="${CSS.escape(id)}"]`,
     ]);
-    // A frame whose document's colour scheme differs from the dark editor's gets an opaque white
-    // backdrop. The scheme only picks system colours, so the default text colour stays black.
+    // A document whose colour scheme differs from its frame's gets an opaque backdrop, so the root
+    // takes the frame's light scheme and the body keeps the page's own.
     // Mask the video without changing its authored opacity, which still controls picture hits.
     pipelineSheet.replaceSync(
-      ":root { color-scheme: dark !important; } :where(:root) { color: #000; }" +
+      `:root { color-scheme: light !important; } :where(:root) { color: ${authoredScheme.color}; } :where(body) { color-scheme: ${authoredScheme.colorScheme}; }` +
         `html, body, ${ROOT_COMPOSITION} { background: transparent !important; }` +
         (pipelineActive && drawn.length
           ? `${ROOT_COMPOSITION} > video:is(${drawn.join(", ")}) { filter: opacity(0) !important; }`
