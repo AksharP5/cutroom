@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { compileForRender } from "@hyperframes/producer";
 import { injectDeterministicFontFaces } from "@hyperframes/core/fonts/embed";
 import { createPreviewFontFetch } from "../src/server/hyperframes/previewFonts";
 
@@ -56,6 +57,32 @@ test("a font file that takes longer than the wait still arrives once the server 
     await server.stop(true);
   }
 });
+
+test("code and serif text in a system font keep their kind of font in an export", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-system-fonts-"));
+  const index = join(dir, "index.html");
+  await writeFile(
+    index,
+    `<style>code { font-family: ui-monospace, Menlo, monospace; } q { font-family: serif; } p { font-family: system-ui; }</style><main data-composition-id="main" data-no-timeline data-width="320" data-height="180" data-duration="1"><code>code</code><q>quote</q><p>words</p></main>`,
+  );
+  try {
+    const { html } = await compileForRender(
+      dir,
+      index,
+      join(dir, "downloads"),
+      {
+        entryFile: "index.html",
+      },
+    );
+    expect(html).toContain(
+      "font-family: JetBrains Mono, ui-monospace, Menlo, monospace",
+    );
+    expect(html).toContain("font-family: EB Garamond, serif");
+    expect(html).toContain("font-family: Inter, system-ui");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test("a page keeps its fonts when its words change but not its characters, or lose some it is asked to keep", async () => {
   const cache = await mkdtemp(join(tmpdir(), "cutroom-fonts-"));

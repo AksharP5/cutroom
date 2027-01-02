@@ -1,5 +1,6 @@
 // Modified by Cutroom to ask Google Fonts for a page's characters in one order, so words that use the
-// same characters reuse the same font, and to let a caller keep characters a page no longer holds.
+// same characters reuse the same font, to let a caller keep characters a page no longer holds, and to
+// replace fixed-width and serif system fonts with a bundled font of the same kind.
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -70,6 +71,14 @@ export const GENERIC_FAMILIES: ReadonlySet<string> = new Set([
   "fangsong",
   "-apple-system",
   "blinkmacsystemfont",
+]);
+
+// The bundled fonts that Menlo and Georgia already resolve to.
+const SYSTEM_PRIMARIES: ReadonlyMap<string, string> = new Map([
+  ["monospace", "JetBrains Mono"],
+  ["ui-monospace", "JetBrains Mono"],
+  ["serif", "EB Garamond"],
+  ["ui-serif", "EB Garamond"],
 ]);
 
 // Keywords valid as a whole font-family value; they name no font.
@@ -148,8 +157,9 @@ function systemPrimaryReplacement(
   }
   const families = parseFontFamilyValue(value);
   if (families.length === 0) return null;
-  if (!GENERIC_FAMILIES.has(normalizeFamilyName(families[0]!))) return null;
-  return `${deterministicPrimary}, ${value.trim()}`;
+  const primary = normalizeFamilyName(families[0]!);
+  if (!GENERIC_FAMILIES.has(primary)) return null;
+  return `${SYSTEM_PRIMARIES.get(primary) ?? deterministicPrimary}, ${value.trim()}`;
 }
 
 function parseCssRoot(css: string): postcss.Root | null {
