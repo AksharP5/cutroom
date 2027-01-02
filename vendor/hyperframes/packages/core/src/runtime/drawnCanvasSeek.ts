@@ -34,20 +34,15 @@ function drawnCanvases(): HTMLCanvasElement[] {
   );
 }
 
-/**
- * `drawElementImage` draws HTML as Chrome last painted it, so what `onUpdate` draws during a seek is the HTML from
- * before it. Playing hides that, one frame behind. After a seek, this draws again once the new HTML is painted.
- */
-export function redrawCanvasesOncePainted(timelines: Iterable<RuntimeTimelineLike>): void {
-  const canvases = drawnCanvases();
-  if (!canvases.length) return;
+/** Calls the `onUpdate` of every animation the playhead is in; null when none has one. */
+function updatesAtPlayhead(timelines: Iterable<RuntimeTimelineLike>): (() => void) | null {
   const animations = new Set<Updating>();
   for (const timeline of timelines)
     for (const animation of [timeline, ...(timeline.getChildren?.(true, true, true) ?? [])])
       animations.add(animation as Updating);
   const updating = [...animations].filter(({ vars }) => typeof vars?.onUpdate === "function");
-  if (!updating.length) return;
-  const redraw = () => {
+  if (!updating.length) return null;
+  return () => {
     for (const animation of updating) {
       if (!runsHere(animation)) continue;
       const { onUpdate, onUpdateParams, callbackScope } = animation.vars!;
@@ -58,5 +53,26 @@ export function redrawCanvasesOncePainted(timelines: Iterable<RuntimeTimelineLik
       }
     }
   };
+}
+
+/**
+ * `drawElementImage` draws HTML as Chrome last painted it, so what `onUpdate` draws during a seek is the HTML from
+ * before it. Playing hides that, one frame behind. After a seek, this draws again once the new HTML is painted.
+ */
+export function redrawCanvasesOncePainted(timelines: Iterable<RuntimeTimelineLike>): void {
+  const canvases = drawnCanvases();
+  if (!canvases.length) return;
+  const redraw = updatesAtPlayhead(timelines);
+  if (!redraw) return;
   registerSeekCompletion(Promise.all(canvases.map(awaitCanvasPaint)).then(redraw), "canvas-paint");
+}
+
+/** A scene whose GPU was not ready for the last seek draws its first frame instead: this draws the playhead's. */
+export async function redrawAfterGpuSetup(timelines: Iterable<RuntimeTimelineLike>): Promise<void> {
+  const redraw = updatesAtPlayhead(timelines);
+  if (!redraw) return;
+  const canvases = drawnCanvases();
+  await Promise.all(canvases.map(awaitCanvasPaint));
+  redraw();
+  await Promise.all(canvases.map(awaitCanvasPaint));
 }

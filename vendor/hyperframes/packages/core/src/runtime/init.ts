@@ -123,7 +123,8 @@ import {
 } from "./timedClipHide";
 import { markHiddenByDisplay } from "./clipReveal";
 import { paintHiddenCanvases } from "./hiddenCanvasPaint";
-import { redrawCanvasesOncePainted } from "./drawnCanvasSeek";
+import { redrawAfterGpuSetup, redrawCanvasesOncePainted } from "./drawnCanvasSeek";
+import { onceGpuIsReady } from "./adapters/lateSeekListeners";
 import {
   capturePageIn,
   inPlayerFrame,
@@ -6270,6 +6271,7 @@ export function initSandboxRuntimeModular(): void {
     [state.capturedTimeline, ...Object.values(window.__timelines ?? {})].filter(
       (timeline): timeline is RuntimeTimelineLike => !!timeline,
     );
+  runtimeCleanupCallbacks.push(onceGpuIsReady(() => redrawAfterGpuSetup(seekedTimelines())));
 
   const applySeek = (quantized: number, options?: { keepPlaying?: boolean }) => {
     webAudio.stopAll();
