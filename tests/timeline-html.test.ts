@@ -994,6 +994,23 @@ test("a graphic that names no length runs to the composition's end, as HyperFram
   );
 });
 
+test("a scene that names no length takes its file's own, or runs to the composition's end", () => {
+  const scene = `<div id="card" data-composition-id="card" data-composition-src="card.html" data-start="1" data-track-index="1"></div>`;
+  const html = composition(scene);
+  const shown = (lengths: [string, number][]) =>
+    parseComposition(html, emptyTimelineSettings(), {
+      mediaLengths: new Map(lengths),
+    }).timeline.clips[0];
+  expect(shown([["card.html", 2.5]])).toMatchObject({
+    start: 30,
+    duration: 75,
+  });
+  expect(shown([])).toMatchObject({ start: 30, duration: 270 });
+  expect(edit(html, [{ type: "move", clipIds: ["card"], by: 30 }])).toContain(
+    scene.replace('data-start="1"', 'data-start="2"'),
+  );
+});
+
 test("a clip that names no length keeps none only where HyperFrames would end it as the editor does", () => {
   const root = (length: string, body: string) =>
     `<main data-composition-id="main"${length} data-fps="30">\n${body}\n</main>\n`;

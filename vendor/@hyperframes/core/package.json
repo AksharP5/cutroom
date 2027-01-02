@@ -572,6 +572,11 @@
       "types": "./dist/compiler/pngColourTags.d.ts",
       "default": "./dist/compiler/pngColourTags.js"
     },
+    "./runtime/seeded-random": {
+      "import": "./dist/runtime/seededRandom.js",
+      "types": "./dist/runtime/seededRandom.d.ts",
+      "default": "./dist/runtime/seededRandom.js"
+    },
     "./runtime/hit-test": {
       "import": "./dist/runtime/hitTest.js",
       "types": "./dist/runtime/hitTest.d.ts",

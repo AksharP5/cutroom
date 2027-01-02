@@ -863,6 +863,40 @@ ${names
   }
 });
 
+test("a scene placed without a length opens with the length its file declares and shows for all of it", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "No length", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "card.html"),
+    `<template id="card"><div data-composition-id="card" data-width="640" data-height="360" data-duration="2"><b>Card</b><script>window.__timelines = window.__timelines || {}; window.__timelines.card = gsap.timeline({ paused: true }).from("b", { x: 100, duration: 0.5 });</script></div></template>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><script src="assets/vendor/gsap.min.js"></script></head><body><main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="4"><div id="clip" data-composition-id="card" data-composition-src="card.html" data-start="1" data-track-index="0"></div></main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const { timeline } = TimelineViewSchema.parse(
+    await (
+      await request.get(`/api/cutroom/projects/${project.id}/timeline`)
+    ).json(),
+  );
+  expect(timeline.clips).toMatchObject([{ start: 30, duration: 60 }]);
+  const card = page.frameLocator("iframe[data-live]").locator("#clip b");
+  await seekFrame(page, 89);
+  await expect(card).toBeVisible();
+  await seekFrame(page, 91);
+  await expect(card).toBeHidden();
+});
+
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({
   page,
   request,

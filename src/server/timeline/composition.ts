@@ -666,6 +666,12 @@ export function scriptWritesText(
   );
 }
 
+/** A scene whose clip takes its length from the scene's file. */
+const namesNoLength = ({ attrs }: SourceElement) =>
+  !!attrs["data-composition-src"] &&
+  attrs["data-duration"] === undefined &&
+  attrs["data-end"] === undefined;
+
 export const sourceOf = (
   element: SourceElement,
   stripAssetRevision = false,
@@ -776,10 +782,15 @@ function readMarkup(html: string, scope: CompositionScope) {
     }
   };
   collectStyles(tree.roots);
+  /** The media its clips play, and the scenes whose clips take their length from the scene's file. */
   const sources = ({ images = false, versions = false } = {}) => {
     const urls = new Set<string>();
     for (const element of all) {
-      const { tag } = element;
+      const { tag, attrs } = element;
+      if (!images && namesNoLength(element)) {
+        urls.add(attrs["data-composition-src"]!);
+        continue;
+      }
       if (tag !== "video" && tag !== "audio" && !(images && tag === "img"))
         continue;
       const src = sourceOf(element);
@@ -951,6 +962,8 @@ function resolveElementTimings(
   for (const element of all)
     if (element.attrs.id && !byId.has(element.attrs.id))
       byId.set(element.attrs.id, element);
+  const sceneLength = ({ attrs }: SourceElement) =>
+    mediaLengths.get(attrs["data-composition-src"] ?? "");
   const lengthOf = (element: SourceElement) => {
     if (element.tag !== "video" && element.tag !== "audio") return null;
     const src = sourceOf(element, stripAssetRevision);
@@ -978,7 +991,9 @@ function resolveElementTimings(
           read.duration === null || read.duration < 0
             ? lengthOf(element)
             : null;
-        measured ||= sourceDurationSeconds !== null;
+        measured ||=
+          sourceDurationSeconds !== null ||
+          (kind === "composition" && namesNoLength(element));
         const naturalSeconds =
           kind === "image"
             ? DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS
@@ -991,7 +1006,9 @@ function resolveElementTimings(
                   mediaStartSeconds: readMediaOffsetSeconds(attribute),
                   playbackRate: readPlaybackRate(attribute),
                 }).seconds ?? undefined)
-              : undefined;
+              : kind === "composition"
+                ? sceneLength(element)
+                : undefined;
         return {
           id: String(element.index),
           element,
@@ -1094,7 +1111,7 @@ function projectComposition(
     element: SourceElement;
     read: Timing;
     start: number;
-    end: number | null;
+    end: number;
     edges: ReturnType<typeof readTransitions>;
     lengthless: boolean;
   }[] = [];
@@ -1126,20 +1143,18 @@ function projectComposition(
         `Clip ${element.attrs.id || element.attrs["data-hf-id"] || "clip"} has a negative data-track-index.`,
       );
     let start = Number(firstFrame(read.begin, fps));
-    let end =
-      read.finish === null ? null : Number(firstFrame(read.finish, fps));
-    // A sub-composition's length comes from its own timeline, so only other clips run to the end.
     // In a root without a length, offline media keeps a fixed stand-in instead, so edits elsewhere
     // can't move its end before its file is back. With no end known, a clip takes HyperFrames'
     // default image length.
-    const lengthless = end === null && !isSubCompositionHost(element);
-    if (lengthless)
-      end =
-        lengthlessEnd(rootEnd, clipsEnd, element.tag) ??
-        start + toFrames(DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS, fps);
+    const lengthless = read.finish === null;
+    let end =
+      read.finish === null
+        ? (lengthlessEnd(rootEnd, clipsEnd, element.tag) ??
+          start + toFrames(DEFAULT_IMAGE_TIMELINE_DURATION_SECONDS, fps))
+        : Number(firstFrame(read.finish, fps));
     // Shorter than a frame is never on screen, and the editor cannot address it. That includes a
     // clip that names no length and starts where the composition has already ended.
-    if (end !== null && end <= start) {
+    if (end <= start) {
       offScreen ||= lengthless;
       continue;
     }
@@ -1149,7 +1164,7 @@ function projectComposition(
       : { in: null, out: null };
     const before = edges.in ? framesBefore(edges.in) : 0;
     const after = edges.out ? framesAfter(edges.out) : 0;
-    if (end !== null && end - start - before - after >= 1) {
+    if (end - start - before - after >= 1) {
       start += before;
       end -= after;
     } else edges = { in: null, out: null };
@@ -1208,22 +1223,6 @@ export function formatWindows(
     });
 }
 
-function withDuration<
-  Row extends { element: SourceElement; end: number | null },
->(row: Row) {
-  const { element, end } = row;
-  if (end === null) {
-    const name = element.attrs.id || element.attrs["data-hf-id"] || "clip";
-    throw new TimelineError(
-      "unsupported",
-      element.tag === "video" || element.tag === "audio"
-        ? `Clip ${name} has no data-duration and its media length could not be measured.`
-        : `Clip ${name} has no data-duration. Add one to edit it on the timeline.`,
-    );
-  }
-  return { ...row, end };
-}
-
 function sourceOwners(markup: CompositionMarkup) {
   // Review reads the default root without measured lengths. Either can change which clips exist.
   const saved = projections.get(markup);
@@ -1232,7 +1231,7 @@ function sourceOwners(markup: CompositionMarkup) {
   const { rows, anonymous } = projectComposition(markup);
   const elements = new Map<string, SourceElement>();
   for (const row of rows) {
-    const { id, element } = withDuration(row);
+    const { id, element } = row;
     elements.set(id, element);
   }
   return { elements, anonymous };
@@ -1686,7 +1685,7 @@ function projectMarkup(
     root,
     fps,
     byId,
-    rows: projected,
+    rows,
     offScreen,
     anonymous,
     clipIds,
@@ -1698,8 +1697,6 @@ function projectMarkup(
     rootId,
     stripAssetRevision,
   });
-  const rows = projected.map(withDuration);
-
   const textElements: SourceElement[] = [];
   for (let i = 0; i < rows.length; i++) {
     const element = rows[i]!.element;

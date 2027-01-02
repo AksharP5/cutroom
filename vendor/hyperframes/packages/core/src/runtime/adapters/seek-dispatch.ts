@@ -1,6 +1,8 @@
-// Modified by Cutroom to repeat the last seek for a listener added after it.
+// Modified by Cutroom to repeat the last seek for a listener added after it, and so a canvas drawing
+// random values draws the same ones at a time of the film.
 import { wallClearTimeout, wallSetTimeout } from "../wallClock";
 import { swallow } from "../diagnostics";
+import { seededRandom } from "../seededRandom";
 
 /**
  * Shared, deduplicated `"hf-seek"` CustomEvent dispatcher for GPU adapters.
@@ -73,6 +75,7 @@ function dispatch(time: number, only?: EventListenerOrEventListenerObject): void
   const gpuWindow = window as Window & { __hfThreeTime?: number; __hfTypegpuTime?: number };
   gpuWindow.__hfThreeTime = time;
   gpuWindow.__hfTypegpuTime = time;
+  seededRandom()?.seed(Math.round(time * 1000));
   _dispatching = true;
   try {
     const event = new CustomEvent<HfSeekEventDetail>("hf-seek", { detail });

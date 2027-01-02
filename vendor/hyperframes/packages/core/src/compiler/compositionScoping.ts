@@ -3,7 +3,8 @@
 // scene that fits itself to its clip is told how far into its own time it plays, and to keep the GSAP
 // defaults a scene sets to that scene, to keep a scene's `*` rules to that scene, and
 // to play each scene's own `@keyframes` when another scene uses the same name, and to let a scene's
-// script find the scene through `document.currentScript`.
+// script find the scene through `document.currentScript`, and to give each scene's script random values
+// of its own that repeat.
 import { fnv1a32 } from "../canary";
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
@@ -727,6 +728,7 @@ function buildScopedRuntimeInstallerExpression(): string {
       var clock = __hfSceneTime(event.detail.time);
       if (!clock.showing && drawn === clock.time) return;
       drawn = clock.time;
+      if (window.__hfRandom) window.__hfRandom.seed(Math.round(clock.time * 1000));
       var seek = new CustomEvent("hf-seek", { detail: Object.assign({}, event.detail, { time: clock.time }) });
       if (typeof listener === "function") listener.call(window, seek);
       else listener.handleEvent(seek);
@@ -931,6 +933,8 @@ function buildScopedRuntimeInstallerExpression(): string {
         }),
       });
     }
+    // By file, so both halves of a cut scene place the same things in the same spots.
+    if (window.__hfRandom) window.__hfRandom.seed(__hfCompositionSrc || __hfCompId);
     try {
       __hfAuthoredFn.call(window, __hfScopedDocument, __hfScopedGsap, __hfScopedWindow, __hfScopedHyperframes);
     } catch (_err) {

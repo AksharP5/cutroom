@@ -270,9 +270,9 @@ function stripExtractedCompositionAssets(node: ParentNode): void {
   }
 }
 
-function prepareFlattenedInnerRoot(innerRoot: HTMLElement): HTMLElement {
+function prepareFlattenedInnerRoot(innerRoot: HTMLElement, host: Element): HTMLElement {
   const prepared = document.importNode(innerRoot, true) as HTMLElement;
-  markFlattenedInnerRoot(prepared);
+  markFlattenedInnerRoot(prepared, host);
   const w = parseLayoutDimension(prepared.getAttribute("data-width"));
   const h = parseLayoutDimension(prepared.getAttribute("data-height"));
   prepared.style.width = w === null ? "100%" : `${w}px`;
@@ -603,7 +603,7 @@ async function mountCompositionContent(params: {
     if (innerRoot.hasAttribute("data-timeline-locked")) {
       params.host.setAttribute("data-timeline-locked", "");
     }
-    const flattenedRoot = prepareFlattenedInnerRoot(innerRoot);
+    const flattenedRoot = prepareFlattenedInnerRoot(innerRoot, params.host);
     if (!params.authoredCompositionId && authoredScopeCompositionId) {
       // Flattening strips data-composition-id on the assumption the host
       // carries the composition's identity. An anonymous host does not, so

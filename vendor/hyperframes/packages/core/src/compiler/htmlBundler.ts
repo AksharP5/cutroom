@@ -688,9 +688,9 @@ export function assignBundledRuntimeCompositionIds(
   return identities;
 }
 
-export function prepareFlattenedInnerRoot(innerRoot: Element): Element {
+export function prepareFlattenedInnerRoot(innerRoot: Element, host: Element): Element {
   const prepared = innerRoot.cloneNode(true) as Element;
-  markFlattenedInnerRoot(prepared);
+  markFlattenedInnerRoot(prepared, host);
   const w = prepared.getAttribute("data-width");
   const h = prepared.getAttribute("data-height");
   const widthVal = w ? `${w}px` : "100%";
@@ -1579,7 +1579,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
         const innerH = innerRoot.getAttribute("data-height");
         if (innerW && !host.getAttribute("data-width")) host.setAttribute("data-width", innerW);
         if (innerH && !host.getAttribute("data-height")) host.setAttribute("data-height", innerH);
-        const preparedInnerRoot = prepareFlattenedInnerRoot(innerRoot);
+        const preparedInnerRoot = prepareFlattenedInnerRoot(innerRoot, host);
         host.innerHTML = preparedInnerRoot.outerHTML || "";
       } else {
         // No matching inner root — inject all template content directly

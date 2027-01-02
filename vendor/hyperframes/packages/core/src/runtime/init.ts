@@ -7,6 +7,7 @@
 // playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden, and so do the clips in it.
 // Binding shows the scenes whose tweens it starts, so fades read the written opacity.
 // A scene's time lands on its frames, past the rounding of clip starts.
+// Random values are seeded, so a tween draws the same ones whichever frame it is first drawn on.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
@@ -145,6 +146,7 @@ import {
   type GsapStructureKey,
 } from "./adapters/gsap";
 import { stampAuthoredOrder } from "./adapters/gsapAuthoredOrder";
+import { seedTweens } from "./adapters/gsapRandom";
 import { createAnimeJsAdapter } from "./adapters/animejs";
 import { createLottieAdapter } from "./adapters/lottie";
 import { createThreeAdapter } from "./adapters/three";
@@ -603,6 +605,7 @@ export function installFlatGsapTransforms(): void {
     g?.config?.({ force3D: false });
     if (g && typeof document !== "undefined") flattenCachedGsapElements(document);
     stampAuthoredOrder(g);
+    seedTweens(g);
   };
   const prior = Object.getOwnPropertyDescriptor(window, "gsap");
   let loaded = window.gsap;
