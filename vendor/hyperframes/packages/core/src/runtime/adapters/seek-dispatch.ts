@@ -32,7 +32,8 @@ export type SeekHold =
   | "scene-window"
   | "motion-blur"
   | "vfx"
-  | "image-decode";
+  | "image-decode"
+  | "canvas-paint";
 type PendingHold = { hold: SeekHold; copy?: HTMLVideoElement; untilServed: boolean };
 let _pendingCompletions = new Map<Promise<SeekCompletionResult>, PendingHold>();
 let _pendingFailure: { reason: unknown } | undefined;

@@ -1,3 +1,4 @@
+// Modified by Cutroom to count waits for a canvas to paint its HTML.
 import type { CaptureSession } from "./frameCapture.js";
 import { countByKind, unanswered } from "./openRequests.js";
 
@@ -76,6 +77,7 @@ const SEEK_WAITS = [
   "motion-blur",
   "vfx",
   "image-decode",
+  "canvas-paint",
 ];
 
 const isCount = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0;
