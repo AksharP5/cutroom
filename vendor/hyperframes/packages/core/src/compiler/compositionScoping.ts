@@ -1,7 +1,7 @@
 // Modified by Cutroom to give each scene's `hf-seek` listeners and GPU clocks the scene's own time,
 // so a scene never takes the timeline of the film or of another copy that shares its id, and so a
 // scene that fits itself to its clip is told how far into its own time it plays, and to keep the GSAP
-// defaults a scene sets to that scene.
+// defaults a scene sets to that scene, and to keep a scene's `*` rules to that scene.
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 import { parseCss as parseProjectCss } from "@hyperframes/parsers/postcss";
@@ -106,7 +106,10 @@ function scopeSelectorOnce(
   );
   const trimmed = selectorWithoutRootTiming.trim();
   if (!trimmed) return selector;
-  if (trimmed === "*") return selector;
+  if (trimmed === "*") {
+    // `:where` keeps the weight `*` has, none, so the scene's own rules still win over its reset.
+    return scopeRootSelectors ? `:where(${scope}, ${scope} *)` : selector;
+  }
   if (/^(html|body|:root)$/i.test(trimmed)) {
     // A mounted/inlined sub-comp's document-level selectors must not style the
     // PARENT (a sub-comp `body { width/height/overflow }` would clobber the host
