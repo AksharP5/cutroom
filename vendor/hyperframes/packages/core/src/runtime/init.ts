@@ -1190,6 +1190,9 @@ export function initSandboxRuntimeModular(): void {
       .filter((el) => el.style.getPropertyValue("display") === "none")
       .map((el) => ({ el, priority: el.style.getPropertyPriority("display") }));
     for (const { el } of displayNoneLiftedToMeasureShown) el.style.removeProperty("display");
+    // A far scene answers with the stand-in size it keeps while it is skipped.
+    const farLiftedToMeasure = clips.filter((el) => el.hasAttribute(FAR_SCENE_ATTR));
+    for (const el of farLiftedToMeasure) el.removeAttribute(FAR_SCENE_ATTR);
     for (const el of clips) {
       if (hasLegacyCenteringLayout(el)) {
         const previousTop = el.style.top;
@@ -1276,6 +1279,7 @@ export function initSandboxRuntimeModular(): void {
     for (const { el, priority } of displayNoneLiftedToMeasureShown) {
       el.style.setProperty("display", "none", priority);
     }
+    for (const el of farLiftedToMeasure) el.setAttribute(FAR_SCENE_ATTR, "");
     if (document.readyState === "complete")
       for (const el of clips) clipLayoutInputs.set(el, clipLayoutKey(el));
   };
