@@ -34,7 +34,7 @@ test("a scene's script reads the project's pictures back from a canvas, and fetc
   );
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><head><style>html,body{margin:0;background:#000}.painted{width:64px;height:64px;background-image:url(assets/green.svg)}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="2">
+    `<!doctype html><html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"><style>html,body{margin:0;background:#000}.painted{width:64px;height:64px;background-image:url(assets/green.svg)}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="2">
       <img id="placed" src="assets/green.svg" width="64" height="64">
       <canvas id="paper" width="128" height="64" layoutsubtree content="drawable"><div id="ink" drawable style="display:flex"><img src="assets/green.svg" width="64" height="64"><div class="painted"></div></div></canvas>
       <pre id="read"></pre>
@@ -76,6 +76,8 @@ test("a scene's script reads the project's pictures back from a canvas, and fetc
       }</script>
     </main></body></html>`,
   );
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`/#project/${project.id}`);
   const green = "0,255,0,255";
   await expect
@@ -94,4 +96,5 @@ test("a scene's script reads the project's pictures back from a canvas, and fetc
       html: green,
       style: green,
     });
+  expect(errors).toEqual([]);
 });

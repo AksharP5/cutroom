@@ -58,8 +58,9 @@ function shareRules(rules: CSSRuleList, home: string): void {
 function shareDrawnStyles(home: string): void {
   const drawn = document.querySelectorAll("canvas[layoutsubtree], canvas[content]");
   if (!drawn.length) return;
-  for (const { ownerNode, cssRules } of document.styleSheets)
-    if (ownerNode instanceof HTMLStyleElement) shareRules(cssRules, home);
+  // A linked stylesheet from the web refuses to have its rules read.
+  for (const sheet of document.styleSheets)
+    if (sheet.ownerNode instanceof HTMLStyleElement) shareRules(sheet.cssRules, home);
   for (const canvas of drawn)
     for (const element of canvas.querySelectorAll<HTMLElement | SVGElement>('[style*="url("]'))
       shareStyle(element.style, home);
