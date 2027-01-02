@@ -146,12 +146,29 @@ function applyDurationsById(
   return parts.join("");
 }
 
-function withDefaultTimingAttrs(tag: string, span: HtmlOpeningTagSpan, generateId: () => number) {
+function mediaIdGenerator(spans: readonly HtmlOpeningTagSpan[]) {
+  const reserved = new Set<string>();
+  for (const span of spans) {
+    if (!span.closed) continue;
+    const id = getAttr(span, "id");
+    if (id !== null) reserved.add(id);
+  }
+  const next = { video: 0, audio: 0 };
+  return (name: keyof typeof next) => {
+    let id: string;
+    do {
+      id = `hf-${name}-${next[name]++}`;
+    } while (reserved.has(id));
+    return id;
+  };
+}
+
+function withDefaultTimingAttrs(tag: string, span: HtmlOpeningTagSpan, generateId: () => string) {
   let result = tag;
   let id = getAttr(span, "id");
   if (!id) {
-    id = `hf-${span.name}-${generateId()}`;
-    result = injectAttr(result, "id", id);
+    id = generateId();
+    result = setAttr(result, "id", id);
   }
   let startStr = getAttr(span, "data-start");
   if (startStr === null) {
@@ -165,7 +182,7 @@ function withDefaultTimingAttrs(tag: string, span: HtmlOpeningTagSpan, generateI
 function compileTag(
   tag: string,
   span: HtmlOpeningTagSpan,
-  generateId: () => number,
+  generateId: () => string,
 ): { tag: string; unresolved: UnresolvedElement | null } {
   const defaults = withDefaultTimingAttrs(tag, span, generateId);
   let result = defaults.tag;
@@ -212,14 +229,15 @@ export function compileTimingAttrs(html: string): CompilationResult {
   const video: UnresolvedElement[] = [];
   const audio: UnresolvedElement[] = [];
   const compositions: UnresolvedElement[] = [];
-  const nextId = { video: 0, audio: 0 };
+  const spans = [...scanHtmlOpeningTags(html)];
+  const nextId = mediaIdGenerator(spans);
   const parts: string[] = [];
   let cursor = 0;
-  for (const match of scanHtmlOpeningTags(html)) {
+  for (const match of spans) {
     if (!match.closed) continue;
     const { name, start, end } = match;
     if (name === "video" || name === "audio") {
-      const result = compileTag(html.slice(start, end), match, () => nextId[name]++);
+      const result = compileTag(html.slice(start, end), match, () => nextId(name));
       if (result.unresolved) (name === "video" ? video : audio).push(result.unresolved);
       parts.push(html.slice(cursor, start), result.tag);
       cursor = end;

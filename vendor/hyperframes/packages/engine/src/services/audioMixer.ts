@@ -1,6 +1,6 @@
 // Modified by Cutroom to read embedded audio from mix-owned scratch files, place tracks on the
 // sample grid, read local audio to the sample, let the host stretch ramped sound, report audio
-// progress, prepare 24-bit PCM, keep a mix as float PCM without encoding it, and keep prepared clips.
+// progress, keep a mix as float PCM without encoding it, and keep prepared clips.
 // fallow-ignore-file complexity code-duplication
 import { usableCpuCount } from "./systemMemory.js";
 import { isSelfOrAncestorHidden, memberGroupKey, isMemberGroupHidden } from "./mediaHidden.js";
@@ -22,7 +22,7 @@ import {
   formatFfmpegSeconds,
   type AudioMetadata,
 } from "../utils/ffprobe.js";
-import { isNotMediaPayload } from "../utils/notMediaPayload.js";
+import { isNotMediaPayload, isStreamingPlaylist } from "../utils/notMediaPayload.js";
 import { inlineAudioStager } from "../utils/inlineAudio.js";
 import { assetRootsRefusal } from "../utils/assetRoots.js";
 import { urlInputArgs } from "../utils/urlInput.js";
@@ -64,8 +64,10 @@ import {
   gainedVolumePoints,
   HF_AUDIO_AUTOMATION_ATTR,
   parseAutomation,
+  parseAutomationTarget,
   resolveAutomation,
   VOLUME_TARGET,
+  type HfAutomation,
   type HfAutomationLane,
 } from "@hyperframes/core/audio-automation";
 import { chainTailSeconds } from "@hyperframes/core/audio-fx-tail";
@@ -83,7 +85,7 @@ import {
   terminalText,
 } from "@hyperframes/core";
 import { readMasterFxChain, resolveAudioGroups } from "@hyperframes/core/audio-groups";
-import { applyAudioFxChain, AudioFxRenderError, MAX_WHOLE_FILE_BYTES } from "./audioFxRender.js";
+import { applyAudioFxChain, AudioFxRenderError } from "./audioFxRender.js";
 import { mediaIdPathSegment } from "../utils/mediaPathSegment.js";
 import type { AudioRampRun, AudioVolumeKeyframe } from "./audioMixer.types.js";
 import { createStagingDir } from "@hyperframes/core/atomic-file";
@@ -94,8 +96,6 @@ export type { AudioElement, MixResult } from "./audioMixer.types.js";
  * The video mux, the distributed plan and the PNG-sequence sidecar all read this one name. */
 export const MIXED_AUDIO_FILENAME = "audio.m4a";
 const AUDIO_SAMPLE_RATE = 48_000;
-/** The longest prepared 24-bit stereo clip that effect automation and envelope baking read whole. */
-const MAX_PCM24_SECONDS = (MAX_WHOLE_FILE_BYTES - 4096) / (AUDIO_SAMPLE_RATE * 2 * 3);
 
 function clampVolume(volume: number): number {
   return clampAudioGain(volume);
@@ -184,15 +184,18 @@ function preparedAudioOutputArgs(
   duration: number,
   headFilter: string | null,
   stream: string | null,
+  preservePcm16Resampling = false,
 ): string[] {
   const channelFilter = metadata?.channels === 1 ? STEREO_CHANNEL_FILTER : null;
-  const outputArgs = channelFilter ? [] : ["-ac", "2"];
+  const outputArgs = channelFilter ? [] : ["-ac", "2", "-rematrix_maxval", "1"];
   if (typeof playbackRate === "object") {
+    const rematrix = channelFilter ?? "aresample=rematrix_maxval=1,aformat=channel_layouts=stereo";
+    const tailFilter = preservePcm16Resampling ? `${rematrix},aresample=48000:osf=s16` : rematrix;
     const graph = buildRampFilterComplex(
       playbackRate,
       duration,
       headFilter,
-      channelFilter,
+      tailFilter,
       stream ?? "0:a",
     );
     return ["-filter_complex", graph, "-map", "[out]", ...outputArgs];
@@ -557,6 +560,15 @@ function ffmpegFailure(
   };
 }
 
+function effectAutomation(automation: HfAutomation | null): { automation?: HfAutomation } {
+  if (!automation) return {};
+  const lanes = automation.lanes.filter(({ target }) => {
+    const kind = parseAutomationTarget(target)?.kind;
+    return kind === "fx" || kind === "preset";
+  });
+  return lanes.length ? { automation: { ...automation, lanes } } : {};
+}
+
 /**
  * A volume lane as keyframes for the PCM baker.
  *
@@ -718,6 +730,7 @@ export function parseAudioElements(html: string): AudioElement[] {
 
 const FAIL_ON_READ_ERROR_INSTEAD_OF_ENDING_THERE = ["-xerror"];
 const SIDECAR_WARM_UP_SECONDS = 1;
+const MATROSKA_WARM_UP_SECONDS = 0.5;
 const LONGEST_OPUS_PACKET_SECONDS = 0.12;
 
 /**
@@ -750,12 +763,14 @@ export function exactAudioRead(
     AudioMetadata,
     "startSeconds" | "latestStreamLeadSeconds" | "roundedAudioStartSeconds"
   > &
-    Partial<Pick<AudioMetadata, "audioCodec">>,
+    Partial<Pick<AudioMetadata, "audioCodec" | "misstatedByteRate">>,
 ) {
   const time = (value: number) => String(Number(value.toFixed(6)));
   const seek = from - SEEK_PREROLL;
   const at = (file.startSeconds ?? 0) + from;
-  const readEarlier = seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0);
+  // FFmpeg seeks a WAV by its stated byte rate, and lands elsewhere when that is wrong.
+  const readEarlier =
+    seek > 0 && seek >= (file.latestStreamLeadSeconds ?? 0) && !file.misstatedByteRate;
   const origin = file.roundedAudioStartSeconds;
   const trimStart = origin !== undefined && file.audioCodec === "aac" ? Math.max(at, origin) : at;
   // Let Opus decode a whole packet before trimming. An accurate input seek
@@ -825,8 +840,6 @@ async function extractAudioSegment(
         if (signal?.aborted || options?.loop) throw error;
         return null;
       });
-  const codec =
-    metadata?.bitsPerSample === 24 && duration <= MAX_PCM24_SECONDS ? "pcm_s24le" : "pcm_s16le";
   const loopDuration = (metadata?.durationSeconds ?? 0) - mediaStart;
   if (options?.loop && loopDuration > 0 && sourceDuration > loopDuration) {
     const cycleDir = createStagingDir(outputDir, ".audio-loop-");
@@ -862,7 +875,7 @@ async function extractAudioSegment(
           cyclePath,
           "-vn",
           "-acodec",
-          codec,
+          "pcm_f32le",
           "-ar",
           "48000",
           ...outputArgs,
@@ -888,12 +901,19 @@ async function extractAudioSegment(
     }
   }
   const ffmpegStart = ffmpegSeekSeconds(metadata ?? {}, mediaStart);
+  const canUseSidecar = audioSidecarUrl !== undefined && normalizedPlaybackRate === 1;
+  // Seeking right to a Matroska video keyframe can skip the audio packet spanning the cut.
+  const matroskaLead = !canUseSidecar && metadata?.hasMatroskaVideo ? MATROSKA_WARM_UP_SECONDS : 0;
+  const sourceSeek = ffmpegStart - matroskaLead;
   const seekDropsFirstWebmOpusPacket =
-    !audioSidecarUrl &&
+    (!audioSidecarUrl || matroskaLead > 0) &&
     metadata?.audioCodec === "opus" &&
-    ffmpegStart < LONGEST_OPUS_PACKET_SECONDS;
+    sourceSeek < LONGEST_OPUS_PACKET_SECONDS;
+  const transportClockPeriodSeconds = 2 ** 33 / 90_000;
+  const transportVideo = metadata?.hasTransportVideo === true;
   const inputSeek =
-    ffmpegStart >= (metadata?.latestStreamLeadSeconds ?? 0) &&
+    !transportVideo &&
+    sourceSeek >= (metadata?.latestStreamLeadSeconds ?? 0) &&
     !metadata?.misstatedByteRate &&
     !seekDropsFirstWebmOpusPacket;
   if (
@@ -926,29 +946,36 @@ async function extractAudioSegment(
   const start = formatFilterNumber(ffmpegStart);
   const timestampTrim = inputSeek
     ? null
-    : `atrim=start=${start}:end=${formatFilterNumber(ffmpegStart + sourceDuration)},asetpts=PTS-${start}/TB,aresample=async=1:first_pts=0`;
-  const fromSidecar = audioSidecarUrl !== undefined && inputSeek && normalizedPlaybackRate === 1;
-  const warmUp = fromSidecar ? Math.min(SIDECAR_WARM_UP_SECONDS, ffmpegStart) : 0;
+    : `atrim=start=${start}:end=${formatFilterNumber(ffmpegStart + sourceDuration)},asetpts=PTS-${start}/TB,aresample=async=1:first_pts=0:rematrix_maxval=1`;
+  const fromSidecar = canUseSidecar && inputSeek;
+  const warmUp = fromSidecar ? Math.min(SIDECAR_WARM_UP_SECONDS, ffmpegStart) : matroskaLead;
   const exactRead =
     fromSidecar || readsUrl ? null : exactAudioRead(ffmpegStart, sourceDuration, metadata ?? {});
+  // The exact read already keeps the file's own timestamps.
+  const followTransportClock = transportVideo && !exactRead;
   const outputArgs = preparedAudioOutputArgs(
     metadata,
     normalizedPlaybackRate,
     duration,
     [
       exactRead?.filter ??
-        (warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : timestampTrim),
+        timestampTrim ??
+        (warmUp > 0 ? `atrim=start=${warmUp},asetpts=PTS-STARTPTS` : null),
       ...(options?.padToDuration ? ["apad"] : []),
     ]
       .filter(Boolean)
       .join(",") || null,
     metadata ? `0:a:${metadata.audioStream}` : null,
+    metadata?.audioCodec === "pcm_s16le" || metadata?.audioCodec === "pcm_s16be",
   );
   const readFrom = fromSidecar ? audioSidecarUrl : srcPath;
 
   const args = [
     ...(readsUrl ? FAIL_ON_READ_ERROR_INSTEAD_OF_ENDING_THERE : []),
     ...urlInputArgs(readFrom),
+    ...(followTransportClock
+      ? ["-dts_delta_threshold", formatFfmpegSeconds(transportClockPeriodSeconds)]
+      : []),
     ...(exactRead
       ? exactRead.input
       : inputSeek
@@ -962,10 +989,26 @@ async function extractAudioSegment(
     "-i",
     readFrom,
   ];
-  args.push("-vn", "-acodec", codec, "-ar", "48000", ...outputArgs);
+  args.push("-vn", "-acodec", "pcm_f32le", "-ar", "48000", ...outputArgs);
   if (exactRead || normalizedPlaybackRate !== 1 || options?.padToDuration)
     args.push("-t", formatFfmpegSeconds(duration));
   args.push("-y", outputPath);
+  if (followTransportClock) {
+    args.push(
+      "-map",
+      "0:V:0",
+      "-c:v",
+      "copy",
+      "-map",
+      `0:a:${metadata.audioStream}`,
+      "-af",
+      `atrim=end=${formatFilterNumber(ffmpegStart + sourceDuration)},apad=pad_len=1`,
+      "-shortest",
+      "-f",
+      "null",
+      "-",
+    );
+  }
 
   const result = await runFfmpeg(args, { signal, timeout: ffmpegProcessTimeout });
 
@@ -1558,6 +1601,7 @@ async function mixThroughFloatSum(
   totalDuration: number,
   signal?: AbortSignal,
   config?: MixConfig & {
+    audioBitrate?: string;
     keepEncoderInputAt?: string;
     skipEncode?: boolean;
     window?: { startSeconds: number; durationSeconds: number };
@@ -1625,6 +1669,7 @@ async function mixThroughFloatSum(
     {
       signal,
       timeout,
+      audioBitrate: config?.audioBitrate,
     },
   );
   if (!encoded.success) {
@@ -1732,7 +1777,7 @@ async function renderAudioGroupBus(
         {
           trackId: groupId,
           signal: effectiveSignal,
-          ...(automation ? { automation } : {}),
+          ...effectAutomation(automation),
           ...(envelope ? { envelope } : {}),
         },
       );
@@ -1803,6 +1848,7 @@ export async function processCompositionAudio(
     masterFxChain?: string;
     urlByAbsentLocalPath?: ReadonlyMap<string, string>;
     audioSidecarUrlByLocalPath?: ReadonlyMap<string, string>;
+    audioBitrate?: string;
     keepEncoderInputAt?: string;
     /** Leave the mix at `keepEncoderInputAt` as float PCM and write no `outputPath`. */
     skipEncode?: boolean;
@@ -1953,15 +1999,16 @@ export async function processCompositionAudio(
 
           // A src that resolved to a text document is an authoring error, not an ffmpeg failure.
           if (await isNotMediaPayload(srcPath)) {
+            const found = (await isStreamingPlaylist(srcPath))
+              ? "streaming playlist"
+              : "text document (HTML/XML/JSON)";
             failures.push({
               stage: "source",
               reason: "invalid_media",
               owner: "user",
               retryable: false,
               elementId: element.id,
-              detail: boundedDetail(
-                `Audio element ${element.id} source is a text document (HTML/XML/JSON), not media`,
-              ),
+              detail: boundedDetail(`Audio element ${element.id} source is a ${found}, not media`),
             });
             return;
           }
@@ -2140,7 +2187,7 @@ export async function processCompositionAudio(
               {
                 trackId: element.id,
                 signal: effectiveSignal,
-                ...(automation ? { automation } : {}),
+                ...effectAutomation(automation),
                 ...(envelope ? { envelope } : {}),
                 ...(gainBeforeFx ? { inputGain: clipGain(element.volume ?? 1, tweened) } : {}),
               },
@@ -2149,7 +2196,7 @@ export async function processCompositionAudio(
             bakedEnvelope = fxResult.envelopeBaked;
           }
 
-          // An unreadable WAV falls back to the ffmpeg expression.
+          // Bake the envelope into PCM; an unsupported WAV falls back to the ffmpeg expression.
           if (envelope && !bakedEnvelope) {
             bakedEnvelope = applyVolumeEnvelopeToWav(
               audioSrcPath,

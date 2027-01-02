@@ -25,14 +25,14 @@ async function command(args: string[]) {
   if (code !== 0) throw new Error(error);
 }
 
-async function mixed(
+/** The left channel of the mixer's stereo float WAV. */
+async function mixedFloats(
   dir: string,
   name: string,
   fps: readonly [number, number],
   totalFrames: number,
   html: string,
   marks?: readonly [number, number],
-  gain = 1,
 ) {
   await writeFile(
     join(dir, `${name}.html`),
@@ -51,11 +51,21 @@ async function mixed(
   );
   const data = pcm.indexOf("data", 12);
   const count = pcm.readUInt32LE(data + 4) / 8;
+  return Float32Array.from({ length: count }, (_, i) =>
+    pcm.readFloatLE(data + 8 + i * 8),
+  );
+}
+
+/** The same in 16-bit steps, which 16-bit input keeps exactly. */
+async function mixed(
+  ...[dir, name, fps, totalFrames, html, marks, gain = 1]: [
+    ...Parameters<typeof mixedFloats>,
+    gain?: number,
+  ]
+) {
   return Int16Array.from(
-    { length: count },
-    (_, i) =>
-      // The 16-bit input is converted losslessly to the mixer's stereo float WAV.
-      pcm.readFloatLE(data + 8 + i * 8) * 32768 * gain,
+    await mixedFloats(dir, name, fps, totalFrames, html, marks),
+    (sample) => sample * 32768 * gain,
   );
 }
 
@@ -441,9 +451,10 @@ test
   60_000,
 );
 
-for (const [codec, scale] of [
-  ["pcm_s16le", 1],
-  ["pcm_s24le", 1 / 1000],
+for (const [codec, scale, tolerance] of [
+  // Rounded to the nearest 16-bit step. FFmpeg cuts 24-bit samples short by up to one step.
+  ["pcm_s16le", 1, 0.51 * 2 ** -15],
+  ["pcm_s24le", 1 / 1000, 2 ** -23],
 ] as const)
   test.skipIf(!Bun.which("node") || !Bun.which("ffmpeg"))(
     `a ${codec} clip razored at a constant speed mixes to the uncut clip's samples, and a slipped piece does not join in`,
@@ -483,7 +494,7 @@ for (const [codec, scale] of [
         const mix = (
           name: string,
           section: (speed: number, index: number) => string,
-        ) => mixed(dir, name, [30, 1], 270, speeds.map(section).join(""));
+        ) => mixedFloats(dir, name, [30, 1], 270, speeds.map(section).join(""));
 
         const uncut = await mix(
           "uncut",
@@ -510,7 +521,16 @@ for (const [codec, scale] of [
             const at = index * 144_000;
             const expected = uncut.subarray(at + from, at + to);
             expect(expected.some((sample) => sample !== 0)).toBe(true);
-            expect(razored.subarray(at + from, at + to)).toEqual(expected);
+            // Razored pieces share a stored run at the source's depth. An uncut fast clip is
+            // mixed as floats.
+            const apart = razored
+              .subarray(at + from, at + to)
+              .reduce(
+                (most, sample, i) =>
+                  Math.max(most, Math.abs(sample - expected[i]!)),
+                0,
+              );
+            expect(apart).toBeLessThan(tolerance);
           }
       } finally {
         await rm(dir, { recursive: true, force: true });

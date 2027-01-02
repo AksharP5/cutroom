@@ -51,6 +51,7 @@ export type HyperframeLinterOptions = {
     rootRelativePath?: string;
   }>;
   externalScripts?: Array<{
+    inactive?: boolean;
     src: string;
     attrs: string;
     content: string;
@@ -68,6 +69,7 @@ export type HyperframeLinterOptions = {
    */
   distributed?: boolean;
   projectFontFamilies?: string[];
+  sceneHtml?: ReadonlyMap<string, string>;
   /** Who is running the lint: Studio raises the structure rules to errors, the CLI keeps them warnings. */
   host?: "studio" | "cli";
 };

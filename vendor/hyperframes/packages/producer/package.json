@@ -1,7 +1,7 @@
 {
   "name": "@hyperframes/producer",
   "x-cutroom-modified": "Cutroom removes the AWS Lambda development dependency.",
-  "version": "0.10.72",
+  "version": "0.10.87",
   "description": "HTML-to-video rendering engine using Chrome's BeginFrame API",
   "repository": {
     "type": "git",
@@ -34,6 +34,11 @@
       "bun": "./src/s3.ts",
       "import": "./src/s3.ts",
       "types": "./src/s3.ts"
+    },
+    "./bridge": {
+      "bun": "./src/bridge.ts",
+      "import": "./src/bridge.ts",
+      "types": "./src/bridge.ts"
     }
   },
   "publishConfig": {
@@ -58,6 +63,11 @@
         "import": "./dist/s3.js",
         "types": "./dist/s3.d.ts",
         "default": "./dist/s3.js"
+      },
+      "./bridge": {
+        "import": "./dist/bridge.js",
+        "types": "./dist/bridge.d.ts",
+        "default": "./dist/bridge.js"
       }
     },
     "registry": "https://registry.npmjs.org/"

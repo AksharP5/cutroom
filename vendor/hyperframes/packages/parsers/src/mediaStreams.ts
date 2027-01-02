@@ -1,13 +1,16 @@
 // Modified by Cutroom to keep preview and export audio on the same clock.
 export const WAV_CODECS = ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"] as const;
 
+// This filter may also be the one that turns surround into stereo. Written as float, its level would
+// then be up to 7.7 dB above the 16-bit one unless the matrix is held to 1.
+const CLOCK_FILTER = "aresample=async=1:first_pts=0:rematrix_maxval=1";
 /** Ignore packet jitter of a few milliseconds, but preserve dropouts as short as one 10 ms packet. */
-export const PCM_CLOCK_FILTER = "aresample=async=1:first_pts=0:min_hard_comp=0.009";
+export const PCM_CLOCK_FILTER = `${CLOCK_FILTER}:min_hard_comp=0.009`;
 
 export function audioClockFilter(codec: string | undefined, matroska = false) {
   return matroska || WAV_CODECS.some((name) => name === codec)
     ? PCM_CLOCK_FILTER
-    : "aresample=async=1:first_pts=0";
+    : CLOCK_FILTER;
 }
 
 // All Opus packets span multiples of 2.5 ms at 48 kHz. The first decoded packet

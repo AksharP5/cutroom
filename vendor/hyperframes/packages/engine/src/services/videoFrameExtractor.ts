@@ -79,7 +79,11 @@ import {
   selfContainedFormatArgs,
   urlInputArgs,
 } from "../utils/urlInput.js";
-import { assertMediaPayload, NotMediaPayloadError } from "../utils/notMediaPayload.js";
+import {
+  assertMediaPayload,
+  NotMediaPayloadError,
+  StreamingPlaylistError,
+} from "../utils/notMediaPayload.js";
 import {
   analyzeCompositionHdr,
   isHdrColorSpace as isHdrColorSpaceUtil,
@@ -134,6 +138,7 @@ export interface VideoElement {
   playbackRate?: RateSpec;
   loop: boolean;
   hasAudio: boolean;
+  volume?: number;
   hidden?: boolean;
   graded?: boolean;
   /** The host's picture lookup, once it has planned the video's pictures. */
@@ -560,6 +565,7 @@ export interface VideoExtractionFailureGroupDetails {
   host?: string;
   statusClass?: VideoExtractionFailureStatusClass;
   retry?: VideoExtractionFailureRetry;
+  retryAfterSeconds?: number;
 }
 
 export interface SafeVideoExtractionSourceIdentity {
@@ -595,18 +601,17 @@ function downloadFailureGroup(
   const sourceIdentity = safeVideoExtractionSourceIdentity(source);
   const failureHost = error.telemetry?.finalHost ?? error.telemetry?.initialHost;
   const attempt = error.telemetry?.attempt;
+  const wait = error.telemetry?.retryAfterMs;
   const used = typeof attempt === "number" ? Math.max(0, attempt - 1) : 0;
   return {
     ...(sourceIdentity ? { sourceFingerprint: sourceIdentity.sourceFingerprint } : {}),
     ...((failureHost ?? sourceIdentity?.host) ? { host: failureHost ?? sourceIdentity?.host } : {}),
     statusClass: downloadStatusClass(error),
+    ...(wait !== undefined && { retryAfterSeconds: Math.ceil(wait / 1_000) }),
     retry: {
       phase: "download",
       used,
-      budget: Math.max(
-        used,
-        retryBudget(hostIsPacing(error.status, error.telemetry?.retryAfterMs)),
-      ),
+      budget: Math.max(used, retryBudget(hostIsPacing(error.status, wait))),
     },
   };
 }
@@ -749,7 +754,9 @@ export function classifyVideoExtractionError(error: unknown): VideoSourceExtract
     return new VideoSourceExtractionError(
       "invalid_media",
       false,
-      "Video source is a text document, not media",
+      error instanceof StreamingPlaylistError
+        ? "Video source is a streaming playlist, not a video file"
+        : "Video source is a text document, not media",
       diagnostic,
     );
   }
@@ -1504,7 +1511,7 @@ export async function buildVideoLayerInput(
   duration: number,
   fps: Fps,
   canvas: { width: number; height: number },
-  fit: "fill" | "cover" = "fill",
+  fit: "fill" | "cover" | "contain" = "fill",
   signal?: AbortSignal,
 ): Promise<VideoLayerInput | undefined> {
   const metadata = await extractMediaMetadata(videoPath, { signal });
@@ -1518,6 +1525,21 @@ export async function buildVideoLayerInput(
   ) {
     return undefined;
   }
+  const { width, height, rotation = 0 } = metadata;
+  const turned = Math.abs(rotation % 180) === 90;
+  const frameWidth = turned ? height : width;
+  const frameHeight = turned ? width : height;
+  const sar = metadata.rotatedSampleAspectRatio ?? metadata.sampleAspectRatio;
+  const displayWidth = sar ? Math.trunc((frameWidth * sar) / 2) * 2 : frameWidth;
+  if (
+    fit === "contain" &&
+    (rotation % 90 !== 0 ||
+      displayWidth <= 0 ||
+      frameHeight <= 0 ||
+      displayWidth * canvas.height !== frameHeight * canvas.width)
+  ) {
+    return undefined;
+  }
   const chain = videoFilterChain({
     metadata,
     format: "png",
@@ -1527,10 +1549,7 @@ export async function buildVideoLayerInput(
     isHdr: false,
   });
   const filters = chain(startTime);
-  const displayWidth = metadata.sampleAspectRatio
-    ? Math.trunc((metadata.width * metadata.sampleAspectRatio) / 2) * 2
-    : metadata.width;
-  if (displayWidth !== canvas.width || metadata.height !== canvas.height) {
+  if (displayWidth !== canvas.width || frameHeight !== canvas.height) {
     filters.push(
       fit === "cover"
         ? `scale=${canvas.width}:${canvas.height}:force_original_aspect_ratio=increase:flags=bicubic,crop=${canvas.width}:${canvas.height}`
@@ -2164,19 +2183,32 @@ function canHoldFinalFramePastEof(video: TimelineWindowVideo): boolean {
 // one frame, while FFmpeg seeks to the separately probed real frame timestamp.
 const FINAL_FRAME_LOGICAL_DURATION_SECONDS = 1e-6;
 
-export function isVideoPastTimelineEnd(video: Pick<VideoElement, "start">, timelineEnd: number) {
-  return video.start >= timelineEnd;
+function firstOutputFrameTime(
+  { start, loop }: Pick<VideoElement, "start" | "loop">,
+  fps: number,
+): number | null {
+  if (loop || !Number.isFinite(start) || start < 0 || !(fps > 0)) return null;
+  const position = exportClipWindow(start, Infinity, fps).start * fps;
+  const whole = Math.round(position);
+  return (Math.abs(position - whole) < 1e-6 ? whole : Math.ceil(position)) / fps;
+}
+
+/** Whether a clip starts at or after the film's end or, given `fps`, after the film's last frame. */
+export function isVideoPastTimelineEnd(
+  video: Pick<VideoElement, "start" | "loop">,
+  timelineEnd: number,
+  fps = 0,
+): boolean {
+  return Math.max(video.start, firstOutputFrameTime(video, fps) ?? video.start) >= timelineEnd;
 }
 
 export function alignClipStartToFirstOutputFrame(video: VideoElement, fps: number): void {
-  if (video.loop || !Number.isFinite(video.start) || video.start < 0 || !(fps > 0)) return;
-  const position = exportClipWindow(video.start, Infinity, fps).start * fps;
-  const firstFrame =
-    Math.abs(position - Math.round(position)) < 1e-6 ? Math.round(position) : Math.ceil(position);
-  const shift = firstFrame / fps - video.start;
+  const firstFrameAt = firstOutputFrameTime(video, fps);
+  if (firstFrameAt === null) return;
+  const shift = firstFrameAt - video.start;
   // Float dust (a sum landing a hair off the grid) snaps the start; it never reaches mediaStart.
   if (Math.abs(shift) < 1e-9) {
-    video.start = firstFrame / fps;
+    video.start = firstFrameAt;
     return;
   }
   const playbackRate = normalizeRateSpec(video.playbackRate);
@@ -2703,7 +2735,10 @@ export async function extractAllVideoFrames(
   };
   for (const video of videos) {
     if (signal?.aborted) break;
-    if (options.timelineEnd !== undefined && isVideoPastTimelineEnd(video, options.timelineEnd)) {
+    if (
+      options.timelineEnd !== undefined &&
+      isVideoPastTimelineEnd(video, options.timelineEnd, fps)
+    ) {
       continue;
     }
     try {

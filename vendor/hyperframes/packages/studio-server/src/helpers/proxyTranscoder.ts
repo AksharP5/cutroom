@@ -41,7 +41,7 @@ import {
   probeMediaMetadata,
 } from "./mediaMetadata.js";
 import { cleanupProxyCache } from "./proxyCache.js";
-import { isServing, onFileServed } from "./servedFiles.js";
+import { isServing, onFileServed, pathKey, stopServingFolder } from "./servedFiles.js";
 import {
   type BoundInput,
   contentCopyKey,
@@ -60,6 +60,7 @@ import {
   PROXY_STILL_EXTENSION,
   PROXY_VARIANT_CONFIG,
   probeAssetCodec,
+  type CachedAssetProbe,
   type ProxyVariant,
 } from "./mediaCodecMap.js";
 import {
@@ -260,12 +261,21 @@ async function canonicalizeProxySource(
   return { projectDir: real, sourcePath };
 }
 
+async function proxySourceSize(sourcePath: string, version: string, probe?: CachedAssetProbe) {
+  if (probe?.target === sourcePath && probe.version === version && probe.facts)
+    return probe.facts.source;
+  return (await probeAssetCodec(sourcePath))?.source;
+}
+
 async function shrinkingBox(
   sourcePath: string,
+  version: string,
   box: PreviewProxyBox | undefined,
+  probe?: CachedAssetProbe,
 ): Promise<PreviewProxyBox | undefined> {
-  const size = box && (await probeAssetCodec(sourcePath))?.source;
-  if (!box || !size) return box;
+  if (!box) return undefined;
+  const size = await proxySourceSize(sourcePath, version, probe);
+  if (!size) return box;
   const [width, height] =
     Math.abs(size.rotation ?? 0) % 180 === 90
       ? [size.height, size.width]
@@ -287,7 +297,7 @@ async function getCanonicalProxyCachePath(
     checked,
     PROXY_PARAMS_VERSION,
     keyVariant(variant, limitSeconds, fromSeconds),
-    await shrinkingBox(source.sourcePath, box),
+    box,
   );
   const made = join(
     source.projectDir,
@@ -313,11 +323,12 @@ export async function getProxyCachePath(
   fromSeconds?: number,
 ): Promise<string> {
   const source = await canonicalizeProxySource(projectDir, absoluteSourcePath);
+  const version = await sameVersion(source.sourcePath);
   return getCanonicalProxyCachePath(
     source,
-    await sameVersion(source.sourcePath),
+    version,
     variant,
-    box,
+    await shrinkingBox(source.sourcePath, version, box),
     limitSeconds,
     fromSeconds,
   );
@@ -352,8 +363,6 @@ export async function proxyWindowSeconds(
 }
 
 // --- global concurrency limiter -------------------------------------------
-// ponytail: counters + one wait queue are the whole semaphore. Priority copies (the one a viewer waits on) queue
-// ahead and are never refused; while none runs, one starts past the cap, so other copies cannot starve it.
 
 /** One copy per cache key, shared by every caller asking for it. */
 interface ProxyJob {
@@ -367,7 +376,6 @@ interface ProxyJob {
   callers: number;
   /** Set while the job waits for a slot. */
   queued?: { start: () => void; drop: () => void };
-  holdsPrioritySlot?: boolean;
   abandoned: AbortController;
   progress: Set<(progress: ProxyProgress) => void>;
   lastProgress?: ProxyProgress;
@@ -399,8 +407,8 @@ async function sameVersion(sourcePath: string, expected?: string): Promise<strin
   return version;
 }
 
-let activeTranscodes = 0;
-let activePriority = 0;
+// A clip can reach the playhead after its background copy has already started.
+const activeJobs = new Set<ProxyJob>();
 let playbackActiveUntil = 0;
 let playbackResumeTimer: NodeJS.Timeout | undefined;
 const waitQueue: ProxyJob[] = [];
@@ -424,14 +432,8 @@ export function clearPlaybackThrottleForTest(): void {
 }
 
 const hasRoom = (job: ProxyJob) =>
-  activeTranscodes < (isPlaybackActive() ? PLAYING_TRANSCODES : MAX_CONCURRENT_TRANSCODES) ||
-  (job.priority && activePriority === 0);
-
-function takeSlot(job: ProxyJob): void {
-  activeTranscodes++;
-  job.holdsPrioritySlot = job.priority;
-  if (job.priority) activePriority++;
-}
+  activeJobs.size < (isPlaybackActive() ? PLAYING_TRANSCODES : MAX_CONCURRENT_TRANSCODES) ||
+  (job.priority && ![...activeJobs].some((active) => active.priority));
 
 function startWaiting(): void {
   while (waitQueue[0] && hasRoom(waitQueue[0])) waitQueue.shift()?.queued?.start();
@@ -449,14 +451,14 @@ function dequeue(job: ProxyJob): void {
 
 function acquireSlot(job: ProxyJob): Promise<void> {
   if (hasRoom(job)) {
-    takeSlot(job);
+    activeJobs.add(job);
     return Promise.resolve();
   }
   return new Promise((resolveSlot, reject) => {
     job.queued = {
       start: () => {
         job.queued = undefined;
-        takeSlot(job);
+        activeJobs.add(job);
         resolveSlot();
       },
       drop: () => {
@@ -471,12 +473,11 @@ function acquireSlot(job: ProxyJob): Promise<void> {
 }
 
 function queueIsFull(): boolean {
-  return activeTranscodes >= MAX_CONCURRENT_TRANSCODES && waitQueue.length >= MAX_QUEUED_TRANSCODES;
+  return activeJobs.size >= MAX_CONCURRENT_TRANSCODES && waitQueue.length >= MAX_QUEUED_TRANSCODES;
 }
 
 function releaseSlot(job: ProxyJob): void {
-  activeTranscodes--;
-  if (job.holdsPrioritySlot) activePriority--;
+  activeJobs.delete(job);
   startWaiting();
 }
 
@@ -490,11 +491,11 @@ function prioritize(job: ProxyJob): void {
 
 function leave(job: ProxyJob): void {
   job.callers--;
-  if (job.callers > 0) return;
-  if (job.queued) {
-    job.queued.drop();
-    return;
-  }
+  if (job.callers <= 0) endJob(job);
+}
+
+function endJob(job: ProxyJob): void {
+  if (job.queued) return job.queued.drop();
   forget(job);
   job.abandoned.abort();
 }
@@ -502,6 +503,13 @@ function leave(job: ProxyJob): void {
 // --- per-key in-flight dedupe ----------------------------------------------
 
 const inFlight = new Map<string, { promise: Promise<string>; job: ProxyJob }>();
+const workWithOpenFiles = new Map<Promise<string>, string>();
+
+function holdingFiles(realProjectDir: string, work: Promise<string>): Promise<string> {
+  const closed = work.finally(() => workWithOpenFiles.delete(closed));
+  workWithOpenFiles.set(closed, realProjectDir);
+  return closed;
+}
 
 // A sized ask takes a sized copy of the same file that covers it, being made or made in this process, so a clip's
 // tile, preview and thumbnails share one ffmpeg. The whole-size copy never stands in: a sized ask exists to avoid it.
@@ -1720,15 +1728,14 @@ export async function proxyCopyProgress(
   absoluteSourcePath: string,
   variant: ProxyVariant,
   box?: PreviewProxyBox,
+  probe?: CachedAssetProbe,
 ): Promise<number | undefined> {
   const source = await canonicalizeProxySource(projectDir, absoluteSourcePath);
   const checked = await sameVersion(source.sourcePath);
+  const copyBox = await shrinkingBox(source.sourcePath, checked, box, probe);
   const making =
-    inFlight.get(await getCanonicalProxyCachePath(source, checked, variant, box)) ??
-    coveringJob(
-      copySourceKey(source.sourcePath, checked, variant),
-      await shrinkingBox(source.sourcePath, box),
-    );
+    inFlight.get(await getCanonicalProxyCachePath(source, checked, variant, copyBox)) ??
+    coveringJob(copySourceKey(source.sourcePath, checked, variant), copyBox);
   const progress = making?.job.lastProgress;
   return progress?.totalSeconds
     ? Math.min(1, progress.doneSeconds / progress.totalSeconds)
@@ -1740,10 +1747,12 @@ export async function retryProxyCopy(
   absoluteSourcePath: string,
   variant: ProxyVariant,
   box?: PreviewProxyBox,
+  probe?: CachedAssetProbe,
 ): Promise<void> {
   const source = await canonicalizeProxySource(projectDir, absoluteSourcePath);
   const checked = await sameVersion(source.sourcePath);
-  failedTranscodes.delete(await getCanonicalProxyCachePath(source, checked, variant, box));
+  const copyBox = await shrinkingBox(source.sourcePath, checked, box, probe);
+  failedTranscodes.delete(await getCanonicalProxyCachePath(source, checked, variant, copyBox));
 }
 
 let proxyActivity = 0;
@@ -1755,6 +1764,30 @@ export async function proxyActivityMark(projectDir: string): Promise<string | nu
   const cacheDir = join(real, CACHE_DIR_NAME) + sep;
   for (const cachePath of inFlight.keys()) if (cachePath.startsWith(cacheDir)) return null;
   return String(proxyActivity);
+}
+
+/** Settles once this project's files are closed, so its folder can be moved. First hold new requests, stop your own
+ * `resolveProxies` and close the project's history; pass the path you serve it by, and retry a refused move. */
+export async function releaseProjectFiles(projectDir: string): Promise<void> {
+  const real = await realpathOff(projectDir).catch(() => projectDir);
+  const spellings = [...new Set([projectDir, real])];
+  const keys = spellings.map(pathKey);
+  const stillsLookedUp = [...stillLookups].filter(([, dir]) => keys.includes(dir));
+  await Promise.all([
+    ...keys.map((dir) => askOrder.get(dir)),
+    ...stillsLookedUp.map(([looked]) => looked),
+  ]);
+  for (const [path, { job }] of inFlight) if (path.startsWith(real + sep)) endJob(job);
+  for (const [path, still] of stillsInFlight) {
+    if (!path.startsWith(real + sep)) continue;
+    forgetStill(path, still);
+    still.abandoned.abort();
+  }
+  const stillOpen = [...workWithOpenFiles].filter(([, dir]) => dir === real);
+  await Promise.allSettled([
+    ...stillOpen.map(([work]) => work),
+    ...spellings.map(stopServingFolder),
+  ]);
 }
 
 async function lookUpCopy(
@@ -1769,7 +1802,7 @@ async function lookUpCopy(
     source.sourcePath,
     options.checkedSource && sourceVersion(options.checkedSource),
   );
-  const copyBox = await shrinkingBox(source.sourcePath, box);
+  const copyBox = await shrinkingBox(source.sourcePath, version, box, options.sourceProbe);
   const cachePath = await getCanonicalProxyCachePath(
     source,
     version,
@@ -1801,14 +1834,15 @@ const askOrder = new Map<string, Promise<unknown>>();
 function reachQueueInAskOrder<T>(projectDir: string, looked: Promise<T>): Promise<T> {
   // A lookup can fail while an earlier one holds the turn; its caller still gets the error from `turn`.
   void looked.catch(() => undefined);
-  const turn = (askOrder.get(projectDir) ?? Promise.resolve()).then(() => looked);
+  const key = pathKey(projectDir);
+  const turn = (askOrder.get(key) ?? Promise.resolve()).then(() => looked);
   const passed = turn.then(
     () => undefined,
     () => undefined,
   );
-  askOrder.set(projectDir, passed);
+  askOrder.set(key, passed);
   void passed.then(() => {
-    if (askOrder.get(projectDir) === passed) askOrder.delete(projectDir);
+    if (askOrder.get(key) === passed) askOrder.delete(key);
   });
   return turn;
 }
@@ -1876,7 +1910,7 @@ function startProxyJob(
       forget(job);
       proxyActivity += 1;
     });
-  const entry = { promise, job };
+  const entry = { promise: holdingFiles(source.projectDir, promise), job };
   inFlight.set(cachePath, entry);
   return entry;
 }
@@ -1957,15 +1991,17 @@ export async function resolveProxies(
   onProgress: (index: number, progress: ProxyProgress) => void = () => {},
   signal?: AbortSignal,
 ): Promise<PromiseSettledResult<string>[]> {
-  const first = sources[0];
-  if (first) {
-    maintainProxyCache(
-      dirname(await getProxyCachePath(projectDir, first.sourcePath, first.variant)),
-      Math.min(
-        Number(process.env.HYPERFRAMES_PROXY_CACHE_STALE_TEMP_MS) || UNTOUCHED_TEMP_IS_DEAD_MS,
-        UNTOUCHED_TEMP_IS_DEAD_MS,
-      ),
-    );
+  if (sources.length > 0) {
+    const realRoot = await realProjectRootAsync(projectDir).catch(() => null);
+    if (realRoot) {
+      maintainProxyCache(
+        join(realRoot, CACHE_DIR_NAME),
+        Math.min(
+          Number(process.env.HYPERFRAMES_PROXY_CACHE_STALE_TEMP_MS) || UNTOUCHED_TEMP_IS_DEAD_MS,
+          UNTOUCHED_TEMP_IS_DEAD_MS,
+        ),
+      );
+    }
   }
   const results: PromiseSettledResult<string>[] = [];
   let next = 0;
@@ -2003,7 +2039,25 @@ const stillsInFlight = new Map<string, StillJob>();
 export const resolveStill = (...args: Parameters<typeof findStill>): Promise<string> =>
   findStill(...args).then(handOut);
 
-async function findStill(
+const stillLookups = new Map<Promise<void>, string>();
+
+function beginStillLookup(projectDir: string): () => void {
+  let end = () => {};
+  const looked = new Promise<void>((done) => (end = done));
+  stillLookups.set(looked, pathKey(projectDir));
+  return () => {
+    stillLookups.delete(looked);
+    end();
+  };
+}
+
+async function findStill(...args: Parameters<typeof lookUpStill>): Promise<string> {
+  const endLookup = beginStillLookup(args[0]);
+  const found = await lookUpStill(...args).finally(endLookup);
+  return found.still;
+}
+
+async function lookUpStill(
   projectDir: string,
   absoluteSourcePath: string,
   atSeconds: number,
@@ -2011,12 +2065,13 @@ async function findStill(
   startUncachedStill: (make: () => Promise<string>) => Promise<string> = (make) => make(),
   signal?: AbortSignal,
   select?: StudioApiAdapter["previewStill"],
-): Promise<string> {
+): Promise<{ still: string | Promise<string> }> {
   signal?.throwIfAborted();
   const source = await canonicalizeProxySource(projectDir, absoluteSourcePath);
   const version = await sameVersion(source.sourcePath);
-  const at = Math.max(0, atSeconds);
-  const frame = await select?.(source.sourcePath, source.projectDir, at, signal);
+  const asked = Math.max(0, atSeconds);
+  const frame = await select?.(source.sourcePath, source.projectDir, asked, signal);
+  const at = frame ? asked : Math.floor(asked * 10 + 1e-6) / 10;
   signal?.throwIfAborted();
   const key = fastCopyKey(
     source.sourcePath,
@@ -2027,18 +2082,21 @@ async function findStill(
   );
   const cachePath = join(source.projectDir, CACHE_DIR_NAME, `${key}${PROXY_STILL_EXTENSION}`);
   const served = servedIfCached(await claimIfMade(source.projectDir, cachePath), cachePath, signal);
-  if (served) return served;
+  if (served) return { still: served };
   let job = stillsInFlight.get(cachePath);
   if (!job) {
     const abandoned = new AbortController();
     const made = startUncachedStill(() =>
-      makeStill(source, at, box, cachePath, abandoned.signal, frame),
+      holdingFiles(
+        source.projectDir,
+        makeStill(source, at, box, cachePath, abandoned.signal, frame),
+      ),
     ).finally(() => forgetStill(cachePath, started));
     const started: StillJob = { made, waiters: 0, abandoned };
     stillsInFlight.set(cachePath, started);
     job = started;
   }
-  return waitForStill(job, cachePath, signal);
+  return { still: waitForStill(job, cachePath, signal) };
 }
 
 function forgetStill(cachePath: string, job: StillJob): void {
@@ -2074,9 +2132,11 @@ async function makeStill(
   signal: AbortSignal,
   frame?: PreviewStill | null,
 ): Promise<string> {
+  signal.throwIfAborted();
   const ffmpegPath = findFfBinary("ffmpeg", { configuredMustExist: true });
   if (!ffmpegPath) throw new FfmpegUnavailableError();
-  const metadata = await probeMediaMetadata(source.sourcePath);
+  const metadata = await probeMediaMetadata(source.sourcePath, undefined, signal);
+  signal.throwIfAborted();
   if (metadata.probeError === NOT_MEDIA) throw new ProxyTranscodeError(NOT_MEDIA, null, "");
   if (!frame && metadata.durationSeconds !== undefined && at > metadata.durationSeconds) {
     throw new StillPastEndError();
@@ -2110,6 +2170,7 @@ async function makeStill(
 }
 
 export interface ResolveProxyOptions {
+  sourceProbe?: CachedAssetProbe;
   checkedSource?: BigIntStats;
   limitSeconds?: number;
   fromSeconds?: number;

@@ -1,12 +1,14 @@
 // Modified by Cutroom so a fetched scene uses the compiler's template selection and variable default order.
 import { rawCssUrlMatches, replaceMatches } from "@hyperframes/parsers/css-url-scans";
 import {
-  findSceneTemplate,
-  firstHtmlTemplate,
+  selectMountedTemplate,
   isHtmlTemplate,
   templateContent,
+  readAuthoredCompositionId,
+  outerCompositionRoots,
 } from "@hyperframes/parsers/sub-composition-validity";
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
+import { recordInlineTemplate } from "./pickerSourceIndex";
 import {
   SVG_REFERENCE_ALIASES_ATTR,
   dropAuthoredSvgReferenceAliases,
@@ -206,9 +208,11 @@ function rewriteSubCompositionAssetPaths(root: ParentNode, compositionUrl: URL |
   }
 }
 
-function sceneOrFirstTemplateContent(doc: Document): DocumentFragment | null {
+function mountedTemplateContent(doc: Document, hostId: string | null): DocumentFragment | null {
   const templates = Array.from(doc.querySelectorAll("template"));
-  const template = findSceneTemplate(templates) ?? firstHtmlTemplate(templates);
+  const selection = selectMountedTemplate(templates, hostId);
+  if (selection.ambiguity) throw new Error(selection.ambiguity);
+  const template = selection.template;
   return template ? templateContent(template) : null;
 }
 
@@ -324,9 +328,7 @@ type HostCompositionIdentity = {
 
 function getHostCompositionIdentity(host: Element): HostCompositionIdentity {
   const currentCompositionId = (host.getAttribute("data-composition-id") || "").trim() || null;
-  const authoredCompositionId =
-    (host.getAttribute("data-hf-original-composition-id") || currentCompositionId || "").trim() ||
-    null;
+  const authoredCompositionId = readAuthoredCompositionId((name) => host.getAttribute(name));
   return {
     authoredCompositionId,
     runtimeCompositionId: currentCompositionId,
@@ -502,14 +504,15 @@ async function mountCompositionContent(params: {
   // its CSS unscoped and leaking into the host document.
   const plan = planCompositionAssembly<Element>({
     contentNode: params.sourceNode,
+    templateRoots: params.hasTemplate ? outerCompositionRoots(params.sourceNode) : undefined,
     head: params.head,
     hasTemplate: params.hasTemplate,
     compositionId: params.authoredCompositionId,
   });
-  // The mount sizes and flattens the root, which needs an HTMLElement; a root
-  // that is not one mounts as plain content, exactly as before.
+  // Only HTML roots need sizing and flattening. Keep the selected SVG
+  // intact without importing the rest of its template.
   const innerRoot = isHtmlElement(plan.innerRoot) ? plan.innerRoot : null;
-  const contentNode = innerRoot ?? params.sourceNode;
+  const contentNode = (params.hasTemplate ? plan.innerRoot : innerRoot) ?? params.sourceNode;
   const authoredScopeCompositionId = plan.authoredCompositionId;
   // Scripts follow the id the CONTENT declares, CSS the id the HOST asked for.
   // They differ only when a host names an id no root in the content declares,
@@ -646,7 +649,11 @@ async function mountCompositionContent(params: {
     styles,
     isCurrent,
     runScripts: async () => {
-      if (scriptPayloads.length > 0) await waitForFonts();
+      if (scriptPayloads.length > 0) {
+        await waitForFonts(
+          scriptPayloads.map((one) => (one.kind === "external" ? "" : one.content)),
+        );
+      }
       if (!isCurrent()) return;
       applyTextBindings(document, params.host);
       for (const scriptPayload of scriptPayloads) {
@@ -729,7 +736,8 @@ async function mountInlineTemplateCompositions(
     const hostIdentity = hostIdentityByElement.get(host);
     const compId = hostIdentity?.authoredCompositionId;
     if (!compId) continue;
-    const sourceNode = mountTemplateContent(document, compId)!;
+    const template = inlineMountTemplate(document, compId)!;
+    const sourceNode = templateContent(template)!;
 
     resetCompositionHost(host);
     const composition = await mountCompositionContent({
@@ -746,6 +754,7 @@ async function mountInlineTemplateCompositions(
       parseDimensionPx: params.parseDimensionPx,
       onDiagnostic: params.onDiagnostic,
     });
+    recordInlineTemplate(host, template);
     mounted.push(composition);
   }
   return mounted;
@@ -838,8 +847,7 @@ async function mountExternalCompositions(
         dropAuthoredCompositionFiles(doc);
         // Resolve parent-relative assets against the fetched composition before mounting.
         rewriteSubCompositionAssetPaths(doc, compositionUrl);
-        // The compiler mounts a fetched scene's template that holds a composition, else its first.
-        const templateNode = sceneOrFirstTemplateContent(doc);
+        const templateNode = mountedTemplateContent(doc, authoredCompositionId);
         host.setAttribute("data-composition-file", src);
         const sourceNode = templateNode ?? doc.body;
         return await mount({

@@ -2,6 +2,7 @@
 // to let the caller prepare the entry page and rewrite a source for the host that mounts it, and
 // to keep the page's styles on scenes mounted more than once.
 import { endsWithLineComment, stripJsCommentsInProcess } from "./stripJsComments";
+import { markTemplatePickIndices } from "./markTemplatePickIndices";
 import { markAuthoredGifs } from "../runtime/runtimeGif";
 import {
   compositionStyle,
@@ -35,8 +36,9 @@ export { FLATTENED_INNER_ROOT_STRIP_ATTRS } from "../runtime/flattenedRoot";
 import { parseHostVariableValues, warnUnknownEnumValues } from "../runtime/getVariables";
 import { sanitizeCssValue } from "../runtime/applyVariableBindings";
 import { cssVariableName } from "../tokenSlug";
+import { isProjectIgnoredDir } from "../projectFolders";
 import { AsyncLocalStorage } from "async_hooks";
-import { readFileSync, existsSync, statSync } from "fs";
+import { readFileSync, readdirSync, existsSync, statSync } from "fs";
 import { parse as parseJs } from "acorn";
 import { resolve, relative, dirname, isAbsolute, sep } from "path";
 import { extractStandaloneEntryFromIndex, isTemplateEntry } from "./standaloneEntry";
@@ -59,7 +61,6 @@ import { rewriteSrcsetUrls } from "./srcset.js";
 import { compileHtml, type MediaDurationProber } from "./htmlCompiler";
 import { closeRoundedCuts, filmFps } from "./roundedCuts";
 import {
-  addMissingDocumentTags,
   RUNTIME_BOOTSTRAP_ATTR,
   escapeInlineScriptSource,
   insertRuntimeTag,
@@ -82,6 +83,7 @@ import { getHyperframeRuntimeScript } from "../generated/runtime-inline";
 import { readDeclaredDefaults } from "../runtime/getVariables";
 import {
   assertCompositionFileSize,
+  MAX_COMPOSITION_HTML_BYTES,
   CompositionExpansionBudget,
   LOCAL_SCRIPTS,
   LOCAL_STYLESHEETS,
@@ -106,6 +108,8 @@ import {
   isHtmlTemplate,
   resolveBundleSourceDir,
   templateContent,
+  readAuthoredCompositionId,
+  outerCompositionRoots,
 } from "@hyperframes/parsers/sub-composition-validity";
 import { HF_COLOR_GRADING_ATTR } from "../colorGrading";
 import { assignMediaRenderIds } from "./mediaRenderIds";
@@ -270,7 +274,6 @@ function rebaseEntryAuthoredAssetPaths(
   for (const el of [...document.querySelectorAll("[src], [href], [poster], [xlink\\:href]")]) {
     if (el.tagName === "LINK" && (el.getAttribute("rel") || "").toLowerCase() === "stylesheet")
       continue;
-    if (el.tagName === "SCRIPT" && el.hasAttribute("src")) continue;
     for (const attr of ["src", "href", "poster", "xlink:href"] as const) {
       const value = el.getAttribute(attr);
       if (!value || !isRelativeUrl(value)) continue;
@@ -574,9 +577,7 @@ export type BundledHostCompositionIdentity = {
 
 function getBundledHostCompositionIdentity(host: Element): BundledHostCompositionIdentity {
   const currentCompositionId = (host.getAttribute("data-composition-id") || "").trim() || null;
-  const authoredCompositionId =
-    (host.getAttribute("data-hf-original-composition-id") || currentCompositionId || "").trim() ||
-    null;
+  const authoredCompositionId = readAuthoredCompositionId((name) => host.getAttribute(name));
   return {
     authoredCompositionId,
     runtimeCompositionId: currentCompositionId,
@@ -1180,7 +1181,7 @@ function hoistCompositionScripts(
   }
 }
 
-export function bundleToSingleHtml(projectDir: string, options?: BundleOptions): Promise<string> {
+function bundleReadScope(projectDir: string, options?: BundleOptions): BundleReadScope {
   const onRead = options?.onRead;
   const noted = new Set<string>();
   const noteRead = (filePath: string) => {
@@ -1188,39 +1189,129 @@ export function bundleToSingleHtml(projectDir: string, options?: BundleOptions):
     noted.add(filePath);
     onRead?.(filePath);
   };
-  const scope: BundleReadScope = {
+  return {
     projectDir,
     privateFiles: options?.privateFiles ?? "studio",
     noteRead,
     scripts: new Map(),
   };
-  return bundleReads.run(scope, () => bundleProject(projectDir, options));
 }
 
-// A <template> scene has no root or GSAP of its own: bundle it inside the index that mounts it, as render does.
+export function bundleToSingleHtml(projectDir: string, options?: BundleOptions): Promise<string> {
+  return bundleReads.run(bundleReadScope(projectDir, options), () =>
+    bundleProject(projectDir, options),
+  );
+}
+
+function readMountSource(projectDir: string, file: string): string | null {
+  if (!/\.html?$/i.test(file)) return null;
+  const path = resolveWithinProject(projectDir, file);
+  if (!path || !readAllowed(path)) return null;
+  noteRead(path);
+  const size = safeStatSize(path);
+  if (!size || size > MAX_COMPOSITION_HTML_BYTES) return null;
+  return safeReadFile(path);
+}
+
+// Try the root pages before subfolders. A loose scene or a saved render is not a page.
+function* projectPages(projectDir: string) {
+  const folders = [""];
+  for (const folder of folders) {
+    const dir = folder ? resolveWithinProject(projectDir, folder) : projectDir;
+    if (!dir || !readAllowed(dir)) continue;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      if (
+        !folder ||
+        !["ENOENT", "EACCES", "EPERM", "ENOTDIR"].includes(
+          (err as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        throw err;
+      continue;
+    }
+    if (
+      folder &&
+      entries.some(
+        ({ name }) => name === "index.html" || name === "hyperframes.json" || name === ".git",
+      )
+    )
+      continue;
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const name = entry.name;
+      if (name.startsWith(".")) continue;
+      const file = folder ? `${folder}/${name}` : name;
+      if (entry.isFile() && /\.html?$/i.test(name)) yield file;
+      if (entry.isDirectory() && name !== "compositions" && !isProjectIgnoredDir(name)) {
+        folders.push(file);
+      }
+    }
+  }
+}
+
+function scenePath(projectDir: string, owner: string, src: string) {
+  const selected = resolvePreviewCompositionSrc(projectDir, owner, src, noteRead);
+  return selected ? relative(projectDir, selected.file).split(sep).join("/") : null;
+}
+
+// A scene inherits the first page that reaches it, including through another mounted scene.
 function readMountedSceneShell(
   projectDir: string,
   entryFile: string,
-  entryHtml: string,
-): string | null {
-  if (!isTemplateEntry(entryHtml)) return null;
-  const indexHtml = safeReadFile(resolve(projectDir, "index.html"));
-  return indexHtml === null
-    ? null
-    : extractStandaloneEntryFromIndex(indexHtml, entryFile, entryHtml);
+  entryHtml: string | undefined,
+) {
+  const entryPath = resolve(projectDir, entryFile);
+  if (entryPath === resolve(projectDir, "index.html")) return null;
+  const read = (file: string) => readMountSource(projectDir, file);
+  const fromPage = (page: string) => {
+    const html = read(page);
+    if (!html || !/data-composition-src/i.test(html)) return null;
+    const sourceDir = resolveBundleSourceDir(page, false);
+    const shell = extractStandaloneEntryFromIndex(html, entryFile, entryHtml, read, (src) =>
+      scenePath(projectDir, page, src),
+    );
+    return shell ? { shell, sourceDir } : null;
+  };
+  const primary = fromPage("index.html");
+  if (primary) return primary;
+  for (const file of projectPages(projectDir)) {
+    if (file === "index.html" || resolve(projectDir, file) === entryPath) continue;
+    const shell = fromPage(file);
+    if (shell) return shell;
+  }
+  return null;
 }
 
-async function bundleProject(projectDir: string, options?: BundleOptions): Promise<string> {
-  const entryFile = options?.entryFile ?? "index.html";
+function readBundleEntry(projectDir: string, entryFile: string) {
   const indexPath = resolveWithinProject(projectDir, entryFile);
   if (!indexPath || !readAllowed(indexPath) || !existsSync(indexPath)) {
     throw new Error(`${entryFile} not found in project directory`);
   }
   noteRead(indexPath);
   assertCompositionFileSize(indexPath, entryFile);
-  const entryHtml = readTextFile(indexPath);
-  const mountedShell = readMountedSceneShell(projectDir, entryFile, entryHtml);
-  const sourceDirRel = resolveBundleSourceDir(entryFile, mountedShell !== null);
+  return { indexPath, entryHtml: readTextFile(indexPath) };
+}
+
+/** A loose document can load on its own, while a template needs a page to mount it. */
+export function resolveSceneEntry(projectDir: string, entryFile: string) {
+  return bundleReads.run(bundleReadScope(projectDir), () => {
+    const { entryHtml } = readBundleEntry(projectDir, entryFile);
+    const template = isTemplateEntry(entryHtml);
+    // A live page can be mounted but does not inherit metadata from its inert templates.
+    const mounted = readMountedSceneShell(projectDir, entryFile, template ? entryHtml : undefined);
+    return { template, shell: mounted?.shell ?? null };
+  });
+}
+
+async function bundleProject(projectDir: string, options?: BundleOptions): Promise<string> {
+  const entryFile = options?.entryFile ?? "index.html";
+  const { indexPath, entryHtml } = readBundleEntry(projectDir, entryFile);
+  const mountedShell = isTemplateEntry(entryHtml)
+    ? readMountedSceneShell(projectDir, entryFile, entryHtml)
+    : null;
+  const sourceDirRel = mountedShell?.sourceDir ?? resolveBundleSourceDir(entryFile, false);
   const sourceDir = sourceDirRel ? resolve(projectDir, sourceDirRel) : projectDir;
   // Every mount of a sub-composition asks again for each of its url()s; isSafePath realpaths the whole chain.
   const safePaths = new Map<string, boolean>();
@@ -1232,25 +1323,15 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
     }
     return safe;
   };
-  const entryPaths = new Map<string, string | null>();
-  const resolveEntryPath = (relativePath: string): string | null => {
-    let entry = entryPaths.get(relativePath);
-    if (entry === undefined) {
-      const resolved = resolve(sourceDir, relativePath);
-      entry = isSafeProjectPath(resolved) ? resolved : null;
-      entryPaths.set(relativePath, entry);
-    }
-    return entry;
-  };
   const resolveProjectPath = (relativePath: string): string | null => {
     const resolved = resolve(projectDir, relativePath);
     return isSafeProjectPath(resolved) ? resolved : null;
   };
 
-  const resolveEntryUrl = (url: string): string | null => resolveEntryPath(decodedUrlPath(url));
+  const resolveProjectUrl = (url: string): string | null => resolveProjectPath(decodedUrlPath(url));
 
   const readSource = options?.stampHfIds ? ensureHfIds : (html: string) => html;
-  const rawHtml = readSource(mountedShell ?? entryHtml);
+  const rawHtml = readSource(mountedShell?.shell ?? entryHtml);
   const fps = filmFps(rawHtml);
   const compiled = await compileHtml(rawHtml, sourceDir, options?.probeMediaDuration);
 
@@ -1271,7 +1352,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
 
   const withInterceptor = injectInterceptor(compiled, options?.runtime ?? "inline");
   const document = parseHTMLContent(withInterceptor);
-  addMissingDocumentTags(document);
+  if (options?.sceneParts) markTemplatePickIndices(document);
   options?.prepareEntry?.(document);
 
   if (resolve(sourceDir) !== resolve(projectDir)) {
@@ -1284,7 +1365,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
     const href = el.getAttribute("href");
     if (!href || !isRelativeUrl(href) || cssStyleMergeKey(el) === undefined) continue;
     if (el.hasAttribute("disabled")) continue;
-    const cssPath = resolveEntryUrl(href);
+    const cssPath = resolveProjectPath(resolve(sourceDir, decodedUrlPath(href)));
     if (!cssPath) continue;
     const css = safeReadFile(cssPath);
     if (css == null) continue;
@@ -1315,7 +1396,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
             ]),
           ].map((el) => {
             const src = el.getAttribute("src");
-            const path = src && isRelativeUrl(src) ? resolveEntryUrl(src) : null;
+            const path = src && isRelativeUrl(src) ? resolveProjectUrl(src) : null;
             return src ? (path && readScriptOnce(path)) || "" : el.textContent || "";
           }),
         ),
@@ -1331,15 +1412,12 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
   const useSharedScopedRuntime = Boolean(document.head);
   const subCompResult = inlineSubCompositions(document, subCompositionHosts, {
     useSharedScopedRuntime,
-    resolveSourcePath: (srcPath, parentPath) => {
-      const selected = resolvePreviewCompositionSrc(
+    resolveSourcePath: (srcPath, parentPath) =>
+      scenePath(
         projectDir,
-        parentPath ?? (mountedShell ? "index.html" : entryFile),
+        parentPath ?? (mountedShell ? `${sourceDirRel || "."}/index.html` : entryFile),
         srcPath,
-        noteRead,
-      );
-      return selected ? relative(projectDir, selected.file).split(sep).join("/") : null;
-    },
+      ),
     resolveHtml: (srcPath: string, host: Element) => {
       const compPath = resolveProjectPath(srcPath);
       if (!compPath) return null;
@@ -1375,7 +1453,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
     flattenInnerRoot: prepareFlattenedInnerRoot,
     tagScenes: options?.sceneParts === true,
     readProjectScript: (path: string) => {
-      const resolved = isRelativeUrl(path) ? resolveProjectPath(decodedUrlPath(path)) : null;
+      const resolved = isRelativeUrl(path) ? resolveProjectUrl(path) : null;
       return resolved ? readScriptOnce(resolved) : null;
     },
     readVariableDefaults: readDeclaredDefaults,
@@ -1407,25 +1485,20 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
     ...subCompResult.variablesByComp,
   };
   const pageScriptTags = scriptTagsBySrc(document);
-  const keepsEntryPinned = localScriptPins(document, resolveEntryUrl, pageScriptTags);
-  const keepsCompPinned = localScriptPins(
-    document,
-    (value) => resolveWithinProject(projectDir, decodedUrlPath(value)),
-    pageScriptTags,
-  );
+  const keepsPinned = localScriptPins(document, resolveProjectUrl, pageScriptTags);
   const seenCompScripts: SeenCompScripts = {
     srcs: new Set(),
     paths: new Set(),
-    inlineFile: (src, js) => inlinedScriptFile(js, () => keepsCompPinned(src), budget),
+    inlineFile: (src, js) => inlinedScriptFile(js, () => keepsPinned(src), budget),
   };
   // A second copy of the page's GSAP would replace it, losing the plugins and timelines scenes made with the first.
   for (const el of document.querySelectorAll("script[src]")) {
     const src = el.getAttribute("src") ?? "";
     if (!isRelativeUrl(src) || !isJavaScriptType(el) || el.hasAttribute("nomodule")) continue;
-    const path = resolveEntryUrl(src);
+    const path = resolveProjectUrl(src);
     if (path && isLibraryCopy(readScriptOnce(path) ?? "")) seenCompScripts.paths.add(path);
   }
-  const scriptFile = (src: string) => (isRelativeUrl(src) && resolveEntryUrl(src)) || src;
+  const scriptFile = (src: string) => (isRelativeUrl(src) && resolveProjectUrl(src)) || src;
   const scenesByFile = new Map<string, Set<string | undefined>>();
   for (const item of subCompResult.scriptItems)
     if (item.kind !== "inline") {
@@ -1449,7 +1522,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
     const scene =
       (scenesByFile.get(scriptFile(extSrc))?.size ?? 0) > 1 ? undefined : scriptItem.scene;
     if (isRelativeUrl(extSrc) && scriptItem.type !== "module") {
-      const jsPath = resolveEntryUrl(extSrc);
+      const jsPath = resolveProjectUrl(extSrc);
       if (jsPath && seenCompScripts.paths.has(jsPath)) continue;
       const js = jsPath ? readScriptOnce(jsPath) : null;
       if (jsPath && js != null) {
@@ -1457,7 +1530,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
         pushRun(
           scriptRuns,
           scene,
-          inlinedScriptFile(js, () => keepsEntryPinned(extSrc), budget),
+          inlinedScriptFile(js, () => keepsPinned(extSrc), budget),
         );
         continue;
       }
@@ -1516,6 +1589,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
       const innerDoc = parseHTMLContent(templateHtml);
       const plan = planCompositionAssembly<Element>({
         contentNode: innerDoc,
+        templateRoots: outerCompositionRoots(innerDoc),
         hasTemplate: true,
         compositionId: compId,
       });
@@ -1544,7 +1618,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
 
       if (innerRoot) {
         // Hoist styles into the collected style chunks
-        for (const styleEl of [...innerRoot.querySelectorAll("style")]) {
+        for (const styleEl of plan.styleSources) {
           if (cssStyleMergeKey(styleEl) === undefined) continue;
           const css = styleEl.textContent || "";
           compStyleChunks.push(
@@ -1559,7 +1633,7 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
           );
           styleEl.remove();
         }
-        hoistCompositionScripts(innerRoot, {
+        hoistCompositionScripts(innerDoc, {
           projectDir,
           document,
           compId,
@@ -1629,12 +1703,12 @@ async function bundleProject(projectDir: string, options?: BundleOptions): Promi
   for (const el of [...document.querySelectorAll("script[src]")]) {
     const src = el.getAttribute("src");
     if (!src || !isRelativeUrl(src)) continue;
-    if (keepsEntryPinned(src)) continue;
+    if (keepsPinned(src)) continue;
     // Module scripts can contain static imports whose resolution is relative
     // to the script URL. Folding their source into a classic inline script
     // both drops module semantics and changes the import base URL.
     if ((el.getAttribute("type") || "").trim().toLowerCase() === "module") continue;
-    const jsPath = resolveEntryUrl(src);
+    const jsPath = resolveProjectUrl(src);
     const run = isJavaScriptType(el) ? `${el.hasAttribute("nomodule")} ${jsPath}` : null;
     if (jsPath && run !== null && inlinedRootRuns.has(run)) {
       el.remove();

@@ -38,10 +38,10 @@ export const MEDIA_VISUAL_STYLE_PROPERTIES = [
   "mask-repeat",
   "transform",
   "transform-origin",
+  "backface-visibility",
   "translate",
   "rotate",
   "scale",
-  "backface-visibility",
   "zoom",
   "box-sizing",
 ] as const;
@@ -114,6 +114,13 @@ export function exportClipWindow(
   };
 }
 
+const ZERO_LENGTH = /^0(?:\.0+)?[a-z%]*$/i;
+
+function sameStyleValue(target: string, source: string): boolean {
+  // Computed "0" vs inline "0px" for a zero length must not re-set every redraw.
+  return target === source || (ZERO_LENGTH.test(target) && ZERO_LENGTH.test(source));
+}
+
 export function copyMediaVisualStyles(
   targetStyle: CSSStyleDeclaration,
   sourceStyle: CSSStyleDeclaration,
@@ -121,7 +128,7 @@ export function copyMediaVisualStyles(
 ): void {
   for (const property of properties) {
     const value = sourceStyle.getPropertyValue(property);
-    if (value && targetStyle.getPropertyValue(property) !== value) {
+    if (value && !sameStyleValue(targetStyle.getPropertyValue(property), value)) {
       targetStyle.setProperty(property, value);
     }
   }

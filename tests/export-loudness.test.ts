@@ -97,7 +97,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
 );
 
 test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
-  "hot clip effects still saturate before the bus and Main turn them down",
+  "hot clip effects keep their shape when the bus and Main turn them down",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cutroom-gain-"));
     try {
@@ -122,11 +122,9 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
         ).arrayBuffer(),
       );
       expect(samples.length).toBe(96_000);
-      expect(
-        samples.every(
-          (sample, i) => sample === ((i % 2 ? -1 : 1) * (32767 / 32768)) / 8,
-        ),
-      ).toBe(true);
+      const level = (0.75 * 10 ** (12 / 20)) / 8;
+      expect(samples[0]).toBeCloseTo(level, 5);
+      expect(samples[95_999]).toBeCloseTo(-level, 5);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

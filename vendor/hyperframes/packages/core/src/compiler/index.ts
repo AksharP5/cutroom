@@ -33,6 +33,7 @@ export {
   assignBundledRuntimeCompositionIds,
   type BundledHostCompositionIdentity,
   bundleToSingleHtml,
+  resolveSceneEntry,
   type BundleOptions,
   type BundlePrivateFiles,
   type BundleScriptProvenance,
@@ -64,7 +65,6 @@ export {
   insertRuntimeTag,
   isRuntimeFileUrl,
   parseHTMLContent,
-  addMissingDocumentTags,
   stripEmbeddedRuntimeScripts,
 } from "./htmlDocument";
 
