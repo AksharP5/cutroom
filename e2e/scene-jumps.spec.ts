@@ -214,3 +214,37 @@ test("overlapping moves put an element where playing does, whichever way the pla
       .toBeCloseTo(at === 2.5 ? 500 : 300, 0);
   }
 });
+
+test("staggered moves that overlap land where playing puts them, in a film that looks for volume changes", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Staggered", width: 640, height: 360, duration: 5 },
+      })
+    ).json(),
+  );
+  const script = (setter: string) =>
+    `window.__timelines = window.__timelines || {}; window.__timelines.main = gsap.timeline({ paused: true }).to("b", { x: 300, duration: 3, ease: "none", stagger: 1 }, 0).to("b", { x: 500, duration: 1, ease: "none", stagger: 1 }, 1)${setter};`;
+  const film = (setter: string) =>
+    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}b{position:absolute}</style><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="5"><b>One</b><b style="top:50px">Two</b></main><script>${script(setter)}</script></body></html>`;
+  const box = page.frameLocator("iframe[data-live]").locator("b").nth(1);
+  for (const setter of [
+    "",
+    '.to({ get level() { return 0; }, set level(value) { document.querySelector("main").dataset.level = value; } }, { level: 1, duration: 4 }, 0)',
+  ]) {
+    await writeFile(join(project.path, "index.html"), film(setter));
+    await page.goto("/");
+    await page.goto(`/#project/${project.id}`);
+    await seekFrame(page, 75);
+    await expect
+      .poll(() =>
+        box.evaluate(
+          (element) => new DOMMatrix(getComputedStyle(element).transform).m41,
+        ),
+      )
+      .toBeCloseTo(300, 0);
+  }
+});

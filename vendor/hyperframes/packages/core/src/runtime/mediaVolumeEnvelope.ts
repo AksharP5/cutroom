@@ -1,3 +1,4 @@
+// Modified by Cutroom to keep looking for volume changes from altering where later tweens start.
 import { setRuntimeVolume } from "./runtimeVolume";
 import type { RuntimeTimelineChildLike, RuntimeTimelineLike } from "./types";
 import { clampAudioGain, withUnclampedVolume } from "../audioGain.js";
@@ -5,6 +6,7 @@ import { parseStrictFiniteTimingNumber } from "./playbackRate";
 import { createRuntimeStartTimeResolver } from "./startResolver";
 import { isMediaElement } from "./domRealm";
 import { showHiddenClips } from "./timedClipHide";
+import { startOverlappingTweens } from "./adapters/gsap";
 
 /**
  * Shared volume-automation utilities used by both the renderer (offline PCM
@@ -219,6 +221,8 @@ export interface VolumeProbeOptions {
    */
   allowLiveTimelineSeek?: boolean;
   movers?: () => VolumeMovers;
+  /** The film's rate. Sampling starts overlapping tweens on the frames playing would. */
+  fps?: number;
 }
 
 function namesKey(vars: unknown, matches: (key: string) => boolean, depth = 0): boolean {
@@ -371,6 +375,7 @@ function addSetterWriters(
   tweens: Iterable<TimedChild>,
   media: Iterable<HTMLMediaElement>,
   into: Set<unknown>,
+  fps: number,
 ): boolean {
   const times = setterSampleTimes(tweens, timeline);
   if (!times) return false;
@@ -379,6 +384,7 @@ function addSetterWriters(
   try {
     withHiddenClipsShown(() => {
       try {
+        startOverlappingTweens(timeline as RuntimeTimelineLike, times.at(-1) ?? 0, true, fps);
         for (const t of times) seekTimeline(timeline, t);
       } finally {
         if (Number.isFinite(playhead)) seekTimeline(timeline, playhead);
@@ -408,6 +414,7 @@ function sortTween(tween: TimedChild, elements: Set<unknown>, setterTweens: Set<
 export function volumeMoversOf(
   timeline: RuntimeTimelineRef,
   media: Iterable<HTMLMediaElement> = [],
+  fps = SAMPLE_RATE,
 ): VolumeMovers {
   const unknown: VolumeMovers = { elements: new Set(), unknown: true };
   if (typeof timeline.getChildren !== "function") return unknown;
@@ -419,7 +426,7 @@ export function volumeMoversOf(
     }
     if (
       setterTweens.size > 0 &&
-      !addSetterWriters(timeline, setterTweens, media, movers.elements)
+      !addSetterWriters(timeline, setterTweens, media, movers.elements, fps)
     ) {
       return unknown;
     }
@@ -455,7 +462,9 @@ export function probeAndCacheElementVolume(
   if (!isMediaElement(mediaEl)) return;
   if (compositionDuration <= 0) return;
   // Sampling is ~60 whole-timeline seeks per second of clip, paid again on every rebind.
-  if (!canMoveVolume(options.movers?.() ?? volumeMoversOf(timeline, [mediaEl]), mediaEl)) return;
+  const fps = options.fps ?? SAMPLE_RATE;
+  const movers = options.movers?.() ?? volumeMoversOf(timeline, [mediaEl], fps);
+  if (!canMoveVolume(movers, mediaEl)) return;
 
   const seekFn = (t: number) => seekTimeline(timeline, t);
   // Sampling seeks the live timeline through the entire composition. Preserve
@@ -465,6 +474,7 @@ export function probeAndCacheElementVolume(
   const probeWindow = resolveVolumeProbeWindow(mediaEl, compositionDuration);
   const keyframes = withHiddenClipsShown(() => {
     try {
+      startOverlappingTweens(timeline as RuntimeTimelineLike, probeWindow.end, true, fps);
       return probeKeyframesInWindow(mediaEl, seekFn, compositionDuration, 60, probeWindow);
     } finally {
       if (Number.isFinite(originalTime)) seekFn(originalTime);

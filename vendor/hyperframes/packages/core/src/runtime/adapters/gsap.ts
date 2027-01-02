@@ -167,6 +167,7 @@ const SAME_PROPERTY: Record<string, string> = {
 type PlacedTween = GsapPlaced & {
   vars?: Record<string, unknown>;
   targets?: () => object[];
+  timeline?: { getChildren: (nested: boolean, tweens: boolean, timelines: boolean) => unknown[] };
 };
 type PropertyWrite = {
   tween: PlacedTween;
@@ -213,6 +214,12 @@ export function gsapTimelineOf(timeline: object): object {
   return (timeline as { __hfReal?: object }).__hfReal ?? timeline;
 }
 
+/** A staggered tween moves each target with a tween of its own, at its own time. */
+function tweensOfEachTarget(tween: PlacedTween): PlacedTween[] {
+  const splitsTargets = tween.timeline && (tween.vars?.stagger || !tween.vars?.keyframes);
+  return splitsTargets ? (tween.timeline!.getChildren(true, true, false) as PlacedTween[]) : [tween];
+}
+
 function writeOf(tween: PlacedTween, timeline: RuntimeTimelineLike): PropertyWrite | null {
   const owner = gsapTimelineOf(timeline);
   let span: [number, number] | null = [Number(tween._start), Number(tween.totalDuration?.() ?? 0)];
@@ -233,11 +240,12 @@ function writeOf(tween: PlacedTween, timeline: RuntimeTimelineLike): PropertyWri
 function spansWhereTweensShareAProperty(timeline: RuntimeTimelineLike): OverlapSpan[] {
   const writes = new Map<object, PropertyWrite[]>();
   for (const child of timeline.getChildren?.(true, true, false) ?? []) {
-    const tween = child as PlacedTween;
-    const write = writeOf(tween, timeline);
-    if (!write) continue;
-    for (const target of tween.targets?.() ?? [])
-      writes.set(target, [...(writes.get(target) ?? []), write]);
+    for (const tween of tweensOfEachTarget(child as PlacedTween)) {
+      const write = writeOf(tween, timeline);
+      if (!write) continue;
+      for (const target of tween.targets?.() ?? [])
+        writes.set(target, [...(writes.get(target) ?? []), write]);
+    }
   }
   return [...writes.values()].flatMap(overlapsOnOneTarget);
 }
