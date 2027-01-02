@@ -1,3 +1,4 @@
+// Modified by Cutroom to give 2D canvases the decoded picture in an export as well.
 /**
  * Patches GPU texture-upload paths so that video-backed effects work in both
  * preview and render mode — for WebGPU (`GPUQueue.copyExternalImageToTexture`)
@@ -15,6 +16,7 @@
 
 import { findInjectedRenderFrame } from "../renderFrameSibling.js";
 import { isImageElement, isVideoElement } from "../domRealm";
+import { exportedPicture } from "../drawnVideos";
 import { getPausedExternalVideoFrame, getPausedVideoFrame } from "../pausedVideoFrames";
 
 /**
@@ -57,7 +59,8 @@ export function patchCanvasVideoFrameCompat(): void {
     };
     if (original.__hfVideoPatched) continue;
     const patched = function (this: unknown, ...args: unknown[]) {
-      if (isVideoElement(args[0])) args[0] = getPausedVideoFrame(args[0]) ?? args[0];
+      if (isVideoElement(args[0]))
+        args[0] = exportedPicture(args[0]) ?? getPausedVideoFrame(args[0]) ?? args[0];
       original.apply(this, args);
     };
     patched.__hfVideoPatched = true;
