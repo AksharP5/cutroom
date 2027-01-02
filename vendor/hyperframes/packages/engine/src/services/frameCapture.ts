@@ -1,5 +1,6 @@
 // Modified by Cutroom to let the render host prepare capture pages and frames, leave sounds
-// unfetched, report a page whose process died, and not wait for held videos that share an id.
+// unfetched, report a page whose process died, and not wait for held videos that share an id or for
+// scenes that no script animates.
 // fallow-ignore-file complexity code-duplication
 /**
  * Frame Capture Service
@@ -2568,7 +2569,8 @@ export async function authorScriptsMayRegisterTimelines(
     const scan = { opaque: false, mentions: false, ids: [] as string[] };
     // Code that imports another file may register through it, which is not read here.
     const mayImport = (code: string) => /\bimport\s*\(|^\s*import\s*[\w{*"']/m.test(code);
-    const read = (code: string) => {
+    // A scene's own script (`scene` is its composition id) registers that scene, whatever it names the key.
+    const read = (code: string, scene?: string | null) => {
       if (mayImport(code)) scan.opaque = true;
       if (!code.includes("__timelines")) return;
       scan.mentions = true;
@@ -2579,21 +2581,21 @@ export async function authorScriptsMayRegisterTimelines(
           scan.ids.push(bracketId ?? dotId);
           return "";
         });
-      if (rest.includes("__timelines")) scan.opaque = true;
+      if (!rest.includes("__timelines")) return;
+      if (scene) scan.ids.push(scene);
+      else scan.opaque = true;
     };
     for (const script of scripts) {
       if (script.type === "module") return { ...scan, opaque: true };
       if (!script.src) {
         const text = script.textContent ?? "";
-        read(
-          text.includes(authoredBegin)
-            ? text
-                .split(authoredBegin)
-                .slice(1)
-                .map((region) => region.split(authoredEnd)[0])
-                .join("\n")
-            : text,
-        );
+        // A scene's wrapper names it before its code; a preview page keeps no markers around the code.
+        const marked = text.includes(authoredBegin);
+        const parts = text.split(marked ? authoredBegin : /(?=var __hfCompId = ".*";$)/m);
+        parts.forEach((part, at) => {
+          const named = (marked ? parts[at - 1] : part)?.match(/var __hfCompId = (".*");$/m);
+          if (!marked || at > 0) read(part.split(authoredEnd)[0]!, named && JSON.parse(named[1]!));
+        });
         continue;
       }
       const url = new URL(script.src, location.href);
@@ -2733,15 +2735,13 @@ export async function pollSubCompositionTimelines(
   // where all sub-comp scripts had already executed before the poll
   // started — leaving child timelines un-nested in the root and causing
   // the earliest sub-composition (data-start near 0) to render without
-  // its GSAP animations.
-  if (ready && pendingIds.length === 0) {
-    await page.evaluate(`(function() {
-      if (typeof window.__hfForceTimelineRebind === "function") {
-        window.__hfForceTimelineRebind();
-      }
-    })()`);
-    return "ready";
-  }
+  // its GSAP animations. A scene that never registers must not hold back the others.
+  await page.evaluate(`(function() {
+    if (typeof window.__hfForceTimelineRebind === "function") {
+      window.__hfForceTimelineRebind();
+    }
+  })()`);
+  if (ready && pendingIds.length === 0) return "ready";
   onPending?.(pendingIds);
   const missing = pendingIds.join(", ");
   if (scriptFailureBail) {
