@@ -97,7 +97,7 @@ jobs:
         run: |
           [ -n "$INSTABOX_USAGE_KEY" ] || exit 0
           curl -fsS --max-time 10 -H "X-API-Key: $INSTABOX_USAGE_KEY" https://api.instabox.sh/v1/usage |
-            jq -r '.cost | select(.remainingUSD >= 5 and all(.starts.windows[]; .max - .used >= 24)) | "browser-runner=instabox-large"' >> "$GITHUB_OUTPUT"
+            jq -r '.cost | select(.remainingUSD >= 5 and all(.starts.windows[]; (.max // .included) - .used >= 24)) | "browser-runner=instabox-large"' >> "$GITHUB_OUTPUT"
 
   verify:
     name: verify (${{ matrix.suite }})
