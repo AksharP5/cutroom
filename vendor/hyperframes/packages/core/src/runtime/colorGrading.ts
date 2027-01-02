@@ -6,6 +6,7 @@ import { createStillImageTracker, type StillImageTracker } from "./imageStillnes
 // frame until a graded still's pixels have loaded, and grade a video in the colours it plays in.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
+import { makePlaceForStandIn } from "./standInPlace";
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
 import type {
   RuntimeColorGradingApi,
@@ -261,8 +262,6 @@ interface ColorGradingEntry extends ColorGradingRenderer {
   videoFrameHandle: number | null;
   resizeObserver: ResizeObserver | null;
   cleanup: Array<() => void>;
-  touchedParent: HTMLElement | null;
-  parentInlinePosition: string | null;
   sourceHidden: boolean;
   hiddenFrame: HTMLElement | null;
   sourceOpacityForCanvas: string;
@@ -3047,16 +3046,6 @@ export function calculateObjectFitUv(
   };
 }
 
-function ensureParentPosition(entry: ColorGradingEntry, parent: HTMLElement): void {
-  const computed = window.getComputedStyle(parent);
-  if (computed.position !== "static") return;
-  if (!entry.touchedParent) {
-    entry.touchedParent = parent;
-    entry.parentInlinePosition = parent.style.position || null;
-  }
-  parent.style.position = "relative";
-}
-
 function resolvedLayoutSize(primary: number, fallback: number): number {
   return Math.max(0, Math.round(primary > 0 ? primary : fallback));
 }
@@ -3102,8 +3091,7 @@ function updateCanvasLayout(
   styleSource: HTMLElement,
 ): { width: number; height: number } | null {
   const { element, canvas } = entry;
-  const parent = element.parentElement;
-  if (parent) ensureParentPosition(entry, parent);
+  makePlaceForStandIn(element);
 
   const computed = window.getComputedStyle(styleSource);
   copyMediaVisualStyles(canvas.style, computed, COLOR_GRADING_COPIED_STYLE_PROPERTIES);
@@ -4219,13 +4207,6 @@ function detachEntry(entry: ColorGradingEntry): ColorGradingRenderer | null {
   destroyEffectTargets(entry);
   destroyKuwaharaTargets(entry);
   restoreSourceElement(entry);
-  if (entry.touchedParent) {
-    if (entry.parentInlinePosition === null) {
-      entry.touchedParent.style.removeProperty("position");
-    } else {
-      entry.touchedParent.style.position = entry.parentInlinePosition;
-    }
-  }
   return {
     canvas: entry.canvas,
     glCanvas: entry.glCanvas,
@@ -4421,8 +4402,6 @@ export function createColorGradingRuntime(pausedMediaLease?: {
       videoFrameHandle: null,
       resizeObserver: null,
       cleanup: [],
-      touchedParent: null,
-      parentInlinePosition: null,
       sourceHidden: false,
       hiddenFrame: null,
       sourceOpacityForCanvas: window.getComputedStyle(element).opacity || "1",

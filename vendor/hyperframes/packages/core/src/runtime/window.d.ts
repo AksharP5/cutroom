@@ -102,6 +102,8 @@ declare global {
      * freshly-injected `__render_frame__` images. See `forceDispatchSeekEvent`.
      */
     __hfReseekGpu?: (time: number) => void;
+    /** Called before a picture is placed over a clip, so the page clips and covers it as it does the clip. */
+    __hfMakePlaceForStandIn?: (media: HTMLElement) => void;
     /** A mounted scene's own time at a time of the film, and whether its clip is on screen then. */
     __hfSceneClock?: (
       compositionId: string,
