@@ -86,6 +86,13 @@ export const hostOf = (name: string): Element | null =>
 
 export const isParked = (host: Element): boolean => host.hasAttribute(PARKED);
 
+// GSAP would fold the move a copy still carries into its transform, and the next pass over the page
+// writes the move again.
+const withoutMove = (copy: Element): void => {
+  if (copy.hasAttribute(EDIT_ORIGINAL_TRANSLATE_ATTR))
+    (copy as HTMLElement).style.setProperty("translate", "none");
+};
+
 /** Swaps a scene's host for an empty copy that keeps its timing, and takes its scripts out of the page. */
 export function park(name: string): Element | null {
   const host = hostOf(name);
@@ -93,6 +100,7 @@ export function park(name: string): Element | null {
   for (const script of document.querySelectorAll(partsSelector(name, "script"))) script.remove();
   const placeholder = host.cloneNode(false) as Element;
   placeholder.setAttribute(PARKED, "");
+  withoutMove(placeholder);
   host.replaceWith(placeholder);
   return placeholder;
 }
@@ -109,10 +117,7 @@ export function unpark(
   const host = document.importNode(template.content.firstElementChild!, true);
   for (const { name: attr, value } of Array.from(placeholder.attributes))
     if (attr !== PARKED) host.setAttribute(attr, value);
-  // GSAP would fold the move this copy still carries into its transform, and the swap's closing pass
-  // writes the move again.
-  if (host.hasAttribute(EDIT_ORIGINAL_TRANSLATE_ATTR))
-    (host as HTMLElement).style.setProperty("translate", "none");
+  withoutMove(host);
   placeholder.replaceWith(host);
   return { host, placeholder, scripts: parts.scripts.map((el) => el.cloneNode(true) as Element) };
 }
