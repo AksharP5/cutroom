@@ -677,6 +677,7 @@ const HF_BRIDGE_SCRIPT = `(function() {
       seekSameOriginChildFrames(childWindow, nextTimeMs);
     }
   }
+  var setsDrawn = false;
   function bridge() {
     var p = window.__player;
     if (!p || typeof p.renderSeek !== "function" || typeof p.getDuration !== "function") {
@@ -699,6 +700,11 @@ const HF_BRIDGE_SCRIPT = `(function() {
       },
     });
     hf.seek = function(t, options) {
+      // GSAP leaves a gsap.set() made with immediateRender off for its first tick. Draw those before the
+      // first frame: after it, they would put finished tweens of a block already part-way back to the start.
+      var root = !setsDrawn && window.gsap && window.gsap.globalTimeline;
+      setsDrawn = true;
+      if (root) root.totalTime(root.totalTime() + 0.001);
       p.renderSeek(t, options);
       var nextTimeMs = (Math.max(0, Number(t) || 0)) * 1000;
       if (window.__HF_VIRTUAL_TIME__ && typeof window.__HF_VIRTUAL_TIME__.seekToTime === "function") {
