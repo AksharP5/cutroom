@@ -1,6 +1,6 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to encode transparent screenshots with Chromium's fast PNG path, and to keep the
-// page's background where the host asks for it.
+// page's background where the host asks for it, and to keep the page's image rules off video frames.
 /**
  * Screenshot Service
  *
@@ -16,6 +16,7 @@ import { type CaptureOptions } from "../types.js";
 import {
   HF_COLOR_GRADING_CANVAS_ID_PREFIX,
   MEDIA_RENDER_ID_ATTR,
+  MEDIA_STAND_IN_STYLE,
   MEDIA_VISUAL_STYLE_PROPERTIES,
   RENDER_FRAME_ID_PREFIX,
   RENDER_FRAME_ID_SUFFIX,
@@ -805,7 +806,7 @@ export async function removeDomLayerMask(page: Page, _extraHideIds: string[]): P
  */
 export async function ensureRenderFrameSiblings(page: Page): Promise<void> {
   await page.evaluate(
-    (prefix: string, suffix: string) => {
+    (prefix: string, suffix: string, standInStyle: string) => {
       for (const video of Array.from(
         document.querySelectorAll<HTMLVideoElement>("video[data-start]"),
       )) {
@@ -818,7 +819,7 @@ export async function ensureRenderFrameSiblings(page: Page): Promise<void> {
         // `||`, not `??`: `__hfMediaId` returns "" for an element with neither
         // id, and core's reader treats that as "no id" rather than a key.
         img.id = `${prefix}${window.__hfMediaId?.(video) || video.id}${suffix}`;
-        img.style.pointerEvents = "none";
+        img.style.cssText = standInStyle;
         img.style.position = "absolute";
         img.style.visibility = "hidden";
         video.parentNode?.insertBefore(img, video.nextSibling);
@@ -826,6 +827,7 @@ export async function ensureRenderFrameSiblings(page: Page): Promise<void> {
     },
     RENDER_FRAME_ID_PREFIX,
     RENDER_FRAME_ID_SUFFIX,
+    MEDIA_STAND_IN_STYLE,
   );
 }
 
@@ -877,6 +879,7 @@ async function injectResolvedVideoFramesBatch(
     async (
       items: Array<Partial<VideoFrameUpdate> & { videoId: string; frameId: string }>,
       visualProperties: string[],
+      standInStyle: string,
       activeVideoIds: readonly string[] | null,
       reseekGpuTime: number | null,
     ) => {
@@ -1021,7 +1024,7 @@ async function injectResolvedVideoFramesBatch(
           img = document.createElement("img");
           img.classList.add("__render_frame__");
           img.id = item.frameId;
-          img.style.pointerEvents = "none";
+          img.style.cssText = standInStyle;
           video.parentNode?.insertBefore(img, video.nextSibling);
         }
         if (!img) continue;
@@ -1115,6 +1118,7 @@ async function injectResolvedVideoFramesBatch(
     },
     items,
     [...MEDIA_VISUAL_STYLE_PROPERTIES],
+    MEDIA_STAND_IN_STYLE,
     options?.activeVideoIds ?? null,
     options?.reseekGpuTime ?? null,
   );
