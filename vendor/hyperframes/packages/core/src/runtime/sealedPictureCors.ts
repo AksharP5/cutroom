@@ -54,9 +54,14 @@ function shareRules(rules: CSSRuleList, home: string): void {
   }
 }
 
-/** A canvas that draws HTML leaves out the pictures its styles load without CORS. */
+const DRAWS_HTML = "canvas[layoutsubtree], canvas[content]";
+
+/**
+ * A canvas that draws HTML leaves out the pictures its styles load without CORS. Chrome 158 keeps using the first load
+ * of a picture when its style asks for CORS while that load is still on its way, so this runs before the first one.
+ */
 function shareDrawnStyles(home: string): void {
-  const drawn = document.querySelectorAll("canvas[layoutsubtree], canvas[content]");
+  const drawn = document.querySelectorAll(DRAWS_HTML);
   if (!drawn.length) return;
   // A linked stylesheet from the web refuses to have its rules read.
   for (const sheet of document.styleSheets)
@@ -82,8 +87,13 @@ export function corsForSealedPictures(): void {
       for (const picture of (node as Element).querySelectorAll<Picture>(PICTURES))
         share(picture, sourceOf(picture), home);
   };
+  const bringsStyles = (node: Node) =>
+    node instanceof Element &&
+    (node.matches(`:is(${DRAWS_HTML}, style), :is(${DRAWS_HTML}) *`) ||
+      node.querySelector(`${DRAWS_HTML}, style`) !== null);
   new MutationObserver((records) => {
     for (const record of records) record.addedNodes.forEach(visit);
+    if (records.some(({ addedNodes }) => [...addedNodes].some(bringsStyles))) shareDrawnStyles(home);
   }).observe(document.documentElement, { childList: true, subtree: true });
   visit(document.documentElement);
   shareMadePictures(home);
