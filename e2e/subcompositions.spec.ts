@@ -712,6 +712,40 @@ test("a scene the playhead jumps out of leaves nothing on screen", async ({
   await expect(film.locator("#one")).toBeHidden();
 });
 
+test("a scene that resets every element's spacing leaves its neighbours' spacing alone", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Reset scene", width: 640, height: 360, duration: 2 },
+      })
+    ).json(),
+  );
+  for (const [name, css] of [
+    ["plain", ""],
+    ["reset", "*{margin:0;padding:0}"],
+  ])
+    await writeFile(
+      join(project.path, `${name}.html`),
+      `<template id="${name}"><style>${css}</style><div data-composition-id="${name}" data-width="640" data-height="180" data-duration="2"><p style="font-size:20px">${name}</p><script>window.__timelines=window.__timelines||{};window.__timelines["${name}"]=gsap.timeline({paused:true}).to("p",{opacity:0.5,duration:2})</script></div></template>`,
+    );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0}</style><script src="assets/vendor/gsap.min.js"></script></head><body>
+<main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="2" style="position:relative;width:640px;height:360px">
+<div id="one" class="clip" data-composition-id="plain" data-composition-src="plain.html" data-start="0" data-duration="2" data-track-index="0" data-width="640" data-height="180"></div>
+<div id="two" class="clip" data-composition-id="reset" data-composition-src="reset.html" data-start="0" data-duration="2" data-track-index="1" data-width="640" data-height="180"></div>
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const film = page.frameLocator("iframe[data-live]");
+  await expect(film.locator("#two p")).toHaveCSS("margin-top", "0px");
+  await expect(film.locator("#one p")).toHaveCSS("margin-top", "20px");
+});
+
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({
   page,
   request,
