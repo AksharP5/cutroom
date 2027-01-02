@@ -2,7 +2,8 @@ import { createStillImageTracker, type StillImageTracker } from "./imageStillnes
 // Modified by Cutroom to skip media its footage pipeline parked, regrade one clip at a time, redraw a
 // playing video once per frame, read a captured video's opacity from the video, keep a playing video's
 // fade and motion on time between its own frames, draw the source picture a frame capture supplies,
-// paint an SVG at the size it is shown before grading it, and grade without antialiasing.
+// paint an SVG at the size it is shown before grading it, grade without antialiasing, and hold a captured
+// frame until a graded still's pixels have loaded.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
 import { PREVIEW_SEEK_HOLD_ATTR } from "../studioPreviewMark";
@@ -2912,7 +2913,7 @@ function keepCanvasAboveSource(entry: ColorGradingEntry, source: HTMLImageElemen
 
 const corsCopiesForOpaqueDocuments = new WeakMap<
   HTMLImageElement,
-  { image: HTMLImageElement; waiting: Set<ColorGradingEntry> }
+  { image: HTMLImageElement; waiting: Set<ColorGradingEntry>; settled: Promise<void> }
 >();
 
 function readablePixels(
@@ -2924,14 +2925,17 @@ function readablePixels(
   if (!/^https?:/i.test(source.currentSrc)) return source;
   let copy = corsCopiesForOpaqueDocuments.get(source);
   if (copy?.image.src !== source.currentSrc) {
+    let resolve = () => {};
     const next = {
       image: source.ownerDocument.createElement("img"),
       waiting: new Set<ColorGradingEntry>(),
+      settled: new Promise<void>((done) => (resolve = done)),
     };
     const settle = () => {
       const waiting = [...next.waiting];
       next.waiting.clear();
       waiting.forEach(drawEntry);
+      resolve();
     };
     next.image.crossOrigin = "anonymous";
     next.image.addEventListener("load", settle, { once: true });
@@ -4566,6 +4570,13 @@ export function createColorGradingRuntime(pausedMediaLease?: {
     // Capture awaits this method after every seek; this paint is required even
     // when no LUT is pending so the screenshot receives the current frame.
     redraw();
+    // A still whose copy is loading shows ungraded until the copy arrives and draws it.
+    await Promise.all(
+      trackedEntries().map(({ element }) => {
+        const copy = isImageElement(element) && corsCopiesForOpaqueDocuments.get(element);
+        return copy && !copy.image.complete ? copy.settled : undefined;
+      }),
+    );
     return pending.size;
   };
 
