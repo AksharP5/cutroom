@@ -68,6 +68,7 @@ import { swallow } from "./diagnostics";
 import { createRecordFilter } from "./mutationRecords";
 import { findInjectedRenderFrame } from "./renderFrameSibling";
 import { getPausedVideoFrame } from "./pausedVideoFrames";
+import { swappedElements } from "./proxySrc";
 import {
   isCanvasElement,
   isElementNode,
@@ -3517,8 +3518,10 @@ const paintedSvgs = new WeakMap<HTMLImageElement, { canvas: HTMLCanvasElement; s
 
 /** WebGL refuses an SVG that names no width and height, and would stretch a small one until it blurs. */
 function paintSvg(source: TexImageSource, shown: { width: number; height: number }) {
-  if (!isImageElement(source) || !/^data:image\/svg|\.svg(?:[?#]|$)/i.test(source.currentSrc))
-    return source;
+  if (!isImageElement(source)) return source;
+  // An animated one shows a picture of its own for each time.
+  const file = swappedElements.get(source) ?? source.currentSrc;
+  if (!/^data:image\/svg|\.svg(?:[?#]|$)/i.test(file)) return source;
   const { naturalWidth, naturalHeight, currentSrc: src } = source;
   const scale = Math.max(shown.width / naturalWidth, shown.height / naturalHeight);
   const width = Math.ceil(naturalWidth * scale);

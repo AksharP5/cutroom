@@ -5581,7 +5581,7 @@ export function patchComposition(
           ))
             if (moved === element)
               changes = [
-                ...changes.filter(([name]) => name !== "style"),
+                ...changes.filter(([name]) => name !== change[0]),
                 change,
               ];
             else edits.push(...openingTagEdits(html, moved, clip.id, [change]));

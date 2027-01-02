@@ -1,4 +1,4 @@
-// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, to take over animations a selector starts after discovery, to hold every animation of a clip a backward seek shows again, and to hold every animation until the first seek, however long the page takes to open.
+// Modified by Cutroom to infer durations from one page-wide animation snapshot per pass, to seek hidden animations to the microsecond, to keep a finished animation in place when it plays, to drive ::before and ::after animations on their element's clip time, to take over animations a selector starts after discovery, to hold every animation of a clip a backward seek shows again, to keep the time of a cut scene, and to hold every animation until the first seek, however long the page takes to open.
 import type { RuntimeDeterministicAdapter } from "../types";
 import { swallow } from "../diagnostics";
 import { isHtmlElement, isSvgGraphicsElement } from "../domRealm";
@@ -82,10 +82,9 @@ export function createCssAdapter(params?: {
   ];
 
   const resolveEntryStartSeconds = (el: Element): number => {
-    const clip = el.closest("[data-start]") ?? el;
-    return params?.resolveStartSeconds
-      ? params.resolveStartSeconds(clip)
-      : Number.parseFloat(clip.getAttribute("data-start") ?? "0") || 0;
+    if (params?.resolveStartSeconds) return params.resolveStartSeconds(el);
+    const clip = el.closest("[data-start]");
+    return Number.parseFloat(clip?.getAttribute("data-start") ?? "0") || 0;
   };
 
   // Computed lists pair by index, repeating the shorter; unlike getAnimations(), they outlive display:none.

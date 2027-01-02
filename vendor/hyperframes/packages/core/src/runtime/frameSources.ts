@@ -1,4 +1,4 @@
-// Modified by Cutroom to time a source by the clip it is in.
+// Modified by Cutroom to time a source by the clip and the scene it is in.
 import { sourceTimeAt } from "../speedRamp";
 import { readElementRateSpec, readMediaStart } from "./playbackRate";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
@@ -90,6 +90,8 @@ export function registerFrameSource(source: FrameSource): () => void {
 
 export function createFrameSourceAdapter(timing: {
   start: (element: Element) => number;
+  /** When the source's first picture shows. A cut scene's second half starts after it. */
+  motionStart: (element: Element) => number;
   duration: (element: Element) => number | null;
   compositionDuration: () => number;
   canonicalFps: () => number;
@@ -140,7 +142,7 @@ export function createFrameSourceAdapter(timing: {
           timing.compositionDuration(),
         );
         if (!onScreen) continue;
-        const localTime = Math.max(0, time - start);
+        const localTime = Math.max(0, time - timing.motionStart(element));
         const sourceTime =
           readMediaStart(element) + sourceTimeAt(readElementRateSpec(element), localTime);
         registerSeekCompletion(source.seek(sourceTime), "frame-source");
