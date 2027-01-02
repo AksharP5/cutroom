@@ -42,9 +42,19 @@ test("a scene that paints its HTML into a canvas at load shows it, though it sta
       }</script>
     </div></template>`,
   );
+  // Chrome asks the canvas to paint while the page still runs the scripts of later scenes.
+  await writeFile(
+    join(project.path, "slow.html"),
+    `<template><div data-composition-id="slow" data-width="640" data-height="360" data-duration="1"><script>{ const end = performance.now() + 80; while (performance.now() < end);}</script></div></template>`,
+  );
+  const slowScenes = Array.from(
+    { length: 4 },
+    (_, i) =>
+      `<div id="slow${i}" class="clip" data-composition-id="slow" data-composition-src="slow.html" data-start="3" data-duration="1" data-track-index="${i + 1}"></div>`,
+  ).join("");
   await writeFile(
     join(project.path, "index.html"),
-    `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="4"><div id="scene" class="clip" data-composition-id="painted" data-composition-src="painted.html" data-start="2" data-duration="2" data-track-index="0"></div></main></body></html>`,
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="4"><div id="scene" class="clip" data-composition-id="painted" data-composition-src="painted.html" data-start="2" data-duration="2" data-track-index="0"></div>${slowScenes}</main></body></html>`,
   );
   await page.goto(`/#project/${project.id}`);
   await seekFrame(page, 75);
