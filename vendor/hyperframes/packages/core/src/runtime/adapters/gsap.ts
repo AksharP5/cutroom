@@ -553,8 +553,8 @@ function startOnOwner(child: GsapPlaced, owner: object): number | null {
   const timeline = gsapTimelineOf(owner);
   let at = Number(child._start);
   for (let parent = child.parent; parent && parent !== timeline; parent = parent.parent) {
-    if (parent._repeat || !parent._ts) return null;
-    at = Number(parent._start) + at / parent._ts;
+    if (parent._repeat || !(Number(parent._ts) > 0)) return null;
+    at = Number(parent._start) + at / Number(parent._ts);
   }
   return Number.isFinite(at) ? at : null;
 }
