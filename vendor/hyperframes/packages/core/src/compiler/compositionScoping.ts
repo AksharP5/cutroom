@@ -1,7 +1,9 @@
 // Modified by Cutroom to give each scene's `hf-seek` listeners and GPU clocks the scene's own time,
 // so a scene never takes the timeline of the film or of another copy that shares its id, and so a
 // scene that fits itself to its clip is told how far into its own time it plays, and to keep the GSAP
-// defaults a scene sets to that scene, and to keep a scene's `*` rules to that scene.
+// defaults a scene sets to that scene, to keep a scene's `*` rules to that scene, and
+// to play each scene's own `@keyframes` when another scene uses the same name.
+import { fnv1a32 } from "../canary";
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 import { parseCss as parseProjectCss } from "@hyperframes/parsers/postcss";
@@ -288,6 +290,45 @@ function forEachScopedRule(root: postcss.Root, visit: (rule: Rule) => void): voi
   });
 }
 
+const KEYFRAMES = /^(-webkit-)?keyframes$/i;
+const ANIMATION_NAME = /^(-webkit-)?animation(-name)?$/i;
+// In `animation`, each of these is read as another part of the shorthand before it is read as a name.
+const ANIMATION_KEYWORDS =
+  /^(none|auto|ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end|infinite|normal|reverse|alternate|alternate-reverse|forwards|backwards|both|running|paused|initial|inherit|unset|revert|revert-layer)$/i;
+
+/**
+ * `@keyframes` names belong to the page, so the last scene to use a name would animate every scene that does.
+ * A sheet's own rules play a copy named for what it contains; the authored name stays for styles and scripts
+ * elsewhere that use it.
+ */
+function playOwnKeyframes(root: postcss.Root, charge: ScopeOptions["charge"]): void {
+  const own = new Map<string, AtRule[]>();
+  root.walkAtRules(KEYFRAMES, (rule) => {
+    const name = rule.params.trim().replace(/^(["'])(.*)\1$/, "$2");
+    if (!/^[\w-]+$/.test(name) || ANIMATION_KEYWORDS.test(name)) return;
+    own.set(name, [...(own.get(name) ?? []), rule]);
+  });
+  if (own.size === 0) return;
+  const copies = new Map<string, string>();
+  const names = new RegExp(`(?<![\\w-])(?:${[...own.keys()].join("|")})(?![\\w-])`, "g");
+  root.walkDecls(ANIMATION_NAME, (decl) => {
+    const authored = decl.value.length;
+    decl.value = decl.value.replace(names, (name) => {
+      const copy =
+        copies.get(name) ?? `${name}-${fnv1a32(own.get(name)!.join("")).toString(16)}`;
+      copies.set(name, copy);
+      return copy;
+    });
+    charge?.(decl.value.length - authored);
+  });
+  for (const [name, copy] of copies) {
+    for (const rule of own.get(name)!) {
+      charge?.(rule.toString().length + copy.length);
+      rule.after(rule.clone({ params: copy }));
+    }
+  }
+}
+
 function scopeParsedCss(
   root: postcss.Root,
   cssLength: number,
@@ -319,6 +360,7 @@ function scopeParsedCss(
     );
     charge?.(rule.selector.length - authored - reserved);
   });
+  if (options?.scopeRootSelectors) playOwnKeyframes(root, charge);
   return root.toResult({ map: false }).css;
 }
 

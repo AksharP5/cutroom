@@ -746,6 +746,43 @@ test("a scene that resets every element's spacing leaves its neighbours' spacing
   await expect(film.locator("#one p")).toHaveCSS("margin-top", "20px");
 });
 
+test("scenes that give an animation the same name each play their own", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Same name", width: 640, height: 360, duration: 2 },
+      })
+    ).json(),
+  );
+  const ends = { one: "100px", two: "400px" };
+  for (const [name, end] of Object.entries(ends))
+    await writeFile(
+      join(project.path, `${name}.html`),
+      `<template id="${name}"><style>@keyframes move{to{translate:${end}}} .box{animation:move 1s linear both}</style><div data-composition-id="${name}" data-width="640" data-height="180" data-duration="2"><div class="box">${name}</div></div></template>`,
+    );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0}</style></head><body>
+<main data-composition-id="main" data-no-timeline data-width="640" data-height="360" data-fps="30" data-duration="2" style="position:relative;width:640px;height:360px">
+${Object.keys(ends)
+  .map(
+    (name, track) =>
+      `<div id="${name}" class="clip" data-composition-id="${name}" data-composition-src="${name}.html" data-start="0" data-duration="2" data-track-index="${track}" data-width="640" data-height="180"></div>`,
+  )
+  .join("")}
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  await seekFrame(page, 45);
+  const film = page.frameLocator("iframe[data-live]");
+  for (const [name, end] of Object.entries(ends))
+    await expect(film.locator(`#${name} .box`)).toHaveCSS("translate", end);
+});
+
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({
   page,
   request,
