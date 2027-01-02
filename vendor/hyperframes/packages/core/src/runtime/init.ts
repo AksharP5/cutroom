@@ -173,6 +173,7 @@ import {
 } from "./adapters/seek-dispatch";
 import { createTimelinePostWait } from "./timelinePostWait";
 import { sourceTimeAt } from "../speedRamp";
+import { createTransitionAdapter } from "./adapters/transitions";
 import { createWaapiAdapter } from "./adapters/waapi";
 import {
   MEDIA_SYNC_TOLERANCE_SECONDS,
@@ -6686,6 +6687,7 @@ export function initSandboxRuntimeModular(): void {
     compositionId: findRootCompositionElement()?.getAttribute("data-composition-id") ?? null,
   });
 
+  const transitionAdapter = createTransitionAdapter();
   const cssAdapter = createCssAdapter({
     resolveStartSeconds: (element) => resolveStartForElement(element, 0),
   });
@@ -6696,9 +6698,10 @@ export function initSandboxRuntimeModular(): void {
       compositionDuration: () => getSafeTimelineDurationSeconds(state.capturedTimeline, 0),
       canonicalFps: () => state.canonicalFps,
     }),
+    transitionAdapter,
     createWaapiAdapter({
       isOwnedByCssAdapter: cssAdapter.ownsAnimation,
-      hasCssAnimations: cssAdapter.hasEntries,
+      hasCssAnimations: () => cssAdapter.hasEntries() || transitionAdapter.hasTransitions(),
     }),
     cssAdapter,
     createSvgAdapter({
