@@ -5,6 +5,7 @@
 // page animations and the composition length once per pass instead of once per element, and play
 // a looping clip for its whole window, and leave a clip where the pending seek put it. Play, Pause and paused seeks visit the clips near the
 // playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden, and so do the clips in it.
+// Binding shows the scenes whose tweens it starts, so fades read the written opacity.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
@@ -2466,7 +2467,26 @@ export function initSandboxRuntimeModular(): void {
     !!state.capturedTimeline &&
     isUsableTimelineDuration(getTimelineDurationSeconds(state.capturedTimeline)) &&
     childrenBound;
-  const bindRootTimelineIfAvailable = (): boolean => {
+  // Binding renders tweens for the first time. They read their starting values then, and GSAP takes
+  // a hidden element's as hidden, so the scenes they belong to are shown meanwhile.
+  const bindRootTimelineIfAvailable = (
+    changedHosts: Element[] | "all" = state.capturedTimeline ? [] : "all",
+  ): boolean => {
+    const nothingToBind = Object.keys(window.__timelines ?? {}).length === 0;
+    if (!externalCompositionsReady || nothingToBind || rootBindingSettled())
+      return bindRootTimeline();
+    const hideClipsAgain = showHiddenClips(
+      (clip) =>
+        changedHosts === "all" ||
+        changedHosts.some((host) => host.contains(clip) || clip.contains(host)),
+    );
+    try {
+      return bindRootTimeline();
+    } finally {
+      hideClipsAgain();
+    }
+  };
+  const bindRootTimeline = (): boolean => {
     // Custom eases (hold/spring/wiggle/custom) must be registered in GSAP's
     // internal ease map BEFORE this function's prime render (progress/totalTime
     // below), or a keyframe segment using one resolves to a non-function ease
@@ -5598,7 +5618,7 @@ export function initSandboxRuntimeModular(): void {
     overrideCaptionsIn(captionHosts, captionOverrides);
     releaseDetachedMedia();
     childrenBound = false;
-    bindRootTimelineIfAvailable();
+    bindRootTimelineIfAvailable(swappedHosts);
     // Probed before the scene was nested, so the new media found no volume envelope.
     const swapMovers = passMovers();
     for (const host of swappedHosts) {
