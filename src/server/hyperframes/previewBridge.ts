@@ -463,6 +463,11 @@ function installPreviewBridge(
     recording = true;
     return ++seekGeneration;
   };
+  /** Resolves once scenes have drawn the last seek. The viewer reports one that fails and shows the rest. */
+  const scenesDrawn: typeof win.__hfWaitForSeekCompletion = async (options) => {
+    const drawn = win.__hfWaitForSeekCompletion?.(options);
+    await (capturePage ? drawn : drawn?.catch(reportError));
+  };
   /** Ends the record once the runtime has drawn the frame it is settling on. */
   const settleRecording = (generation: number) => {
     // The runtime keeps the old clips visible until the new ones have decoded a frame.
@@ -2249,11 +2254,13 @@ function installPreviewBridge(
           ?.getAttribute("content") ?? undefined,
       ready: Boolean(win.__player),
       root: Boolean(root),
-      error: win.__hfStartupError
-        ? (win.__cutroomReadDiagnostics?.() ?? [])
-            .map(({ file, message }) => `${file}: ${message}`)
-            .join("\n") || String(win.__hfStartupError)
-        : null,
+      // A scene that rejected its own setup is reported, and the film plays on around it.
+      error:
+        win.__hfStartupError && !win.__hfBuildReadyRejection
+          ? (win.__cutroomReadDiagnostics?.() ?? [])
+              .map(({ file, message }) => `${file}: ${message}`)
+              .join("\n") || String(win.__hfStartupError)
+          : null,
       width: size("data-width", 1920),
       height: size("data-height", 1080),
       fps: root?.getAttribute("data-fps") ?? null,
@@ -2460,7 +2467,7 @@ function installPreviewBridge(
   const showEditPicture = async (edges: EditFrame[], version: number) => {
     // Reuse the document's source elements, even beyond their saved trim windows.
     // The runtime is paused; its normal seek restores all media on release.
-    await win.__hfWaitForSeekCompletion?.();
+    await scenesDrawn();
     const deadline = performance.now() + FRAME_TIMEOUT;
     // One element shows one frame at a time, so a slip's in and out of the same clip are
     // decoded in turn; different clips still seek together.
@@ -4651,8 +4658,7 @@ function installPreviewBridge(
     const current = () =>
       version === pictureVersion && !win.__player?.isPlaying() && shouldHold();
     if (!current()) return;
-    const waitForSeek = win.__hfWaitForSeekCompletion;
-    if (typeof waitForSeek !== "function")
+    if (typeof win.__hfWaitForSeekCompletion !== "function")
       throw new Error("The preview cannot confirm that it drew the frame.");
     let timer = 0;
     const corrected = new Set<HTMLVideoElement>();
@@ -4671,7 +4677,7 @@ function installPreviewBridge(
               await new Promise((resolve) => requestAnimationFrame(resolve));
             }
           })();
-          const layout = waitForSeek(
+          const layout = scenesDrawn(
             capturePage ? { videoFrames: false } : undefined,
           );
           try {
@@ -4680,7 +4686,7 @@ function installPreviewBridge(
               unmadeFound.then(() =>
                 settled || !current()
                   ? undefined
-                  : waitForSeek({ videoFrames: false }),
+                  : scenesDrawn({ videoFrames: false }),
               ),
             ]);
           } finally {
@@ -5584,7 +5590,7 @@ function installPreviewBridge(
    * False when a visible video has no proxy ready, so the caller waits for exact frames.
    */
   const showScrubPicture = async (version: number) => {
-    await win.__hfWaitForSeekCompletion?.({ videoFrames: false });
+    await scenesDrawn({ videoFrames: false });
     // The runtime shows the last picture until each newly active clip has loaded, so
     // only then does visibility name the clips at this time.
     const deadline = performance.now() + 1000;

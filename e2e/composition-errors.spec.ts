@@ -24,6 +24,7 @@ for (const kind of [
   "uncaught",
   "syntax",
   "nested-startup",
+  "drawing",
 ] as const)
   test(`${kind} composition failures reach the workspace and an outside MCP client`, async ({
     page,
@@ -54,7 +55,7 @@ for (const kind of [
       await mkdir(join(project.path, "compositions"));
       await writeFile(
         join(project.path, "compositions/broken.html"),
-        `<template><div id="root" data-composition-id="broken" data-width="320" data-height="240">Static title</div><script>${kind === "syntax" ? "const = ;" : kind === "nested-startup" ? 'window.__hf ??= {}; window.__hf.buildReady = { broken: Promise.reject(new Error("Scene setup rejected")) };' : 'throw new Error("Title setup exploded")'}</script></template>`,
+        `<template><div id="root" data-composition-id="broken" data-width="320" data-height="240">Static title</div><script>${kind === "syntax" ? "const = ;" : kind === "nested-startup" ? 'window.__hf ??= {}; window.__hf.buildReady = { broken: Promise.reject(new Error("Scene setup rejected")) };' : kind === "drawing" ? 'addEventListener("hf-seek", (event) => event.detail.waitUntil(Promise.reject(new Error("Scene drawing failed"))));' : 'throw new Error("Title setup exploded")'}</script></template>`,
       );
       const original = result(
         SourceSchema,
@@ -113,7 +114,9 @@ for (const kind of [
       });
       await page.screenshot({ path: testInfo.outputPath("broken.png") });
       expect(view.isError).toBe(true);
-      const file = ["nested", "syntax", "nested-startup"].includes(kind)
+      const file = ["nested", "syntax", "nested-startup", "drawing"].includes(
+        kind,
+      )
         ? "compositions/broken.html"
         : kind === "missing"
           ? "compositions/absent.html"
@@ -123,28 +126,28 @@ for (const kind of [
           ? "could not be loaded"
           : kind.endsWith("startup")
             ? "Scene setup rejected"
-            : kind === "syntax"
-              ? "SyntaxError"
-              : "Title setup exploded";
-      expect(JSON.stringify(view.content)).toContain(file);
+            : kind === "drawing"
+              ? "Scene drawing failed"
+              : kind === "syntax"
+                ? "SyntaxError"
+                : "Title setup exploded";
+      if (kind !== "drawing")
+        expect(JSON.stringify(view.content)).toContain(file);
       expect(JSON.stringify(view.content)).toContain(message);
-      const startup = kind.endsWith("startup");
-      // A failed startup stays reported until the file is fixed.
+      // The rest of the film plays on.
       const noticeAlert = page.locator(".shell-notice [role=alert]");
       await expect(noticeAlert).toContainText(file);
       await expect(noticeAlert).toContainText(message);
       await page.screenshot({ path: testInfo.outputPath("notice.png") });
-      if (!startup) {
-        await noticeAlert.getByRole("button", { name: "Dismiss" }).click();
-        await page.getByRole("button", { name: "Play", exact: true }).click();
-        await expect(
-          page.getByRole("button", {
-            name: "Current time. Click to type a time.",
-          }),
-        ).not.toHaveText("00:00:00:00");
-        await page.getByRole("button", { name: "Play", exact: true }).click();
-        await expect(noticeAlert).toHaveCount(0);
-      }
+      await noticeAlert.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("button", { name: "Play", exact: true }).click();
+      await expect(
+        page.getByRole("button", {
+          name: "Current time. Click to type a time.",
+        }),
+      ).not.toHaveText("00:00:00:00");
+      await page.getByRole("button", { name: "Play", exact: true }).click();
+      await expect(noticeAlert).toHaveCount(0);
       await write(original.content);
       await expect(page.locator("iframe[data-live]")).toHaveCount(1);
       await expect

@@ -3,6 +3,7 @@ import type { CompositionDiagnostic } from "../../shared/preview";
 
 export interface DiagnosticWindow extends Window {
   __hfStartupError?: unknown;
+  __hfBuildReadyRejection?: unknown;
   __renderReady?: boolean;
   __hfScriptState?: (state: string, file: string) => void;
   __cutroomReadDiagnostics?: () => CompositionDiagnostic[];
