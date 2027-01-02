@@ -20,7 +20,7 @@ export const fragmentHtml = `<!--
   Blur In.
 -->
 <div data-hf-ui-root class="hf-ui-blur-in"><span>Design</span> <span>systems</span></div>
-<style>.hf-ui-blur-in span { display: inline-block; }</style>
+<style>.hf-ui-blur-in span { display: inline-block; font-family: Inter; }</style>
 <script>(function () { var vars = window.__hyperframes ? window.__hyperframes.getVariables() : {}; })();</script>
 <!--
   Timeline integration:

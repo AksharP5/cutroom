@@ -1097,6 +1097,28 @@ test("search gives lengths in the timeline's frames, as library_add takes them",
   }
 });
 
+test("a preview carries the fonts its item names, as an export does", async () => {
+  const fixture = await projectFixture();
+  try {
+    const previews = createLibraryPreviews(
+      createLibrary({
+        dataDir: join(fixture.directory, "data"),
+        fetchImpl: registryFetch().fetchImpl,
+        ref: REF,
+      }),
+    );
+    const open = await previews.request(
+      "/cutroom/library/blur-in/preview?width=640&height=360",
+    );
+    const page = open.headers.get("location")!.replace(/^\/api/, "");
+    expect(await (await previews.request(page)).text()).toMatch(
+      /@font-face \{[^}]*font-family: "Inter"[^}]*src: url\("data:font\/woff2/,
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("previews at two sizes share the item's files, and only a component host is drawn per size", async () => {
   const fixture = await projectFixture();
   try {
