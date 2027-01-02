@@ -133,3 +133,41 @@ test("text a scene animates starts as written, whichever side the playhead jumps
     await expect(scene.locator("b")).toHaveText("Follow");
   }
 });
+
+test("a fade starts from the written opacity in the opening scene and in one the playhead returns to", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: {
+          name: "Starting opacity",
+          width: 640,
+          height: 360,
+          duration: 60,
+        },
+      })
+    ).json(),
+  );
+  const starts = [0, 20, 40];
+  for (const start of starts)
+    await writeFile(
+      join(project.path, `at${start}.html`),
+      `<template><div data-composition-id="at${start}" data-width="640" data-height="360" data-duration="2"><b>Fades</b><i>Leaves</i><script>window.__timelines = window.__timelines || {}; window.__timelines.at${start} = gsap.timeline({ paused: true }).to("b", { autoAlpha: 0.5, duration: 1, ease: "none" }, 0).to("i", { visibility: "hidden", duration: 0.1 }, 1.5);</script></div></template>`,
+    );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}</style><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="60">
+      ${starts.map((start) => `<div id="clip${start}" class="clip" data-composition-id="at${start}" data-composition-src="at${start}.html" data-start="${start}" data-duration="2" data-width="640" data-height="360" data-track-index="0"></div>`).join("")}
+    </main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const frame = page.frameLocator("iframe[data-live]");
+  for (const start of [0, 40, 20, 0]) {
+    await seekFrame(page, start * 30 + 15);
+    const scene = frame.locator(`#clip${start}`);
+    await expect(scene.locator("b")).toHaveCSS("opacity", "0.75");
+    await expect(scene.locator("i")).toBeVisible();
+  }
+});
