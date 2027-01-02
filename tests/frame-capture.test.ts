@@ -14,21 +14,29 @@ import { frameCaptureUrl } from "../src/client/review";
 import { posterUrl } from "../src/client/home";
 import { captureFixture, frameColor } from "./frame-capture-fixture";
 
-/** The project's MP4, exported as the API does by default. */
-async function exportedVideo({
-  baseUrl,
-  project,
-}: Awaited<ReturnType<typeof captureFixture>>) {
-  const render = await fetch(`${baseUrl}/api/projects/${project.id}/render`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      fps: 12,
-      quality: "draft",
-      format: "mp4",
-      telemetryOptOut: true,
-    }),
-  });
+/** The project's MP4, exported as the API does by default, or only some of its frames. */
+async function exportedVideo(
+  { baseUrl, project }: Awaited<ReturnType<typeof captureFixture>>,
+  range?: { start: number; end: number },
+) {
+  const render = await fetch(
+    `${baseUrl}/api/projects/${project.id}/${range ? "export" : "render"}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(
+        range
+          ? {
+              range,
+              quality: "draft",
+              format: "mp4",
+              filename: "part.mp4",
+              directory: project.path,
+            }
+          : { fps: 12, quality: "draft", format: "mp4", telemetryOptOut: true },
+      ),
+    },
+  );
   expect(render.status).toBe(200);
   const { jobId } = z.object({ jobId: z.string() }).parse(await render.json());
   const progress = await fetch(`${baseUrl}/api/render/${jobId}/progress`);
@@ -691,4 +699,39 @@ test.skipIf(!browserExecutable())(
     }
   },
   60_000,
+);
+
+test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
+  "an export that starts part-way through a scene keeps its finished animations",
+  async () => {
+    const fixture = await captureFixture();
+    try {
+      const { path } = fixture.project;
+      await writeFile(
+        join(path, "scene.html"),
+        `<!doctype html><html><body><div data-composition-id="scene" data-width="320" data-height="240" data-duration="2" style="position:relative;width:320px;height:240px">
+          <div id="colour" style="position:absolute;inset:0"></div>
+          <script>
+            gsap.defaults({ immediateRender: false });
+            gsap.set("#colour", { backgroundColor: "red" });
+            const timeline = gsap.timeline({ paused: true });
+            timeline.to("#colour", { backgroundColor: "lime", duration: 0.2 }, 0);
+            window.__timelines.scene = timeline;
+          </script>
+        </div></body></html>`,
+      );
+      await writeFile(
+        join(path, "index.html"),
+        `<!doctype html><html><head><style>html,body{margin:0}</style><script src="gsap.min.js"></script></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="2">
+          <div id="a" class="clip" data-composition-id="scene" data-composition-src="scene.html" data-start="0" data-duration="2" data-track-index="0"></div>
+        </main></body></html>`,
+      );
+      const video = await exportedVideo(fixture, { start: 30, end: 60 });
+      for (const time of [0, 0.5])
+        expect(await frameColor(video, time)).toBe("green");
+    } finally {
+      await fixture.close();
+    }
+  },
+  90_000,
 );
