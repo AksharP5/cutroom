@@ -11,7 +11,7 @@ const UNSEEN = [
  * Chrome keeps no picture of hidden content, so a canvas asked to paint while its scene waits would throw
  * on `drawElementImage`, and the scene would stay empty. Its paint is held until the content is laid out unseen.
  */
-export function paintHiddenCanvases(): () => void {
+export function paintHiddenCanvases(): void {
   const unseen = new Map<HTMLCanvasElement, () => void>();
   const onPaint = (event: Event) => {
     const canvas = event.target;
@@ -40,5 +40,4 @@ export function paintHiddenCanvases(): () => void {
     (canvas as HTMLCanvasElement & { requestPaint: () => void }).requestPaint();
   };
   window.addEventListener("paint", onPaint, true);
-  return () => window.removeEventListener("paint", onPaint, true);
 }
