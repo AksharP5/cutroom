@@ -1213,3 +1213,58 @@ test("a clip keeps its border, shadow and background in the export and under a g
     true,
   );
 });
+
+test("a clip stays behind its title and inside its frame in the export and under a grade", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Framed and titled", width, height, duration: 1 },
+      })
+    ).json(),
+  );
+  await ffmpeg("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=1"],
+    "-vf",
+    "format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+    join(project.path, "clip.mp4"),
+  ]);
+  const grade = ` data-color-grading='{"adjust":{"exposure":0.01}}'`;
+  const title = "<b></b>";
+  const cells = ["", grade].flatMap((attributes) => {
+    const video = (style = "") =>
+      `<video muted src="clip.mp4" data-start="0" data-duration="1" data-track-index="0" style="${style}"${attributes}></video>`;
+    return [
+      { html: `<div>${video()}</div>${title}`, middle: [255, 0, 0] },
+      {
+        html: `<div>${video("position:relative")}</div>${title}`,
+        middle: [0, 0, 0],
+      },
+      { html: `<div class="crop">${video()}</div>`, middle: [255, 255, 255] },
+    ];
+  });
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}section{position:absolute;top:100px;display:grid}section>*{grid-area:1/1}video,b{display:block;width:90px;height:140px}video{object-fit:cover}b{background:#f00}.crop{width:30px;overflow:hidden}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-duration="1" data-fps="30" style="position:relative;width:640px;height:360px">${cells
+      .map(
+        ({ html }, index) =>
+          `<section style="left:${10 + index * 105}px">${html.replace("<video", `<video id="v${index}"`)}</section>`,
+      )
+      .join("")}</main></body></html>`,
+  );
+  const middles = cells.map(
+    (_, index) => [(55 + index * 105) / width, 170 / height] as const,
+  );
+  const near = (pixels: number[][]) =>
+    pixels.every((pixel, at) =>
+      pixel.every((value, i) => Math.abs(value - cells[at]!.middle[i]!) <= 12),
+    );
+
+  await page.goto(`/#project/${project.id}`);
+  await expect
+    .poll(async () => near(await viewerPixels(page, middles)))
+    .toBe(true);
+  expect(near(await exportedPixels(request, project, 15, middles))).toBe(true);
+});

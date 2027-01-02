@@ -23,6 +23,7 @@ import { runScriptsAfterFonts } from "./afterFonts";
 import { AFTER_FONTS_SCRIPTS } from "../compiler/scriptRuns";
 import { hasFrameSources, registerFrameSource } from "./frameSources";
 import { createFilmBridge } from "./filmBridge";
+import { makePlaceForStandIn } from "./standInPlace";
 import { trackAcceleratedCanvases } from "./captureMotionBlur";
 import { parkFarScenesAtBoot } from "./sceneWindow";
 import { layOutUnsizedScenes } from "./unsizedScenes";
@@ -68,6 +69,7 @@ installLateSeekListeners();
 trackAcceleratedCanvases();
 readHiddenText();
 window.__hfHasFrameSources = hasFrameSources;
+window.__hfMakePlaceForStandIn = makePlaceForStandIn;
 
 const defersFirstPass =
   document.readyState === "loading" ||

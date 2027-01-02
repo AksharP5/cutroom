@@ -1,6 +1,6 @@
 // fallow-ignore-file code-duplication complexity
 // Modified by Cutroom to encode transparent screenshots with Chromium's fast PNG path, and to keep the
-// page's background where the host asks for it, and to keep the page's image rules off video frames.
+// page's background where the host asks for it, and to keep the page's image rules off video frames and its text above them.
 /**
  * Screenshot Service
  *
@@ -22,6 +22,12 @@ import {
   RENDER_FRAME_ID_SUFFIX,
   renderFrameIdForRenderId,
 } from "@hyperframes/core";
+
+declare global {
+  interface Window {
+    __hfMakePlaceForStandIn?: (media: HTMLElement) => void;
+  }
+}
 
 export const cdpSessionCache = new WeakMap<Page, import("puppeteer-core").CDPSession>();
 
@@ -1008,6 +1014,7 @@ async function injectResolvedVideoFramesBatch(
         const opacityParsed = parseFloat(computedStyle.opacity);
         const computedOpacity = Number.isNaN(opacityParsed) ? 1 : opacityParsed;
 
+        window.__hfMakePlaceForStandIn?.(video);
         // Measure first: an in-flow bordered <img> sibling would shrink the video's flex box.
         const offsetWidth = video.offsetWidth;
         const offsetHeight = video.offsetHeight;
