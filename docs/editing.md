@@ -510,7 +510,7 @@ Animated GIF, WebP and AVIF images play from the start of their clip in the view
 
 The preview never loads media from the web. When a project uses video, sound, images, fonts or stylesheets from web addresses, a bar above the picture says how many are missing and from which sites. **Download** copies them into `assets/` and points every use at the copies in one undo step, including clip versions, CSS and addresses written whole in scripts. Nothing is fetched before you press it. **Cancel** leaves the project as it was. Undo brings the web addresses back and keeps the files in Media.
 
-**Details** lists every address, and why any could not be downloaded. A file that fails keeps its address, so you can try again. Cutroom downloads only over https, up to 8 GB a file, and never from this computer or its network. Google Fonts text families need no download. Scripts from the web stay blocked.
+**Details** lists every address, and why any could not be downloaded. A file that fails keeps its address, so you can try again. Cutroom downloads only over https, up to 8 GB a file, and never from this computer or its network. Google Fonts text families need no download, and GSAP 3 from jsDelivr, cdnjs or unpkg plays from Cutroom's own copy. Other scripts from the web stay blocked.
 
 Use **Search media** to filter the project's files by name or folder path. Down Arrow goes to the first result. Escape clears the search.
 

@@ -5,6 +5,8 @@ import { expect, test } from "./fixtures";
 
 const gsap =
   '<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>';
+const cdnjsGsap =
+  '<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js" integrity="sha384-d+vyQ0dYcymoP8ndq2hW7FGC50nqGdXUEgoOUGxbbkAJwZqL7h+jKN0GGgn9hFDS" crossorigin="anonymous"></script>';
 
 test("a folder that loads GSAP from the CDN, as stock HyperFrames examples do, plays without a script error", async ({
   page,
@@ -28,7 +30,7 @@ test("a folder that loads GSAP from the CDN, as stock HyperFrames examples do, p
   const scene = [
     '<template id="scene-template"><div data-composition-id="scene" data-width="320" data-height="240">',
     '<p id="words" style="opacity:0">Words</p>',
-    gsap,
+    cdnjsGsap,
     '<script>window.__timelines = window.__timelines || {}; const tl = gsap.timeline({ paused: true }); tl.to("#words", { opacity: 1, duration: 2, ease: "none" }, 0); window.__timelines["scene"] = tl;</script>',
     "</div></template>",
   ].join("\n");
