@@ -68,3 +68,34 @@ test("a jump into a scene shows it at the playhead when a scene loads its own GS
       .evaluate((box) => new DOMMatrix(getComputedStyle(box).transform).m41),
   ).toBeCloseTo(200, 0);
 });
+
+test("a scene without a size measures the film's size in its script, wherever it starts", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Measuring", width: 640, height: 360, duration: 20 },
+      })
+    ).json(),
+  );
+  const starts = [12, 4, 0];
+  for (const start of starts)
+    await writeFile(
+      join(project.path, `at${start}.html`),
+      `<template><div id="root" data-composition-id="at${start}" data-duration="2"><style>#root { position: absolute; inset: 0; } .box { position: absolute; inset: 0; }</style><div class="box"></div><script>{ const box = document.querySelector('[data-composition-id="at${start}"] .box'); box.textContent = box.offsetWidth + "x" + box.offsetHeight; }</script></div></template>`,
+    );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="20">
+      ${starts.map((start) => `<div id="clip${start}" class="clip" data-composition-id="at${start}" data-composition-src="at${start}.html" data-start="${start}" data-duration="2" data-track-index="0"></div>`).join("")}
+    </main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const frame = page.frameLocator("iframe[data-live]");
+  for (const start of starts) {
+    await seekFrame(page, start * 30 + 15);
+    await expect(frame.locator(`#clip${start} .box`)).toHaveText("640x360");
+  }
+});
