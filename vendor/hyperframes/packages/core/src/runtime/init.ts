@@ -2942,6 +2942,7 @@ export function initSandboxRuntimeModular(): void {
       (movers ??= volumeMoversOf(
         state.capturedTimeline ?? {},
         document.querySelectorAll<HTMLMediaElement>("audio, video"),
+        state.canonicalFps,
       ));
   };
 
@@ -3249,6 +3250,7 @@ export function initSandboxRuntimeModular(): void {
       {
         allowLiveTimelineSeek: !(window as Window & { __HF_RENDER_CAPTURE_MODE?: boolean })
           .__HF_RENDER_CAPTURE_MODE,
+        fps: state.canonicalFps,
         ...(movers && { movers }),
       },
     );
