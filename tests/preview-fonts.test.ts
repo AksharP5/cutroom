@@ -159,6 +159,41 @@ test("a page keeps its fonts when its words change but not its characters, or lo
   }
 });
 
+test("a linked Google font that only a script names is embedded, and one nothing names is not", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "cutroom-script-fonts-"));
+  const { HYPERFRAMES_FONT_CACHE_DIR } = process.env;
+  process.env.HYPERFRAMES_FONT_CACHE_DIR = cache;
+  const fetchImpl = Object.assign(
+    async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.hostname === "fonts.googleapis.com")
+        return new Response(
+          `@font-face{font-family:'${url.searchParams.get("family")?.split(":")[0]}';font-style:normal;font-weight:900;src:url(https://fonts.gstatic.com/a) format('woff2')}`,
+        );
+      const font = Buffer.alloc(48);
+      font.write("wOF2");
+      font.writeUInt32BE(font.length, 8);
+      return new Response(font);
+    },
+    { preconnect: fetch.preconnect },
+  );
+  try {
+    const page = await injectDeterministicFontFaces(
+      `<html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@900&amp;family=Lexend&amp;display=block"></head><body><canvas></canvas><script>document.querySelector("canvas").getContext("2d").font = "900 80px 'Figtree'";</script></body></html>`,
+      { fetchImpl },
+    );
+    const embedded = [...page.matchAll(/font-family: "([^"]+)"/g)].map(
+      ([, family]) => family,
+    );
+    expect(new Set(embedded)).toEqual(new Set(["Figtree"]));
+  } finally {
+    if (HYPERFRAMES_FONT_CACHE_DIR === undefined)
+      delete process.env.HYPERFRAMES_FONT_CACHE_DIR;
+    else process.env.HYPERFRAMES_FONT_CACHE_DIR = HYPERFRAMES_FONT_CACHE_DIR;
+    await rm(cache, { recursive: true });
+  }
+});
+
 test("a font file that stops arriving partway is given up on, and the next one is not waited for", async () => {
   let asked = 0;
   const server = Bun.serve({
