@@ -134,6 +134,33 @@ test("text a scene animates starts as written, whichever side the playhead jumps
   }
 });
 
+test("a scene that counts frames from its own time shows each frame's number, wherever it starts", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Counting", width: 640, height: 360, duration: 5 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "counter.html"),
+    `<template><div data-composition-id="counter" data-width="640" data-height="360" data-duration="4"><b>?</b><script>const tl = gsap.timeline({ paused: true, onUpdate() { document.querySelector("b").textContent = Math.floor(tl.time() * 30); } }).to({}, { duration: 4 }); window.__timelines = window.__timelines || {}; window.__timelines.counter = tl;</script></div></template>`,
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#fff}</style><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="5"><div id="clip" class="clip" data-composition-id="counter" data-composition-src="counter.html" data-start="0.666667" data-duration="4" data-width="640" data-height="360" data-track-index="0"></div></main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  const count = page.frameLocator("iframe[data-live]").locator("#clip b");
+  for (const frame of [1, 2, 3, 70, 69, 68]) {
+    await seekFrame(page, 20 + frame);
+    await expect(count).toHaveText(String(frame));
+  }
+});
+
 test("a fade starts from the written opacity in the opening scene and in one the playhead returns to", async ({
   page,
   request,
