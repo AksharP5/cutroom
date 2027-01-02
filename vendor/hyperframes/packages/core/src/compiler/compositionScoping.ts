@@ -1,6 +1,7 @@
 // Modified by Cutroom to give each scene's `hf-seek` listeners and GPU clocks the scene's own time,
 // so a scene never takes the timeline of the film or of another copy that shares its id, and so a
-// scene that fits itself to its clip is told how far into its own time it plays.
+// scene that fits itself to its clip is told how far into its own time it plays, and to keep the GSAP
+// defaults a scene sets to that scene.
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
 import { parseCss as parseProjectCss } from "@hyperframes/parsers/postcss";
@@ -733,21 +734,45 @@ function buildScopedRuntimeInstallerExpression(): string {
     } catch {}
     return timeline;
   };
+  // GSAP keeps one set of defaults for the page. Those a scene sets apply only to what it creates.
+  var __hfOwnDefaults = {};
+  var __hfWithOwnDefaults = function(run) {
+    var names = Object.keys(__hfOwnDefaults);
+    if (!names.length) return run();
+    var shared = __hfBaseGsap.defaults();
+    var before = Object.assign({}, shared);
+    __hfBaseGsap.defaults(__hfOwnDefaults);
+    try {
+      return run();
+    } finally {
+      names.forEach(function(name) {
+        if (name in before) shared[name] = before[name];
+        else delete shared[name];
+      });
+    }
+  };
   var __hfGsapTargetMethods = ["to", "from", "fromTo", "set", "quickTo", "quickSetter", "getTweensOf", "killTweensOf"];
   var __hfScopedGsap = !__hfBaseGsap || typeof Proxy !== "function"
     ? __hfBaseGsap
     : new Proxy(__hfBaseGsap, {
         get: function(target, prop) {
           if (prop === "timeline") {
-            return function() {
-              return __hfScopeTimeline(target.timeline.apply(target, arguments));
+            return function(vars) {
+              var defaults = Object.assign({}, __hfOwnDefaults, vars && vars.defaults);
+              return __hfScopeTimeline(target.timeline(Object.assign({}, vars, { defaults: defaults })));
+            };
+          }
+          if (prop === "defaults") {
+            return function(value) {
+              Object.assign(__hfOwnDefaults, value);
+              return __hfWithOwnDefaults(function() { return Object.assign({}, target.defaults()); });
             };
           }
           if (__hfGsapTargetMethods.includes(prop)) {
             return function(firstArg) {
               var args = Array.prototype.slice.call(arguments);
               args[0] = __hfResolveGsapTarget(firstArg);
-              return target[prop].apply(target, args);
+              return __hfWithOwnDefaults(function() { return target[prop].apply(target, args); });
             };
           }
           if (prop === "getProperty") {
