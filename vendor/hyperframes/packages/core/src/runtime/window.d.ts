@@ -114,6 +114,8 @@ declare global {
     __cutroomParkedMedia?: ReadonlyMap<Element, unknown>;
     /** On a frame capture, the source pictures of graded videos the browser may not decode. */
     __cutroomCapturedPictures?: ReadonlyMap<Element, HTMLCanvasElement>;
+    /** A video's picture in the colours the browser plays it in, when WebGL would read others. */
+    __cutroomPlayedColours?: (video: HTMLVideoElement) => HTMLCanvasElement | null;
     /** Far videos Cutroom is temporarily loading to show trim/roll/slip/slide edge frames. */
     __cutroomEditMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
     /** Gates of Cutroom's auditioned media versions, after their effects. */

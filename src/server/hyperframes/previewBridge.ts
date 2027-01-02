@@ -170,6 +170,9 @@ interface PreviewWindow extends DiagnosticWindow {
   __cutroomParkedMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
   __cutroomEditMedia?: ReadonlyMap<HTMLMediaElement, unknown>;
   __cutroomCapturedPictures?: ReadonlyMap<Element, HTMLCanvasElement>;
+  __cutroomPlayedColours?: (
+    video: HTMLVideoElement,
+  ) => HTMLCanvasElement | null;
   __cutroomRefreshAudition?: () => void;
   __cutroomAuditionResident?: (
     media: HTMLMediaElement,
@@ -4017,7 +4020,8 @@ function installPreviewBridge(
     // Chromium leaves a video's corners square under a zoom's perspective unless the element that
     // rounds them is drawn on a surface of its own, which any filter gives it.
     `:where(:root:has([data-cutroom-region*='"zoom"']) :is(video, :has(video))[style*="border-radius"]) { filter: brightness(1); }` +
-    `:where(video[data-cutroom-sd]) { filter: ${canvasColourFilter}; }` +
+    // A graded picture is converted before its grade, and its canvas copies this filter.
+    `:where(video[data-cutroom-sd]:not([data-hf-color-grading-source-hidden])) { filter: ${canvasColourFilter}; }` +
     // Keep Chromium painting the video beneath the still. A hidden video can report
     // a decoded frame before its layer is ready to take over on Play. One pixel is enough, and
     // blending the whole masked video on a computer without a GPU would delay that frame.
@@ -4135,6 +4139,23 @@ function installPreviewBridge(
     gl?.getExtension("WEBGL_lose_context")?.loseContext();
     return managedPlayback;
   };
+  /** Whether a video has standard-definition primaries, or null while it has no picture to read. */
+  const isSd = (video: HTMLVideoElement) => {
+    let frame: VideoFrame;
+    try {
+      frame = new VideoFrame(video);
+    } catch (error) {
+      if (
+        error instanceof DOMException &&
+        (error.name === "InvalidStateError" || error.name === "SecurityError")
+      )
+        return null;
+      throw error;
+    }
+    const sd = frame.colorSpace.primaries === "smpte170m";
+    frame.close();
+    return sd;
+  };
   // A software video layer does not perform the primaries conversion of a
   // hardware one. Keep the colour of its live picture in step with its hold.
   const nativeColour = (event: Event) => {
@@ -4145,20 +4166,35 @@ function installPreviewBridge(
       return;
     }
     if (managedPlayback || !video.videoWidth) return;
-    let frame: VideoFrame;
-    try {
-      frame = new VideoFrame(video);
-    } catch (error) {
-      if (
-        error instanceof DOMException &&
-        (error.name === "InvalidStateError" || error.name === "SecurityError")
-      )
-        return;
-      throw error;
-    }
-    const sd = frame.colorSpace.primaries === "smpte170m";
-    frame.close();
+    const sd = isSd(video);
+    if (sd === null) return;
     video.toggleAttribute("data-cutroom-sd", sd && !managedNativeVideo());
+  };
+  const playedColours = new WeakMap<
+    HTMLVideoElement,
+    { source: string; canvas: HTMLCanvasElement | null }
+  >();
+  // WebGL reads a standard-definition video without converting its primaries, as a canvas does.
+  win.__cutroomPlayedColours = (video) => {
+    let played = playedColours.get(video);
+    if (played?.source !== video.currentSrc) {
+      const sd = isSd(video);
+      if (sd === null) return null;
+      played = {
+        source: video.currentSrc,
+        canvas: sd ? document.createElement("canvas") : null,
+      };
+      playedColours.set(video, played);
+    }
+    const { canvas } = played;
+    if (!canvas) return null;
+    if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+    if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d")!;
+    context.filter = canvasColourFilter;
+    context.globalCompositeOperation = "copy";
+    context.drawImage(video, 0, 0);
+    return canvas;
   };
   if (!capturePage && !managedPlayback) {
     for (const type of ["loadeddata", "emptied"])
@@ -4901,7 +4937,10 @@ function installPreviewBridge(
                     const canvas = document.createElement("canvas");
                     canvas.width = frame.displayWidth;
                     canvas.height = frame.displayHeight;
-                    canvas.getContext("2d")!.drawImage(frame, 0, 0);
+                    const context = canvas.getContext("2d")!;
+                    if (frame.colorSpace.primaries === "smpte170m")
+                      context.filter = canvasColourFilter;
+                    context.drawImage(frame, 0, 0);
                     frame.close();
                     gradedPictures.set(video, canvas);
                   }),

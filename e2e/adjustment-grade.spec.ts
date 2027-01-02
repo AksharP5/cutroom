@@ -98,7 +98,14 @@ async function projectWithAdjustment(
 type SamplePoints = readonly (readonly [number, number])[];
 
 async function viewerPixels(page: Page, samplePoints: SamplePoints = points) {
-  const png = await page.locator(".edit-picture").screenshot();
+  return pixelsOf(
+    page,
+    await page.locator(".edit-picture").screenshot(),
+    samplePoints,
+  );
+}
+
+async function pixelsOf(page: Page, png: Buffer, samplePoints: SamplePoints) {
   return page.evaluate(
     async ({ source, points }) => {
       const image = new Image();
@@ -202,6 +209,40 @@ async function exportedPixels(
     return [...stdout.subarray(offset, offset + 3)];
   });
 }
+
+test("a graded standard-definition clip has the export's colours in the viewer and in stills", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Graded SD", width, height, duration: 2 },
+      })
+    ).json(),
+  );
+  await ffmpeg("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "color=red:s=640x360:r=30:d=2"],
+    ...["-pix_fmt", "yuv420p", join(project.path, "red.mp4")],
+  ]);
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main data-composition-id="main" data-width="640" data-height="360" data-duration="2" data-fps="30" style="position:relative;width:640px;height:360px"><video id="red" muted src="red.mp4" data-start="0" data-duration="2" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%" data-color-grading='{"adjust":{"exposure":-0.1}}'></video></main></body></html>`,
+  );
+  const middle = [[0.5, 0.5]] as const;
+  const [exported] = await exportedPixels(request, project, 30, middle);
+  const matches = ([pixel]: number[][]) =>
+    pixel!.every((value, index) => Math.abs(value - exported![index]!) <= 4);
+  await page.goto(`/#project/${project.id}`);
+  await seekFrame(page, 30);
+  await expect
+    .poll(async () => matches(await viewerPixels(page, middle)))
+    .toBe(true);
+  const still = await request.get(
+    `/api/projects/${project.id}/thumbnail/index.html?t=${30.5 / 30}&format=png&output=source`,
+  );
+  expect(matches(await pixelsOf(page, await still.body(), middle))).toBe(true);
+});
 
 test("a scene that ends while a graded layer plays over it stays off the picture afterwards", async ({
   page,
