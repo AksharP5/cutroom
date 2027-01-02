@@ -27,7 +27,7 @@ export const LibraryCategorySchema = z.enum(
 );
 export type LibraryCategory = z.infer<typeof LibraryCategorySchema>;
 
-/** How long a component, which has no length of its own, runs once added. */
+/** How long a component that names no length of its own runs once added. */
 export const COMPONENT_SECONDS = 3;
 
 export const LibraryNameSchema = z
@@ -43,7 +43,7 @@ export const LibraryItemSchema = z.object({
   category: LibraryCategorySchema,
   description: z.string(),
   tags: z.array(z.string()),
-  /** Seconds, for blocks. */
+  /** Seconds, for an item with a length of its own: every block and most components. */
   duration: z.number().positive().optional(),
   dimensions: z
     .object({ width: z.number().int(), height: z.number().int() })
@@ -131,7 +131,7 @@ export const LibraryAddSchema = z.object({
     .max(10_000_000)
     .optional()
     .describe(
-      "Frames on the timeline; when omitted, the rest of the item from `start` (a block's own length, or 3 seconds for a component)",
+      "Frames on the timeline; when omitted, the rest of the item from `start` (an item's own length, or 3 seconds for a component that has none)",
     ),
   variables: VariableValuesSchema.optional().describe(
     "Values for the item's variables on this clip; the rest keep their defaults",

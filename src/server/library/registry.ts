@@ -10,6 +10,10 @@ import { HttpError } from "../../shared/errors";
 import { LibraryNameSchema } from "../../shared/library";
 import type { LibraryCategory, LibraryItem } from "../../shared/library";
 import { protectedPath } from "../../shared/sourcePaths";
+import {
+  compositionScope,
+  declaredSceneSeconds,
+} from "../timeline/composition";
 import { onlineReferences } from "./scripts";
 import drawnFrames from "./posters/frames.json" with { type: "json" };
 
@@ -170,6 +174,11 @@ const RegistryItemSchema = z.object({
 export type RegistryItem = z.infer<typeof RegistryItemSchema>;
 export type RegistryFile = RegistryItem["files"][number];
 
+/** The file of an item that is placed on the timeline. */
+export const sceneFile = ({ files }: Pick<RegistryItem, "files">) =>
+  files.find((file) => file.type === "hyperframes:composition") ??
+  files.find((file) => file.type === "hyperframes:snippet");
+
 const ManifestSchema = z.object({
   items: z
     .array(
@@ -193,7 +202,7 @@ const CachedItemSchema = RegistryItemSchema.extend({
 type CachedItem = z.infer<typeof CachedItemSchema>;
 
 const CatalogCacheSchema = z.object({
-  version: z.literal(3),
+  version: z.literal(4),
   savedAt: z.string(),
   /** Every manifest entry was read, so the pinned list never needs the network again. */
   complete: z.boolean(),
@@ -431,8 +440,10 @@ export function createLibrary({
             if (!parsed) complete = false;
             continue;
           }
-          // Read its code once, to know whether it needs the network; it is fetched again to add.
-          const online = await Promise.all(
+          // Read its code once, to know whether it needs the network and how long a component that
+          // names no length of its own runs; it is fetched again to add.
+          const scene = sceneFile(parsed.data);
+          const code = await Promise.all(
             parsed.data.files
               .filter(
                 (file) =>
@@ -444,16 +455,30 @@ export function createLibrary({
                   itemUrl(parsed.data, file.path),
                   FILE_BYTES,
                 );
-                return (
-                  onlineReferences(new TextDecoder().decode(bytes)).length > 0
-                );
+                const text = new TextDecoder().decode(bytes);
+                return {
+                  online: onlineReferences(text).length > 0,
+                  seconds:
+                    file === scene
+                      ? declaredSceneSeconds(
+                          text,
+                          compositionScope(file.target),
+                        )
+                      : undefined,
+                };
               }),
-          ).then(
-            (found) => found.some(Boolean),
-            () => null,
-          );
-          if (online === null) complete = false;
-          else items.push({ ...parsed.data, online });
+          ).catch(() => null);
+          if (!code) {
+            complete = false;
+            continue;
+          }
+          items.push({
+            ...parsed.data,
+            duration:
+              parsed.data.duration ??
+              code.find(({ seconds }) => seconds)?.seconds,
+            online: code.some(({ online }) => online),
+          });
         }
       }),
     );
@@ -461,7 +486,7 @@ export function createLibrary({
     const order = new Map(wanted.map((entry, index) => [entry.name, index]));
     items.sort((a, b) => order.get(a.name)! - order.get(b.name)!);
     const saved = {
-      version: 3 as const,
+      version: 4 as const,
       savedAt: new Date().toISOString(),
       complete,
       items,

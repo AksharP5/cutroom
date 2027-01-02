@@ -26,7 +26,7 @@ import {
   setElementAttributes,
   sourceVariables,
 } from "../timeline/composition";
-import { NEEDS_MARKUP, REGISTRY_LICENSE } from "./registry";
+import { NEEDS_MARKUP, REGISTRY_LICENSE, sceneFile } from "./registry";
 import type { Library, RegistryItem } from "./registry";
 import { PROJECT_VENDOR, gsapDist, withProjectScripts } from "./scripts";
 import { bindSceneWords } from "./textFields";
@@ -153,9 +153,7 @@ export async function itemProjectFiles(
   const cached = await library.files(item);
   const bytesOf = (target: string) =>
     readFile(join(library.itemDir(item.name), target));
-  const scene =
-    item.files.find((file) => file.type === "hyperframes:composition") ??
-    item.files.find((file) => file.type === "hyperframes:snippet");
+  const scene = sceneFile(item);
   if (!scene || !cached.some(({ target }) => target === scene.target))
     throw new HttpError(422, `${item.title} has no composition to place.`);
   const text = new TextDecoder();

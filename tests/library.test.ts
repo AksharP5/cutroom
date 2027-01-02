@@ -435,16 +435,20 @@ test("a fragment component plays from a generated host at the timeline's size, 3
       duration: 90,
     });
 
-    // A whole-composition component goes in as it is.
+    // A whole-composition component goes in as it is, at the length it names.
     const grain = LibraryAddedSchema.parse(
       await ok(`/projects/${project.id}/library`, "POST", {
         name: "grain",
         track: 1,
         at: 0,
-        duration: 45,
       }),
     );
     expect(grain.composition).toBe("compositions/components/grain.html");
+    expect(
+      (await timelineView()).timeline.clips.find(
+        ({ src }) => src === grain.composition,
+      ),
+    ).toMatchObject({ duration: 120 });
   } finally {
     await fixture.close();
   }

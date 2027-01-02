@@ -373,7 +373,7 @@ Undo and redo are one history for the whole project, as with scenes. A step that
 
 ### Library
 
-The Library tab in the Media panel's header, or Ctrl+6, lists HyperFrames' blocks and components: blocks are scenes with their own length, such as lower thirds, transitions, title cards and charts; components are effects and text treatments that run 3 seconds once placed. Transitions holds the items that play over a cut in your own footage. Demos, marked Demo in the list, are the other items HyperFrames calls transitions: they play scenes of their own over the picture, or draw nothing until code drives them. The list is the HyperFrames registry at Cutroom's pinned release. It loads when the tab first opens, then is saved and works offline.
+The Library tab in the Media panel's header, or Ctrl+6, lists HyperFrames' blocks and components: blocks are scenes with their own length, such as lower thirds, transitions, title cards and charts; components are effects and text treatments, which run their own length once placed, or 3 seconds if they have none. Transitions holds the items that play over a cut in your own footage. Demos, marked Demo in the list, are the other items HyperFrames calls transitions: they play scenes of their own over the picture, or draw nothing until code drives them. The list is the HyperFrames registry at Cutroom's pinned release. It loads when the tab first opens, then is saved and works offline.
 
 To find an item:
 
