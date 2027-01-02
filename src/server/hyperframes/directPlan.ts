@@ -43,6 +43,7 @@ import {
   zoomAt,
 } from "../../shared/timeline/regionStyle.ts";
 import {
+  CUT_FROM_ATTRIBUTE,
   SCENE_ATTRIBUTE,
   PORTRAIT_LAYOUT,
   STEPS,
@@ -306,6 +307,9 @@ const IMAGE_ATTRIBUTES = new Set([
   "data-start",
   "data-duration",
   "data-track-index",
+  // Where a cut picks up an image that plays. The browser draws those.
+  "data-media-start",
+  CUT_FROM_ATTRIBUTE,
   ...BOOKKEEPING_ATTRIBUTES,
   ...POSITION_ATTRIBUTES,
   ...INERT_ATTRIBUTES,

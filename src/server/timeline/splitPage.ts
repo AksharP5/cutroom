@@ -725,6 +725,13 @@ function pointAtPiece(
     const id = start?.kind === "reference" && ids.get(start.refId);
     return id ? value.replace(start.refId, id) : value;
   }
+  // An SVG animation that starts or ends with another one.
+  if (name === "begin" || name === "end")
+    return value.replace(
+      /(^|;)(\s*)([^\s;.]+)(?=\.)/g,
+      (whole, before: string, space: string, id: string) =>
+        ids.has(id) ? `${before}${space}${ids.get(id)}` : whole,
+    );
   return value.replace(
     /url\(\s*(["']?)#([^"')\s]+)\1\s*\)/g,
     (whole, quote: string, id: string) =>
@@ -1041,12 +1048,7 @@ function markupRefusal(
   const itself = new Map(ids.map((id) => [id, "\0"]));
   for (const element of elements) {
     const { tag, attrs } = element;
-    if (
-      /^(?:animate|animatemotion|animatetransform|set|input|template)$/i.test(
-        tag,
-      )
-    )
-      return HOLDS;
+    if (/^(?:input|template)$/i.test(tag)) return HOLDS;
     for (const [name, value] of Object.entries(attrs)) {
       if (name.startsWith("on")) return HANDLER;
       if (
@@ -1166,6 +1168,15 @@ export interface SplitPiece extends PieceMarkup {
   shift: number;
 }
 
+const MAY_MOVE = /\.(?:gif|apng|webp|avif|svg)(?:[?#]|$)/i;
+
+/** Whether an element plays by itself from its clip's start: an image whose file may move, or an SVG with animations in it. */
+const playsItself = (element: SourceElement) =>
+  element.tag === "img"
+    ? MAY_MOVE.test(element.attrs.src ?? "")
+    : element.tag === "svg" &&
+      within(element).some(({ tag }) => /^(?:animate|set$)/i.test(tag));
+
 const animatedPages = new WeakMap<PageUses, boolean>();
 /** Whether CSS animates anything on the page, so clips on most pages skip looking. */
 function animatesInCss(page: PageUses) {
@@ -1180,28 +1191,34 @@ function animatesInCss(page: PageUses) {
   return animates;
 }
 
-/** The delays of the CSS animations that count from the clip's start, by where each element starts. */
-function clipDelays(page: PageUses, clip: SourceElement) {
-  const delays = new Map<number, number[] | string>();
-  if (!animatesInCss(page)) return delays;
+/** The elements that count what they do by themselves from the clip's start. */
+function onClipTime(clip: SourceElement) {
+  const found: SourceElement[] = [];
   const visit = (element: SourceElement) => {
-    // An element with a start of its own counts its animation from there.
     if (element !== clip && element.attrs["data-start"] !== undefined) return;
-    const own = delaysOf(page, element);
-    if (own) delays.set(element.start, own);
+    found.push(element);
     element.children.forEach(visit);
     element.content.forEach(visit);
   };
   visit(clip);
-  return delays;
+  return found;
 }
 
-/** How CSS moves a clip: whether it does, and what stops a split of one the page's code doesn't name. */
+/** The delays of the CSS animations that count from the clip's start, by where each element starts. */
+const clipDelays = (page: PageUses, clip: SourceElement) =>
+  new Map(
+    (animatesInCss(page) ? onClipTime(clip) : []).flatMap((element) => {
+      const own = delaysOf(page, element);
+      return own ? [[element.start, own] as const] : [];
+    }),
+  );
+
+/** What moves a clip by itself: whether anything does, and what stops a split of one the page's code doesn't name. */
 export function cssCheck(page: PageUses, clip: SourceElement) {
   const delays = clipDelays(page, clip);
   return {
-    animated: delays.size > 0,
-    /** Whether it moves the clip's own element, which Cutroom's motion does too. */
+    animated: delays.size > 0 || onClipTime(clip).some(playsItself),
+    /** Whether CSS moves the clip's own element, which Cutroom's motion does too. */
     itself: delays.has(clip.start),
     refusal:
       [...delays.values()].find((delay) => typeof delay === "string") ??
@@ -1212,25 +1229,34 @@ export function cssCheck(page: PageUses, clip: SourceElement) {
   };
 }
 
-/** The second piece of a clip the page's code doesn't name, with its CSS animation carried on. */
+/** The second piece of a clip the page's code doesn't name, with what moves in it carried on. */
 export function cssPiece(
   page: PageUses,
   clip: SourceElement,
   elapsed: number,
 ): PieceMarkup {
   const delays = clipDelays(page, clip);
+  const playing = new Set(
+    onClipTime(clip)
+      .filter(playsItself)
+      .map(({ start }) => start),
+  );
   return {
-    attributes: ({ style }, start) => {
+    attributes: (attrs, start) => {
+      if (!elapsed) return [];
       const own = delays.get(start);
-      return elapsed && Array.isArray(own)
-        ? [carriedDelay(style, own, elapsed)]
-        : [];
+      return [
+        ...(Array.isArray(own)
+          ? [carriedDelay(attrs.style, own, elapsed)]
+          : []),
+        ...(playing.has(start) ? [carriedPlay(attrs, elapsed)] : []),
+      ];
     },
     content: (_, text) => text,
   };
 }
 
-/** The styles that carry on a clip's CSS animation once its own start shows a later or earlier moment of it. */
+/** The changes that carry on what moves in a clip once its own start shows a later or earlier moment of it. */
 export const cssCarriedOn = (
   page: PageUses,
   clip: SourceElement,
@@ -1239,22 +1265,39 @@ export const cssCarriedOn = (
   style: string | undefined,
 ) => {
   const delays = clipDelays(page, clip);
-  return within(clip).flatMap((element) => {
+  return onClipTime(clip).flatMap((element) => {
     const own = delays.get(element.start);
-    return Array.isArray(own)
-      ? [
-          {
-            element,
-            change: carriedDelay(
-              element === clip ? style : element.attrs.style,
-              own,
-              elapsed,
-            ),
-          },
-        ]
-      : [];
+    return [
+      ...(Array.isArray(own)
+        ? [
+            {
+              element,
+              change: carriedDelay(
+                element === clip ? style : element.attrs.style,
+                own,
+                elapsed,
+              ),
+            },
+          ]
+        : []),
+      ...(playsItself(element)
+        ? [{ element, change: carriedPlay(element.attrs, elapsed) }]
+        : []),
+    ];
   });
 };
+
+// Just past the cut: rounding must not leave a frame short of the moment it lands on.
+const justPast = (elapsed: number) => Math.ceil((elapsed + 1e-6) * 1e6) / 1e6;
+
+/** The offset that starts an image or SVG as far in as it had played. */
+const carriedPlay = (
+  attrs: Readonly<Record<string, string>>,
+  elapsed: number,
+): AttributeChange => [
+  "data-media-start",
+  `${seconds((Number.parseFloat(attrs["data-media-start"] ?? "0") || 0) + justPast(elapsed))}`,
+];
 
 /** The style that starts an element's animations as far in as they had played. */
 function carriedDelay(
@@ -1262,8 +1305,7 @@ function carriedDelay(
   delays: readonly number[],
   elapsed: number,
 ): AttributeChange {
-  // Just past the cut: rounding must not leave a frame short of the keyframe it lands on.
-  const played = Math.ceil((elapsed + 1e-6) * 1e6) / 1e6;
+  const played = justPast(elapsed);
   const style = authored
     .replace(/(^|;)\s*animation-delay\s*:[^;]*/gi, "$1")
     .replace(/[;\s]+$/, "");
@@ -1288,9 +1330,7 @@ export function splitPiece(
 ): SplitPiece {
   const own = clip.attrs.id;
   const elements = within(clip);
-  const delaysAt = new Map(
-    elements.map((element) => [element.start, delaysOf(page, element)]),
-  );
+  const carried = cssPiece(page, clip, elapsed);
   const tail = /[a-z0-9]{6}$/.exec(newId)?.[0] ?? newId;
   taken.add(newId);
   const name = (base: string) => {
@@ -1325,10 +1365,7 @@ export function splitPiece(
       }
       if (isClip && renames.scene)
         changes.push(["data-composition-id", renames.scene.to]);
-      const delays = delaysAt.get(start);
-      if (elapsed && Array.isArray(delays))
-        changes.push(carriedDelay(attrs.style, delays, elapsed));
-      return changes;
+      return [...changes, ...carried.attributes(attrs, start)];
     },
     content(tag, text) {
       if (tag === "script") return sceneScript(text, renames, renamed) ?? text;
