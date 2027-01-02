@@ -14,6 +14,7 @@ import {
   overlayCache,
   type Overlay,
 } from "../src/server/hyperframes/overlayCache";
+import cutroom from "../package.json" with { type: "json" };
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "a moved layer reuses only the same local frames, settings and reachable assets",
@@ -80,6 +81,18 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       await rm(join(dir, name!));
       await first.save(output);
       expect(await readdir(dir)).toEqual([]);
+
+      const { version } = cutroom;
+      await (await cache()).save(output);
+      cutroom.version = "0.0.0";
+      const updated = await cache();
+      cutroom.version = version;
+      expect(
+        await updated.restore(join(projectDir, ".cutroom/old-look.mov")),
+      ).toBe(false);
+      expect(
+        await (await cache()).restore(join(projectDir, ".cutroom/own.mov")),
+      ).toBe(true);
 
       const old = join(dir, `overlay-${"0".repeat(64)}.mov`);
       await writeFile(old, "");

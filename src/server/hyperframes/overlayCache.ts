@@ -9,9 +9,9 @@ import {
   isRemoteOrInlineUrl,
   resolveAuthoredAssetFile,
 } from "@hyperframes/parsers/asset-resolution";
-import hyperframes from "hyperframes/package.json" with { type: "json" };
 import { defaultTreeAdapter, parse, serialize } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
+import cutroom from "../../../package.json" with { type: "json" };
 import { MEDIA_TRASH } from "../../shared/media.ts";
 import { projectSourceTypes } from "../../shared/sourcePaths.ts";
 import type { Fps } from "../../shared/timeline/schema.ts";
@@ -208,7 +208,7 @@ async function overlayKey(input: Overlay, batch?: OverlayCacheBatch) {
   const layer = contract ? localOverlay(input) : input;
   hash.update(
     JSON.stringify([
-      hyperframes.version,
+      cutroom.version,
       entryFile,
       layer.html,
       layer.start,
