@@ -4,7 +4,8 @@
 // defaults a scene sets to that scene, to keep a scene's `*` rules to that scene, and
 // to play each scene's own `@keyframes` when another scene uses the same name, and to let a scene's
 // script find the scene through `document.currentScript`, and to give each scene's script random values
-// of its own that repeat.
+// of its own that repeat, and to give a scene's module scripts the scene's own document and GSAP, and
+// each copy of a scene the values it put on the page itself.
 import { fnv1a32 } from "../canary";
 import { getSvgSelectorAliasesScript } from "../generated/svg-selector-aliases-inline";
 import postcss, { type AtRule, type Node, type Rule } from "postcss";
@@ -673,6 +674,7 @@ function buildScopedRuntimeInstallerExpression(): string {
           var value = Reflect.get(target, prop, target);
           return typeof value === "function" ? value.bind(target) : value;
         },
+        set: function(target, prop, value) { return Reflect.set(target, prop, value, target); },
       })
     : window.document;
   var __hfTimelineRegistryProxy = null;
@@ -745,29 +747,63 @@ function buildScopedRuntimeInstallerExpression(): string {
     addEventListener: __hfListening("addEventListener"),
     removeEventListener: __hfListening("removeEventListener"),
   };
+  // Copies of a scene set the same names on the page. Each reads them as if it were the only one.
+  var __hfScenes = (window.__hfSceneGlobals = window.__hfSceneGlobals || {});
+  var __hfCopies = (__hfScenes[__hfCompId] = __hfScenes[__hfCompId] || { before: {}, set: {}, registries: {} });
+  var __hfOwnGlobals = (__hfCopies.set[__hfTimelineCompId] = __hfCopies.set[__hfTimelineCompId] || {});
+  var __hfReadGlobal = function(prop) {
+    var value = Reflect.get(window, prop, window);
+    if (!Object.hasOwn(__hfCopies.before, prop)) return value;
+    if (Object.hasOwn(__hfOwnGlobals, prop) && __hfOwnGlobals[prop] === value) return value;
+    var isAnotherCopys = Object.values(__hfCopies.set).some(function(globals) {
+      return Object.hasOwn(globals, prop) && globals[prop] === value;
+    });
+    if (!isAnotherCopys) return value;
+    return (Object.hasOwn(__hfOwnGlobals, prop) ? __hfOwnGlobals : __hfCopies.before)[prop];
+  };
   var __hfScopedWindow = typeof Proxy === "function"
     ? new Proxy(window, {
         get: function(target, prop) {
-          if (prop === "__timelines") return __hfGetTimelineRegistry();
+          if (prop === "__timelines") {
+            var registry = __hfCopies.registries[__hfTimelineCompId];
+            return registry ? registry.get.call(window) : __hfGetTimelineRegistry();
+          }
           if (prop === "__hyperframes") return __hfScopedHyperframes;
-          if (prop === "gsap" && target.gsap === __hfBaseGsap) return __hfScopedGsap;
           if (Object.hasOwn(__hfSceneWindow, prop)) return __hfSceneWindow[prop];
           if (prop === "__hfThreeTime" || prop === "__hfTypegpuTime") {
             return target[prop] === undefined ? undefined : __hfSceneTime(target[prop]).time;
           }
-          var value = Reflect.get(target, prop, target);
+          var value = __hfReadGlobal(prop);
+          if (prop === "gsap" && value === __hfBaseGsap) return __hfScopedGsap;
           return typeof value === "function" && value.prototype === undefined
             ? value.bind(target)
             : value;
         },
         set: function(target, prop, value) {
           if (prop === "__timelines") {
+            var registry = __hfCopies.registries[__hfTimelineCompId];
+            if (registry) {
+              if (registry.set) registry.set.call(window, value);
+              return true;
+            }
             if (value === __hfTimelineRegistryProxy) return true;
             target.__timelines = value || {};
             __hfTimelineRegistryProxy = null;
             return true;
           }
+          // The runtime's own lists, such as __hfLottie, which every scene adds to.
+          if (/^__hf[A-Za-z0-9]*$/.test(String(prop))) return Reflect.set(target, prop, value, target);
+          if (!Object.hasOwn(__hfCopies.before, prop)) __hfCopies.before[prop] = target[prop];
+          __hfOwnGlobals[prop] = value;
           return Reflect.set(target, prop, value, target);
+        },
+        // A scene that watches the registry watches what it registers itself.
+        defineProperty: function(target, prop, descriptor) {
+          if (prop !== "__timelines" || !descriptor.get || !descriptor.configurable) {
+            return Reflect.defineProperty(target, prop, descriptor);
+          }
+          __hfCopies.registries[__hfTimelineCompId] = descriptor;
+          return true;
         },
       })
     : window;
@@ -1009,20 +1045,30 @@ export function emitScopedCompositionRuntimeScript(document: Document): void {
   document.head.appendChild(script);
 }
 
-export function scopedModulePrelude(
-  timelineCompositionId: string,
-  compositionSrc?: string | null,
-  options?: WrapScopedScriptOptions,
-): string {
-  return `const { window, __hyperframes } = (function(window) {
-  var __hfScene = {
-    __hyperframes: (function(__hfBaseHyperframes, __hfTimelineCompId, __hfCompositionSrc) {
-  return ${SCOPED_HYPERFRAMES_EXPRESSION};
-})(window.__hyperframes, ${jsonScriptLiteral(timelineCompositionId)}, ${jsonScriptLiteral(compositionSrc?.trim() || null)}),
-  };
-${wrapScopedCompositionScript("__hfScene.window = window;", timelineCompositionId, undefined, undefined, timelineCompositionId, undefined, undefined, options)}
+/** Also true for a name declared in a smaller scope: declaring one twice stops the whole script. */
+function mayDeclare(source: string, name: string): boolean {
+  return [
+    String.raw`\bimport\b(?!\s*\.)[^;"'(]*\b${name}\b`,
+    String.raw`\b(?:function\s*\*?|class)\s*${name}\b`,
+    String.raw`\b(?:const|let|var)\s+(?:[\w$\s,]*,\s*)?${name}\b`,
+    String.raw`\b(?:const|let|var)\s*[{[](?:(?![}\]]\s*=)[^;])*?\b${name}\b`,
+    String.raw`,\s*${name}\s*=(?![=>])`,
+  ].some((pattern) => new RegExp(pattern).test(source));
+}
+
+type SceneOfScript =
+  Parameters<typeof wrapScopedCompositionScript> extends [string, ...infer Scene] ? Scene : never;
+
+/** A module's imports keep it from being wrapped in a function, so its scene's names are declared ahead of it. */
+export function scopedModulePrelude(source: string, ...scene: SceneOfScript): string {
+  const names = ["document", "gsap", "window", "__hyperframes"].filter(
+    (name) => !mayDeclare(source, name),
+  );
+  return `const { ${names.join(", ")} } = (function(window, gsap) {
+  var __hfScene;
+${wrapScopedCompositionScript("__hfScene = { document, gsap, window, __hyperframes };", ...scene)}
   return __hfScene;
-})(globalThis);
+})(globalThis, globalThis.gsap);
 `;
 }
 
