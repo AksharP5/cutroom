@@ -1,3 +1,4 @@
+// Modified by Cutroom so a scene that assigns window.onload sets up, even when another assigns it too.
 import { wallClearTimeout, wallSetTimeout } from "./wallClock";
 import {
   AFTER_FONTS_CLAIM,
@@ -117,6 +118,22 @@ function holdPassedLoadEvents(target: Document | Window, held: HeldListener[]): 
   };
 }
 
+/** Takes each `window.onload = …` as a load listener of its own. Assigned after the page loaded, none would run. */
+function listenForAssignedOnload(): () => void {
+  const own = Object.getOwnPropertyDescriptor(window, "onload");
+  Object.defineProperty(window, "onload", {
+    configurable: true,
+    get: () => null,
+    set: (listener: unknown) => {
+      if (typeof listener === "function") window.addEventListener("load", listener as EventListener);
+    },
+  });
+  return () => {
+    delete (window as { onload?: unknown }).onload;
+    if (own) Object.defineProperty(window, "onload", own);
+  };
+}
+
 /** A waiting script as the page served it, read before any composition script runs. */
 interface Served {
   el: Element;
@@ -203,7 +220,10 @@ export async function runScriptsAfterFonts(
   await waitForFonts();
   applyTextBindings(document);
   const held: HeldListener[] = [];
-  const release = [document, window].map((target) => holdPassedLoadEvents(target, held));
+  const release = [
+    ...[document, window].map((target) => holdPassedLoadEvents(target, held)),
+    listenForAssignedOnload(),
+  ];
   const turns = givesTurns();
   let slice = performance.now();
   for (const one of [...waiting.filter((one) => !one.late), ...waiting.filter((one) => one.late)]) {
