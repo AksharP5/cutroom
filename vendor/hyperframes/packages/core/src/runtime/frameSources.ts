@@ -1,3 +1,4 @@
+// Modified by Cutroom to time a source by the clip it is in.
 import { sourceTimeAt } from "../speedRamp";
 import { readElementRateSpec, readMediaStart } from "./playbackRate";
 import { registerSeekCompletion } from "./adapters/seek-dispatch";
@@ -127,8 +128,9 @@ export function createFrameSourceAdapter(timing: {
     pause: () => {},
     seek: ({ time }) => {
       for (const [element, source] of current()) {
-        const start = timing.start(element);
-        const duration = timing.duration(element);
+        const clip = element.closest("[data-start]") ?? element;
+        const start = timing.start(clip);
+        const duration = timing.duration(clip);
         const end = start + (duration ?? Infinity);
         const onScreen = isClipOnScreenAt(
           time,

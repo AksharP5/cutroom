@@ -169,7 +169,6 @@ import {
   injectDeterministicFontFaces,
   normalizeSystemFontPrimaryFamilies,
 } from "@hyperframes/core/fonts/embed";
-import { prepareAnimatedGifInputs } from "./animatedGifPrep.js";
 import { prepareHeifImageInputs } from "./heifImagePrep.js";
 import {
   createStudioPositionSeekReapplyScript,
@@ -3125,27 +3124,9 @@ async function compileWithAssets(
     defaultLogger.debug(`[Compiler] Converted ${preparedHeifImages.length} HEIC image(s) to JPEG`);
   }
 
-  const gifSourceAssets = new Map<string, string>(remoteImageAssets);
-  const {
-    html: htmlWithPreparedGifs,
-    preparedAssets: preparedGifAssets,
-    preparedGifs,
-  } = await prepareAnimatedGifInputs(htmlWithJpegs, {
-    projectDir,
-    downloadDir,
-    cacheDir: options.animatedGifCacheDir,
-    sourceAssets: gifSourceAssets,
-    timeoutMs: options.ffmpegProcessTimeout,
-    signal: options.abortSignal,
-    allowOutsideFiles: assetRoot === undefined,
-  });
-  if (preparedGifs.length > 0) {
-    defaultLogger.debug(`[Compiler] Prepared ${preparedGifs.length} animated GIF input(s) as WebM`);
-  }
-
   // Remote fonts were downloaded outside the project, so they embed from where they landed.
   const embeddedHtml = await embedLocalFontFaces(
-    htmlWithPreparedGifs,
+    htmlWithJpegs,
     projectDir,
     assetRoot,
     budget,
@@ -3176,9 +3157,6 @@ async function compileWithAssets(
     externalAssets.set(relPath, absPath);
   }
   for (const [relPath, absPath] of remoteFontAssets) {
-    externalAssets.set(relPath, absPath);
-  }
-  for (const [relPath, absPath] of preparedGifAssets) {
     externalAssets.set(relPath, absPath);
   }
   for (const [relPath, absPath] of preparedHeifAssets) {

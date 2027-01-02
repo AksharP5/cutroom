@@ -556,10 +556,20 @@ test.skipIf(!ready)(
         );
       const shown = (picture: (index: number) => number) =>
         sequence(45, (i) => picture(Math.floor(i / 3)));
+      // Placed by a rule for images, in a clip that starts later than the film.
+      const inClip = (name: string) =>
+        html("moving.mp4", thirty, 60).replace(
+          /<video id="picture"[^>]*><\/video>/,
+          `<style>img{position:absolute;inset:0;width:100%;height:100%}</style><div id="picture" data-start="0.5" data-duration="1.5"><img src="${name}"></div>`,
+        );
       const range = { start: 15, end: 60 };
-      for (const name of ["moving.gif", "moving.webp"])
+      for (const picture of [
+        page("moving.gif"),
+        page("moving.webp"),
+        inClip("moving.gif"),
+      ])
         await render(
-          page(name),
+          picture,
           thirty,
           shown((index) => index % 12),
           "capture",
