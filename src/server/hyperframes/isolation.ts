@@ -12,7 +12,8 @@ export function previewPolicy(assets: string) {
     `img-src data: blob: ${assets}`,
     `media-src data: blob: ${assets}`,
     `font-src data: ${assets}`,
-    `connect-src ${assets}`,
+    // A page fetches data: and blob: URLs it wrote itself, as 3D model loaders do with textures.
+    `connect-src data: blob: ${assets}`,
     `base-uri ${assets}`,
     "form-action 'none'",
     "frame-src 'none'",
