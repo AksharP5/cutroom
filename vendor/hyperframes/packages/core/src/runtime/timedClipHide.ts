@@ -1,4 +1,4 @@
-// Modified by Cutroom to paint the next video out of sight before its cut.
+// Modified by Cutroom to paint the next video out of sight before its cut, and a canvas its HTML before its scene.
 import { CLIP_HIDDEN_ATTR, olderShaderBuildOnPage, revealClip } from "./clipReveal";
 import {
   capturePageIn,
@@ -28,13 +28,35 @@ const HIDDEN_CLIP_BY_INLINE_STYLE = `[${CLIP_HIDDEN_ATTR}][style*="visibility: h
 const skipHiddenImages = (clip: string) =>
   `${SKIPPABLE_CLIP}${clip} img { display: none !important; }`;
 const LAYER_OUTRANKING_UNLAYERED_IMPORTANT = "hf-hidden-clip";
-const hideHiddenClipContents = (clip: string) => {
-  const filterOutputLayers = [clip, `${clip} *`]
+const PAINTS_UNSEEN_ATTR = "data-hf-paints-unseen";
+const NOT_PAINTING_UNSEEN = `:not([${PAINTS_UNSEEN_ATTR}], [${PAINTS_UNSEEN_ATTR}] *)`;
+let hiddenClip = HIDDEN_CLIP_DOUBLED_FOR_WEIGHT;
+let paintingUnseen = 0;
+const hideHiddenClipContents = () => {
+  const clip = hiddenClip;
+  // The exception doubles what showing a large scene costs, so it is there only while needed.
+  const contents = `${clip} ${paintingUnseen > 0 ? NOT_PAINTING_UNSEEN : "*"}`;
+  const filterOutputLayers = [clip, contents]
     .flatMap((layer) => [layer, `${layer}::before`, `${layer}::after`])
     .join(", ");
-  const rules = `${clip} * { visibility: hidden !important; } ${filterOutputLayers} { filter: none !important; }`;
+  const rules = `${contents} { visibility: hidden !important; } ${filterOutputLayers} { filter: none !important; }`;
   return `${rules} @layer ${LAYER_OUTRANKING_UNLAYERED_IMPORTANT} { ${rules} }`;
 };
+
+function rewriteContentsHide(): void {
+  const style = document.querySelector(`style[${CONTENTS_ATTR}]`);
+  if (style) style.textContent = hideHiddenClipContents();
+}
+
+/** Lays out what `el` holds in a hidden clip as if the clip showed, until the returned call. */
+export function layOutInHiddenClip(el: Element): () => void {
+  el.setAttribute(PAINTS_UNSEEN_ATTR, "");
+  if (++paintingUnseen === 1) rewriteContentsHide();
+  return () => {
+    el.removeAttribute(PAINTS_UNSEEN_ATTR);
+    if (--paintingUnseen === 0) rewriteContentsHide();
+  };
+}
 
 function suspendFirstPassHide(): () => void {
   if (typeof document === "undefined") return () => {};
@@ -108,7 +130,7 @@ export function hideTimedClipsUntilFirstPass(options?: { deferFirstPass?: boolea
   if (preview && !capture && !skipsHiddenImages())
     appendStyle(parent, SKIP_ATTR, skipHiddenImages(HIDDEN_CLIP_DOUBLED_FOR_WEIGHT));
   if (!document.querySelector(`style[${CONTENTS_ATTR}]`))
-    appendStyle(parent, CONTENTS_ATTR, hideHiddenClipContents(HIDDEN_CLIP_DOUBLED_FOR_WEIGHT));
+    appendStyle(parent, CONTENTS_ATTR, hideHiddenClipContents());
   if (!document.querySelector(`style[${PAINTS_EARLY_ATTR}]`))
     appendStyle(parent, PAINTS_EARLY_ATTR, MASK_VIDEO_BEFORE_ITS_CUT);
   if (options?.deferFirstPass === false) return;
@@ -135,6 +157,6 @@ export function keepInlineHideRulesForOlderShaders(): void {
   if (!olderShaderBuildOnPage()) return;
   const skip = document.querySelector(`style[${SKIP_ATTR}]`);
   if (skip) skip.textContent = skipHiddenImages(HIDDEN_CLIP_BY_INLINE_STYLE);
-  const contents = document.querySelector(`style[${CONTENTS_ATTR}]`);
-  if (contents) contents.textContent = hideHiddenClipContents(HIDDEN_CLIP_BY_INLINE_STYLE);
+  hiddenClip = HIDDEN_CLIP_BY_INLINE_STYLE;
+  rewriteContentsHide();
 }
