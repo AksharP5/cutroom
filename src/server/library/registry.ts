@@ -264,6 +264,9 @@ const WITHOUT_MARKUP = new Set([
   "tracking-in",
 ]);
 
+/** Blocks whose WebGPU shaders the browser that makes stills and exports cannot run. They play only in the viewer. */
+const VIEWER_ONLY = new Set(["frost-sequence-camera-orbit"]);
+
 /**
  * HyperFrames' block category (`resolveBlockCategory` in @hyperframes/core, not exported), with
  * titles and lower thirds split out because they are most of what an editor reaches for.
@@ -684,7 +687,9 @@ export function createLibrary({
           ? "Needs online scripts"
           : WITHOUT_MARKUP.has(entry.name)
             ? NEEDS_MARKUP
-            : undefined,
+            : VIEWER_ONLY.has(entry.name)
+              ? "Cannot be exported"
+              : undefined,
     hidden:
       !!entry.deprecated ||
       WITHOUT_MARKUP.has(entry.name) ||
