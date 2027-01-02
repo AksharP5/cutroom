@@ -80,7 +80,7 @@ test("a scene without a size measures the film's size in its script, wherever it
       })
     ).json(),
   );
-  const starts = [12, 4, 0];
+  const starts = [0, 12, 4];
   for (const start of starts)
     await writeFile(
       join(project.path, `at${start}.html`),
@@ -89,7 +89,7 @@ test("a scene without a size measures the film's size in its script, wherever it
   await writeFile(
     join(project.path, "index.html"),
     `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-fps="30" data-width="640" data-height="360" data-duration="20">
-      ${starts.map((start) => `<div id="clip${start}" class="clip" data-composition-id="at${start}" data-composition-src="at${start}.html" data-start="${start}" data-duration="2" data-track-index="0"></div>`).join("")}
+      ${starts.map((start) => `<div id="clip${start}" class="clip" data-composition-id="at${start}" data-composition-src="at${start}.html" data-start="${start}" data-duration="2" data-track-index="0" style="scale: 0.5"></div>`).join("")}
     </main></body></html>`,
   );
   await page.goto(`/#project/${project.id}`);
