@@ -99,6 +99,7 @@ import {
   isVcsOrSecretPath,
   resolveWithinProject,
 } from "../safePath.js";
+import { parseCss } from "@hyperframes/parsers/postcss";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import { existingInAnyUnicodeForm, readTextFile } from "@hyperframes/parsers/asset-resolution";
 import {
@@ -1799,6 +1800,17 @@ function emitsCss(value: unknown): value is string | number {
   return (typeof value === "string" && value !== "") || typeof value === "number";
 }
 
+/** Whether a value ends where its declaration does: an open quote, as in "Don't", takes in what follows it. */
+function endsItsDeclaration(value: string): boolean {
+  if (!/["'()[\]\\*]/.test(value)) return true;
+  try {
+    const rule = parseCss(`a{--v: ${value};--end: 0}`).first;
+    return rule?.type === "rule" && rule.nodes.length === 2;
+  } catch {
+    return false;
+  }
+}
+
 /** One stylesheet rule defining primitive composition variables under `selector`. */
 function compositionVariablesCssBlock(
   variables: Record<string, unknown>,
@@ -1806,9 +1818,9 @@ function compositionVariablesCssBlock(
 ): string | null {
   const lines: string[] = [];
   for (const [id, value] of Object.entries(variables)) {
-    if (emitsCss(value)) {
-      lines.push(`  ${cssVariableName(id)}: ${cssSafeVariableValue(value)};`);
-    }
+    if (!emitsCss(value)) continue;
+    const css = cssSafeVariableValue(value);
+    if (endsItsDeclaration(css)) lines.push(`  ${cssVariableName(id)}: ${css};`);
   }
   if (lines.length === 0) return null;
   return `${selector} {\n${lines.join("\n")}\n}`;

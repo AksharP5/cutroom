@@ -1,4 +1,6 @@
+// Modified by Cutroom to keep a style sheet that does not parse apart from the ones around it.
 import { isJavaScriptType } from "./compositionAssembly";
+import { parseCss } from "@hyperframes/parsers/postcss";
 
 export interface InlineScriptRun {
   members: Element[];
@@ -145,7 +147,19 @@ export function hasSameLink(scope: ParentNode, link: Element): boolean {
   );
 }
 
-/** Groups head styles into runs of adjacent styles with one merge key, so merging a run never reorders rules. */
+function parsesAsCss(css: string): boolean {
+  try {
+    parseCss(css);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Groups head styles into runs of adjacent styles with one merge key, so merging a run never reorders rules.
+ * A browser ends a broken sheet's open blocks and quotes with the sheet, so it is a run of its own.
+ */
 export function headStyleRuns(
   styles: readonly Element[],
   isPinned: (el: Element) => boolean = () => false,
@@ -154,9 +168,10 @@ export function headStyleRuns(
   let previousKey: string | undefined;
   for (const el of styles) {
     const key = isPinned(el) ? undefined : cssStyleMergeKey(el);
-    if (key !== undefined && key === previousKey) runs.at(-1)!.push(el);
+    const broken = key !== undefined && !parsesAsCss(el.textContent || "");
+    if (key !== undefined && key === previousKey && !broken) runs.at(-1)!.push(el);
     else if (key !== undefined) runs.push([el]);
-    previousKey = key;
+    previousKey = broken ? undefined : key;
   }
   return runs;
 }
