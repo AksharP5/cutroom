@@ -37,7 +37,8 @@ async function assetFixture() {
   await writeFile(
     join(project.path, "index.html"),
     `<!doctype html><html><head><style>body{margin:0}</style></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-duration="1"><div id="swatch" class="clip" data-start="0" data-duration="1" data-track-index="0" style="position:absolute;inset:0;background:blue"></div></main><script>
-    Promise.all(["linked.txt", "linked-dir/private.txt", "inside.json"].map(async path => {
+    window.__hf ??= {};
+    (window.__hf.buildReady ??= {}).assets = Promise.all(["linked.txt", "linked-dir/private.txt", "inside.json"].map(async path => {
       const response = await fetch(path);
       return {path, status:response.status, body:await response.text(), type:response.headers.get("content-type")};
     })).then(results => {
