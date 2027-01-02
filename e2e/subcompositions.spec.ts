@@ -675,6 +675,43 @@ test("leaving Compositions cancels its unfinished picture and reopening shows it
     .toBeGreaterThan(0);
 });
 
+test("a scene the playhead jumps out of leaves nothing on screen", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Left scene", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  for (const [name, color] of [
+    ["first", "#fff"],
+    ["second", "transparent"],
+  ])
+    await writeFile(
+      join(project.path, `${name}.html`),
+      `<template id="${name}"><style>[data-composition-id="${name}"]{position:relative;width:640px;height:360px;background:${color}}</style><div data-composition-id="${name}" data-width="640" data-height="360" data-duration="2"><p>${name}</p><script>window.__timelines=window.__timelines||{};window.__timelines["${name}"]=gsap.timeline({paused:true}).to("p",{opacity:0.5,duration:2})</script></div></template>`,
+    );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><style>html,body{margin:0}</style><script src="assets/vendor/gsap.min.js"></script></head><body>
+<main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="4" style="position:relative;width:640px;height:360px">
+<div id="one" class="clip" data-composition-id="first" data-composition-src="first.html" data-start="0" data-duration="2" data-track-index="1" data-width="640" data-height="360"></div>
+<div id="two" class="clip" data-composition-id="second" data-composition-src="second.html" data-start="2" data-duration="2" data-track-index="0" data-width="640" data-height="360"></div>
+</main></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await waitForPreview(page);
+  const film = page.frameLocator("iframe[data-live]");
+  await seekFrame(page, 30);
+  await expect(film.locator("#one")).toBeVisible();
+  await seekFrame(page, 75);
+  await expect(film.locator("#two")).toBeVisible();
+  await expect(film.locator("#one")).toBeHidden();
+});
+
 test("the composition list shows each scene's lint, opens it, and places it at the playhead", async ({
   page,
   request,

@@ -6000,7 +6000,12 @@ export function initSandboxRuntimeModular(): void {
         // A neighbour waits a turn: a seek queued meanwhile may want another scene first.
         await nextTask();
         if (wantedNow(toMount.name)) await mountScene(toMount.name);
-      } else for (const { name } of toRetire) retireScene(name);
+      } else {
+        // The visibility pass that asked for this hides the scene first: its stand-in keeps the host's style.
+        await nextTask();
+        if (state.tornDown) return;
+        for (const { name } of toRetire) if (!wantedNow(name)) retireScene(name);
+      }
     })().finally(() => {
       windowWork = null;
       const stuckStepKeepsItsPlan = parkedNames.size === parkedBeforeStep;
