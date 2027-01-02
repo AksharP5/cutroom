@@ -1,4 +1,5 @@
-// Modified by Cutroom to hold CSS animations until the runtime seeks them.
+// Modified by Cutroom to hold CSS animations until the runtime seeks them, and to lay out scenes
+// without a size before their scripts run.
 import { refreshSvgSelectorAliases } from "../compiler/svgSelectorAliases";
 import { postPageStep, recordStartupFailure } from "./bridge";
 import {
@@ -21,6 +22,7 @@ import { hasFrameSources, registerFrameSource } from "./frameSources";
 import { createFilmBridge } from "./filmBridge";
 import { trackAcceleratedCanvases } from "./captureMotionBlur";
 import { parkFarScenesAtBoot } from "./sceneWindow";
+import { layOutUnsizedScenes } from "./unsizedScenes";
 import { installPausedVideoCallbacks } from "./pausedVideoCallbacks";
 import { corsForSealedMedia } from "./sealedMediaCors";
 import { postStaticCompositionWhenParsed } from "./staticCompositionPost";
@@ -104,6 +106,7 @@ function startAfterCompositionScripts(): void {
   try {
     parkFarScenesAtBoot();
     refreshSvgSelectorAliases();
+    layOutUnsizedScenes();
     const deferred = Array.from(document.querySelectorAll(AFTER_FONTS_SCRIPTS));
     if (deferred.length === 0) bootstrapHyperframeRuntime();
     else {
