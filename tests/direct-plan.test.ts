@@ -1004,6 +1004,21 @@ test("a dissolve into or out of a still plans the still for the server to size",
   });
 });
 
+test("a cut photo still draws from its file", () => {
+  const html = edit(
+    page({
+      body: `<img id="a" class="clip" src="a.webp" data-start="0" data-duration="2" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">`,
+    }),
+    [{ type: "split", at: 30 }],
+  );
+  const plan = planDirectExport(html, fps, null);
+  if ("reason" in plan) throw new Error(plan.reason);
+  expect(plan.segments).toMatchObject([
+    { kind: "source", src: "a.webp", start: 0, end: 30 },
+    { kind: "source", src: "a.webp", start: 30, end: 60 },
+  ]);
+});
+
 test("a linked clip held on one frame exports from its still", () => {
   const linked = `<video id="v" class="clip" src="v.mp4" muted data-start="0" data-duration="2" data-media-start="1" data-track-index="0" data-link="take" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video><audio id="sound" src="v.mp4" data-start="0" data-duration="2" data-media-start="1" data-track-index="1" data-link="take"></audio>`;
   const held = edit(page({ body: linked }), [

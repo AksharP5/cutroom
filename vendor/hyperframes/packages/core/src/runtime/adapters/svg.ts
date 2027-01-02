@@ -1,5 +1,6 @@
 // Added by Cutroom so animations written inside an inline SVG follow the timeline, not the browser's clock.
 import type { RuntimeDeterministicAdapter } from "../types";
+import { readMediaStart } from "../playbackRate";
 
 const ANIMATIONS = "animate, animateTransform, animateMotion, set";
 
@@ -28,7 +29,7 @@ export function createSvgAdapter(params: {
     },
     seek: ({ time }) => {
       for (const [svg, shown] of shownAt) {
-        const localTime = Math.max(0, time - params.resolveStartSeconds(svg));
+        const localTime = Math.max(0, time - params.resolveStartSeconds(svg)) + readMediaStart(svg);
         if (shown === localTime) continue;
         svg.setCurrentTime(localTime);
         shownAt.set(svg, localTime);

@@ -1109,6 +1109,43 @@ test("a CSS animation set by a class carries on in the second piece, and a clip 
   }
 });
 
+test("a GIF and an animated SVG carry on in the second piece, and when its start is trimmed", async () => {
+  const f = await fixture(
+    page({
+      body: `<img id="one" class="clip" src="party.gif" data-start="0" data-duration="8" data-track-index="0">
+<div id="two" class="clip" data-start="0" data-duration="8" data-track-index="2"><img src="photo.jpg"><svg><rect><animate id="in" attributeName="x" to="9" begin="0s;out.end" dur="1s"/><animate id="out" attributeName="x" to="0" begin="in.end+0.5s" dur="1s"/></rect></svg></div>`,
+    }),
+  );
+  try {
+    for (const id of ["one", "two"])
+      await f.edit({
+        type: "split",
+        clipIds: [id],
+        at: 90,
+        ids: { [id]: [`${id}-b`] },
+      });
+    const cut = await f.source();
+    expect(/<img id="one-b"[^>]*>/.exec(cut)![0]).toContain(
+      'data-media-start="3.000001"',
+    );
+    const second = cut.slice(cut.indexOf('<div id="two-b"'));
+    expect(second).toContain(
+      '<img src="photo.jpg"><svg data-media-start="3.000001">',
+    );
+    const [, first, last] =
+      /<animate id="(in[^"]+)".*?<animate id="(out[^"]+)"/.exec(second)!;
+    expect(second).toContain(`begin="0s;${last}.end"`);
+    expect(second).toContain(`begin="${first}.end+0.5s"`);
+
+    await f.edit({ type: "trim", clipId: "one-b", edge: "start", to: 120 });
+    expect(/<img id="one-b"[^>]*>/.exec(await f.source())![0]).toContain(
+      'data-media-start="4.000002"',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 const slide = "@keyframes slide { to { left: 9px; } }";
 for (const [name, css, script, files] of [
   ["a stylesheet it imports", '@import "css/look.css" screen;', "", undefined],
