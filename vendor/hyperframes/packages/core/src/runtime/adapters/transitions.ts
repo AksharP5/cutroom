@@ -31,7 +31,7 @@ export function createTransitionAdapter(): RuntimeDeterministicAdapter & {
   hasTransitions: () => boolean;
 } {
   let found = false;
-  const written = new WeakMap<Element, { authored: string; transition: string }>();
+  const written = new WeakMap<Element, { authored: string; wanted: string; transition: string }>();
 
   const filmDriven = (element: Element): string[] => {
     const tweens = ((window as { gsap?: { getTweensOf?: (target: Element) => Tween[] } }).gsap
@@ -48,30 +48,32 @@ export function createTransitionAdapter(): RuntimeDeterministicAdapter & {
     name: "transitions",
     hasTransitions: () => found,
     discover: () => {
+      // Writes and reads of style go in separate passes: a read after each write would lay out the page each time.
       const moving = [...document.querySelectorAll<HTMLElement | SVGElement>("body *")]
         .map((element) => ({ element, style: getComputedStyle(element) }))
         .filter(({ style }) => /[1-9]/.test(style.transitionDuration))
-        .map(({ element, style }) => ({ element, current: style.transition }));
+        .map(({ element, style }) => {
+          const current = style.transition;
+          const known = written.get(element);
+          const ours = known?.transition === current;
+          const authored = ours ? known.authored : current;
+          const driven = new Set(filmDriven(element));
+          const wanted = [authored, ...[...driven].map((name) => `${name} 0s`)].join(", ");
+          const settled = ours && known.wanted === wanted;
+          return { element, style, authored, driven, wanted, settled };
+        });
       found = moving.length > 0;
-      for (const { element, current } of moving) {
-        const known = written.get(element);
-        const authored = known?.transition === current ? known.authored : current;
-        const driven = [...new Set(filmDriven(element))];
-        element.style.setProperty(
-          "transition",
-          [authored, ...driven.map((name) => `${name} 0s`)].join(", "),
-          "important",
-        );
-        const transition = getComputedStyle(element).transition;
-        if (transition === current) continue;
-        written.set(element, { authored, transition });
-        for (const animation of element.getAnimations()) {
-          if (
-            animation instanceof CSSTransition &&
-            driven.includes(animation.transitionProperty)
-          )
-            animation.cancel();
-        }
+      const changed = moving.filter(({ settled }) => !settled);
+      if (changed.length === 0) return;
+      for (const { element, wanted } of changed)
+        element.style.setProperty("transition", wanted, "important");
+      for (const { element, style, authored, wanted } of changed)
+        written.set(element, { authored, wanted, transition: style.transition });
+      const drivenBy = new Map(changed.map(({ element, driven }) => [element as Element, driven]));
+      for (const animation of document.getAnimations()) {
+        if (!(animation instanceof CSSTransition)) continue;
+        const target = (animation.effect as KeyframeEffect | null)?.target;
+        if (target && drivenBy.get(target)?.has(animation.transitionProperty)) animation.cancel();
       }
     },
     seek: () => {},
