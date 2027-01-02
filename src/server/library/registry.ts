@@ -236,11 +236,13 @@ export const NEEDS_MARKUP = "Needs your own HTML";
 
 /** The pinned release's components that draw nothing until pasted around a page's own elements. */
 const WITHOUT_MARKUP = new Set([
+  "ascii-render-pass",
   "bottom-up-letters",
   "caption-blend-difference",
   "colorama-wipe",
   "echo-smear",
   "extended-keyframe",
+  "filmed-screen",
   "inline-highlight",
   "motion-blur",
   "number-wheel",
