@@ -797,7 +797,7 @@ test("Export inside a scene renders that scene from its own In to Out", async ({
   expect(probe.stdout.trim()).toBe("15");
 });
 
-test("a moved scene is in the same place when the playhead comes back to it", async ({
+test("a moved scene is in place when the playhead reaches it late, and when it comes back to it", async ({
   page,
   request,
 }) => {
@@ -808,31 +808,35 @@ test("a moved scene is in the same place when the playhead comes back to it", as
       })
     ).json(),
   );
-  await writeFile(
-    join(project.path, "card.html"),
-    `<template id="card"><div data-composition-id="card" data-width="640" data-height="360" data-duration="2" style="position:relative;width:640px;height:360px;background:#a30"></div></template>`,
-  );
+  const names = ["scene", "between", "late"];
+  for (const name of names)
+    await writeFile(
+      join(project.path, `${name}.html`),
+      `<template id="${name}"><div data-composition-id="${name}" data-width="640" data-height="360" data-duration="2" style="position:relative;width:640px;height:360px;background:#a30"><script>window.__timelines=window.__timelines||{};window.__timelines["${name}"]=gsap.timeline({paused:true}).to({},{duration:2})</script></div></template>`,
+    );
   await writeFile(
     join(project.path, "index.html"),
     `<!doctype html><html><head><style>html,body{margin:0}</style><script src="assets/vendor/gsap.min.js"></script></head><body>
 <main data-composition-id="main" data-width="640" data-height="360" data-fps="30" data-duration="6" style="position:relative;width:640px;height:360px;overflow:hidden">
-<div id="scene" class="clip" data-composition-id="card" data-composition-src="card.html" data-start="0" data-duration="2" data-track-index="0" data-width="640" data-height="360" data-x="80" data-hf-edit-base-x="0" data-y="-40" data-hf-edit-base-y="0" style="scale:0.5"></div>
-<div id="last" class="clip" data-start="5" data-duration="1" data-track-index="0"></div>
+${names.map((name, index) => `<div id="${name}" class="clip" data-composition-id="${name}" data-composition-src="${name}.html" data-start="${index * 2}" data-duration="2" data-track-index="0" data-width="640" data-height="360" data-x="80" data-hf-edit-base-x="0" data-y="-40" data-hf-edit-base-y="0" style="scale:0.5"></div>`).join("")}
 </main></body></html>`,
   );
   await page.goto(`/#project/${project.id}`);
   await waitForPreview(page);
-  const scene = page.frameLocator("iframe[data-live]").locator("#scene");
-  const place = () =>
-    scene.evaluate((element) => {
+  const place = async (name: string) => {
+    const scene = page.frameLocator("iframe[data-live]").locator(`#${name}`);
+    await expect(scene).toBeVisible();
+    return scene.evaluate((element) => {
       const { x, y, width } = element.getBoundingClientRect();
       return [x, y, width];
     });
-  await seekFrame(page, 30);
-  await expect.poll(place).toEqual([240, 50, 320]);
-  await seekFrame(page, 160);
-  await expect(scene).toBeHidden();
-  await seekFrame(page, 30);
-  await expect(scene).toBeVisible();
-  expect(await place()).toEqual([240, 50, 320]);
+  };
+  for (const [frame, name] of [
+    [30, "scene"],
+    [160, "late"],
+    [30, "scene"],
+  ] as const) {
+    await seekFrame(page, frame);
+    expect(await place(name)).toEqual([240, 50, 320]);
+  }
 });
