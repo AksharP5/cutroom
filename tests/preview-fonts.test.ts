@@ -84,6 +84,37 @@ test("code and serif text in a system font keep their kind of font in an export"
   }
 }, 30_000);
 
+test("an apostrophe in a scene's text or a mistake in its styles leaves the rest of an export alone", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cutroom-broken-styles-"));
+  const index = join(dir, "index.html");
+  const scene = (id: string, styles: string) =>
+    writeFile(
+      join(dir, `${id}.html`),
+      `<template><div data-composition-id="${id}" data-duration="1"><style>${styles}</style><p>words</p></div></template>`,
+    );
+  await scene("mistake", "p { color: red;");
+  await scene("plain", "p { font-family: system-ui; }");
+  const host = (id: string, attributes = "") =>
+    `<div id="${id}-clip" class="clip" data-composition-id="${id}" data-composition-src="${id}.html" data-start="0" data-duration="1" data-track-index="0"${attributes}></div>`;
+  await writeFile(
+    index,
+    `<head></head><main data-composition-id="main" data-no-timeline data-width="320" data-height="180" data-duration="1">${host("mistake", ` data-variable-values='{"lead":"I&apos;ll look","accent":"teal"}'`)}${host("plain")}</main>`,
+  );
+  try {
+    const { html } = await compileForRender(
+      dir,
+      index,
+      join(dir, "downloads"),
+      { entryFile: "index.html" },
+    );
+    expect(html).toContain("font-family: Inter, system-ui");
+    expect(html).toContain("--accent: teal");
+    expect(html).not.toContain("--lead: I'll look");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test("a page keeps its fonts when its words change but not its characters, or lose some it is asked to keep", async () => {
   const cache = await mkdtemp(join(tmpdir(), "cutroom-fonts-"));
   const { HYPERFRAMES_FONT_CACHE_DIR } = process.env;
