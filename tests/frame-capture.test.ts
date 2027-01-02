@@ -597,3 +597,35 @@ test.skipIf(!browserExecutable() || !Bun.which("ffmpeg"))(
   },
   60_000,
 );
+
+test.skipIf(!browserExecutable())(
+  "words set in the system's font are drawn in Inter, as an export draws them",
+  async () => {
+    const fixture = await captureFixture();
+    const words = async (fonts: string) => {
+      await writeFile(
+        join(fixture.project.path, "scene.html"),
+        `<template><div data-composition-id="scene" data-width="320" data-height="240" data-duration="3"><style>.line { color: #fff; font-family: ${fonts}; font-size: 40px; }</style><p class="line">Scene words</p></div></template>`,
+      );
+      await writeFile(
+        join(fixture.project.path, "index.html"),
+        `<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body><main data-composition-id="main" data-no-timeline data-width="320" data-height="240" data-fps="30" data-duration="3"><h1 id="title" class="clip" style="color: #fff; font-family: ${fonts}" data-start="0" data-duration="3" data-track-index="0">Film words</h1><div id="scene" class="clip" data-composition-id="scene" data-composition-src="scene.html" data-start="0" data-duration="3" data-track-index="1"></div></main></body></html>`,
+      );
+      const frame = await fetch(
+        `${fixture.baseUrl}${frameCaptureUrl(fixture.project.id, { time: 1, compositionPath: "index.html" })}`,
+      );
+      expect(frame.status).toBe(200);
+      return Buffer.from(await frame.arrayBuffer());
+    };
+    try {
+      const inter = await words("Inter, serif");
+      const system = await words("-apple-system, system-ui, serif");
+      const other = await words("Oswald, serif");
+      expect(system.equals(inter)).toBe(true);
+      expect(other.equals(inter)).toBe(false);
+    } finally {
+      await fixture.close();
+    }
+  },
+  60_000,
+);

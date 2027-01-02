@@ -1,5 +1,6 @@
 import { createProjectWorker } from "./projectWorker";
 import { bundleToSingleHtml } from "@hyperframes/core/compiler";
+import { normalizePageFonts } from "@hyperframes/core/fonts/embed";
 import { PREVIEW_BUNDLE_OPTIONS } from "@hyperframes/studio-server";
 import type { StudioApiAdapter } from "@hyperframes/studio-server";
 import { mountedCaptions } from "../captions/mounted";
@@ -19,6 +20,7 @@ async function bundle(dir: string, options: Omit<Options, "onRead">) {
         if (policy.contract()) prepareFootagePreview(document);
       },
       transformMount: mountedCaptions,
+      normalizePageFonts,
       onRead(path) {
         reads.push(path);
         policy.read(path);
