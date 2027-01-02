@@ -6,6 +6,7 @@
 // a looping clip for its whole window, and leave a clip where the pending seek put it. Play, Pause and paused seeks visit the clips near the
 // playhead, and Play paints the next video out of sight before its cut. A scene's GPU seek listeners can ask for its own time. A scene still building keeps its layout while hidden, and so do the clips in it.
 // Binding shows the scenes whose tweens it starts, so fades read the written opacity.
+// A scene's time lands on its frames, past the rounding of clip starts.
 // Its live mixer and media versions use the Web Audio graph. A scene swap draws the new
 // scene at the shown time before its scripts run. Canceled playback skips pending audio decode
 // requests. Adjacent audio clips backed by one continuous source share a transport owner, not an
@@ -7009,13 +7010,18 @@ export function initSandboxRuntimeModular(): void {
         !!entry[1] && typeof entry[1] === "object" && entry[0] !== rootCompositionId,
     );
   };
+  // Clip starts are written to a millionth of a second and GSAP rounds to a tenth of that. A script
+  // that counts frames from the scene's time would land on the frame before.
+  const PAST_ROUNDING = 1e-6;
+  // GSAP renders at times rounded like this, so a tween due at 0.3 also runs at 0.2999999999999998.
+  const rounded = (time: number) => Math.round(time * 1e7) / 1e7;
   const sceneTimeAt = (scene: SceneClock, timeSeconds: number): number => {
     const sourceTime =
       scene.playbackStart +
       sourceTimeAt(scene.rate, Math.max(0, Math.min(timeSeconds, scene.hiddenFrom) - scene.start));
     const { timelineDuration } = scene;
     const ends = timelineDuration != null && timelineDuration > 0 ? timelineDuration : Infinity;
-    return Math.max(0, Math.min(ends, sourceTime));
+    return sourceTime > 0 ? Math.min(ends, rounded(sourceTime + PAST_ROUNDING)) : 0;
   };
   window.__hfSceneClock = (compositionId, timeSeconds) => {
     const scene = sceneClockOf(compositionId, window.__timelines?.[compositionId]);
@@ -7033,12 +7039,10 @@ export function initSandboxRuntimeModular(): void {
       if (scene) scenes.set(timeline, scene);
     }
     const hasOwnClock = (nested: object) => scenes.has(nested);
-    // GSAP renders at times rounded like this, so a tween due at 0.3 also runs at 0.2999999999999998.
-    const rounded = (time: number) => Math.round(time * 1e7) / 1e7;
     const clips = clipsFirstRenderedIn(root, from, to, hasOwnClock);
     for (const [timeline, scene] of scenes) {
-      const sceneFrom = Number.isFinite(from) ? rounded(sceneTimeAt(scene, from)) : from;
-      const sceneTo = rounded(sceneTimeAt(scene, to));
+      const sceneFrom = Number.isFinite(from) ? sceneTimeAt(scene, from) : from;
+      const sceneTo = sceneTimeAt(scene, to);
       if (!clips || sceneFrom === sceneTo) continue;
       const own = clipsFirstRenderedIn(
         timeline as RuntimeTimelineLike,
