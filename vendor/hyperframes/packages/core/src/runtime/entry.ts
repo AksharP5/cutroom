@@ -1,6 +1,6 @@
 // Modified by Cutroom to hold CSS animations until the runtime seeks them, to lay out scenes
-// without a size before their scripts run, to read the text of scenes still hidden, and to draw
-// canvases that set up late.
+// without a size before their scripts run, to read the text of scenes still hidden, to draw
+// canvases that set up late, and to scroll without the browser's own easing.
 import { refreshSvgSelectorAliases } from "../compiler/svgSelectorAliases";
 import { postPageStep, recordStartupFailure } from "./bridge";
 import {
@@ -27,6 +27,7 @@ import { makePlaceForStandIn } from "./standInPlace";
 import { announceExportedPicture } from "./drawnVideos";
 import { trackAcceleratedCanvases } from "./captureMotionBlur";
 import { parkFarScenesAtBoot } from "./sceneWindow";
+import { scrollAtOnce } from "./scrollAtOnce";
 import { layOutUnsizedScenes } from "./unsizedScenes";
 import { installPausedVideoCallbacks } from "./pausedVideoCallbacks";
 import { corsForSealedMedia } from "./sealedMediaCors";
@@ -69,6 +70,7 @@ installFlatGsapTransforms();
 installLateSeekListeners();
 trackAcceleratedCanvases();
 readHiddenText();
+scrollAtOnce();
 window.__hfHasFrameSources = hasFrameSources;
 window.__hfMakePlaceForStandIn = makePlaceForStandIn;
 window.__hfAnnounceExportedPicture = announceExportedPicture;

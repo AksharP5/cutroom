@@ -3073,7 +3073,7 @@ for (const [kind, css] of [
   ],
   [
     "a transition",
-    "#title{transition:transform 6s linear}main:not(:has(#a1)) #title{transform:translateX(300px)}",
+    "#title{transition:background-color 6s linear}main:not(:has(#a1)) #title{background-color:rgb(0,160,0)}",
   ],
 ] as const)
   test(`a lift that starts ${kind} on another clip reloads and matches a fresh document`, async ({
