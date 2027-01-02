@@ -57,7 +57,8 @@ export function seedTweens(gsap: object | undefined): void {
     if (!this._initted) {
       const first = (at: number, silent?: boolean, forced?: boolean) =>
         random.within(own, () => render.call(this, at, silent, forced));
-      if (!this.vars?.onUpdate) return first(time, suppressEvents, force);
+      // Before its start GSAP leaves a tween for later, as it starts from what the tweens before it leave.
+      if (!this.vars?.onUpdate || time < 0) return first(time, suppressEvents, force);
       first(0, true, true);
     }
     return random.within(own + Math.round(time * 1000), () =>
