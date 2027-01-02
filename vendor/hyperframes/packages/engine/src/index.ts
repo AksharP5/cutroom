@@ -124,6 +124,8 @@ export {
   closeBrowserPool,
   resolveHeadlessShellPath,
   resolveBrowserGpuMode,
+  isSoftwareWebGlRenderer,
+  openHardwareWebGlPage,
   probedHardwareGpu,
   buildChromeArgs,
   DISABLE_FRAME_RATE_LIMIT_FLAG,
@@ -178,6 +180,7 @@ export {
   percentileOf,
   prepareCaptureSessionForReuse,
   deriveBeginFrameProbeTimeTicks,
+  BeginFrameWarmupError,
   type CaptureSession,
   isTransientBrowserError,
   isMemoryExhaustionError,
@@ -213,11 +216,15 @@ export {
   type CaptureWorkerDiagnostic,
 } from "./services/captureFailure.js";
 export {
+  PageCrashedError,
   PageScriptBusyError,
+  isPageCrashedError,
   isPageScriptBusyError,
+  listenForCapturePageCrash,
   sessionFailure,
   settlePageResponsivenessFailure,
 } from "./services/pageResponsiveness.js";
+export type { StallPageCounts, StallStop } from "./services/stallPageCounts.js";
 export { createStallClock, type StallClock } from "./utils/stallClock.js";
 export {
   createChromeMemorySampler,
@@ -260,6 +267,7 @@ export {
   encodeFramesChunkedConcat,
   muxVideoWithAudio,
   applyFaststart,
+  mp4IndexRoom,
   packageHls,
   detectGpuEncoder,
   getCachedGpuEncoder,
@@ -485,6 +493,7 @@ export {
   PROBE_FACTS_VERSION,
   buildProbeFactsText,
   probeMediaProfile,
+  isMediaInputRejected,
   isStructurallyIncompletePngError,
   runFfprobe,
   analyzeKeyframeIntervals,
@@ -512,7 +521,9 @@ export {
   NOT_MEDIA_PAYLOAD,
   NotMediaPayloadError,
   assertMediaPayload,
+  isStreamingPlaylist,
   playlistLeavesItsFolder,
+  StreamingPlaylistError,
   fingerprintElementId,
   isNotImagePayload,
   isNotMediaPayload,

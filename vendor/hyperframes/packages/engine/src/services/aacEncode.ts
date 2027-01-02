@@ -24,7 +24,7 @@ const MAX_SEGMENTS = 8;
 // quiet sound codes the first loud frame up to 4.5 dB hot, so the first segment opens in silence.
 const PRE_ROLL_FRAMES = 469;
 const POST_ROLL_FRAMES = 8;
-const aacArgs = () => ["-acodec", ...AAC_ENCODER, "-b:a", renderHost().aacBitrate ?? "192k"];
+const aacArgs = (bitrate: string) => ["-acodec", ...AAC_ENCODER, "-b:a", bitrate];
 
 /** An edit list ends on the movie clock, which counts whole milliseconds unless told otherwise. */
 const sampleClock = (outputPath: string) =>
@@ -107,13 +107,18 @@ function encodeInOnePass(
   input: string,
   outputPath: string,
   inputArgs: string[],
-  { signal, timeout, filter }: { signal?: AbortSignal; timeout: number; filter?: string },
+  {
+    signal,
+    timeout,
+    filter,
+    audioBitrate,
+  }: { signal?: AbortSignal; timeout: number; filter?: string; audioBitrate: string },
 ): Promise<RunFfmpegResult> {
   const filters = [filter, `aresample=${SAMPLE_RATE}`].filter(Boolean).join(",");
   return runFfmpeg(
     [
       ...[...inputArgs, "-i", input, "-af", filters],
-      ...[...aacArgs(), ...sampleClock(outputPath), "-y", outputPath],
+      ...[...aacArgs(audioBitrate), ...sampleClock(outputPath), "-y", outputPath],
     ],
     { signal, timeout },
   );
@@ -143,6 +148,7 @@ export async function encodeAac(
     timeout,
     filter,
     inputContainer,
+    audioBitrate = renderHost().aacBitrate ?? "192k",
     segments: count = aacSegmentCount(totalDuration),
     edited,
   }: {
@@ -153,11 +159,17 @@ export async function encodeAac(
     inputContainer?: "mov";
     /** `outputPath` already holds this encode, made before `input` changed in these seconds. */
     edited?: readonly { start: number; end: number }[];
+    audioBitrate?: string;
   },
 ): Promise<RunFfmpegResult> {
   const inputArgs = localContainerInputArgs(inputContainer);
   if (!(await supportsSettsDuration())) {
-    return encodeInOnePass(input, outputPath, inputArgs, { signal, timeout, filter });
+    return encodeInOnePass(input, outputPath, inputArgs, {
+      signal,
+      timeout,
+      filter,
+      audioBitrate,
+    });
   }
   const dir = createStagingDir(dirname(outputPath), ".aac-segments-");
   try {
@@ -184,7 +196,7 @@ export async function encodeAac(
               input,
               "-af",
               [filter, `aresample=${SAMPLE_RATE}`, trim].filter(Boolean).join(","),
-              ...aacArgs(),
+              ...aacArgs(audioBitrate),
               "-f",
               "adts",
               "-y",

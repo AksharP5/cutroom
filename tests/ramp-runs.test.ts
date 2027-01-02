@@ -371,8 +371,36 @@ test.skipIf(!Bun.which("ffmpeg"))(
       );
       const output = join(dir, "export.wav");
       await sliceLocalRun(input, output, whole!.rampRun!, whole!.playbackRate);
-      const served = await readFile(preview);
-      expect(served.equals(await readFile(output))).toBe(true);
+      expect((await decoded(preview)).equals(await decoded(output))).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!Bun.which("ffmpeg"))(
+  "a WAV whose header misstates its byte rate slows down from the same sample",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "misstated-rate-"));
+    try {
+      const honest = join(dir, "index.wav");
+      await indexWav(honest);
+      const wav = await readFile(honest);
+      wav.writeUInt32LE(48_000, 28);
+      const misstated = join(dir, "misstated.wav");
+      await writeFile(misstated, wav);
+      const html = composition(
+        '<audio id="snd" src="index.wav" data-start="0" data-duration="1" data-media-start="10" data-track-index="0" data-playback-rate="0.5"></audio>',
+      );
+      const [clip] = sampleGridAudio(collectRenderMedia(html).audios, html);
+      const slices = [honest, misstated].map(async (source) => {
+        const output = `${source}-slice.wav`;
+        await sliceLocalRun(source, output, clip!.rampRun!, 0.5);
+        return decoded(output);
+      });
+      const [expected, actual] = await Promise.all(slices);
+      expect(actual!.equals(expected!)).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -429,6 +457,10 @@ async function run(args: string[]) {
   if (code !== 0) throw new Error(error);
   return Buffer.from(bytes);
 }
+
+/** A file's samples as FFmpeg reads them, whatever format they are stored in. */
+const decoded = (path: string) =>
+  run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-"]);
 
 /** The export mixer's PCM for a document, before the encoder: interleaved stereo floats. */
 async function mixed(dir: string, name: string, html: string, frames: number) {
@@ -586,7 +618,7 @@ const jobs = async (dir: string) =>
   );
 
 test.skipIf(!Bun.which("ffmpeg"))(
-  "S6: the bytes the viewer serves for each ramp piece are the mixer's input from the same run file",
+  "S6: the samples the viewer serves for each ramp piece are the mixer's input from the same run file",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramp-runs-viewer-"));
     const media = createMediaService();
@@ -634,7 +666,9 @@ test.skipIf(!Bun.which("ffmpeg"))(
             await rampSliceResponse(file, from, to, undefined)
           ).arrayBuffer(),
         );
-        expect(served.equals(await readFile(output))).toBe(true);
+        const heard = join(dir, `${audio.id}-viewer.wav`);
+        await writeFile(heard, served);
+        expect((await decoded(heard)).equals(await decoded(output))).toBe(true);
         joined = Buffer.concat([joined, served.subarray(44)]);
         // A browser seeking asks for a range; it gets those bytes of the same WAV.
         const ranged = await rampSliceResponse(file, from, to, "bytes=40-1039");

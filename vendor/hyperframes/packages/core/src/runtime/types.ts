@@ -63,6 +63,7 @@ type RuntimeBridgeControlMessageBase = {
   grading?: RuntimeJson;
   compare?: RuntimeJson;
   seekMode?: "drag" | "commit";
+  keepPlaying?: boolean;
   clips?: string[];
   rate?: number;
   at?: number;

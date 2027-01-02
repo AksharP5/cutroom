@@ -5,6 +5,7 @@ import {
   extractAudioMetadata,
   runFfmpeg,
 } from "@hyperframes/engine";
+import { EncoderInterruptedError } from "./encoderInterruption.js";
 
 /** Peaks in dBFS as ffmpeg's ebur128 prints them (one decimal). */
 interface TruePeakScan {
@@ -82,7 +83,9 @@ async function scanTruePeak(
     { signal, timeout: timeoutMs, onStderr: readLines },
   );
   if (!result.success) {
-    throw new Error(`[audioTruePeak] ${describeFfmpegFailure(result, timeoutMs)}`);
+    const why = `[audioTruePeak] ${describeFfmpegFailure(result, timeoutMs)}`;
+    if (result.failureReason) throw new EncoderInterruptedError("[audioTruePeak]", why);
+    throw new Error(why);
   }
   const summary = [...result.stderr.matchAll(/^\s*Peak:\s*([+-]?(?:[\d.]+|inf)) dBFS$/gim)];
   const peak = checkedDbfs(toDbfs(summary.at(-1)?.[1] ?? "nan"));

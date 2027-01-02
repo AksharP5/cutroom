@@ -1605,7 +1605,29 @@ function annotateStaggeredCollections(anims: Omit<GsapAnimation, "id">[]): void 
 
 // ── Timeline position resolution ─────────────────────────────────────────────
 
-// fallow-ignore-next-line complexity
+const STRICT_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function parseStrictNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!STRICT_NUMBER_RE.test(trimmed)) return null;
+  const n = Number.parseFloat(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseAnchorOffset(rest: string, anchor: number): number | null {
+  if (rest === "") return anchor;
+  if (rest.startsWith("+=")) {
+    const n = parseStrictNumber(rest.slice(2));
+    return n !== null ? anchor + n : null;
+  }
+  if (rest.startsWith("-=")) {
+    const n = parseStrictNumber(rest.slice(2));
+    return n !== null ? anchor - n : null;
+  }
+  const n = parseStrictNumber(rest);
+  return n !== null ? anchor + n : null;
+}
+
 function resolvePositionString(
   pos: string,
   cursor: number,
@@ -1615,25 +1637,16 @@ function resolvePositionString(
   const trimmed = pos.trim();
   if (trimmed === "") return cursor;
   if (trimmed.startsWith("+=")) {
-    const n = Number.parseFloat(trimmed.slice(2));
-    return Number.isFinite(n) ? cursor + n : null;
+    const n = parseStrictNumber(trimmed.slice(2));
+    return n !== null ? cursor + n : null;
   }
   if (trimmed.startsWith("-=")) {
-    const n = Number.parseFloat(trimmed.slice(2));
-    return Number.isFinite(n) ? cursor - n : null;
+    const n = parseStrictNumber(trimmed.slice(2));
+    return n !== null ? cursor - n : null;
   }
-  if (trimmed === "<") return prevStart;
-  if (trimmed === ">") return prevEnd;
-  if (trimmed.startsWith("<")) {
-    const n = Number.parseFloat(trimmed.slice(1));
-    return Number.isFinite(n) ? prevStart + n : null;
-  }
-  if (trimmed.startsWith(">")) {
-    const n = Number.parseFloat(trimmed.slice(1));
-    return Number.isFinite(n) ? prevEnd + n : null;
-  }
-  const n = Number.parseFloat(trimmed);
-  return Number.isFinite(n) ? n : null;
+  if (trimmed.startsWith("<")) return parseAnchorOffset(trimmed.slice(1).trim(), prevStart);
+  if (trimmed.startsWith(">")) return parseAnchorOffset(trimmed.slice(1).trim(), prevEnd);
+  return parseStrictNumber(trimmed);
 }
 
 // ── set() pre-state seeding (#3 in eval) ──────────────────────────────────────
@@ -1760,34 +1773,69 @@ interface AddLabelDef {
   name: string;
   /** Raw position string/number, or undefined ⇒ label sits at current end. */
   position: string | number | undefined;
+  /** True when a position argument was authored but could not be statically resolved. */
+  positionUnresolved?: boolean;
   /** Source-order key (parallel to anims), for interleaving. */
   order: number;
 }
 
 /**
  * Resolve a label-relative position string against a live label table.
- * Handles "label", "label+=n", "label-=n". Unknown labels auto-create at the
- * current playhead (cursor) — GSAP's behavior when a tween references a label
- * that hasn't been added yet. Returns null when not a label form.
+ * Handles "label", "label+=n", "label-=n" (including kebab-case and digit-prefixed
+ * labels). Unknown labels auto-create at the current playhead (cursor) — GSAP's
+ * behavior when a tween references a label that hasn't been added yet. Labels with
+ * an unresolved addLabel position are stored as null and stay unresolved.
+ * Returns null when not a label form.
  */
 function resolveLabelPosition(
   pos: string,
-  labels: Map<string, number>,
+  labels: Map<string, number | null>,
   cursor: number,
 ): number | null {
-  const m = /^([A-Za-z_$][\w$]*)\s*(?:([+-])=\s*([\d.]+))?$/.exec(pos.trim());
-  if (!m) return null;
-  const name = m[1]!;
-  let base = labels.get(name);
-  if (base === undefined) {
-    base = cursor; // auto-create label at the current end-of-timeline
-    labels.set(name, base);
+  const trimmed = pos.trim();
+  if (
+    trimmed === "" ||
+    trimmed.startsWith("__raw:") ||
+    trimmed.startsWith("<") ||
+    trimmed.startsWith(">") ||
+    trimmed.startsWith("+=") ||
+    trimmed.startsWith("-=") ||
+    STRICT_NUMBER_RE.test(trimmed)
+  ) {
+    return null;
   }
-  if (m[2] && m[3]) {
-    const n = Number.parseFloat(m[3]);
-    if (Number.isFinite(n)) return m[2] === "+" ? base + n : base - n;
+  const offsetMatch = /^(.*?)([+-])=(.+)$/.exec(trimmed);
+  const name = offsetMatch ? offsetMatch[1]!.trim() : trimmed;
+  if (!name) return null;
+  let delta = 0;
+  if (offsetMatch) {
+    const parsedDelta = parseStrictNumber(offsetMatch[3]!);
+    if (parsedDelta === null) return null;
+    delta = offsetMatch[2] === "+" ? parsedDelta : -parsedDelta;
   }
-  return base;
+  if (!labels.has(name)) {
+    const numericBase = parseStrictNumber(name);
+    if (numericBase !== null) return numericBase + delta;
+    labels.set(name, cursor); // auto-create label at the current end-of-timeline
+    return cursor + delta;
+  }
+  const base = labels.get(name);
+  return base === null || base === undefined ? null : base + delta;
+}
+
+function resolvePositionExpr(
+  pos: string,
+  cursor: number,
+  prevStart: number,
+  prevEnd: number,
+  labels: Map<string, number | null>,
+): number | null {
+  const trimmed = pos.trim();
+  if (labels.has(trimmed)) return labels.get(trimmed) ?? null;
+  return (
+    resolvePositionString(trimmed, cursor, prevStart, prevEnd) ??
+    resolveLabelPosition(trimmed, labels, cursor)
+  );
 }
 
 /** Resolve a single tween's unresolved start time against the live cursor/labels. */
@@ -1796,20 +1844,18 @@ function resolveAnimStart(
   cursor: number,
   prevStart: number,
   prevEnd: number,
-  labels: Map<string, number>,
+  labels: Map<string, number | null>,
 ): number | null {
   if (anim.implicitPosition) return cursor;
   if (typeof anim.position === "number") return anim.position;
   if (typeof anim.position === "string") {
-    return (
-      resolveLabelPosition(anim.position, labels, cursor) ??
-      resolvePositionString(anim.position, cursor, prevStart, prevEnd)
-    );
+    return resolvePositionExpr(anim.position, cursor, prevStart, prevEnd, labels);
   }
   return cursor;
 }
 
-/** Seconds from a tween's place to its last repeat's end; null when the script does not say. */
+/** Seconds from a tween's place to its last repeat's end, or its first run's when it repeats
+ * forever, as GSAP counts it; null when the script does not say. */
 function heldSeconds(
   anim: Omit<GsapAnimation, "id">,
   targetCount?: (selector: string) => number,
@@ -1818,8 +1864,9 @@ function heldSeconds(
   const duration = anim.method === "set" ? 0 : (anim.duration ?? GSAP_DEFAULT_DURATION);
   if (!anim.inspectionTiming) return duration;
   const { delay, repeat, repeatDelay, stagger } = anim.inspectionTiming;
-  if (delay === null || repeat === null || repeatDelay === null || repeat < 0) return null;
-  const once = delay + duration * (repeat + 1) + repeatDelay * repeat;
+  if (delay === null || repeat === null || repeatDelay === null) return null;
+  const repeats = anim.method === "set" ? 0 : Math.max(0, repeat);
+  const once = delay + duration * (repeats + 1) + repeatDelay * repeats;
   // Without the page, a stagger's length is left out.
   if (!targetCount) return once;
   if (!stagger) return null;
@@ -1840,23 +1887,33 @@ function resolveTimelinePositions(
   // GSAP's "<" and ">" read the tween before this one, delay included, wherever it was placed.
   let prevStart = 0;
   let prevEnd = 0;
+  let prevEndNoRepeat = 0;
+  let hasInfiniteRepeat = false;
+  const effectiveCursor = () => (hasInfiniteRepeat ? prevEndNoRepeat : cursor);
   // Once a tween's start or duration is unknown, the timeline end is unknown:
   // every later position that reads the cursor, the previous start or a label is unresolved.
   let cursorKnown = true;
-  const labels = new Map<string, number>();
+  const labels = new Map<string, number | null>();
   // Interleave addLabel definitions with tweens by source order so labels are
   // available exactly when later tweens reference them.
   let labelIdx = 0;
   const sortedLabels = [...labelDefs].sort((a, b) => a.order - b.order);
 
   const defineLabel = (def: AddLabelDef): void => {
-    let value: number;
-    if (typeof def.position === "number") value = def.position;
-    else if (!cursorKnown) return;
-    else if (typeof def.position === "string") {
-      value = resolveLabelPosition(def.position, labels, cursor) ?? cursor;
-    } else value = cursor; // no position ⇒ end of timeline
-    labels.set(def.name, Math.max(0, value));
+    if (typeof def.position === "number") {
+      labels.set(def.name, Math.max(0, def.position));
+      return;
+    }
+    if (def.positionUnresolved || !cursorKnown) {
+      labels.set(def.name, null);
+      return;
+    }
+    const baseCursor = effectiveCursor();
+    const value =
+      typeof def.position === "string"
+        ? resolvePositionExpr(def.position, baseCursor, prevStart, prevEnd, labels)
+        : baseCursor; // no position ⇒ end of timeline
+    labels.set(def.name, value === null ? null : Math.max(0, value));
   };
 
   anims.forEach((anim, i) => {
@@ -1878,7 +1935,7 @@ function resolveTimelinePositions(
     const readsCursor = anim.implicitPosition || typeof anim.position !== "number";
     const start =
       cursorKnown || !readsCursor
-        ? resolveAnimStart(anim, cursor, prevStart, prevEnd, labels)
+        ? resolveAnimStart(anim, effectiveCursor(), prevStart, prevEnd, labels)
         : null;
 
     if (start == null || held == null) cursorKnown = false;
@@ -1886,6 +1943,9 @@ function resolveTimelinePositions(
       anim.resolvedStart = Math.max(0, start);
       prevStart = anim.resolvedStart + (anim.inspectionTiming?.delay ?? 0);
       prevEnd = anim.resolvedStart + (held ?? 0);
+      prevEndNoRepeat =
+        prevStart + (anim.method === "set" ? 0 : (anim.duration ?? GSAP_DEFAULT_DURATION));
+      if ((anim.inspectionTiming?.repeat ?? 0) < 0) hasInfiniteRepeat = true;
       cursor = Math.max(cursor, prevEnd);
     }
   });
@@ -1936,10 +1996,15 @@ function collectAddLabelDefs(
       const nameNode = node.arguments?.[0];
       const name = typeof nameNode?.value === "string" ? nameNode.value : undefined;
       if (!name) return;
-      // position may be numeric, a label-relative string, or omitted.
-      const posVal = resolveNode(node.arguments?.[1], scope);
+      // position may be numeric, a label/relative string, or omitted.
+      const posArg = node.arguments?.[1];
+      const posVal = resolveNode(posArg, scope);
+      const isExplicitUndefined =
+        posArg?.type === "Identifier" && posArg.name === "undefined" && !scope.has("undefined");
       const position =
         typeof posVal === "number" || typeof posVal === "string" ? posVal : undefined;
+      const positionUnresolved =
+        posArg !== undefined && !isExplicitUndefined && position === undefined;
       // Same coordinate space as callSiteStart: a label cloned into an inlined
       // helper keeps the declaration's own offset unless tagTimelineCalls stamped it.
       const labelStart: number | undefined = node.__hfSiteStart ?? callee.property?.start;
@@ -1949,7 +2014,12 @@ function collectAddLabelDefs(
         order = callKeys.findIndex((k) => comesAfter(k.site, k.order, labelStart, labelOrder));
         if (order === -1) order = sortedCalls.length;
       }
-      defs.push({ name, position, order });
+      defs.push({
+        name,
+        position,
+        ...(positionUnresolved ? { positionUnresolved: true } : {}),
+        order,
+      });
     },
   });
   return defs;

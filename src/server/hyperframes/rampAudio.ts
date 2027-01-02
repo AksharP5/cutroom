@@ -62,21 +62,29 @@ async function pcmData(file: FileHandle) {
   throw new Error("Decoded ramp audio has no PCM data.");
 }
 
-export function wavHeader(frames: number, frameBytes = RAMP_FRAME_BYTES) {
+const FLOAT_FRAME_BYTES = CHANNELS * 4;
+/** The largest size a WAV can state. FFmpeg and the mixer read one this size to the file's end. */
+const MAX_WAV_SIZE = 0xffffffff;
+
+export function wavHeader(
+  frames: number,
+  frameBytes = RAMP_FRAME_BYTES,
+  float = false,
+) {
   const bytes = frames * frameBytes;
   const header = Buffer.alloc(WAV_HEADER_BYTES);
   header.write("RIFF", 0);
-  header.writeUInt32LE(bytes + header.length - 8, 4);
+  header.writeUInt32LE(Math.min(MAX_WAV_SIZE, bytes + header.length - 8), 4);
   header.write("WAVEfmt ", 8);
   header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(float ? 3 : 1, 20);
   header.writeUInt16LE(CHANNELS, 22);
   header.writeUInt32LE(SAMPLE_RATE, 24);
   header.writeUInt32LE(SAMPLE_RATE * frameBytes, 28);
   header.writeUInt16LE(frameBytes, 32);
   header.writeUInt16LE((frameBytes / CHANNELS) * 8, 34);
   header.write("data", 36);
-  header.writeUInt32LE(bytes, 40);
+  header.writeUInt32LE(Math.min(MAX_WAV_SIZE, bytes), 40);
   return header;
 }
 
@@ -366,12 +374,22 @@ export const prepareRampRun = <
     { sourceBounds: run.sourceBounds, progress },
   );
 
-/** Copy run samples `[from, to)` into a WAV of the same format, a block at a time. */
+/** 16- or 24-bit samples as the floats the export mixer reads. */
+function toFloat(pcm: Buffer, sampleBytes: number) {
+  const scale = 2 ** (sampleBytes * 8 - 1);
+  const floats = Buffer.alloc((pcm.length / sampleBytes) * 4);
+  for (let at = 0, to = 0; at < pcm.length; at += sampleBytes, to += 4)
+    floats.writeFloatLE(pcm.readIntLE(at, sampleBytes) / scale, to);
+  return floats;
+}
+
+/** Copy run samples `[from, to)` into a WAV, as they are or as floats, a block at a time. */
 export async function sliceRun(
   run: string,
   destination: string,
   from: number,
   to: number,
+  { float = false } = {},
 ) {
   const reader = await open(run, "r");
   try {
@@ -382,11 +400,15 @@ export async function sliceRun(
       throw new Error("The ramp audio run does not cover this clip.");
     const writer = await open(destination, "w");
     try {
-      const header = Buffer.alloc(pcm.offset);
-      await reader.read(header, 0, header.length, 0);
-      header.writeUInt32LE(pcm.offset - 8 + bytes, 4);
-      header.writeUInt32LE(bytes, pcm.offset - 4);
-      await writer.writeFile(header);
+      if (float)
+        await writer.writeFile(wavHeader(to - from, FLOAT_FRAME_BYTES, true));
+      else {
+        const header = Buffer.alloc(pcm.offset);
+        await reader.read(header, 0, header.length, 0);
+        header.writeUInt32LE(pcm.offset - 8 + bytes, 4);
+        header.writeUInt32LE(bytes, pcm.offset - 4);
+        await writer.writeFile(header);
+      }
       const buffer = Buffer.alloc(INTERVAL * 64 * frameBytes);
       for (let at = from * frameBytes; at < to * frameBytes;) {
         const length = Math.min(buffer.length, to * frameBytes - at);
@@ -398,7 +420,10 @@ export async function sliceRun(
         );
         if (bytesRead !== length)
           throw new Error("The ramp audio run ended early.");
-        await writer.writeFile(buffer.subarray(0, length));
+        const samples = buffer.subarray(0, length);
+        await writer.writeFile(
+          float ? toFloat(samples, frameBytes / CHANNELS) : samples,
+        );
         at += length;
       }
     } finally {

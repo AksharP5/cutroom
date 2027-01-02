@@ -15,6 +15,7 @@ export {
   createProjectSignature,
   createProjectSignatureAsync,
   affectsProjectSignature,
+  listProjectFilesAsync,
   STUDIO_SIGNATURE_MANIFEST_PATHS,
 } from "./helpers/projectSignature.js";
 export { compositionsAffectedBy } from "./helpers/compositionInputs.js";
@@ -41,6 +42,7 @@ export {
   patchElementInHtml,
   splitElementInHtml,
   splitElementInDocument,
+  trimElementInHtml,
   removeElementFromHtml,
   removeElementsFromDocument,
   findTargetElement,
@@ -83,6 +85,7 @@ export {
 } from "./helpers/screenshotClip.js";
 export {
   thumbnailDeviceScaleFactor,
+  thumbnailFailureWithoutValues,
   thumbnailLoadLimitMs,
   type ThumbnailOutputDimensions,
 } from "./helpers/thumbnailOutput.js";

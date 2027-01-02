@@ -1,6 +1,6 @@
 // Modified by Cutroom to let the render host prepare capture pages and frames, leave sounds
-// unfetched, have the pictures a scene draws ready before each seek, report a page whose process died, and not wait for held videos that share an id or for
-// scenes that no script animates, and run the frame callbacks a scene sets up in.
+// unfetched, have the pictures a scene draws ready before each seek, not wait for held videos that
+// share an id or for scenes that no script animates, and run the frame callbacks a scene sets up in.
 // fallow-ignore-file complexity code-duplication
 /**
  * Frame Capture Service
@@ -52,12 +52,16 @@ import { prebakeStaticSoftwareBlurs } from "./staticBlurPrebake.js";
 import { holdRenderFrameVideos } from "./renderFrameVideoHold.js";
 import {
   DEFAULT_PAGE_UNRESPONSIVE_TIMEOUT_MS,
+  listenForCapturePageCrash,
+  PageCrashedError,
   PageScriptBusyError,
   sessionFailure,
   watchPageResponsive,
 } from "./pageResponsiveness.js";
+import { countByKind, unanswered } from "./openRequests.js";
 import { isProtocolTimeoutError } from "./protocolTimeoutErrorHint.js";
 import { asDrawElementCaptureFailure, DrawElementCaptureError } from "./drawElementCaptureError.js";
+import { installFineDashGuard } from "./fineDashes.js";
 import { encodePng } from "../utils/alphaBlit.js";
 import {
   DEFAULT_SAMPLES_PER_FRAME,
@@ -106,6 +110,7 @@ import {
 } from "./pageTextBounds.js";
 import {
   beginFrameCapture,
+  beginFrameRetryDelayMs,
   forgetBeginFrameCapture,
   ensureRenderFrameSiblings,
   getCdpSession,
@@ -176,7 +181,7 @@ import type { CompositionLengthSource } from "@hyperframes/core/runtime/composit
 import { assertVariablesMatchPage } from "./variablesCheck.js";
 import { logRenderTrace } from "../utils/renderTrace.js";
 import { describeLateImage, type RawResourceTiming } from "./lateImageTiming.js";
-import { isCompositionScriptStartupError } from "./captureFailure.js";
+import { classifyCaptureFailure, isCompositionScriptStartupError } from "./captureFailure.js";
 export { isMemoryExhaustionError, isTransientBrowserError } from "./captureFailure.js";
 
 export type { CaptureOptions, CaptureResult, CaptureBufferResult, CapturePerfSummary };
@@ -347,11 +352,12 @@ export interface CaptureSession {
   // BeginFrame state
   beginFrameTimeTicks: number;
   beginFrameIntervalMs: number;
+  lastBeginFrameTimeTicks?: number;
   beginFrameHasDamageCount: number;
   beginFrameNoDamageCount: number;
   beginFrameSeekPresented?: boolean;
   /** Optional producer config — when set, overrides module-level env var constants. */
-  config?: Partial<EngineConfig>;
+  config?: Partial<EngineConfig> & { signal?: AbortSignal };
   /** True if running on SwiftShader (detected at init). Undefined before init. */
   isSwiftShader?: boolean;
   /** True when the browser uses CPU/software rasterization (software GPU mode, disableGpu, or lowMemoryMode). */
@@ -440,10 +446,10 @@ export interface CaptureSession {
    */
   deFrameTimeouts?: number;
   captureStep?: CaptureStep;
-  /** Set when the page's process died. Its pending calls would otherwise wait for the watchdog. */
-  pageCrash?: Error;
   /** Set when the page's main thread stopped answering and the watchdog closed the page. */
   pageUnresponsive?: PageScriptBusyError;
+  /** Set when Puppeteer emitted `"error"` because this session's renderer died. */
+  pageCrashed?: PageCrashedError;
   stopResponsivenessWatch?: () => void;
   pageSilence?: () => Promise<number>;
   settlePageResponsiveness?: () => Promise<void>;
@@ -862,13 +868,8 @@ export const LOCKED_WARMUP_TICKS = 60;
  *
  *   - Unlocked: exits as soon as `state.running` flips to `false`. Tick count
  *     varies with wall-clock page-load time.
- *   - Locked: ignores `state.running` entirely and exits once it has driven
- *     exactly `LOCKED_WARMUP_TICKS` iterations. Caller awaits this promise
- *     after page-readiness so `session.beginFrameTimeTicks` is identical
- *     across hosts.
- *   - `tick` errors are swallowed (Chrome's `beginFrame` is best-effort
- *     during page load — the page hasn't installed CDP listeners yet). When
- *     `tick` throws, the iteration count does NOT advance.
+ *   - Locked: waits for exactly `LOCKED_WARMUP_TICKS` accepted ticks.
+ *     A loading page may reject ticks. Once ready, retries are bounded.
  *
  * `intervalMs` is the BeginFrame interval (≈33ms at 30fps).
  *
@@ -877,6 +878,7 @@ export const LOCKED_WARMUP_TICKS = 60;
  * the single source of truth.
  */
 export interface WarmupTickState {
+  signal?: AbortSignal;
   running: boolean;
   ticks: number;
   /** Set when session init fails: stops the loop in either mode, since a closed page fails every tick. */
@@ -890,8 +892,6 @@ export interface WarmupTickOptions {
   /** Injectable so tests can advance "time" without real setTimeout. */
   sleep?: (ms: number) => Promise<void>;
 }
-
-const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Derive the current simulated frame time from a warmup state. Single source
@@ -1009,30 +1009,74 @@ export async function cancelWarmupOnError<T>(
   }
 }
 
+export class BeginFrameWarmupError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "BeginFrameWarmupError";
+  }
+}
+
+export async function finishWarmup(
+  state: WarmupTickState,
+  loop: Promise<void>,
+  onSetupPassed?: () => void,
+): Promise<void> {
+  state.running = false;
+  try {
+    await loop;
+  } catch (error) {
+    state.signal?.throwIfAborted();
+    // A replacement browser must know that this page passed setup even though capture never began.
+    onSetupPassed?.();
+    throw new BeginFrameWarmupError(error);
+  }
+  state.signal?.throwIfAborted();
+}
+
+// Stay on the session clock and let cancellation wake the loop before its next tick.
+function waitForWarmupTick(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
 export async function driveWarmupTicks(
   options: WarmupTickOptions,
   state: WarmupTickState,
 ): Promise<void> {
-  const sleep = options.sleep ?? realSleep;
+  const sleep = options.sleep ?? ((ms: number) => waitForWarmupTick(ms, state.signal));
+  let failures = 0;
   while (!state.cancelled) {
+    state.signal?.throwIfAborted();
     if (options.lockWarmupTicks) {
-      // Locked mode exits on the iteration count, ignoring `state.running` —
-      // the caller flips `running=false` after page-readiness but we keep
-      // ticking until LOCKED_WARMUP_TICKS so the count is host-independent.
+      // Only accepted frames advance the clock, even after the page is ready.
       if (state.ticks >= LOCKED_WARMUP_TICKS) return;
     } else {
       // Unlocked mode is wall-clock-bounded.
       if (!state.running) return;
     }
-    let ticked = false;
+    let delayMs = options.intervalMs;
     try {
       await options.tick(state.ticks * options.intervalMs, options.intervalMs);
       state.ticks += 1;
-      ticked = true;
-    } catch {
-      // Page not ready yet; keep spinning.
+      failures = 0;
+      if (options.lockWarmupTicks && !state.running) continue;
+    } catch (error) {
+      if (options.lockWarmupTicks && !state.running) {
+        const retryMs = beginFrameRetryDelayMs(error, failures, options.intervalMs);
+        if (retryMs === undefined || classifyCaptureFailure(error).kind !== "unknown") throw error;
+        failures++;
+        delayMs = retryMs;
+      }
     }
-    if (!(options.lockWarmupTicks && !state.running && ticked)) await sleep(options.intervalMs);
+    await sleep(delayMs);
   }
 }
 
@@ -1715,6 +1759,8 @@ export async function createCaptureSession(
       captureMode: preMode,
       requiresWebGpu,
       injectsVideoFrames: options.injectsVideoFrames,
+      deviceScaleFactor: options.deviceScaleFactor,
+      largeRasterTiles: options.largeRasterTiles,
     },
     gpuConfig,
   );
@@ -1816,6 +1862,12 @@ async function constructCaptureSession(
 
   const page = await openFilmPage(browser);
   onPageCreated(page);
+  const crashWatch: { pageCrashed?: PageCrashedError; session?: CaptureSession } = {};
+  listenForCapturePageCrash(page, (crashed) => {
+    crashWatch.pageCrashed = crashed;
+    if (crashWatch.session) crashWatch.session.pageCrashed = crashed;
+    crashWatch.session?.stopResponsivenessWatch?.();
+  });
   await renderHost().preparePage?.(page, serverUrl + "/");
   // Cap the existing session's inspection buffer; new sessions have separate buffers.
   const frame = page.mainFrame();
@@ -1975,10 +2027,14 @@ async function constructCaptureSession(
     beginFrameNoDamageCount: 0,
     config,
   };
+  if (crashWatch.pageCrashed) session.pageCrashed = crashWatch.pageCrashed;
+  crashWatch.session = session;
   const timeoutMs = config?.pageUnresponsiveTimeoutMs ?? DEFAULT_PAGE_UNRESPONSIVE_TIMEOUT_MS;
   const watch = watchPageResponsive(page, {
     timeoutMs,
+    pageCrashed: () => Boolean(session.pageCrashed),
     onUnresponsive: (busyStack) => {
+      if (session.pageCrashed) return;
       session.pageUnresponsive = new PageScriptBusyError(timeoutMs, {
         step: session.captureStep,
         setting: "PRODUCER_PAGE_UNRESPONSIVE_TIMEOUT_MS",
@@ -1993,14 +2049,6 @@ async function constructCaptureSession(
         void page.close().catch(() => {});
       });
     },
-  });
-  page.once("error", (error) => {
-    session.pageCrash = new Error(`[Render] The page's browser process died: ${error.message}`, {
-      cause: error,
-    });
-    session.browserConsoleBuffer.push(`[Browser:CRASHED] ${session.pageCrash.message}`);
-    watch.stop();
-    void page.close().catch(() => {});
   });
   session.stopResponsivenessWatch = watch.stop;
   session.pageSilence = watch.silence;
@@ -3373,17 +3421,6 @@ const LOAD_BLOCKING_KINDS: Record<string, string> = {
   document: "embedded page",
 };
 
-const unanswered = (request: HTTPRequest) => request.response() === null;
-
-function countByKind(requests: readonly HTTPRequest[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const request of requests) {
-    const kind = request.resourceType();
-    counts.set(kind, (counts.get(kind) ?? 0) + 1);
-  }
-  return counts;
-}
-
 /** A media request can stay open once its element has enough data, so an answered one is not late. */
 const isLate = (request: HTTPRequest) => unanswered(request) || request.resourceType() !== "media";
 
@@ -3824,6 +3861,12 @@ async function initializeSessionPage(session: CaptureSession): Promise<void> {
     appendBrowserDiagnostic(session, text);
   });
 
+  page.on("error", (err) => {
+    const text = `[Browser:CRASH] ${err.message}`;
+    console.error(terminalText(boundedPageText(pageText(session.config, text))));
+    appendBrowserDiagnostic(session, text);
+  });
+
   const requestsInFlight = new Set<HTTPRequest>();
   session.requestsInFlight = requestsInFlight;
   const counted = (request: HTTPRequest) => !isBrowsersOwnIconRequest(request, serverUrl);
@@ -3970,6 +4013,7 @@ async function initializeSessionPage(session: CaptureSession): Promise<void> {
     const pageReadyTimeout =
       session.config?.playerReadyTimeout ?? DEFAULT_CONFIG.playerReadyTimeout;
     await pollHfReadyForSession(session, page, pageReadyTimeout);
+    if (session.options.solidFineDashes) await installFineDashGuard(page);
     logInitPhase("pollHfReady complete");
     await checkStrictVariables(session);
 
@@ -4133,6 +4177,7 @@ async function initializeSessionPage(session: CaptureSession): Promise<void> {
     const pageReadyTimeout =
       session.config?.playerReadyTimeout ?? DEFAULT_CONFIG.playerReadyTimeout;
     await pollHfReadyForSession(session, page, pageReadyTimeout);
+    if (session.options.solidFineDashes) await installFineDashGuard(page);
     logInitPhase("pollHfReady complete");
     await checkStrictVariables(session);
 
@@ -4205,8 +4250,8 @@ async function initializeSessionPage(session: CaptureSession): Promise<void> {
   // fails with "Another frame is pending". Locked mode additionally needs the
   // await to reach the exact LOCKED_WARMUP_TICKS count before deriving the
   // baseline below.
-  warmupState.running = false;
-  await warmupLoopPromise.catch(() => {});
+  if (lockWarmupTicks) warmupState.signal = session.config?.signal;
+  await finishWarmup(warmupState, warmupLoopPromise, session.options.onSetupPassed);
 
   // Preserve the legacy baseline when it is already safe. Otherwise continue
   // from the clock actually used by warmup, then reserve capture-rate headroom
@@ -4279,7 +4324,7 @@ async function captureFrameErrorDiagnostics(
     const base = join(diagnosticsDir, `frame-error-${frameIndex}`);
     // Skip page IPC on an unresponsive or protocol-timed-out page so diagnostics never hang a second timeout.
     const pageCanAnswer =
-      !session.pageCrash && !session.pageUnresponsive && !isProtocolTimeoutError(error);
+      !session.pageCrashed && !session.pageUnresponsive && !isProtocolTimeoutError(error);
     const pageScreenshotCanResolve = pageCanAnswer && session.launchCaptureMode !== "beginframe";
     if (pageScreenshotCanResolve) {
       await session.page.screenshot({ path: `${base}.png`, type: "png", fullPage: true });
@@ -5085,6 +5130,7 @@ export async function createStaticVerificationPage(session: CaptureSession): Pro
     );
     await page.evaluate(`window.__hfFlushSync?.()`);
     await pollHfReady(page, pageReadyTimeout, undefined, undefined, session.config);
+    if (session.options.solidFineDashes) await installFineDashGuard(page);
     await pollSubCompositionTimelines(page, pageReadyTimeout, {
       getScriptLoadFailures: () => session.scriptLoadFailures,
       knownUnregisteredIds: session.subTimelineWaitMemo.unregisteredIds,
@@ -6001,6 +6047,16 @@ function assertNotRiskFrame(session: CaptureSession, frameIndex: number): void {
 }
 
 /** Seek to `time` and capture one surface with the session's capture mode. */
+function nextBeginFrameTimeTicks(session: CaptureSession, frameIndex: number): number {
+  const nominal = session.beginFrameTimeTicks + frameIndex * session.beginFrameIntervalMs;
+  const ticks =
+    session.lastBeginFrameTimeTicks !== undefined
+      ? Math.max(nominal, session.lastBeginFrameTimeTicks + session.beginFrameIntervalMs)
+      : nominal;
+  session.lastBeginFrameTimeTicks = ticks;
+  return ticks;
+}
+
 async function captureFrameSurface(
   session: CaptureSession,
   frameIndex: number,
@@ -6021,7 +6077,7 @@ async function captureFrameSurface(
   let screenshotBuffer: Buffer;
 
   if (session.captureMode === "beginframe") {
-    const frameTimeTicks = session.beginFrameTimeTicks + frameIndex * session.beginFrameIntervalMs;
+    const frameTimeTicks = nextBeginFrameTimeTicks(session, frameIndex);
     if (!session.beginFrameSeekPresented) {
       // A session's first capture can return the frame composited during init instead of
       // this seek, so display the seek once at a tick between the probe and this capture.
@@ -6060,7 +6116,7 @@ async function captureFrameSurface(
     if (session.beginFrameTimeTicks > 0) {
       const client = await getCdpSession(page);
       await client.send("HeadlessExperimental.beginFrame", {
-        frameTimeTicks: session.beginFrameTimeTicks + frameIndex * session.beginFrameIntervalMs,
+        frameTimeTicks: nextBeginFrameTimeTicks(session, frameIndex),
         interval: session.beginFrameIntervalMs,
         noDisplayUpdates: false,
         // no screenshot param — we capture via canvas

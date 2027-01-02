@@ -1,12 +1,14 @@
 // Modified by Cutroom to canonicalize mount sources, refuse circular mounts, give hosts
 // introduced by inlining their own runtime composition ids, read each source for its host, and run
 // a script file that draws its scene once for every scene naming it.
+import { markTemplatePickIndices } from "./markTemplatePickIndices";
 import {
   SVG_REFERENCE_ALIASES_ATTR,
   dropAuthoredSvgReferenceAliases,
   readSvgReferenceAliases,
   type SvgReferenceAlias,
 } from "./svgSelectorAliases";
+import { createHash } from "node:crypto";
 import { readExternalScriptAttributes, type ExternalScriptAttributes } from "./externalScripts";
 import { escapeInlineScriptSource } from "./htmlTokens";
 import { parseImportMap, type ImportMap } from "./importMaps";
@@ -50,8 +52,10 @@ import {
   type SvgIdScope,
 } from "./svgIdNamespacing";
 import {
-  checkSubCompositionUsability,
+  createSubCompositionCheck,
   resolveSubCompositionContent,
+  readAuthoredCompositionId,
+  outerCompositionRoots,
 } from "@hyperframes/parsers/sub-composition-validity";
 import {
   enumerateNestedCompositionHosts,
@@ -74,7 +78,16 @@ const isSwapSafeLibrary = (src: string) =>
   URL.canParse(src) && SWAP_SAFE_LIBRARY_URL.test(new URL(src).href);
 // GSAP's published file copied into a project, known by its license banner: it only defines globals too.
 const GSAP_BANNER_RE = /^\s*\/\*!\s*\*\s*GSAP \d+\.\d+\.\d+\s*\*\s*https:\/\/gsap\.com\b/;
-export const isLibraryCopy = (script: string) => GSAP_BANNER_RE.test(script);
+// The map pages embed these releases. An edit restores normal scene scoping.
+const MAP_LIBRARY_HASHES = new Set([
+  "f2094bbf6141b359722c4fe454eb6c4b0f0e42cc10cc7af921fc158fceb86539", // d3 7.9.0
+  "25cd02ae486cc5063e0215a4e4cfb15de83700c87ac48bac4d57dc6aaf3ebb89", // topojson-client 3.1.0
+]);
+const isMapLibrary = (script: string) =>
+  script.startsWith("// https://") &&
+  MAP_LIBRARY_HASHES.has(createHash("sha256").update(script).digest("hex"));
+export const isLibraryCopy = (script: string) =>
+  GSAP_BANNER_RE.test(script) || isMapLibrary(script);
 
 // Waits on the page's fonts, ready or loading named faces: each settles once, leaving nothing behind.
 const STRING_ARG = String.raw`(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')`;
@@ -263,11 +276,7 @@ export interface InlineSubCompositionsOptions {
     { authoredCompositionId: string | null; runtimeCompositionId: string | null }
   >;
 
-  /**
-   * When true, rewrite `url(...)` references in inline `style` attributes
-   * on sub-composition elements. The bundler enables this; the producer
-   * can skip it.
-   */
+  /** Rewrite inline style URLs on the mounted scene and its descendants. */
   rewriteInlineStyles?: boolean;
 
   /**
@@ -325,7 +334,7 @@ export interface InlineSubCompositionsOptions {
   /**
    * Log a warning when a composition file cannot be resolved. `reason` is a
    * short, human-readable explanation (e.g. "the file is empty (0 bytes or
-   * whitespace-only)") from `checkSubCompositionUsability` — present for
+   * whitespace-only)") from `createSubCompositionCheck` — present for
    * every skip except when `resolveHtml` returns `null` (file not found,
    * which callers detect themselves before calling `resolveHtml`).
    * Defaults to `console.warn`.
@@ -466,6 +475,7 @@ export function inlineSubCompositions(
   const styles: CompositionStyle[] = [];
   const styleScenes: string[] = [];
   const scripts: string[] = [];
+  const mapLibraries = new Set<string>();
   const externalScriptSrcs: string[] = [];
   const scriptItems: InlineSubCompositionsResult["scriptItems"] = [];
   let usedSharedScopedRuntime = false;
@@ -496,7 +506,7 @@ export function inlineSubCompositions(
     const copy = parseOnce(html).cloneNode(true);
     return isDocument(copy) ? copy : parseHtml(html);
   };
-  const usability = new Map<string, ReturnType<typeof checkSubCompositionUsability>>();
+  const usability = new Map<string, ReturnType<typeof createSubCompositionCheck>>();
   const sheetsWithAssetUrls = new Map<string, string>();
   const scopeCssToComposition = createCompositionCssScoper();
 
@@ -521,23 +531,23 @@ export function inlineSubCompositions(
     }
 
     const compHtml = resolveHtml(src, hostEl);
-    // Shared with lint + render pre-flight (@hyperframes/parsers'
-    // subCompositionValidity.ts) so all three callers agree on what counts
-    // as a usable sub-composition file. This path stays intentionally
-    // tolerant (skip, don't throw) — preview and studio must keep bundling
-    // around a scene that's still being authored. Lint and the render
-    // pre-flight check use the same helper to fail loudly instead.
-    let validity = compHtml == null ? undefined : usability.get(compHtml);
-    if (!validity) {
-      validity = checkSubCompositionUsability(compHtml, parseOnce);
-      if (compHtml != null) usability.set(compHtml, validity);
+    const identity = hostIdentityMap?.get(hostEl);
+    const compId = identity
+      ? identity.authoredCompositionId || null
+      : readAuthoredCompositionId((name) => hostEl.getAttribute(name));
+
+    let check = compHtml == null ? undefined : usability.get(compHtml);
+    if (!check) {
+      check = createSubCompositionCheck(compHtml, parseOnce);
+      if (compHtml != null) usability.set(compHtml, check);
     }
+    const validity = check(compId);
     if (!validity.ok) {
       onMissingComposition?.(src, validity.detail);
       continue;
     }
     if (compHtml == null) {
-      // Unreachable in practice — checkSubCompositionUsability's "empty"
+      // Unreachable in practice — createSubCompositionCheck's "empty"
       // reason already covers null/undefined — but this lets TypeScript
       // narrow compHtml to `string` below without an `as T` assertion.
       onMissingComposition?.(src);
@@ -546,43 +556,31 @@ export function inlineSubCompositions(
 
     chargeElements?.(src, elementCount(compHtml));
     const compDoc = parseCopy(compHtml);
+    if (tagScenes) markTemplatePickIndices(compDoc);
 
-    // Determine composition IDs
-    let compId: string | null;
-    let runtimeCompId: string;
-    const identity = hostIdentityMap?.get(hostEl);
-    if (identity) {
-      compId = identity.authoredCompositionId || null;
-      runtimeCompId = identity.runtimeCompositionId || compId || "";
-    } else {
-      compId =
-        (
-          hostEl.getAttribute("data-hf-original-composition-id") ||
-          hostEl.getAttribute("data-composition-id") ||
-          ""
-        ).trim() || null;
-      runtimeCompId = compId || "";
-      if (compId && hostIdentityMap) {
-        // The bundler's initial map predates hosts introduced by inlining a parent.
-        let index = lateInstances.get(compId) ?? 0;
-        do {
-          runtimeCompId = `${compId}__hf${++index}`;
-        } while (
-          [...document.querySelectorAll("[data-composition-id]")].some(
-            (el) => el !== hostEl && el.getAttribute("data-composition-id") === runtimeCompId,
-          )
-        );
-        lateInstances.set(compId, index);
-        hostEl.setAttribute("data-hf-original-composition-id", compId);
-        hostEl.setAttribute("data-composition-id", runtimeCompId);
-        hostIdentityMap.set(hostEl, {
-          authoredCompositionId: compId,
-          runtimeCompositionId: runtimeCompId,
-        });
-      }
+    let runtimeCompId = identity
+      ? identity.runtimeCompositionId || compId || ""
+      : hostEl.getAttribute("data-composition-id")?.trim() || compId || "";
+    if (!identity && compId && hostIdentityMap) {
+      // The bundler's initial map predates hosts introduced by inlining a parent.
+      let index = lateInstances.get(compId) ?? 0;
+      do {
+        runtimeCompId = `${compId}__hf${++index}`;
+      } while (
+        [...document.querySelectorAll("[data-composition-id]")].some(
+          (el) => el !== hostEl && el.getAttribute("data-composition-id") === runtimeCompId,
+        )
+      );
+      lateInstances.set(compId, index);
+      hostEl.setAttribute("data-hf-original-composition-id", compId);
+      hostEl.setAttribute("data-composition-id", runtimeCompId);
+      hostIdentityMap.set(hostEl, {
+        authoredCompositionId: compId,
+        runtimeCompositionId: runtimeCompId,
+      });
     }
 
-    const { contentHtml, hasTemplate } = resolveSubCompositionContent(compHtml, compDoc);
+    const { contentHtml, hasTemplate } = resolveSubCompositionContent(compHtml, compDoc, compId);
     if (!contentHtml.trim()) {
       onMissingComposition?.(src);
       continue;
@@ -600,6 +598,7 @@ export function inlineSubCompositions(
     // path in runtime/compositionLoader.ts decides them the same way.
     const plan = planCompositionAssembly<Element>({
       contentNode: contentDoc,
+      templateRoots: hasTemplate ? outerCompositionRoots(contentDoc) : undefined,
       head: compDoc.head,
       documentElement: compDoc.documentElement,
       hasTemplate,
@@ -741,18 +740,30 @@ export function inlineSubCompositions(
     for (const scriptEl of plan.scriptSources) {
       const externalSrc = resolveSubAssetPath(scriptEl.getAttribute("src"));
       const type = (scriptEl.getAttribute("type") || "").trim().toLowerCase();
+      // D3 captures the document on load. Shared maps need the page document.
+      const code = scriptEl.textContent || "";
+      if (!externalSrc && !type && isMapLibrary(code)) {
+        if (!mapLibraries.has(code)) {
+          chargeEmitted?.(src, code.length);
+          mapLibraries.add(code);
+          scripts.push(code);
+          scriptItems.push({ kind: "inline", content: code });
+        }
+        scriptEl.remove();
+        continue;
+      }
       // A swap never re-runs external or module scripts: only a known library that just defines globals is safe.
       refuseSwap(() =>
         type === "importmap" || type === "module"
           ? "it runs a module script or import map"
           : !externalSrc
-            ? sceneScriptSwapRefusal(scriptEl.textContent || "")
+            ? sceneScriptSwapRefusal(code)
             : isSwapSafeLibrary(externalSrc)
               ? null
               : projectScriptRefusal(readProjectScript?.(externalSrc) ?? null),
       );
       if (type === "importmap") {
-        const map = parseImportMap(scriptEl.textContent || "", (url) => {
+        const map = parseImportMap(code, (url) => {
           // The rebase drops a leading "./" and a trailing "/"; an import map address needs both.
           const authored = url.trim();
           const rebased = resolveSubAssetPath(authored);
@@ -770,11 +781,11 @@ export function inlineSubCompositions(
       } else if (type === "module" && !externalSrc) {
         if (scriptCompositionId && useSharedScopedRuntime) usedSharedScopedRuntime = true;
         const prelude = scriptCompositionId
-          ? scopedModulePrelude(runtimeCompId || scopeCompId || scriptCompositionId, src, {
+          ? scopedModulePrelude(runtimeCompId || scopeCompId || scriptCompositionId, filePath, {
               sharedRuntime: useSharedScopedRuntime,
             })
           : "";
-        const moduleScript = `${prelude}${AUTHORED_SOURCE_BEGIN}\n${scriptEl.textContent || ""}\n${AUTHORED_SOURCE_END}`;
+        const moduleScript = `${prelude}${AUTHORED_SOURCE_BEGIN}\n${code}\n${AUTHORED_SOURCE_END}`;
         chargeEmitted?.(src, moduleScript.length);
         moduleScripts.push(moduleScript);
       } else if (externalSrc && !ownScript(externalSrc, type)) {
@@ -793,16 +804,16 @@ export function inlineSubCompositions(
           ? wrapScopedCompositionScript(
               externalSrc
                 ? `window.__hfSceneScripts[${JSON.stringify(externalSrc)}].call(window, document, gsap, window, __hyperframes);`
-                : scriptEl.textContent || "",
+                : code,
               scriptCompositionId,
               scriptErrorLabel,
               runtimeScope || undefined,
               runtimeCompId || scopeCompId || scriptCompositionId,
               authoredRootId,
-              src,
+              filePath,
               { sharedRuntime: useSharedScopedRuntime },
             )
-          : wrapInlineScriptWithErrorBoundary(scriptEl.textContent || "", scriptErrorLabel);
+          : wrapInlineScriptWithErrorBoundary(code, scriptErrorLabel);
         chargeEmitted?.(src, wrappedScript.length);
         scripts.push(wrappedScript);
         scriptItems.push({ kind: "inline", content: wrappedScript, ...(scene ? { scene } : {}) });
@@ -828,7 +839,7 @@ export function inlineSubCompositions(
 
     if (rewriteInlineStyles) {
       const styledEls = innerRoot
-        ? innerRoot.querySelectorAll("[style]")
+        ? [innerRoot, ...innerRoot.querySelectorAll("[style]")]
         : contentDoc.querySelectorAll("[style]");
       rewriteInlineStyleAssetUrls(
         styledEls,
@@ -861,7 +872,7 @@ export function inlineSubCompositions(
 
     // Inject content into the host element
     if (innerRoot) {
-      innerRoot.setAttribute("data-composition-file", src);
+      innerRoot.setAttribute("data-composition-file", filePath);
       for (const child of extractedCompositionAssets(innerRoot)) child.remove();
       if (flattenInnerRoot) {
         const prepared = flattenInnerRoot(innerRoot, hostEl);
@@ -887,16 +898,13 @@ export function inlineSubCompositions(
       }
     } else {
       for (const child of extractedCompositionAssets(contentDoc)) child.remove();
-      // linkedom fragment parsing: when content is `<div data-composition-id="X">...</div>`,
-      // the div becomes documentElement and body is empty. Fall back to documentElement.outerHTML
-      // to preserve the composition wrapper.
-      const bodyHtml = contentDoc.body?.innerHTML || "";
-      hostEl.innerHTML = bodyHtml || contentDoc.documentElement?.outerHTML || "";
+      // A linkedom fragment can have several siblings and no authored body.
+      hostEl.innerHTML = contentDoc.querySelector("body")?.innerHTML ?? contentDoc.toString();
     }
     for (const el of plan.inertScriptsOutsideRoot)
       hostEl.insertAdjacentHTML("beforeend", el.outerHTML);
 
-    hostEl.setAttribute("data-composition-file", src);
+    hostEl.setAttribute("data-composition-file", filePath);
     hostEl.removeAttribute(COMPOSITION_SRC_ATTR);
 
     const nestedAncestry = [...ancestry, src];

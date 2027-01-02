@@ -5,6 +5,7 @@ import {
   authoredSrcOf,
   holdsWhenIdle,
   isHeldUntilDue,
+  noteNewAddress,
   recordOpenedAtInPoint,
   unproxiedSrc,
   heldForCopy,
@@ -196,7 +197,7 @@ export function lengthIsAuthored(media: Element): boolean {
   return (parseStrictFiniteTimingNumber(media.getAttribute("data-duration")) ?? 0) > 0;
 }
 
-const LONG_SOURCE_BYTES = 32 * 1024 * 1024;
+export const LONG_SOURCE_BYTES = 32 * 1024 * 1024;
 const sourceBytes = new Map<string, Promise<number | null>>();
 
 const knownBytes = new Map<string, number>();
@@ -260,12 +261,16 @@ function holdUntilDue(el: HTMLMediaElement): void {
   stopMediaDownload(el);
 }
 
+export const comesBackWhenDue = (el: HTMLMediaElement): boolean =>
+  isHeldUntilDue(el) && !heldForCopy.has(el);
+
 export function giveBackWhenDue(el: HTMLMediaElement): void {
-  if (!isHeldUntilDue(el) || heldForCopy.has(el)) return;
+  if (!comesBackWhenDue(el)) return;
   const authored = authoredSrcOf(el)!;
   const start = readMediaStart(el);
   const written = start > 0 ? `${authored}#t=${start}` : authored;
   recordOpenedAtInPoint(el, authored, written);
+  noteNewAddress(el);
   el.setAttribute("src", written);
 }
 

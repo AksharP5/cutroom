@@ -26,6 +26,7 @@ import {
   withPublicOnlyProxy,
 } from "./urlInput.js";
 import {
+  NotMediaPayloadError,
   PlaylistLeavesFolderError,
   TextArtMediaError,
   playlistLeavesItsFolder,
@@ -59,6 +60,17 @@ import { ManagedChildProcess } from "./managedChildProcess.js";
 import { trackChildProcess } from "./processTracker.js";
 import { retrySpawnWhileLocked } from "./spawnLockRetry.js";
 import { usableCpuCount } from "../services/systemMemory.js";
+
+class FfprobeInvalidDataError extends Error {}
+
+// Besides INVALIDDATA, extension-selected demuxers return EINVAL (MP3) or EOF (AAC, Ogg).
+function rejectedInput(stdout: string): boolean {
+  try {
+    return [-1094995529, -22, -541478725].includes(JSON.parse(stdout)?.error?.code);
+  } catch {
+    return false;
+  }
+}
 
 const FFPROBE_DEADLINE_MS = 30_000;
 /** For a linked file once others failed for as long as they may, so many silent ones do not add up. */
@@ -314,9 +326,10 @@ async function spawnFfprobe(
   if (!succeeded) {
     if (REFUSED_TEXT_ART.test(outcome.stderr)) throw new TextArtMediaError();
     const diagnostic = sanitizeFfprobeDiagnostic(outcome.stderr, filePath);
-    throw new Error(
-      `[FFmpeg] ffprobe ${outcome.reason} with code ${outcome.exitCode}: ${diagnostic}`,
-    );
+    const message = `[FFmpeg] ffprobe ${outcome.reason} with code ${outcome.exitCode}: ${diagnostic}`;
+    if (outcome.reason === "exit" && outcome.exitCode === 1 && rejectedInput(stdout))
+      throw new FfprobeInvalidDataError(message);
+    throw new Error(message);
   }
   return stdout;
 }
@@ -406,6 +419,7 @@ export interface VideoMetadata {
   colorRange?: string;
   pixelFormat?: string;
   sampleAspectRatio?: number;
+  rotatedSampleAspectRatio?: number;
   rotation?: number;
   /** Decoded frame count from the video stream's `nb_frames`. Omitted when the
    * container does not surface a reliable count (still images, malformed
@@ -429,6 +443,8 @@ export interface AudioMetadata {
   /** Seconds after the file's media time 0 at which its last audio or video stream starts. */
   latestStreamLeadSeconds?: number;
   audioStreamLeadSeconds?: number;
+  hasTransportVideo?: boolean;
+  hasMatroskaVideo?: boolean;
   mediaTimeOffsetSeconds?: number;
   /**
    * The file's earliest audio or video timestamp, never below zero. FFmpeg 7 counts codec priming
@@ -707,7 +723,7 @@ function readStoredFacts(filePath: string): Promise<StoredProbeFacts | null> | u
 /** The ffprobe JSON `probeMediaOutput` works from; a declared URL's stored copy is read in place of probing it. */
 export function readProbeJson(filePath: string, signal?: AbortSignal): Promise<string> {
   const pending = readStoredFacts(filePath);
-  if (!pending) return runFfprobe(filePath, PROBE_JSON_ARGS, signal);
+  if (!pending) return runFfprobe(filePath, [...PROBE_JSON_ARGS, "-show_error"], signal);
   return pending.then((stored) =>
     stored ? JSON.stringify(stored.ffprobe) : runFfprobe(filePath, PROBE_JSON_ARGS, signal),
   );
@@ -855,6 +871,15 @@ async function probeMediaOutput(filePath: string, signal?: AbortSignal): Promise
 
 class StructurallyIncompletePngError extends Error {}
 
+/** A file verdict, as opposed to a probe that could not run or finish. */
+export function isMediaInputRejected(error: unknown): boolean {
+  return (
+    error instanceof FfprobeInvalidDataError ||
+    error instanceof NotMediaPayloadError ||
+    isStructurallyIncompletePngError(error)
+  );
+}
+
 export function isStructurallyIncompletePngError(error: unknown): boolean {
   return error instanceof StructurallyIncompletePngError;
 }
@@ -928,6 +953,49 @@ async function hasCompletePngStructure(filePath: string, signal?: AbortSignal): 
   }
 }
 
+// The stream list belongs to the cached probe output, so replacing a file also retires its packet result.
+const audioPacketPresence = new WeakMap<FFProbeStream[], boolean>();
+
+async function hasReadableAudio(
+  filePath: string,
+  streams: FFProbeStream[],
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const index = decodableAudioStream(streams);
+  if (index === null) return false;
+  // An in-place URL can drop mid-read and yield an empty list even on a successful exit.
+  if (/^https?:\/\//i.test(filePath)) return true;
+  // Even an empty track can report a positive sample rate, duration and frame count.
+  const known = audioPacketPresence.get(streams);
+  if (known !== undefined) return known;
+  let packets: unknown;
+  try {
+    const stdout = await runFfprobe(
+      filePath,
+      [
+        "-select_streams",
+        `a:${index}`,
+        "-read_intervals",
+        "%+#1",
+        "-show_entries",
+        "packet=size",
+        "-of",
+        "json",
+      ],
+      signal,
+    );
+    packets = JSON.parse(stdout).packets;
+    if (!Array.isArray(packets)) return true;
+  } catch {
+    signal?.throwIfAborted();
+    // Only a confirmed empty list overrides the stream metadata. Leave uncertain reads uncached.
+    return true;
+  }
+  const present = packets.length > 0;
+  audioPacketPresence.set(streams, present);
+  return present;
+}
+
 /**
  * Probe stream capabilities without assuming the caller's element type.
  * File extensions and HTTP MIME are deliberately ignored: extensionless
@@ -953,7 +1021,8 @@ export async function probeMediaProfile(
     ) {
       throw new StructurallyIncompletePngError("[FFmpeg] PNG input is structurally incomplete");
     }
-    const hasAudioStream = decodableAudioStream(output.streams) !== null;
+    const hasAudioStream = await hasReadableAudio(filePath, output.streams, options?.signal);
+    options?.signal?.throwIfAborted();
     return {
       hasVideoStream: videoStreams.length > 0,
       hasAudioStream,
@@ -1239,9 +1308,18 @@ export function parseFrameRate(frameRateStr: string | undefined): number {
   return rounded > 0 ? rounded : 0.01;
 }
 
-function displayRotation(stream: FFProbeStream): { rotation?: number } {
+function displayGeometry(
+  stream: FFProbeStream,
+): Pick<VideoMetadata, "rotation" | "sampleAspectRatio" | "rotatedSampleAspectRatio"> {
   const rotation = streamRotation(stream);
-  return rotation === undefined ? {} : { rotation };
+  const turn = rotation === undefined ? {} : { rotation };
+  const sampleAspectRatio = parseSampleAspectRatio(stream.sample_aspect_ratio);
+  if (sampleAspectRatio === undefined) return turn;
+  if (rotation && Math.abs(rotation % 180) === 90 && stream.sample_aspect_ratio) {
+    const [num, den] = stream.sample_aspect_ratio.split(":");
+    return { rotation, sampleAspectRatio, rotatedSampleAspectRatio: Number(den) / Number(num) };
+  }
+  return { ...turn, sampleAspectRatio };
 }
 
 export function displaySize(
@@ -1372,7 +1450,6 @@ export async function extractMediaMetadata(
     const colorSpace =
       merged.colorTransfer || merged.colorPrimaries || merged.colorSpace ? merged : null;
     const pixelFormat = videoStream.pix_fmt || "";
-    const sampleAspectRatio = parseSampleAspectRatio(videoStream.sample_aspect_ratio);
     const hasAlpha = videoStreamHasAlpha(videoStream);
     const alphaDecoder = alphaDecoderFor(videoStream.codec_name);
     const alphaPlaneDecoded = alphaDecoder
@@ -1442,8 +1519,7 @@ export async function extractMediaMetadata(
       colorSpace,
       colorRange: videoStream.color_range,
       pixelFormat,
-      ...(sampleAspectRatio === undefined ? {} : { sampleAspectRatio }),
-      ...displayRotation(videoStream),
+      ...displayGeometry(videoStream),
       frames,
     };
   })();
@@ -1789,6 +1865,9 @@ async function probeAudioMetadata(
   if (offset > 0 && length !== null && length > 0)
     durationSeconds = Math.max(durationSeconds, offset + lead + length);
 
+  const hasVideo = output.streams.some(
+    (stream) => stream.codec_type === "video" && stream.disposition?.attached_pic !== 1,
+  );
   return {
     durationSeconds,
     streamDurationSeconds: streamDuration,
@@ -1799,6 +1878,8 @@ async function probeAudioMetadata(
     bitrate: output.format.bit_rate ? parseInt(output.format.bit_rate) : undefined,
     latestStreamLeadSeconds: latestStreamLeadSeconds(output),
     audioStreamLeadSeconds: lead,
+    hasTransportVideo: hasVideo && output.format.format_name === "mpegts",
+    hasMatroskaVideo: hasVideo && /\b(matroska|webm)\b/.test(output.format.format_name ?? ""),
     mediaTimeOffsetSeconds: offset,
     startSeconds: startSeconds(output),
     roundedAudioStartSeconds,

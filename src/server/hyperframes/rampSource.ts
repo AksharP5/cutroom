@@ -10,6 +10,7 @@ import type { RenderHost } from "@hyperframes/engine";
 import {
   decodableAudioStream,
   matroskaAudioStart,
+  misstatesPcmByteRate,
 } from "@hyperframes/parsers/media-streams";
 import { sourceTimeAt } from "@hyperframes/core";
 import type { RateSpec } from "@hyperframes/core";
@@ -29,14 +30,16 @@ const clockProbe = z.object({
       channels: z.number().optional(),
       bits_per_sample: z.number().optional(),
       bits_per_raw_sample: z.string().optional(),
+      bit_rate: z.string().optional(),
+      sample_rate: z.string().optional(),
       disposition: z.object({ attached_pic: z.number().optional() }).optional(),
     }),
   ),
   format: z.object({ format_name: z.string().optional() }),
 });
 
-/** The mixer reads a 24-bit clip at 24 bits while the stereo WAV stays under 2 GB. */
-const MAX_DEEP_SECONDS = (2 ** 31 - 4097) / (48_000 * 6);
+/** The longest 24-bit stereo sound a WAV can hold, leaving room for FFmpeg's own metadata. */
+const MAX_DEEP_SECONDS = 0xffff_0000 / (48_000 * 6);
 
 /** FFmpeg's pitch-preserving tempo, in the same 0.5x to 2x stages as the HyperFrames mixer. */
 function tempoFilters(playbackRate: number) {
@@ -45,7 +48,9 @@ function tempoFilters(playbackRate: number) {
   for (; rest < 0.5; rest /= 0.5) stages.push(0.5);
   for (; rest > 2; rest /= 2) stages.push(2);
   if (rest !== 1) stages.push(rest);
-  return stages.map((stage) => `atempo=${Number(stage.toFixed(6))}`);
+  const tempo = stages.map((stage) => `atempo=${Number(stage.toFixed(6))}`);
+  // On 16-bit samples the filter cuts each result short instead of rounding it.
+  return tempo.length ? ["aformat=sample_fmts=flt", ...tempo] : [];
 }
 
 /** Reads a local source's audio as stereo 48 kHz PCM on the clock the preview and export mixers use. */
@@ -62,7 +67,7 @@ async function localDecoder(
         [
           ...localMediaInputOptions,
           "-show_entries",
-          "stream=codec_type,codec_name,start_time,channels,bits_per_sample,bits_per_raw_sample:stream_disposition=attached_pic:format=format_name",
+          "stream=codec_type,codec_name,start_time,channels,bits_per_sample,bits_per_raw_sample,bit_rate,sample_rate:stream_disposition=attached_pic:format=format_name",
           "-of",
           "json",
         ],
@@ -120,6 +125,7 @@ async function localDecoder(
         latestStreamLeadSeconds: latest,
         audioCodec: sound?.codec_name,
         roundedAudioStartSeconds,
+        misstatedByteRate: !!sound && misstatesPcmByteRate(sound),
       },
     );
     const time = (value: number) => String(Number(value.toFixed(6)));
@@ -281,7 +287,7 @@ export async function sliceLocalRun(
     path = (await made) ?? undefined;
     if (!path) return null;
   }
-  await sliceRun(path, output, from, to);
+  await sliceRun(path, output, from, to, { float: true });
   return { success: true, outputPath: output };
 }
 
