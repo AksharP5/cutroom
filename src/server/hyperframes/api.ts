@@ -110,11 +110,9 @@ import type { ReviewService } from "../projects/review";
 import { HttpError } from "../../shared/errors";
 import { ffmpegReady } from "../ffmpeg";
 import { isTimelinePath } from "../../shared/sourcePaths";
-import {
-  createThumbnailRenderer,
-  thumbnailRendererVersion,
-} from "./thumbnails";
+import { createThumbnailRenderer } from "./thumbnails";
 import { LIBRARY_RELEASE } from "../library/registry";
+import cutroom from "../../../package.json" with { type: "json" };
 import { createRenderWorkers, heldCaptions, receiptExpiry } from "./jobs";
 import { RENDER_STAGING_PREFIX } from "./ownedDirectories";
 import { createExportReceipts } from "./exportReceipts";
@@ -408,7 +406,7 @@ export function createHyperframesApi(
     const version = createHash("sha256")
       .update(
         JSON.stringify([
-          thumbnailRendererVersion,
+          cutroom.version,
           LIBRARY_RELEASE.version,
           url.searchParams.get("v") ?? "",
           Number.isFinite(time) ? time : 0.5,
