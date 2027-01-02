@@ -390,7 +390,7 @@ const files: Record<string, string> = {
   ),
   [`${BASE}blocks/eased/eased.html`]: page(
     "eased",
-    '<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/CustomEase.min.js"></script>',
+    '<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/CustomEase.min.js"></script><link rel="preconnect" href="https://fonts.gstatic.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&amp;display=block">',
   ),
   [`${BASE}blocks/lt-plain/lt-plain.html`]: plainHtml,
   [`${BASE}blocks/redirected/redirected.html`]: page("redirected"),

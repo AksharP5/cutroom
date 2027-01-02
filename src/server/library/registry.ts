@@ -193,7 +193,7 @@ const CachedItemSchema = RegistryItemSchema.extend({
 type CachedItem = z.infer<typeof CachedItemSchema>;
 
 const CatalogCacheSchema = z.object({
-  version: z.literal(2),
+  version: z.literal(3),
   savedAt: z.string(),
   /** Every manifest entry was read, so the pinned list never needs the network again. */
   complete: z.boolean(),
@@ -461,7 +461,7 @@ export function createLibrary({
     const order = new Map(wanted.map((entry, index) => [entry.name, index]));
     items.sort((a, b) => order.get(a.name)! - order.get(b.name)!);
     const saved = {
-      version: 2 as const,
+      version: 3 as const,
       savedAt: new Date().toISOString(),
       complete,
       items,

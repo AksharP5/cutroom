@@ -25,10 +25,22 @@ export function bundledGsapFile(url: string) {
   return file && vendorable(file) ? file : undefined;
 }
 
+/** Google Fonts text families, which preview and export embed. Its icon fonts are not. */
+export function fontsAlreadyEmbedded(address: string) {
+  const url = URL.parse(address, "https://fonts.googleapis.com");
+  return (
+    url?.hostname === "fonts.googleapis.com" &&
+    /^\/css2?$/.test(url.pathname) &&
+    !url.searchParams
+      .getAll("family")
+      .some((family) => /(?:^|\|)Material (?:Icons|Symbols)/.test(family))
+  );
+}
+
 /**
  * The network URLs an item's HTML, CSS or script would load: scripts, stylesheets, imports,
- * fonts and fetched data. GSAP's own files are left out, since they are copied into the project.
- * Cutroom's preview sandbox and renderer cannot reach any of the rest.
+ * fonts and fetched data. GSAP's own files are left out, since they are copied into the project,
+ * and so are Google Fonts. Cutroom's preview sandbox and renderer cannot reach any of the rest.
  */
 export function onlineReferences(text: string) {
   const patterns = [
@@ -53,7 +65,7 @@ export function onlineReferences(text: string) {
       ),
       ...links,
     ]),
-  ].filter((url) => !bundledGsapFile(url));
+  ].filter((url) => !bundledGsapFile(url) && !fontsAlreadyEmbedded(url));
 }
 
 /** An item's HTML with GSAP and its plugins loaded from the project's own copies, and which. */

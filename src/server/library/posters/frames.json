@@ -15,6 +15,9 @@
     "animated-bar-chart": {
       "at": 1.5
     },
+    "app-showcase": {
+      "at": 2.75
+    },
     "apple-money-count": {
       "at": 2.5
     },
@@ -49,6 +52,10 @@
     },
     "beat-accent": {
       "at": 1.5,
+      "poster": true
+    },
+    "beat-freeze-cut": {
+      "at": 2.5,
       "poster": true
     },
     "beat-pulse-background": {
@@ -94,6 +101,51 @@
     "caption-camera-follow": {
       "at": 1.63,
       "poster": true
+    },
+    "caption-clip-wipe": {
+      "at": 1
+    },
+    "caption-editorial-emphasis": {
+      "at": 1.88
+    },
+    "caption-emoji-pop": {
+      "at": 1.63
+    },
+    "caption-glitch-rgb": {
+      "at": 1
+    },
+    "caption-gradient-fill": {
+      "at": 1
+    },
+    "caption-highlight": {
+      "at": 1
+    },
+    "caption-kinetic-slam": {
+      "at": 1.75
+    },
+    "caption-matrix-decode": {
+      "at": 1.25
+    },
+    "caption-neon-accent": {
+      "at": 1
+    },
+    "caption-neon-glow": {
+      "at": 1.63
+    },
+    "caption-parallax-layers": {
+      "at": 1.88
+    },
+    "caption-particle-burst": {
+      "at": 1
+    },
+    "caption-pill-karaoke": {
+      "at": 1
+    },
+    "caption-texture": {
+      "at": 1.75
+    },
+    "caption-weight-shift": {
+      "at": 1
     },
     "card-resize": {
       "at": 1.5
@@ -147,6 +199,21 @@
     "carousel-path-5": {
       "at": 3
     },
+    "carousel-text-circle-1": {
+      "at": 1.67
+    },
+    "carousel-text-circle-2": {
+      "at": 1.67
+    },
+    "carousel-text-circle-3": {
+      "at": 2.08
+    },
+    "carousel-text-circle-4": {
+      "at": 2.29
+    },
+    "carousel-text-circle-5": {
+      "at": 2.5
+    },
     "carousel-vision-1": {
       "at": 2.5
     },
@@ -184,9 +251,15 @@
     "chromatic-aberration-wipe": {
       "at": 1.5
     },
+    "chromatic-radial-split": {
+      "at": 2
+    },
     "cinemagraph": {
       "at": 5,
       "poster": true
+    },
+    "cinematic-zoom": {
+      "at": 2
     },
     "claude-exchange": {
       "at": 11.59
@@ -249,6 +322,9 @@
       "at": 1.88,
       "poster": true
     },
+    "cross-warp-morph": {
+      "at": 2
+    },
     "cta-close": {
       "at": 1.5,
       "poster": true
@@ -256,6 +332,9 @@
     "cta-lockup": {
       "at": 1.63,
       "poster": true
+    },
+    "cuboid-carousel": {
+      "at": 2.22
     },
     "cursor-context-menu": {
       "at": 1.5,
@@ -289,6 +368,9 @@
       "at": 1.5,
       "poster": true
     },
+    "data-chart": {
+      "at": 7.5
+    },
     "decline-chart": {
       "at": 1,
       "poster": true
@@ -299,6 +381,9 @@
     },
     "directional-wipe": {
       "at": 1.5
+    },
+    "domain-warp-dissolve": {
+      "at": 2.17
     },
     "drift-hold": {
       "at": 1.5,
@@ -315,6 +400,15 @@
       "at": 1,
       "poster": true
     },
+    "flash-through-white": {
+      "at": 2
+    },
+    "flowchart": {
+      "at": 6
+    },
+    "flowchart-vertical": {
+      "at": 6
+    },
     "focus-rack": {
       "at": 1.5,
       "poster": true
@@ -329,6 +423,9 @@
     "gesture-tap": {
       "at": 1.5,
       "poster": true
+    },
+    "glitch": {
+      "at": 2
     },
     "gloss-sweep": {
       "at": 1.5,
@@ -345,6 +442,9 @@
     "grain-field": {
       "at": 1.5,
       "poster": true
+    },
+    "gravitational-lens": {
+      "at": 2.33
     },
     "grid-card-assemble": {
       "at": 1.88,
@@ -427,6 +527,9 @@
     "input-feedback": {
       "at": 1.63
     },
+    "instagram-follow": {
+      "at": 2.25
+    },
     "iris-reveal": {
       "at": 1.5,
       "poster": true
@@ -437,6 +540,9 @@
     "kinetic-type-swap": {
       "at": 2,
       "poster": true
+    },
+    "light-leak": {
+      "at": 2
     },
     "light-sweep-pass": {
       "at": 1.75,
@@ -453,6 +559,9 @@
     "logo-brand-close": {
       "at": 1.88,
       "poster": true
+    },
+    "logo-outro": {
+      "at": 3.25
     },
     "logo-sting": {
       "at": 1.5,
@@ -509,6 +618,9 @@
     "lt-stack-bars": {
       "at": 2.4,
       "poster": true
+    },
+    "macos-notification": {
+      "at": 2.5
     },
     "magnetic-cursor": {
       "at": 1.5,
@@ -587,6 +699,10 @@
     },
     "morph-swap": {
       "at": 1.38,
+      "poster": true
+    },
+    "morph-text": {
+      "at": 1.5,
       "poster": true
     },
     "multi-device-splay": {
@@ -725,8 +841,17 @@
       "at": 1.88,
       "poster": true
     },
+    "reddit-post": {
+      "at": 2.5
+    },
     "rgb-glitch-text": {
       "at": 1.5
+    },
+    "ridged-burn": {
+      "at": 2.33
+    },
+    "ripple-waves": {
+      "at": 2
     },
     "rubber-band-bumper": {
       "at": 1.25,
@@ -751,6 +876,9 @@
     "scroll-feed": {
       "at": 1.5,
       "poster": true
+    },
+    "sdf-iris": {
+      "at": 2
     },
     "segmentation-flood": {
       "at": 1,
@@ -802,6 +930,9 @@
       "at": 1.38,
       "poster": true
     },
+    "spain-map": {
+      "at": 6
+    },
     "split-flap-board": {
       "at": 1.75,
       "poster": true
@@ -809,6 +940,9 @@
     "split-tilt-cards": {
       "at": 1.5,
       "poster": true
+    },
+    "spotify-card": {
+      "at": 2.5
     },
     "spotlight-card": {
       "at": 1.5
@@ -872,6 +1006,9 @@
       "at": 1.5,
       "poster": true
     },
+    "swirl-vortex": {
+      "at": 2
+    },
     "tabs-slide-indicator": {
       "at": 1.5
     },
@@ -901,6 +1038,9 @@
     "text-stagger": {
       "at": 1.63
     },
+    "thermal-distortion": {
+      "at": 2
+    },
     "thread-message-stack": {
       "at": 4,
       "poster": true
@@ -908,6 +1048,9 @@
     "ticker-takeover": {
       "at": 1.5,
       "poster": true
+    },
+    "tiktok-follow": {
+      "at": 2.25
     },
     "tilt-card": {
       "at": 1.13
@@ -990,8 +1133,27 @@
       "at": 1.5,
       "poster": true
     },
+    "ui-3d-reveal": {
+      "at": 4.88
+    },
     "ui-focus-zoom": {
       "at": 2,
+      "poster": true
+    },
+    "us-map": {
+      "at": 6
+    },
+    "us-map-bubble": {
+      "at": 6
+    },
+    "us-map-flow": {
+      "at": 6
+    },
+    "us-map-hex": {
+      "at": 5
+    },
+    "variable-axis-type": {
+      "at": 1.25,
       "poster": true
     },
     "vector-editor-rig": {
@@ -1009,6 +1171,9 @@
     "vfx-magnetic": {
       "at": 8.75
     },
+    "vfx-text-cursor": {
+      "at": 2.67
+    },
     "vox-annotate": {
       "at": 1.75,
       "poster": true
@@ -1024,6 +1189,9 @@
       "at": 3,
       "poster": true
     },
+    "whip-pan": {
+      "at": 2
+    },
     "whip-pan-cut": {
       "at": 1,
       "poster": true
@@ -1036,8 +1204,14 @@
       "at": 1.5,
       "poster": true
     },
+    "world-map": {
+      "at": 7
+    },
     "x-follow-card": {
       "at": 1.5
+    },
+    "x-post": {
+      "at": 2.5
     },
     "yt-camera-move": {
       "at": 1.5,
@@ -1062,6 +1236,9 @@
     "yt-logo-intro": {
       "at": 3,
       "poster": true
+    },
+    "yt-lower-third": {
+      "at": 2.25
     },
     "yt-prism-title": {
       "at": 3.25,
