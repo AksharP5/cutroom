@@ -397,3 +397,33 @@ test("a jump draws from onUpdate what playing up to that frame would have drawn"
     await expect(frame.locator("i")).toHaveText(passed);
   }
 });
+
+test("the second of two moves starts where the first one ends when the playhead jumps into it", async ({
+  page,
+  request,
+}) => {
+  const project = ProjectSchema.parse(
+    await (
+      await request.post("/api/cutroom/projects", {
+        data: { name: "Camera", width: 640, height: 360, duration: 4 },
+      })
+    ).json(),
+  );
+  await writeFile(
+    join(project.path, "index.html"),
+    `<!doctype html><html><head><script src="assets/vendor/gsap.min.js"></script></head><body><main id="main" data-composition-id="main" data-fps="30" data-width="640" data-height="360" data-duration="4"><b>?</b></main><script>
+      const camera = { at: 0 };
+      const draw = () => { document.querySelector("b").textContent = Math.round(camera.at); };
+      const timeline = gsap.timeline({ paused: true })
+        .to(camera, { at: 50, duration: 1, ease: "none", onUpdate: draw }, 0.5)
+        .to(camera, { at: 100, duration: 2, ease: "none", onUpdate: draw }, 2);
+      timeline.seek(0);
+      window.__timelines = { main: timeline };
+    </script></body></html>`,
+  );
+  await page.goto(`/#project/${project.id}`);
+  await seekFrame(page, 90);
+  await expect(page.frameLocator("iframe[data-live]").locator("b")).toHaveText(
+    "75",
+  );
+});
